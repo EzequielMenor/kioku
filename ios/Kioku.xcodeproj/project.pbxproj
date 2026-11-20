@@ -24,6 +24,31 @@
 		A2000000000000000000003D /* KiokuClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003C /* KiokuClientTests.swift */; };
 		A2000000000000000000003F /* CredentialStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003E /* CredentialStoreTests.swift */; };
 		A20000000000000000000041 /* ConnectionModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000040 /* ConnectionModelTests.swift */; };
+		A30000000000000000000102 /* KiokuEndpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000101 /* KiokuEndpoint.swift */; };
+		A30000000000000000000104 /* Lenient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000103 /* Lenient.swift */; };
+		A30000000000000000000106 /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000105 /* APIModels.swift */; };
+		A30000000000000000000108 /* DayFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000107 /* DayFormatting.swift */; };
+		A3000000000000000000010A /* TaskGrouping.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000109 /* TaskGrouping.swift */; };
+		A3000000000000000000010C /* MarkdownModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000010B /* MarkdownModel.swift */; };
+		A3000000000000000000010E /* InlineParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000010D /* InlineParser.swift */; };
+		A30000000000000000000110 /* MarkdownParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000010F /* MarkdownParser.swift */; };
+		A30000000000000000000112 /* InlineText.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000111 /* InlineText.swift */; };
+		A30000000000000000000114 /* KiokuReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000113 /* KiokuReader.swift */; };
+		A30000000000000000000116 /* TodayModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000115 /* TodayModel.swift */; };
+		A30000000000000000000118 /* TasksModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000117 /* TasksModel.swift */; };
+		A3000000000000000000011A /* SearchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000119 /* SearchModel.swift */; };
+		A3000000000000000000011C /* NoteModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000011B /* NoteModel.swift */; };
+		A3000000000000000000011E /* ReadingParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000011D /* ReadingParts.swift */; };
+		A30000000000000000000120 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000011F /* TodayView.swift */; };
+		A30000000000000000000122 /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000121 /* TasksView.swift */; };
+		A30000000000000000000124 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000123 /* SearchView.swift */; };
+		A30000000000000000000126 /* MarkdownView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000125 /* MarkdownView.swift */; };
+		A30000000000000000000128 /* NoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000127 /* NoteView.swift */; };
+		A3000000000000000000012A /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000129 /* MainTabView.swift */; };
+		A3000000000000000000012C /* ReadEndpointTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000012B /* ReadEndpointTests.swift */; };
+		A3000000000000000000012E /* APIModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000012D /* APIModelsTests.swift */; };
+		A30000000000000000000130 /* MarkdownTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000012F /* MarkdownTests.swift */; };
+		A30000000000000000000132 /* ReadModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000131 /* ReadModelsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -57,6 +82,31 @@
 		A2000000000000000000003E /* CredentialStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStoreTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000040 /* ConnectionModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionModelTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000046 /* KiokuTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = KiokuTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A30000000000000000000101 /* KiokuEndpoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KiokuEndpoint.swift; sourceTree = "<group>"; };
+		A30000000000000000000103 /* Lenient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Lenient.swift; sourceTree = "<group>"; };
+		A30000000000000000000105 /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModels.swift; sourceTree = "<group>"; };
+		A30000000000000000000107 /* DayFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayFormatting.swift; sourceTree = "<group>"; };
+		A30000000000000000000109 /* TaskGrouping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskGrouping.swift; sourceTree = "<group>"; };
+		A3000000000000000000010B /* MarkdownModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownModel.swift; sourceTree = "<group>"; };
+		A3000000000000000000010D /* InlineParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineParser.swift; sourceTree = "<group>"; };
+		A3000000000000000000010F /* MarkdownParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownParser.swift; sourceTree = "<group>"; };
+		A30000000000000000000111 /* InlineText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineText.swift; sourceTree = "<group>"; };
+		A30000000000000000000113 /* KiokuReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KiokuReader.swift; sourceTree = "<group>"; };
+		A30000000000000000000115 /* TodayModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayModel.swift; sourceTree = "<group>"; };
+		A30000000000000000000117 /* TasksModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksModel.swift; sourceTree = "<group>"; };
+		A30000000000000000000119 /* SearchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchModel.swift; sourceTree = "<group>"; };
+		A3000000000000000000011B /* NoteModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteModel.swift; sourceTree = "<group>"; };
+		A3000000000000000000011D /* ReadingParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingParts.swift; sourceTree = "<group>"; };
+		A3000000000000000000011F /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
+		A30000000000000000000121 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
+		A30000000000000000000123 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
+		A30000000000000000000125 /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownView.swift; sourceTree = "<group>"; };
+		A30000000000000000000127 /* NoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteView.swift; sourceTree = "<group>"; };
+		A30000000000000000000129 /* MainTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainTabView.swift; sourceTree = "<group>"; };
+		A3000000000000000000012B /* ReadEndpointTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadEndpointTests.swift; sourceTree = "<group>"; };
+		A3000000000000000000012D /* APIModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModelsTests.swift; sourceTree = "<group>"; };
+		A3000000000000000000012F /* MarkdownTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownTests.swift; sourceTree = "<group>"; };
+		A30000000000000000000131 /* ReadModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadModelsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -82,25 +132,25 @@
 		};
 		A10000000000000000000005 /* Kioku */ = {
 			isa = PBXGroup;
-			children = (A10000000000000000000002 /* KiokuApp.swift */, A2000000000000000000004D /* Connection */, A2000000000000000000004E /* Views */, A20000000000000000000036 /* PrivacyInfo.xcprivacy */);
+			children = (A10000000000000000000002 /* KiokuApp.swift */, A2000000000000000000004D /* Connection */, A2000000000000000000004E /* Views */, A30000000000000000000133 /* Models */, A30000000000000000000134 /* Markdown */, A30000000000000000000135 /* Reading */, A20000000000000000000036 /* PrivacyInfo.xcprivacy */);
 			path = Kioku;
 			sourceTree = "<group>";
 		};
 		A2000000000000000000004D /* Connection */ = {
 			isa = PBXGroup;
-			children = (A20000000000000000000020 /* EnrollmentLink.swift */, A20000000000000000000022 /* KiokuError.swift */, A20000000000000000000024 /* KiokuClient.swift */, A20000000000000000000026 /* CredentialStore.swift */, A20000000000000000000028 /* ConnectionModel.swift */);
+			children = (A20000000000000000000020 /* EnrollmentLink.swift */, A20000000000000000000022 /* KiokuError.swift */, A20000000000000000000024 /* KiokuClient.swift */, A20000000000000000000026 /* CredentialStore.swift */, A20000000000000000000028 /* ConnectionModel.swift */, A30000000000000000000101 /* KiokuEndpoint.swift */);
 			path = Connection;
 			sourceTree = "<group>";
 		};
 		A2000000000000000000004E /* Views */ = {
 			isa = PBXGroup;
-			children = (A2000000000000000000002A /* PrivacyShield.swift */, A2000000000000000000002C /* RootView.swift */, A2000000000000000000002E /* WelcomeView.swift */, A20000000000000000000030 /* ScanScreen.swift */, A20000000000000000000032 /* NameDeviceView.swift */, A20000000000000000000034 /* ConnectedView.swift */);
+			children = (A2000000000000000000002A /* PrivacyShield.swift */, A2000000000000000000002C /* RootView.swift */, A2000000000000000000002E /* WelcomeView.swift */, A20000000000000000000030 /* ScanScreen.swift */, A20000000000000000000032 /* NameDeviceView.swift */, A20000000000000000000034 /* ConnectedView.swift */, A3000000000000000000011D /* ReadingParts.swift */, A3000000000000000000011F /* TodayView.swift */, A30000000000000000000121 /* TasksView.swift */, A30000000000000000000123 /* SearchView.swift */, A30000000000000000000125 /* MarkdownView.swift */, A30000000000000000000127 /* NoteView.swift */, A30000000000000000000129 /* MainTabView.swift */);
 			path = Views;
 			sourceTree = "<group>";
 		};
 		A20000000000000000000047 /* KiokuTests */ = {
 			isa = PBXGroup;
-			children = (A20000000000000000000038 /* StubURLProtocol.swift */, A2000000000000000000003A /* EnrollmentLinkTests.swift */, A2000000000000000000003C /* KiokuClientTests.swift */, A2000000000000000000003E /* CredentialStoreTests.swift */, A20000000000000000000040 /* ConnectionModelTests.swift */);
+			children = (A20000000000000000000038 /* StubURLProtocol.swift */, A2000000000000000000003A /* EnrollmentLinkTests.swift */, A2000000000000000000003C /* KiokuClientTests.swift */, A2000000000000000000003E /* CredentialStoreTests.swift */, A20000000000000000000040 /* ConnectionModelTests.swift */, A3000000000000000000012B /* ReadEndpointTests.swift */, A3000000000000000000012D /* APIModelsTests.swift */, A3000000000000000000012F /* MarkdownTests.swift */, A30000000000000000000131 /* ReadModelsTests.swift */);
 			path = KiokuTests;
 			sourceTree = "<group>";
 		};
@@ -108,6 +158,24 @@
 			isa = PBXGroup;
 			children = (A10000000000000000000003 /* Kioku.app */, A20000000000000000000046 /* KiokuTests.xctest */);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A30000000000000000000133 /* Models */ = {
+			isa = PBXGroup;
+			children = (A30000000000000000000103 /* Lenient.swift */, A30000000000000000000105 /* APIModels.swift */, A30000000000000000000107 /* DayFormatting.swift */, A30000000000000000000109 /* TaskGrouping.swift */);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		A30000000000000000000134 /* Markdown */ = {
+			isa = PBXGroup;
+			children = (A3000000000000000000010B /* MarkdownModel.swift */, A3000000000000000000010D /* InlineParser.swift */, A3000000000000000000010F /* MarkdownParser.swift */, A30000000000000000000111 /* InlineText.swift */);
+			path = Markdown;
+			sourceTree = "<group>";
+		};
+		A30000000000000000000135 /* Reading */ = {
+			isa = PBXGroup;
+			children = (A30000000000000000000113 /* KiokuReader.swift */, A30000000000000000000115 /* TodayModel.swift */, A30000000000000000000117 /* TasksModel.swift */, A30000000000000000000119 /* SearchModel.swift */, A3000000000000000000011B /* NoteModel.swift */);
+			path = Reading;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -202,6 +270,27 @@
 				A20000000000000000000031 /* ScanScreen.swift in Sources */,
 				A20000000000000000000033 /* NameDeviceView.swift in Sources */,
 				A20000000000000000000035 /* ConnectedView.swift in Sources */,
+				A30000000000000000000102 /* KiokuEndpoint.swift in Sources */,
+				A30000000000000000000104 /* Lenient.swift in Sources */,
+				A30000000000000000000106 /* APIModels.swift in Sources */,
+				A30000000000000000000108 /* DayFormatting.swift in Sources */,
+				A3000000000000000000010A /* TaskGrouping.swift in Sources */,
+				A3000000000000000000010C /* MarkdownModel.swift in Sources */,
+				A3000000000000000000010E /* InlineParser.swift in Sources */,
+				A30000000000000000000110 /* MarkdownParser.swift in Sources */,
+				A30000000000000000000112 /* InlineText.swift in Sources */,
+				A30000000000000000000114 /* KiokuReader.swift in Sources */,
+				A30000000000000000000116 /* TodayModel.swift in Sources */,
+				A30000000000000000000118 /* TasksModel.swift in Sources */,
+				A3000000000000000000011A /* SearchModel.swift in Sources */,
+				A3000000000000000000011C /* NoteModel.swift in Sources */,
+				A3000000000000000000011E /* ReadingParts.swift in Sources */,
+				A30000000000000000000120 /* TodayView.swift in Sources */,
+				A30000000000000000000122 /* TasksView.swift in Sources */,
+				A30000000000000000000124 /* SearchView.swift in Sources */,
+				A30000000000000000000126 /* MarkdownView.swift in Sources */,
+				A30000000000000000000128 /* NoteView.swift in Sources */,
+				A3000000000000000000012A /* MainTabView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -214,6 +303,10 @@
 				A2000000000000000000003D /* KiokuClientTests.swift in Sources */,
 				A2000000000000000000003F /* CredentialStoreTests.swift in Sources */,
 				A20000000000000000000041 /* ConnectionModelTests.swift in Sources */,
+				A3000000000000000000012C /* ReadEndpointTests.swift in Sources */,
+				A3000000000000000000012E /* APIModelsTests.swift in Sources */,
+				A30000000000000000000130 /* MarkdownTests.swift in Sources */,
+				A30000000000000000000132 /* ReadModelsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

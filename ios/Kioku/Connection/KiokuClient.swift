@@ -91,6 +91,25 @@ struct KiokuClient {
         guard body.role == "mobile" else { throw KiokuError.wrongRole }
     }
 
+    /// Lectura autenticada: GET con la credencial solo en `x-kioku-key`, sin redirecciones ni cookies, decodificada en un tipo propio.
+    func get<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type, connection: StoredConnection) async throws -> T {
+        var request = baseRequest(url: try endpoint.url(origin: connection.origin), method: "GET")
+        request.setValue(connection.credential, forHTTPHeaderField: Self.credentialHeader)
+        let (data, response) = try await perform(request)
+        switch response.statusCode {
+        case 200: break
+        case 401: throw KiokuError.revoked
+        case 403: throw KiokuError.macOnly
+        case 404: throw KiokuError.notFound
+        case 500...599: throw KiokuError.serverError
+        default: throw KiokuError.badResponse
+        }
+        guard data.count <= KiokuEndpoint.maxResponseBytes, let value = try? JSONDecoder().decode(T.self, from: data) else {
+            throw KiokuError.badResponse
+        }
+        return value
+    }
+
     /// Extrae `kioku_key=<64 hex>` de una cabecera `Set-Cookie`. Nada más se acepta.
     static func credential(fromSetCookie header: String?) -> String? {
         guard let header else { return nil }

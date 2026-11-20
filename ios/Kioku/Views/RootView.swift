@@ -4,14 +4,14 @@ struct RootView: View {
     @ObservedObject var model: ConnectionModel
 
     var body: some View {
-        NavigationStack {
+        Group {
             switch model.phase {
             case .welcome:
-                WelcomeView(model: model)
+                NavigationStack { WelcomeView(model: model) }
             case .naming(let link):
-                NameDeviceView(model: model, link: link)
+                NavigationStack { NameDeviceView(model: model, link: link) }
             case .connected(let connection):
-                ConnectedView(model: model, connection: connection)
+                MainTabView(model: model, connection: connection)
             }
         }
         .privacyShield()

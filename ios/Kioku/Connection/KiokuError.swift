@@ -14,6 +14,10 @@ enum KiokuError: Error, Equatable {
     case redirected         // el servidor intentó redirigir: se bloquea
     case badResponse        // respuesta inesperada o sin credencial
     case storage            // no se pudo guardar o borrar en el llavero
+    case macOnly            // 403 al leer: el rol móvil no permite esa acción
+    case notFound           // 404 al leer: no existe o es privada para el móvil
+    case serverError        // 5xx al leer
+    case invalidRequest     // parámetros no válidos: la petición ni siquiera sale del iPhone
 
     var message: String {
         switch self {
@@ -28,6 +32,10 @@ enum KiokuError: Error, Equatable {
         case .redirected: return "El Mac ha respondido de una forma inesperada y se ha cancelado la conexión por seguridad."
         case .badResponse: return "El Mac ha dado una respuesta que Kioku no entiende."
         case .storage: return "No se ha podido guardar el acceso de forma segura en este iPhone."
+        case .macOnly: return "Eso se hace desde el Mac."
+        case .notFound: return "No se ha encontrado lo que buscas."
+        case .serverError: return "Tu Mac no ha podido atender la petición."
+        case .invalidRequest: return "Esa petición no es válida."
         }
     }
 
@@ -45,6 +53,10 @@ enum KiokuError: Error, Equatable {
         case .redirected: return "Genera otro código QR en el Mac. Si se repite, revisa la configuración de Tailscale Serve del Mac."
         case .badResponse: return "Comprueba que Kioku está actualizado en el Mac e inténtalo de nuevo."
         case .storage: return "Genera otro código QR en el Mac e inténtalo de nuevo. Si se repite, reinicia el iPhone."
+        case .macOnly: return "El iPhone solo sirve para leer. Haz este cambio en Kioku, en tu Mac."
+        case .notFound: return "Puede que se haya movido, borrado o que sea privado para el iPhone. Vuelve atrás y actualiza la lista."
+        case .serverError: return "Comprueba que Kioku está funcionando en el Mac e inténtalo de nuevo."
+        case .invalidRequest: return "Prueba con otro texto o vuelve atrás y abre la nota de nuevo."
         }
     }
 

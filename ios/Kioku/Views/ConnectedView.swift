@@ -4,7 +4,6 @@ struct ConnectedView: View {
     @ObservedObject var model: ConnectionModel
     let connection: StoredConnection
     @State private var confirmDisconnect = false
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         List {
@@ -29,7 +28,7 @@ struct ConnectedView: View {
             } header: {
                 Text("Conexión")
             } footer: {
-                Text("Las notas y el asistente llegarán en próximas versiones. De momento, esta app solo conecta de forma segura tu iPhone con tu Mac.")
+                Text("Por ahora Kioku en el iPhone es de solo lectura: para crear o cambiar notas y tareas, usa el Mac.")
             }
 
             Section {
@@ -37,12 +36,7 @@ struct ConnectedView: View {
                     .accessibilityHint("Borra el acceso guardado en este iPhone")
             }
         }
-        .navigationTitle("Kioku")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await model.checkConnection() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.checkConnection() } }
-        }
+        .navigationTitle("Ajustes")
         .confirmationDialog("¿Desconectar este iPhone?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button("Desconectar", role: .destructive) { model.disconnect() }
             Button("Cancelar", role: .cancel) {}

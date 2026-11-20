@@ -138,6 +138,20 @@ final class ConnectionModel: ObservableObject {
         }
     }
 
+    /// Lectura autenticada con la conexión actual. Un 401 significa acceso retirado: se olvida la credencial y se vuelve a la bienvenida.
+    /// Si mientras llegaba la respuesta cambió la conexión (desconexión, otro Mac), el resultado se descarta.
+    func read<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> T {
+        guard case .connected(let connection) = phase else { throw CancellationError() }
+        do {
+            let value = try await client.get(endpoint, as: type, connection: connection)
+            guard phase == .connected(connection) else { throw CancellationError() }
+            return value
+        } catch let error as KiokuError where error == .revoked {
+            if phase == .connected(connection) { forget(after: .accessRevoked) }
+            throw error
+        }
+    }
+
     func disconnect() {
         guard case .connected = phase else { return }
         forget(after: .disconnected)

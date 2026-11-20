@@ -1,0 +1,79 @@
+import Foundation
+
+/// Las únicas lecturas que hace la app. Cada una valida sus parámetros y construye su URL con `URLComponents`:
+/// ninguna ruta ni texto del usuario se concatena a mano, y la credencial nunca forma parte de la URL.
+enum KiokuEndpoint: Equatable {
+    case today
+    case tasks(statuses: [TaskStatus])
+    case search(query: String, limit: Int)
+    case note(path: String)
+    case resolve(name: String)
+
+    static let maxQueryLength = 200
+    static let maxPathLength = 1024
+
+    /// Respuesta máxima que se acepta (una nota enorme no debe agotar la memoria del iPhone).
+    static let maxResponseBytes = 8_000_000
+
+    /// URL absoluta de la petición o `KiokuError.invalidRequest` si algún parámetro no es válido.
+    func url(origin: ServerOrigin) throws -> URL {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = origin.host
+        var items: [(String, String)] = []
+        switch self {
+        case .today:
+            components.path = "/api/today"
+        case .tasks(let statuses):
+            components.path = "/api/tasks"
+            guard !statuses.contains(.unknown) else { throw KiokuError.invalidRequest }
+            if !statuses.isEmpty { items.append(("status", statuses.map(\.rawValue).joined(separator: ","))) }
+        case .search(let query, let limit):
+            components.path = "/api/search"
+            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.count <= Self.maxQueryLength, !Self.hasControlCharacters(text), (1...100).contains(limit) else { throw KiokuError.invalidRequest }
+            items.append(("q", text))
+            items.append(("limit", String(limit)))
+        case .note(let path):
+            components.path = "/api/note"
+            guard Self.isValidNotePath(path) else { throw KiokuError.invalidRequest }
+            items.append(("path", path))
+        case .resolve(let name):
+            components.path = "/api/resolve"
+            let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text.count <= 300, !Self.hasControlCharacters(text) else { throw KiokuError.invalidRequest }
+            items.append(("q", text))
+        }
+        // `URLComponents.queryItems` deja pasar `+` y `&` sin codificar y el servidor los leería como espacio o separador:
+        // se codifican a mano los valores con el conjunto estricto de caracteres no reservados.
+        if !items.isEmpty {
+            components.percentEncodedQuery = items.map { "\($0.0)=\(Self.encode($0.1))" }.joined(separator: "&")
+        }
+        guard let url = components.url else { throw KiokuError.invalidRequest }
+        return url
+    }
+
+    // MARK: validación
+
+    /// Ruta relativa de una nota: termina en `.md`, sin segmentos `..` ni ocultos, sin barra inicial ni caracteres de control.
+    static func isValidNotePath(_ path: String) -> Bool {
+        guard !path.isEmpty, path.utf8.count <= maxPathLength, path.lowercased().hasSuffix(".md"),
+              !path.hasPrefix("/"), !path.contains("\\"), !hasControlCharacters(path) else { return false }
+        return !path.split(separator: "/", omittingEmptySubsequences: false).contains { $0.isEmpty || $0.hasPrefix(".") }
+    }
+
+    static func hasControlCharacters(_ text: String) -> Bool {
+        text.unicodeScalars.contains {
+            switch $0.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator: return true
+            default: return false
+            }
+        }
+    }
+
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    static func encode(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+    }
+}
