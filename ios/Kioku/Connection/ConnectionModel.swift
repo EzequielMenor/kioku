@@ -6,6 +6,8 @@ final class ConnectionModel: ObservableObject {
         case welcome
         case naming(EnrollmentLink)
         case connected(StoredConnection)
+        /// Se está terminando de retirar el acceso: no hay credencial en uso, ni réplica, ni contenido en pantalla.
+        case retiring
     }
 
     enum Notice: Equatable {
@@ -26,32 +28,68 @@ final class ConnectionModel: ObservableObject {
     @Published private(set) var enrollmentError: KiokuError?
     @Published private(set) var isConnecting = false
     @Published private(set) var health: Health = .checking
+    /// La desconexión no se pudo completar (borrado local o del llavero): se vuelve a intentar con «Reintentar».
     @Published private(set) var disconnectFailed = false
+    /// Mientras se retira el acceso no se lee ni se sirve nada guardado.
+    var isRetiring: Bool { phase == .retiring }
+    /// Cuántos cambios sin enviar se borraron del iPhone en la última desconexión (la bienvenida lo cuenta).
+    @Published private(set) var discardedChanges = 0
     @Published var deviceName: String
 
     private let store: CredentialStore
     private let client: KiokuClient
+    /// Réplica de lectura y cola de cambios: se borran cuando el iPhone deja de estar conectado.
+    let localData: (any LocalDataWiping)?
     private var started = false
     private var checkGeneration = 0
+    private var sessionStop: (@MainActor () -> Void)?
+    private var retirementReason: Notice = .disconnected
+    private var lostWhileRetiring: Set<String> = []
+    private let retirementMarker: (any RetirementMarking)?
+    /// Autorización compartida de la sesión conectada: la cola, su transporte y este modelo. Se invalida de forma síncrona al retirar el acceso.
+    private(set) var sessionToken = SessionToken()
 
-    init(store: CredentialStore, client: KiokuClient, defaultDeviceName: String = "Mi iPhone") {
+    init(store: CredentialStore, client: KiokuClient, defaultDeviceName: String = "Mi iPhone", localData: (any LocalDataWiping)? = nil,
+         retirementMarker: (any RetirementMarking)? = nil) {
+        self.retirementMarker = retirementMarker
         self.store = store
         self.client = client
         self.deviceName = defaultDeviceName
+        self.localData = localData
     }
 
     /// Recupera la conexión guardada, si la hay. Solo actúa la primera vez.
+    /// Si quedó una retirada a medias (marca en el elemento de conexión o en el archivo de marca), la termina antes de mostrar nada:
+    /// ni se carga la réplica ni se usa la credencial.
     func start() {
         guard !started else { return }
         started = true
+        let marked = retirementMarker?.isMarked() ?? false
         do {
-            if let connection = try store.load() { phase = .connected(connection) }
+            let connection = try store.load()
+            if marked || connection?.retiring == true {
+                resumeRetirement()
+            } else if let connection {
+                localData?.prune(keeping: connection.storageID.isEmpty ? LocalDataStore.legacyID : connection.storageID) // nada de otras vinculaciones
+                phase = .connected(connection)
+            } else if let wipe = localData?.wipeAll(), wipe.failed {
+                // Sin conexión no debe quedar nada de un acceso anterior: si no se pudo borrar, se reintenta (contando lo ya perdido).
+                lostWhileRetiring.formUnion(wipe.lostIDs)
+                resumeRetirement()
+            }
         } catch {
-            notice = .storageUnavailable
+            if marked { resumeRetirement() } else { notice = .storageUnavailable }
         }
     }
 
-    func clearNotice() { notice = nil }
+    private func resumeRetirement() {
+        sessionToken.invalidate()
+        retirementReason = .disconnected
+        phase = .retiring
+        finishRetirement()
+    }
+
+    func clearNotice() { notice = nil; discardedChanges = 0 }
     func clearLinkProblem() { linkProblem = nil }
 
     /// Acepta el texto leído del QR o pegado. Devuelve `true` si era un enlace de Kioku válido.
@@ -63,6 +101,7 @@ final class ConnectionModel: ObservableObject {
             linkProblem = nil
             enrollmentError = nil
             notice = nil
+            discardedChanges = 0
             phase = .naming(link)
             return true
         case .failure(let problem):
@@ -89,7 +128,8 @@ final class ConnectionModel: ObservableObject {
         do {
             let enrollment = try await client.redeem(link: link, name: name)
             let connection = StoredConnection(origin: link.origin, deviceID: enrollment.deviceID,
-                                              deviceName: enrollment.deviceName, credential: enrollment.credential)
+                                              deviceName: enrollment.deviceName, credential: enrollment.credential,
+                                              storageID: LocalDataStore.newStorageID())
             // Antes de guardar: si el Mac entrega un acceso que no es móvil (o ya retirado), no se conserva.
             // Un fallo de red aquí no impide guardar: el token ya está consumido y la pantalla volverá a comprobar.
             do {
@@ -105,6 +145,7 @@ final class ConnectionModel: ObservableObject {
                 return
             }
             health = .checking
+            sessionToken = SessionToken()
             phase = .connected(connection)
         } catch is CancellationError {
             return
@@ -122,9 +163,11 @@ final class ConnectionModel: ObservableObject {
         health = .checking
         func isCurrent() -> Bool { generation == checkGeneration && phase == .connected(connection) }
         do {
-            try await client.verifySession(origin: connection.origin, credential: connection.credential)
+            try await client.verifySession(origin: connection.origin, credential: connection.credential, token: sessionToken)
             if isCurrent() { health = .connected }
         } catch is CancellationError {
+            return
+        } catch is SessionToken.Ended {
             return
         } catch let error as KiokuError {
             guard isCurrent() else { return }
@@ -141,15 +184,34 @@ final class ConnectionModel: ObservableObject {
     /// Lectura autenticada con la conexión actual. Un 401 significa acceso retirado: se olvida la credencial y se vuelve a la bienvenida.
     /// Si mientras llegaba la respuesta cambió la conexión (desconexión, otro Mac), el resultado se descarta.
     func read<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> T {
+        let data = try await readData(endpoint)
+        guard let value = try? JSONDecoder().decode(T.self, from: data) else { throw KiokuError.badResponse }
+        return value
+    }
+
+    /// Igual que `read`, pero devuelve los bytes de la respuesta (para guardar la última copia sin conexión).
+    func readData(_ endpoint: KiokuEndpoint) async throws -> Data {
         guard case .connected(let connection) = phase else { throw CancellationError() }
         do {
-            let value = try await client.get(endpoint, as: type, connection: connection)
+            let data = try await client.getData(endpoint, connection: connection, token: sessionToken)
             guard phase == .connected(connection) else { throw CancellationError() }
-            return value
+            return data
+        } catch is SessionToken.Ended {
+            throw CancellationError()
         } catch let error as KiokuError where error == .revoked {
             if phase == .connected(connection) { forget(after: .accessRevoked) }
             throw error
         }
+    }
+
+    /// Transporte de la cola de cambios para esta conexión.
+    func makeChangeTransport(for connection: StoredConnection) -> any ChangeTransport {
+        KiokuChangeTransport(client: client, connection: connection, session: sessionToken)
+    }
+
+    /// El Mac devolvió 401 al enviar un cambio: el acceso está retirado.
+    func accessRevoked(for connection: StoredConnection) {
+        if phase == .connected(connection) { forget(after: .accessRevoked) }
     }
 
     func disconnect() {
@@ -157,19 +219,50 @@ final class ConnectionModel: ObservableObject {
         forget(after: .disconnected)
     }
 
-    /// Borra la credencial y vuelve a la bienvenida. Si el llavero falla, NO se sale de la pantalla conectada:
-    /// la credencial seguiría guardada y se reutilizaría al reabrir, así que se pide reintentar «Desconectar».
+    /// La sesión conectada registra aquí cómo detener sus envíos (la cola de cambios): se llama antes de borrar nada.
+    func setSessionStop(_ handler: (@MainActor () -> Void)?) { sessionStop = handler }
+
+    /// «Reintentar» tras una retirada que no se completó.
+    func retryDisconnect() {
+        guard phase == .retiring else { return }
+        finishRetirement()
+    }
+
+    /// Retira el acceso. Primero se corta la sesión (de forma síncrona) y se guarda que la retirada ha empezado; después se paran los envíos,
+    /// se borran los datos locales (aunque falle el llavero) y por último la credencial. Solo si todo se borró se vuelve a la bienvenida:
+    /// si algo falla, o si la app se cierra a medias, la retirada se retoma (también al arrancar) y mientras tanto solo se ve «Reintentar».
     private func forget(after reason: Notice) {
-        do {
-            try store.delete()
-            disconnectFailed = false
-            checkGeneration += 1
-            phase = .welcome
-            notice = reason
-        } catch {
+        guard case .connected(let connection) = phase else { return }
+        sessionToken.invalidate()                 // síncrono: ninguna petición más llega a crearse
+        checkGeneration += 1
+        retirementReason = reason
+        // La intención se persiste ANTES de borrar nada: en el elemento de conexión del llavero y, si eso falla, en un archivo aparte.
+        let persisted = (try? store.save(connection.markedRetiring())) != nil
+        if !persisted { retirementMarker?.mark() }
+        phase = .retiring
+        sessionStop?()
+        finishRetirement()
+    }
+
+    private func finishRetirement() {
+        let wipe = localData?.wipeAll() ?? LocalWipe(lostChanges: 0, failed: false)
+        // Cada cambio se cuenta una vez por su `opId`, aunque haga falta más de un intento para borrar todas las colas.
+        lostWhileRetiring.formUnion(wipe.lostIDs)
+        var failed = wipe.failed
+        // La marca de retirada vive en el elemento de conexión: no se borra hasta que el borrado local está confirmado.
+        if !failed { do { try store.delete() } catch { failed = true } }
+        if !failed, retirementMarker?.clear() == false { failed = true }
+        if failed {
             health = .unreachable(.storage)
             disconnectFailed = true
+            return
         }
+        disconnectFailed = false
+        discardedChanges = lostWhileRetiring.count
+        lostWhileRetiring = []
+        sessionStop = nil
+        phase = .welcome
+        notice = retirementReason
     }
 
     func dismissDisconnectError() { disconnectFailed = false }

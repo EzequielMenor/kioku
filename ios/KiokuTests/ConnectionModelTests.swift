@@ -151,11 +151,11 @@ final class ConnectionModelTests: XCTestCase {
         transport.handler = { _ in (401, [:], Data()) }
         model.start()
         await model.checkConnection()
-        XCTAssertEqual(model.phase, .connected(connection), "no debe aparentar que se borró")
+        XCTAssertEqual(model.phase, .retiring, "no debe aparentar que se borró ni seguir mostrando contenido")
         XCTAssertTrue(model.disconnectFailed)
         XCTAssertEqual(model.health, .unreachable(.storage))
         store.failDelete = false
-        model.disconnect()
+        model.retryDisconnect()
         XCTAssertEqual(model.phase, .welcome)
         XCTAssertNil(try store.load())
     }

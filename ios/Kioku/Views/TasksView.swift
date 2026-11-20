@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TasksView: View {
     @ObservedObject var model: TasksModel
+    @EnvironmentObject private var outbox: OutboxModel
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -16,6 +17,7 @@ struct TasksView: View {
         }
         .navigationTitle("Tareas")
         .searchable(text: $model.filter, prompt: "Filtrar tareas")
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { CaptureButton() } }
         .task { if model.open == nil { await model.load() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, model.open != nil { Task { await model.load() } }
@@ -23,16 +25,27 @@ struct TasksView: View {
     }
 
     private var list: some View {
-        let groups = model.groups
+        let groups = model.groups(overrides: outbox.statusOverrides())
         let today = model.today
+        let unsent = outbox.pendingTaskPaths
         return List {
+            if let cachedAt = model.cachedAt {
+                Section { OfflineBanner(cachedAt: cachedAt) }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            }
             if let error = model.error {
                 Section { LoadFailureView(error: error) { Task { await model.load() } } }
             }
             ForEach(groups) { group in
                 Section {
                     ForEach(group.tasks) { task in
-                        NavigationLink(value: NoteRoute(path: task.path)) { TaskRowView(task: task, today: today) }
+                        HStack(alignment: .top, spacing: 4) {
+                            TaskCheckbox(task: task)
+                            NavigationLink(value: NoteRoute(path: task.path)) {
+                                TaskRowView(task: task, today: today, unsent: unsent.contains(task.path))
+                            }
+                        }
                     }
                 } header: {
                     Text("\(group.title) · \(group.tasks.count)")

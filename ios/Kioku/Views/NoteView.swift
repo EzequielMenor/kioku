@@ -48,6 +48,7 @@ struct NoteView: View {
     private func content(_ note: NoteContent) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if let cachedAt = model.cachedAt { OfflineBanner(cachedAt: cachedAt) }
                 if let error = model.error {
                     LoadFailureView(error: error) { Task { await model.load() } }
                 }

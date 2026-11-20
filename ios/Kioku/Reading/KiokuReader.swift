@@ -4,6 +4,20 @@ import Foundation
 @MainActor
 protocol KiokuReader: AnyObject {
     func read<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> T
+    /// Como `read`, pero dice si el valor viene de la última copia guardada (sin conexión) y de cuándo es.
+    func readSnapshot<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> ReadSnapshot<T>
+}
+
+/// Una lectura y su procedencia: `cachedAt == nil` es una respuesta en vivo del Mac.
+struct ReadSnapshot<Value> {
+    let value: Value
+    let cachedAt: Date?
+}
+
+extension KiokuReader {
+    func readSnapshot<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> ReadSnapshot<T> {
+        ReadSnapshot(value: try await read(endpoint, as: type), cachedAt: nil)
+    }
 }
 
 extension ConnectionModel: KiokuReader {}
@@ -24,6 +38,8 @@ class RemoteResource<Value: Decodable, Output>: ObservableObject {
     @Published private(set) var output: Output?
     @Published private(set) var isLoading = false
     @Published private(set) var error: KiokuError?
+    /// Si lo que se ve es la última copia guardada (sin conexión), de cuándo es.
+    @Published private(set) var cachedAt: Date?
 
     private let reader: any KiokuReader
     private let endpoint: KiokuEndpoint
@@ -42,13 +58,17 @@ class RemoteResource<Value: Decodable, Output>: ObservableObject {
         isLoading = true
         error = nil
         do {
-            let value = try await reader.read(endpoint, as: Value.self)
-            let result = await transform(value)
+            let snapshot = try await reader.readSnapshot(endpoint, as: Value.self)
+            let result = await transform(snapshot.value)
             guard mine == generation else { return }
             output = result
+            cachedAt = snapshot.cachedAt
         } catch {
             guard mine == generation else { return }
-            self.error = KiokuError.displayable(error)
+            let shown = KiokuError.displayable(error)
+            self.error = shown
+            // 404: la nota ya no existe o pasó a ser privada para el iPhone; no se sigue enseñando lo que había.
+            if shown == .notFound || shown == .tooLarge { output = nil; cachedAt = nil }
         }
         isLoading = false
     }

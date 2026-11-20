@@ -18,6 +18,7 @@ enum KiokuError: Error, Equatable {
     case notFound           // 404 al leer: no existe o es privada para el móvil
     case serverError        // 5xx al leer
     case invalidRequest     // parámetros no válidos: la petición ni siquiera sale del iPhone
+    case tooLarge           // respuesta de más de 8 MB: no se acepta
 
     var message: String {
         switch self {
@@ -36,6 +37,7 @@ enum KiokuError: Error, Equatable {
         case .notFound: return "No se ha encontrado lo que buscas."
         case .serverError: return "Tu Mac no ha podido atender la petición."
         case .invalidRequest: return "Esa petición no es válida."
+        case .tooLarge: return "Esto es demasiado grande para abrirlo en el iPhone."
         }
     }
 
@@ -57,6 +59,7 @@ enum KiokuError: Error, Equatable {
         case .notFound: return "Puede que se haya movido, borrado o que sea privado para el iPhone. Vuelve atrás y actualiza la lista."
         case .serverError: return "Comprueba que Kioku está funcionando en el Mac e inténtalo de nuevo."
         case .invalidRequest: return "Prueba con otro texto o vuelve atrás y abre la nota de nuevo."
+        case .tooLarge: return "Ábrelo en el Mac."
         }
     }
 

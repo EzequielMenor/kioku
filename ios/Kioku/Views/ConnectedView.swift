@@ -2,8 +2,10 @@ import SwiftUI
 
 struct ConnectedView: View {
     @ObservedObject var model: ConnectionModel
+    @EnvironmentObject private var outbox: OutboxModel
     let connection: StoredConnection
     @State private var confirmDisconnect = false
+    @State private var confirmDiscardChain: PendingChange?
 
     var body: some View {
         List {
@@ -28,8 +30,10 @@ struct ConnectedView: View {
             } header: {
                 Text("Conexión")
             } footer: {
-                Text("Por ahora Kioku en el iPhone es de solo lectura: para crear o cambiar notas y tareas, usa el Mac.")
+                Text("Lo que capturas o marcas como hecho en el iPhone se guarda aquí y se envía al Mac cuando hay conexión. Para editar el texto de las notas, usa el Mac.")
             }
+
+            pendingSection
 
             Section {
                 Button("Desconectar este iPhone", role: .destructive) { confirmDisconnect = true }
@@ -37,16 +41,80 @@ struct ConnectedView: View {
             }
         }
         .navigationTitle("Ajustes")
-        .confirmationDialog("¿Desconectar este iPhone?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
-            Button("Desconectar", role: .destructive) { model.disconnect() }
+        .confirmationDialog(outbox.unsentCount > 0 ? "Hay cambios sin enviar" : "¿Desconectar este iPhone?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+            Button(outbox.unsentCount > 0 ? "Desconectar y perder \(plural(outbox.unsentCount, "cambio", "cambios"))" : "Desconectar", role: .destructive) { model.disconnect() }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("Se borrará el acceso guardado en este iPhone. Para que quede retirado del todo, entra también en el Mac, en Conexiones y sincronización, y elimina este dispositivo de la lista.")
+            Text(disconnectMessage)
         }
-        .alert("No se ha podido desconectar", isPresented: Binding(get: { model.disconnectFailed }, set: { if !$0 { model.dismissDisconnectError() } })) {
-            Button("Entendido", role: .cancel) {}
+        .confirmationDialog(chainDialogTitle, isPresented: Binding(get: { confirmDiscardChain != nil }, set: { if !$0 { confirmDiscardChain = nil } }), titleVisibility: .visible) {
+            if let change = confirmDiscardChain {
+                Button("Descartar", role: .destructive) { Task { await outbox.discardBlockedChain(change) } }
+            }
+            Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("No se pudo borrar el acceso guardado. Desbloquea el iPhone e inténtalo de nuevo.")
+            Text("Si hubo un conflicto, la copia que se guardó en el Mac se queda donde está; solo se olvida lo que tenías pendiente de esa nota en el iPhone.")
+        }
+    }
+
+    private var chainDialogTitle: String {
+        guard let change = confirmDiscardChain, let size = outbox.blockedChainSize(change) else { return "¿Descartar los cambios de esta nota?" }
+        return "¿Descartar \(plural(size, "cambio", "cambios")) de esta nota?"
+    }
+
+    private var disconnectMessage: String {
+        let base = "Se borrará el acceso y las copias guardadas en este iPhone. Para que quede retirado del todo, entra también en el Mac, en Conexiones y sincronización, y elimina este dispositivo de la lista."
+        guard outbox.unsentCount > 0 else { return base }
+        return "Tienes \(plural(outbox.unsentCount, "cambio", "cambios")) sin enviar al Mac y se perderán. Espera a que se envíen, o desconecta igualmente. " + base
+    }
+
+    // MARK: cambios pendientes
+
+    @ViewBuilder
+    private var pendingSection: some View {
+        Section {
+            if let notice = outbox.storageNotice { storageNotice(notice) }
+            if outbox.changes.isEmpty {
+                Label("No hay nada pendiente: todo lo que has hecho en el iPhone ya está en tu Mac.", systemImage: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(outbox.visibleChanges) { change in
+                    PendingChangeRow(change: change, waiting: outbox.isWaiting(change), chainSize: outbox.blockedChainSize(change), hasDependents: outbox.hasDependents(change),
+                                     retry: { Task { await outbox.retry(change) } },
+                                     discard: { Task { await outbox.discard(change) } },
+                                     discardChain: { confirmDiscardChain = change })
+                }
+            }
+            if outbox.hasPending {
+                Button {
+                    Task { await outbox.flush() }
+                } label: {
+                    Label("Enviar ahora", systemImage: "arrow.up.circle")
+                }
+                .disabled(outbox.isSending)
+            }
+        } header: {
+            Text("Cambios pendientes")
+        } footer: {
+            Text("Pendiente es que aún no ha llegado al Mac; se envía solo al volver la conexión. Enviado es que el Mac ya lo tiene.")
+        }
+    }
+
+    @ViewBuilder
+    private func storageNotice(_ notice: OutboxModel.StorageNotice) -> some View {
+        switch notice {
+        case .recovered:
+            VStack(alignment: .leading, spacing: 8) {
+                ProblemView(message: "Una copia guardada en este iPhone estaba dañada.",
+                            advice: "Se ha apartado sin borrarla y Kioku sigue con una copia nueva. Si te falta algún cambio de antes, vuelve a hacerlo.")
+                Button("Entendido") { outbox.dismissStorageNotice() }.buttonStyle(.bordered)
+            }
+        case .unavailable:
+            VStack(alignment: .leading, spacing: 8) {
+                ProblemView(message: "No se pueden leer los cambios guardados.",
+                            advice: "Desbloquea el iPhone y vuelve a abrir Kioku. No se ha borrado nada.")
+                Button("Entendido") { outbox.dismissStorageNotice() }.buttonStyle(.bordered)
+            }
         }
     }
 
@@ -65,6 +133,62 @@ struct ConnectedView: View {
             Label("Falta borrar el acceso de este iPhone", systemImage: "lock.trianglebadge.exclamationmark").foregroundStyle(.orange)
         case .unreachable:
             Label("Tu Mac no responde", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
+        }
+    }
+}
+
+/// Un cambio pendiente, enviado, en conflicto o rechazado, con sus acciones.
+private struct PendingChangeRow: View {
+    let change: PendingChange
+    let waiting: Bool
+    /// Cuántos cambios hay que descartar para desbloquear la nota, si este cambio está en una cadena parada.
+    let chainSize: Int?
+    let hasDependents: Bool
+    let retry: () -> Void
+    let discard: () -> Void
+    let discardChain: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(change.summary).font(.body).lineLimit(3)
+            Label(stateText, systemImage: change.stateSymbol).font(.subheadline).foregroundStyle(tint)
+            actions
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var stateText: String {
+        if waiting { return "Esperando a un cambio anterior de esta nota" }
+        return change.stateText
+    }
+
+    private var tint: Color {
+        switch change.state {
+        case .pending: return .secondary
+        case .applied: return .green
+        case .conflict, .stale: return .orange
+        case .failed: return .red
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        switch change.state {
+        case .failed:
+            HStack(spacing: 12) {
+                Button("Reintentar", action: retry).buttonStyle(.bordered)
+                Button("Descartar", role: .destructive, action: discard).buttonStyle(.bordered).disabled(hasDependents)
+            }
+        case .conflict, .stale:
+            Button("Descartar", role: .destructive, action: discard).buttonStyle(.bordered).disabled(hasDependents)
+        case .pending, .applied:
+            EmptyView()
+        }
+        // Desde cualquier cambio de una cadena parada se puede salir de ella; el botón de un solo cambio ya cubre el caso de uno solo.
+        if let size = chainSize, size > 1 || change.state == .pending {
+            Button("Descartar \(size == 1 ? "el cambio" : "los \(size) cambios") de esta nota", role: .destructive, action: discardChain)
+                .buttonStyle(.bordered)
         }
     }
 }

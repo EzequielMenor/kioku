@@ -41,6 +41,12 @@ struct TaskItem: Decodable, Identifiable, Equatable, Hashable {
         self.doneAt = doneAt
     }
 
+    /// La misma tarea con otro estado (el que se ve mientras el cambio espera a enviarse).
+    func with(status newStatus: TaskStatus, doneAt newDoneAt: String?) -> TaskItem {
+        TaskItem(path: path, title: title, status: newStatus, projectPath: projectPath, projectTitle: projectTitle,
+                 due: due, priority: priority, doneAt: newDoneAt)
+    }
+
     private enum CodingKeys: String, CodingKey { case path, title, status, projectPath, projectTitle, due, priority, doneAt }
 
     init(from decoder: Decoder) throws {
@@ -200,6 +206,8 @@ struct SearchHit: Decodable, Identifiable, Equatable {
 struct NoteData: Decodable, Equatable {
     let path: String
     let text: String
+    /// Hash del texto en el Mac (`hash` de `GET /api/note`): es el `baseHash` de un cambio sobre esta nota.
+    let hash: String?
     let info: Info?
     let backlinks: [Link]
     let outgoing: [Outgoing]
@@ -242,16 +250,16 @@ struct NoteData: Decodable, Equatable {
         var title: String?
     }
 
-    private enum CodingKeys: String, CodingKey { case path, text, note, backlinks, outgoing }
+    private enum CodingKeys: String, CodingKey { case path, text, hash, note, backlinks, outgoing }
 
-    init(path: String, text: String, info: Info? = nil, backlinks: [Link] = [], outgoing: [Outgoing] = []) {
-        self.path = path; self.text = text; self.info = info; self.backlinks = backlinks; self.outgoing = outgoing
+    init(path: String, text: String, info: Info? = nil, backlinks: [Link] = [], outgoing: [Outgoing] = [], hash: String? = nil) {
+        self.path = path; self.text = text; self.hash = hash; self.info = info; self.backlinks = backlinks; self.outgoing = outgoing
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(path: try c.decode(String.self, forKey: .path), text: c.lenient(.text) ?? "", info: c.lenient(.note),
-                  backlinks: c.lenientList(.backlinks), outgoing: c.lenientList(.outgoing))
+                  backlinks: c.lenientList(.backlinks), outgoing: c.lenientList(.outgoing), hash: c.lenient(.hash))
     }
 }
 

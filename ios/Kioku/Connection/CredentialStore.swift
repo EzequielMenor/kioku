@@ -7,17 +7,29 @@ struct StoredConnection: Equatable, Codable, CustomStringConvertible {
     let deviceID: String
     let deviceName: String
     let credential: String
+    /// Identificador aleatorio de esta vinculación (32 hexadecimales). Los datos locales viven en `Local/<storageID>`: una vinculación nueva
+    /// nunca lee archivos de otra. Vacío en conexiones guardadas por versiones anteriores.
+    let storageID: String
+    /// Se está retirando este acceso: se guarda ANTES de empezar a borrar para que, si la app se cierra a medias, al arrancar se termine
+    /// la retirada en vez de volver a usar la credencial o la réplica.
+    let retiring: Bool
+
+    func markedRetiring() -> StoredConnection {
+        StoredConnection(origin: origin, deviceID: deviceID, deviceName: deviceName, credential: credential, storageID: storageID, retiring: true)
+    }
 
     var description: String { "StoredConnection(\(origin.host), \(deviceName), credential: ••••)" }
 
-    init(origin: ServerOrigin, deviceID: String, deviceName: String, credential: String) {
+    init(origin: ServerOrigin, deviceID: String, deviceName: String, credential: String, storageID: String = "", retiring: Bool = false) {
         self.origin = origin
         self.deviceID = deviceID
         self.deviceName = deviceName
         self.credential = credential
+        self.storageID = storageID
+        self.retiring = retiring
     }
 
-    private enum CodingKeys: String, CodingKey { case origin, deviceID, deviceName, credential }
+    private enum CodingKeys: String, CodingKey { case origin, deviceID, deviceName, credential, storageID, retiring }
 
     /// Un registro con credencial, id o nombre no válidos se trata como corrupto y no se reutiliza.
     init(from decoder: Decoder) throws {
@@ -26,7 +38,10 @@ struct StoredConnection: Equatable, Codable, CustomStringConvertible {
         deviceID = try container.decode(String.self, forKey: .deviceID)
         deviceName = try container.decode(String.self, forKey: .deviceName)
         credential = try container.decode(String.self, forKey: .credential)
+        storageID = try container.decodeIfPresent(String.self, forKey: .storageID) ?? ""
+        retiring = try container.decodeIfPresent(Bool.self, forKey: .retiring) ?? false
         guard KiokuClient.isValidCredential(credential),
+              storageID.isEmpty || LocalDataStore.isValidStorageID(storageID),
               !deviceID.isEmpty, deviceID.utf8.count <= 128,
               DeviceName.validated(deviceName) == deviceName
         else {
@@ -104,5 +119,44 @@ struct KeychainCredentialStore: CredentialStore {
     func delete() throws {
         let status = SecItemDelete(matchQuery() as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw KiokuError.storage }
+    }
+}
+
+/// Marca de «retirada en curso» fuera del llavero y fuera del directorio de cualquier vinculación. Solo se usa si el llavero no deja
+/// guardar la marca de retirada en el elemento de conexión.
+protocol RetirementMarking {
+    func isMarked() -> Bool
+    @discardableResult func mark() -> Bool
+    @discardableResult func clear() -> Bool
+}
+
+struct FileRetirementMarker: RetirementMarking {
+    let url: URL
+
+    /// `Application Support/Kioku/retirando`.
+    static func standard() -> FileRetirementMarker {
+        let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+            ?? FileManager.default.temporaryDirectory
+        return FileRetirementMarker(url: base.appendingPathComponent("Kioku", isDirectory: true).appendingPathComponent("retirando"))
+    }
+
+    /// Basta con que el archivo exista: con el iPhone bloqueado no se puede leer su contenido, pero sí saber si está.
+    func isMarked() -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    func mark() -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("1".utf8).write(to: url, options: [.atomic])
+            var target = url
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? target.setResourceValues(values)
+            return true
+        } catch { return false }
+    }
+
+    func clear() -> Bool {
+        guard isMarked() else { return true }
+        return (try? FileManager.default.removeItem(at: url)) != nil
     }
 }

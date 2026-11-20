@@ -6,6 +6,8 @@ final class TasksModel: ObservableObject {
     @Published private(set) var completed: [TaskItem]?
     @Published private(set) var isLoading = false
     @Published private(set) var error: KiokuError?
+    /// Si lo que se ve es la última copia guardada (sin conexión), de cuándo es.
+    @Published private(set) var cachedAt: Date?
     @Published var filter = ""
     @Published var showCompleted = false {
         didSet { if showCompleted, completed == nil { Task { await load() } } }
@@ -26,6 +28,21 @@ final class TasksModel: ObservableObject {
         TaskGrouping.groups((open ?? []) + (showCompleted ? (completed ?? []) : []), today: today, includeCompleted: showCompleted, filter: filter)
     }
 
+    /// Los grupos con el estado que ya pidió el usuario aunque el cambio aún no haya llegado al Mac.
+    func groups(overrides: [String: TaskStatus]) -> [TaskGroup] {
+        guard !overrides.isEmpty else { return groups }
+        func shown(_ tasks: [TaskItem]) -> [TaskItem] {
+            tasks.map { task in
+                guard let status = overrides[task.path], status != task.status else { return task }
+                return task.with(status: status, doneAt: status == .done || status == .dropped ? (task.doneAt ?? Self.stamp()) : nil)
+            }
+        }
+        return TaskGrouping.groups(shown(open ?? []) + (showCompleted ? shown(completed ?? []) : []), today: today,
+                                   includeCompleted: showCompleted, filter: filter)
+    }
+
+    private static func stamp() -> String { ISO8601DateFormatter().string(from: Date()) }
+
     var hasAnyTask: Bool { !(open ?? []).isEmpty || !((showCompleted ? completed : nil) ?? []).isEmpty }
 
     /// Pendientes y en curso siempre; las completadas solo si se han pedido.
@@ -35,14 +52,20 @@ final class TasksModel: ObservableObject {
         isLoading = true
         error = nil
         do {
-            let pending = try await reader.read(.tasks(statuses: [.todo, .doing]), as: LossyList<TaskItem>.self).items
-            var finished: [TaskItem]?
+            let pending = try await reader.readSnapshot(.tasks(statuses: [.todo, .doing]), as: LossyList<TaskItem>.self)
+            var finished: ReadSnapshot<LossyList<TaskItem>>?
             if showCompleted {
-                finished = try await reader.read(.tasks(statuses: [.done, .dropped]), as: LossyList<TaskItem>.self).items
+                do {
+                    finished = try await reader.readSnapshot(.tasks(statuses: [.done, .dropped]), as: LossyList<TaskItem>.self)
+                } catch {
+                    // Sin conexión y sin copia de las completadas: se siguen viendo las pendientes que sí hay.
+                    if pending.cachedAt == nil { throw error }
+                }
             }
             guard mine == generation else { return }
-            open = pending
-            if let finished { completed = finished }
+            open = pending.value.items
+            if let finished { completed = finished.value.items }
+            cachedAt = pending.cachedAt ?? finished?.cachedAt
         } catch {
             guard mine == generation else { return }
             self.error = KiokuError.displayable(error)

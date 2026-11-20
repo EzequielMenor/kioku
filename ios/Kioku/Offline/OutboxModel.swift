@@ -1,0 +1,375 @@
+import Foundation
+
+/// Lo que ve la interfaz de la cola de cambios: el estado de cada cambio, el aviso breve y los disparadores de envío
+/// (al encolar, al volver a primer plano, al recuperar la red y, tras un fallo, con espera creciente).
+@MainActor
+final class OutboxModel: ObservableObject {
+    struct Toast: Equatable, Identifiable {
+        let id = UUID()
+        let text: String
+        let isProblem: Bool
+    }
+
+    enum StorageNotice: Equatable { case recovered, unavailable }
+
+    static let maxCaptureLength = 10_000
+
+    @Published private(set) var changes: [PendingChange] = []
+    @Published private(set) var isSending = false
+    @Published private(set) var isOnline = true
+    @Published private(set) var storageNotice: StorageNotice?
+    @Published private(set) var toast: Toast?
+    /// Sube cada vez que el Mac confirma algo: las pantallas recargan para ver el estado real.
+    @Published private(set) var appliedCount = 0
+    /// Sube cuando una fila debe volver a pintarse porque la copia de su nota cambió desde que se mostró.
+    @Published private(set) var rowRefresh = 0
+    /// Sube cuando termina la recarga pedida por `rowRefresh`: las filas vuelven a registrar la copia con la que se pintan.
+    @Published private(set) var repaintGeneration = 0
+    @Published var isCapturePresented = false
+
+    private let queue: ChangeQueue
+    private let replica: ReplicaStore?
+    private let monitor: any NetworkMonitoring
+    private let onUnauthorized: @MainActor () -> Void
+    private let retryDelay: (Int) -> Duration
+    private let noteBase: @MainActor (String) async -> NoteBase?
+    private let session: SessionToken
+    /// Hash de la copia de cada nota con la que se pintó su fila (vacío: no había copia).
+    private var seenBases: [String: String] = [:]
+    /// Filas cuya copia cambió: no admiten otra pulsación hasta haberse repintado.
+    private var awaitingRepaint: Set<String> = []
+    private let settleWindow: TimeInterval
+    private var retryTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+    private var attempt = 0
+    private var lastHandledRun = 0
+    private var started = false
+    private var stopped = false
+    private var sendingCount = 0
+    private var notified: Set<String> = []
+
+    init(queue: ChangeQueue, replica: ReplicaStore? = nil, monitor: any NetworkMonitoring = PathNetworkMonitor(),
+         settleWindow: TimeInterval = 60,
+         retryDelay: @escaping (Int) -> Duration = { .seconds(min(30, 1 << min($0, 5))) },
+         session: SessionToken = SessionToken(),
+         noteBase: @escaping @MainActor (String) async -> NoteBase? = { _ in nil },
+         onUnauthorized: @escaping @MainActor () -> Void) {
+        self.queue = queue
+        self.noteBase = noteBase
+        self.session = session
+        self.replica = replica
+        self.monitor = monitor
+        self.settleWindow = settleWindow
+        self.retryDelay = retryDelay
+        self.onUnauthorized = onUnauthorized
+    }
+
+    // MARK: ciclo de vida
+
+    func start() async {
+        guard !started, !stopped else { return }
+        started = true
+        monitor.start { [weak self] online in
+            Task { @MainActor in self?.networkChanged(online) }
+        }
+        await refresh(announce: false)
+        await flush()
+    }
+
+    /// Para el envío y suelta la cola: lo que esté en vuelo se cancela y no sale nada más. Es idempotente.
+    func stop() {
+        session.invalidate() // síncrono, antes de cualquier await: ninguna petición más llega a crearse
+        guard !stopped else { return }
+        stopped = true
+        retryTask?.cancel()
+        toastTask?.cancel()
+        monitor.stop()
+        Task { await queue.retire() }
+    }
+
+    private func networkChanged(_ online: Bool) {
+        guard !stopped else { return }
+        isOnline = online
+        if online { Task { await flush() } }
+    }
+
+    /// La app vuelve a primer plano.
+    func appBecameActive() {
+        guard started, !stopped else { return }
+        Task { await flush() }
+    }
+
+    // MARK: derivados
+
+    var unsentCount: Int { changes.filter(\.isUnsent).count }
+    /// Conflictos y rechazos: lo que el usuario debe mirar.
+    var attentionCount: Int { changes.filter { $0.state == .failed || $0.state == .conflict || $0.state == .stale }.count }
+    var hasPending: Bool { changes.contains { $0.state == .pending } }
+    /// Notas con un cambio de tarea que todavía no ha llegado al Mac.
+    var pendingTaskPaths: Set<String> { Set(changes.compactMap { $0.kind == .task && $0.state == .pending ? $0.path : nil }) }
+    var pendingCaptures: [PendingChange] { changes.filter { $0.kind == .capture && $0.isUnsent } }
+    var visibleChanges: [PendingChange] { changes.reversed() }
+
+    /// El estado que debe verse para cada tarea con un cambio en camino. Un conflicto o un rechazo lo quita: la pantalla vuelve a lo que dice el Mac.
+    func statusOverrides(now: Date = Date()) -> [String: TaskStatus] {
+        var result: [String: TaskStatus] = [:]
+        for change in changes where change.kind == .task {
+            guard let path = change.path, let state = change.status else { continue }
+            switch change.state {
+            case .pending:
+                // Detrás de una cadena parada no hay nada en camino: la pantalla enseña lo que dice el Mac.
+                result[path] = ChangeChain.blocked(containing: change.opId, in: changes) == nil ? state.status : nil
+            case .applied: result[path] = now.timeIntervalSince(change.updatedAt) < settleWindow ? state.status : nil
+            case .conflict, .failed, .stale: result[path] = nil
+            }
+        }
+        return result
+    }
+
+    func hasDependents(_ change: PendingChange) -> Bool {
+        changes.contains { $0.predecessor == change.opId }
+    }
+
+    /// Un cambio pendiente que espera a otro anterior de la misma nota.
+    func isWaiting(_ change: PendingChange) -> Bool {
+        guard change.state == .pending, let before = change.predecessor, let prior = changes.first(where: { $0.opId == before }) else { return false }
+        return prior.state != .applied
+    }
+
+    /// Si el cambio está en una cadena parada (él mismo o uno anterior de la nota en error o en conflicto): cuántos cambios hay que descartar
+    /// para salir de ahí (el que la para y los que esperan detrás). `nil` si la cadena no está parada.
+    func blockedChainSize(_ change: PendingChange) -> Int? {
+        ChangeChain.blocked(containing: change.opId, in: changes)?.count
+    }
+
+    // MARK: altas
+
+    /// Guarda una captura en el iPhone y la manda en cuanto se pueda. `false` si no se pudo guardar.
+    @discardableResult
+    func capture(_ text: String) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= Self.maxCaptureLength else { return false }
+        do { try await queue.enqueueCapture(trimmed) } catch {
+            show("No se ha podido guardar la captura en este iPhone. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
+            return false
+        }
+        await refresh(announce: false)
+        show(isOnline ? "Captura guardada" : "Guardada sin conexión · se enviará sola", isProblem: false)
+        Task { await flush() }
+        return true
+    }
+
+    /// Una fila de tareas se ha pintado: se anota el hash de la copia de su nota para comprobar, al pulsar, que sigue siendo la misma.
+    func rowAppeared(_ task: TaskItem) async {
+        seenBases[task.path] = await noteBase(task.path)?.hash ?? ""
+        awaitingRepaint.remove(task.path)
+    }
+
+    /// La vista avisa de que terminó la recarga: las filas que esperaban se registran de nuevo al repintarse.
+    func rowsRepainted() { repaintGeneration += 1 }
+
+    /// Marca una tarea como hecha, o por hacer si ya lo estaba. Devuelve el estado pedido, o `nil` si no se pudo guardar.
+    /// Si la copia de la nota ya no es la que se vio al pintar la fila, no se encola: se refresca la fila y se pide repetir la acción.
+    @discardableResult
+    func toggle(_ task: TaskItem) async -> TaskState? {
+        let current = statusOverrides()[task.path] ?? task.status
+        let target: TaskState = current == .done || current == .dropped ? .todo : .done
+        guard !awaitingRepaint.contains(task.path) else {
+            show("Actualizando la tarea… Vuelve a marcarla en un momento.", isProblem: true)
+            return nil
+        }
+        let base = await noteBase(task.path)
+        // La fila que se ve tiene que coincidir con la copia sobre la que se va a encolar: si la lista sigue mostrando una versión
+        // anterior (p. ej. una recarga sin conexión que no trajo nada nuevo), el estado pintado no es el de la nota y no se encola.
+        let rowMatchesBase = statusOverrides()[task.path] != nil || base == nil
+            || TaskMaterializer.status(of: base!.text)?.rawValue == current.rawValue
+        if let seen = seenBases[task.path], seen != (base?.hash ?? "") || !rowMatchesBase {
+            awaitingRepaint.insert(task.path)
+            rowRefresh += 1
+            show("Esta nota ha cambiado desde que viste la tarea. Compruébala y vuelve a marcarla.", isProblem: true)
+            return nil
+        }
+        return await enqueueTask(path: task.path, title: task.title, status: target, base: base) ? target : nil
+    }
+
+    @discardableResult
+    func setTask(path: String, title: String, to status: TaskState) async -> Bool {
+        // La base del cambio es la copia de la nota que el usuario tenía; sin copia, la cola la pide al Mac (como la web).
+        await enqueueTask(path: path, title: title, status: status, base: await noteBase(path))
+    }
+
+    private func enqueueTask(path: String, title: String, status: TaskState, base: NoteBase?) async -> Bool {
+        guard !stopped else { return false }
+        do { try await queue.enqueueTask(path: path, title: title, status: status, base: base) } catch {
+            switch error {
+            case ChangeQueue.QueueError.noBase:
+                show("Sin conexión y sin copia de esta nota. Ábrela una vez con conexión para poder marcarla.", isProblem: true)
+            case ChangeQueue.QueueError.unsupported:
+                show("Esta nota no se puede cambiar desde el iPhone. Hazlo en el Mac.", isProblem: true)
+            case ChangeQueue.QueueError.refused(let message):
+                show(message, isProblem: true)
+            case ChangeQueue.QueueError.unauthorized:
+                if !stopped { onUnauthorized() }
+            default:
+                show("No se ha podido guardar el cambio en este iPhone. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
+            }
+            return false
+        }
+        await refresh(announce: false)
+        Task { await flush() }
+        return true
+    }
+
+    // MARK: envío
+
+    func flush() async {
+        guard started, !stopped else { return }
+        sendingCount += 1
+        isSending = true
+        let report = await queue.flush()
+        sendingCount -= 1
+        if sendingCount == 0 { isSending = false }
+        guard !stopped, !report.retired else { return }
+        await refresh(announce: true)
+        // Quienes comparten una tanda reciben el mismo informe: solo el primero lo procesa (el retroceso cuenta envíos, no llamadas).
+        guard report.runId > lastHandledRun else { return }
+        lastHandledRun = report.runId
+        if report.unauthorized {
+            retryTask?.cancel()
+            onUnauthorized()
+            return
+        }
+        if report.applied > 0 {
+            appliedCount += 1
+            attempt = 0
+            let window = settleWindow
+            Task { // cuando acaba el margen, las pantallas dejan de forzar el estado y se ven los datos recargados
+                try? await Task.sleep(for: .seconds(window + 1))
+                self.objectWillChange.send()
+            }
+        }
+        if report.stopped || report.storageFailed {
+            scheduleRetry(realAttempt: report.attempts > 0)
+        } else {
+            retryTask?.cancel()
+            attempt = 0
+        }
+    }
+
+    /// El retroceso crece con los envíos reales al Mac: una tanda que no llegó a enviar nada (p. ej. porque no se pudo guardar) reintenta
+    /// con la misma espera, sin aumentarla.
+    private func scheduleRetry(realAttempt: Bool) {
+        retryTask?.cancel()
+        let delay = retryDelay(attempt)
+        if realAttempt { attempt += 1 }
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.flush()
+        }
+    }
+
+    // MARK: acciones del usuario sobre un cambio
+
+    func retry(_ change: PendingChange) async {
+        try? await queue.retry(change.opId)
+        await refresh(announce: false)
+        await flush()
+    }
+
+    func discard(_ change: PendingChange) async {
+        do { try await queue.discard(change.opId) } catch ChangeQueue.QueueError.hasDependents {
+            show("Hay cambios posteriores que dependen de este. Descártalos primero.", isProblem: true)
+        } catch ChangeQueue.QueueError.inFlight {
+            show("Se está enviando ahora mismo. Espera un momento.", isProblem: true)
+        } catch {
+            show("No se ha podido descartar el cambio.", isProblem: true)
+        }
+        await refresh(announce: false)
+    }
+
+    /// Descarta la cadena parada de una nota: el cambio en error o en conflicto y los que esperan detrás.
+    func discardBlockedChain(_ change: PendingChange) async {
+        do { try await queue.discardBlockedChain(containing: change.opId) } catch ChangeQueue.QueueError.inFlight {
+            show("Se está enviando ahora mismo. Espera un momento.", isProblem: true)
+        } catch {
+            show("No se han podido descartar los cambios.", isProblem: true)
+        }
+        await refresh(announce: false)
+    }
+
+    func dismissStorageNotice() { storageNotice = nil }
+
+    // MARK: estado
+
+    private func refresh(announce: Bool) async {
+        let snapshot = await queue.snapshot()
+        changes = snapshot.changes
+        if let problem = snapshot.problem {
+            storageNotice = problem.kind == .recovered ? .recovered : .unavailable
+        } else if let replica, await replica.takeRecoveredFlag() {
+            storageNotice = .recovered
+        }
+        let needAttention = snapshot.changes.filter { $0.state == .failed || $0.state == .conflict || $0.state == .stale }
+        if announce {
+            for change in needAttention where !notified.contains(change.opId) {
+                switch change.state {
+                case .conflict: show("«\(change.title)» cambió en el Mac; se guardó tu versión como copia de conflicto.", isProblem: true)
+                case .stale: show("«\(change.title)» no se envió: la nota cambió en el Mac. Vuelve a marcarla.", isProblem: true)
+                default: show("No se pudo enviar «\(change.title)». Míralo en Ajustes.", isProblem: true)
+                }
+            }
+        }
+        notified.formUnion(needAttention.map(\.opId))
+    }
+
+    private func show(_ text: String, isProblem: Bool) {
+        toastTask?.cancel()
+        toast = Toast(text: text, isProblem: isProblem)
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(isProblem ? 5 : 2.5))
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
+
+    func dismissToast() { toast = nil }
+}
+
+// MARK: texto en lenguaje llano
+
+extension PendingChange {
+    var summary: String {
+        switch kind {
+        case .capture: return "Captura: «\(title)»"
+        case .edit: return "Cambios en «\(title)»"
+        case .task:
+            switch status {
+            case .done?: return "Marcar como hecha: «\(title)»"
+            case .doing?: return "Marcar en curso: «\(title)»"
+            case .dropped?: return "Descartar la tarea: «\(title)»"
+            default: return "Marcar por hacer: «\(title)»"
+            }
+        }
+    }
+
+    var stateText: String {
+        switch state {
+        case .pending: return "Pendiente de enviar"
+        case .applied: return "Enviado"
+        case .conflict: return "La nota cambió en el Mac; se guardó tu versión como copia de conflicto."
+        case .stale: return failure ?? Self.staleMessage
+        case .failed: return "El Mac no lo ha aceptado: \(failure ?? "motivo desconocido")"
+        }
+    }
+
+    var stateSymbol: String {
+        switch state {
+        case .pending: return "clock"
+        case .applied: return "checkmark.circle.fill"
+        case .conflict: return "exclamationmark.triangle.fill"
+        case .stale: return "arrow.triangle.2.circlepath"
+        case .failed: return "xmark.octagon.fill"
+        }
+    }
+}

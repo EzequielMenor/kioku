@@ -49,6 +49,24 @@
 		A3000000000000000000012E /* APIModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000012D /* APIModelsTests.swift */; };
 		A30000000000000000000130 /* MarkdownTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000012F /* MarkdownTests.swift */; };
 		A30000000000000000000132 /* ReadModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000131 /* ReadModelsTests.swift */; };
+		A40000000000000000000002 /* SecureFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000001 /* SecureFiles.swift */; };
+		A40000000000000000000004 /* ChangeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000003 /* ChangeModels.swift */; };
+		A40000000000000000000006 /* TaskMaterializer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000005 /* TaskMaterializer.swift */; };
+		A40000000000000000000008 /* ChangeQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000007 /* ChangeQueue.swift */; };
+		A4000000000000000000000A /* ReplicaStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000009 /* ReplicaStore.swift */; };
+		A4000000000000000000000C /* SyncedReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4000000000000000000000B /* SyncedReader.swift */; };
+		A4000000000000000000000E /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4000000000000000000000D /* NetworkMonitor.swift */; };
+		A40000000000000000000010 /* OutboxModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4000000000000000000000F /* OutboxModel.swift */; };
+		A40000000000000000000012 /* KiokuChangeTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000011 /* KiokuChangeTransport.swift */; };
+		A40000000000000000000014 /* OfflineParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000013 /* OfflineParts.swift */; };
+		A40000000000000000000016 /* CaptureSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000015 /* CaptureSheet.swift */; };
+		A40000000000000000000018 /* ChangeQueueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000017 /* ChangeQueueTests.swift */; };
+		A4000000000000000000001A /* TaskMaterializerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000019 /* TaskMaterializerTests.swift */; };
+		A4000000000000000000001C /* SecureFilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4000000000000000000001B /* SecureFilesTests.swift */; };
+		A4000000000000000000001E /* ReplicaStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4000000000000000000001D /* ReplicaStoreTests.swift */; };
+		A40000000000000000000020 /* ChangeTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4000000000000000000001F /* ChangeTransportTests.swift */; };
+		A40000000000000000000022 /* OutboxModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000021 /* OutboxModelTests.swift */; };
+		A40000000000000000000024 /* LocalDataWipeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000023 /* LocalDataWipeTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -107,6 +125,24 @@
 		A3000000000000000000012D /* APIModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModelsTests.swift; sourceTree = "<group>"; };
 		A3000000000000000000012F /* MarkdownTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownTests.swift; sourceTree = "<group>"; };
 		A30000000000000000000131 /* ReadModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadModelsTests.swift; sourceTree = "<group>"; };
+		A40000000000000000000001 /* SecureFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureFiles.swift; sourceTree = "<group>"; };
+		A40000000000000000000003 /* ChangeModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeModels.swift; sourceTree = "<group>"; };
+		A40000000000000000000005 /* TaskMaterializer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskMaterializer.swift; sourceTree = "<group>"; };
+		A40000000000000000000007 /* ChangeQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeQueue.swift; sourceTree = "<group>"; };
+		A40000000000000000000009 /* ReplicaStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplicaStore.swift; sourceTree = "<group>"; };
+		A4000000000000000000000B /* SyncedReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncedReader.swift; sourceTree = "<group>"; };
+		A4000000000000000000000D /* NetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMonitor.swift; sourceTree = "<group>"; };
+		A4000000000000000000000F /* OutboxModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboxModel.swift; sourceTree = "<group>"; };
+		A40000000000000000000011 /* KiokuChangeTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KiokuChangeTransport.swift; sourceTree = "<group>"; };
+		A40000000000000000000013 /* OfflineParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineParts.swift; sourceTree = "<group>"; };
+		A40000000000000000000015 /* CaptureSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSheet.swift; sourceTree = "<group>"; };
+		A40000000000000000000017 /* ChangeQueueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeQueueTests.swift; sourceTree = "<group>"; };
+		A40000000000000000000019 /* TaskMaterializerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskMaterializerTests.swift; sourceTree = "<group>"; };
+		A4000000000000000000001B /* SecureFilesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureFilesTests.swift; sourceTree = "<group>"; };
+		A4000000000000000000001D /* ReplicaStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplicaStoreTests.swift; sourceTree = "<group>"; };
+		A4000000000000000000001F /* ChangeTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeTransportTests.swift; sourceTree = "<group>"; };
+		A40000000000000000000021 /* OutboxModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboxModelTests.swift; sourceTree = "<group>"; };
+		A40000000000000000000023 /* LocalDataWipeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalDataWipeTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -132,25 +168,25 @@
 		};
 		A10000000000000000000005 /* Kioku */ = {
 			isa = PBXGroup;
-			children = (A10000000000000000000002 /* KiokuApp.swift */, A2000000000000000000004D /* Connection */, A2000000000000000000004E /* Views */, A30000000000000000000133 /* Models */, A30000000000000000000134 /* Markdown */, A30000000000000000000135 /* Reading */, A20000000000000000000036 /* PrivacyInfo.xcprivacy */);
+			children = (A10000000000000000000002 /* KiokuApp.swift */, A2000000000000000000004D /* Connection */, A2000000000000000000004E /* Views */, A30000000000000000000133 /* Models */, A30000000000000000000134 /* Markdown */, A30000000000000000000135 /* Reading */, A20000000000000000000036 /* PrivacyInfo.xcprivacy */, A40000000000000000000025 /* Offline */);
 			path = Kioku;
 			sourceTree = "<group>";
 		};
 		A2000000000000000000004D /* Connection */ = {
 			isa = PBXGroup;
-			children = (A20000000000000000000020 /* EnrollmentLink.swift */, A20000000000000000000022 /* KiokuError.swift */, A20000000000000000000024 /* KiokuClient.swift */, A20000000000000000000026 /* CredentialStore.swift */, A20000000000000000000028 /* ConnectionModel.swift */, A30000000000000000000101 /* KiokuEndpoint.swift */);
+			children = (A20000000000000000000020 /* EnrollmentLink.swift */, A20000000000000000000022 /* KiokuError.swift */, A20000000000000000000024 /* KiokuClient.swift */, A20000000000000000000026 /* CredentialStore.swift */, A20000000000000000000028 /* ConnectionModel.swift */, A30000000000000000000101 /* KiokuEndpoint.swift */, A40000000000000000000011 /* KiokuChangeTransport.swift */);
 			path = Connection;
 			sourceTree = "<group>";
 		};
 		A2000000000000000000004E /* Views */ = {
 			isa = PBXGroup;
-			children = (A2000000000000000000002A /* PrivacyShield.swift */, A2000000000000000000002C /* RootView.swift */, A2000000000000000000002E /* WelcomeView.swift */, A20000000000000000000030 /* ScanScreen.swift */, A20000000000000000000032 /* NameDeviceView.swift */, A20000000000000000000034 /* ConnectedView.swift */, A3000000000000000000011D /* ReadingParts.swift */, A3000000000000000000011F /* TodayView.swift */, A30000000000000000000121 /* TasksView.swift */, A30000000000000000000123 /* SearchView.swift */, A30000000000000000000125 /* MarkdownView.swift */, A30000000000000000000127 /* NoteView.swift */, A30000000000000000000129 /* MainTabView.swift */);
+			children = (A2000000000000000000002A /* PrivacyShield.swift */, A2000000000000000000002C /* RootView.swift */, A2000000000000000000002E /* WelcomeView.swift */, A20000000000000000000030 /* ScanScreen.swift */, A20000000000000000000032 /* NameDeviceView.swift */, A20000000000000000000034 /* ConnectedView.swift */, A3000000000000000000011D /* ReadingParts.swift */, A3000000000000000000011F /* TodayView.swift */, A30000000000000000000121 /* TasksView.swift */, A30000000000000000000123 /* SearchView.swift */, A30000000000000000000125 /* MarkdownView.swift */, A30000000000000000000127 /* NoteView.swift */, A30000000000000000000129 /* MainTabView.swift */, A40000000000000000000013 /* OfflineParts.swift */, A40000000000000000000015 /* CaptureSheet.swift */);
 			path = Views;
 			sourceTree = "<group>";
 		};
 		A20000000000000000000047 /* KiokuTests */ = {
 			isa = PBXGroup;
-			children = (A20000000000000000000038 /* StubURLProtocol.swift */, A2000000000000000000003A /* EnrollmentLinkTests.swift */, A2000000000000000000003C /* KiokuClientTests.swift */, A2000000000000000000003E /* CredentialStoreTests.swift */, A20000000000000000000040 /* ConnectionModelTests.swift */, A3000000000000000000012B /* ReadEndpointTests.swift */, A3000000000000000000012D /* APIModelsTests.swift */, A3000000000000000000012F /* MarkdownTests.swift */, A30000000000000000000131 /* ReadModelsTests.swift */);
+			children = (A20000000000000000000038 /* StubURLProtocol.swift */, A2000000000000000000003A /* EnrollmentLinkTests.swift */, A2000000000000000000003C /* KiokuClientTests.swift */, A2000000000000000000003E /* CredentialStoreTests.swift */, A20000000000000000000040 /* ConnectionModelTests.swift */, A3000000000000000000012B /* ReadEndpointTests.swift */, A3000000000000000000012D /* APIModelsTests.swift */, A3000000000000000000012F /* MarkdownTests.swift */, A30000000000000000000131 /* ReadModelsTests.swift */, A40000000000000000000017 /* ChangeQueueTests.swift */, A40000000000000000000019 /* TaskMaterializerTests.swift */, A4000000000000000000001B /* SecureFilesTests.swift */, A4000000000000000000001D /* ReplicaStoreTests.swift */, A4000000000000000000001F /* ChangeTransportTests.swift */, A40000000000000000000021 /* OutboxModelTests.swift */, A40000000000000000000023 /* LocalDataWipeTests.swift */);
 			path = KiokuTests;
 			sourceTree = "<group>";
 		};
@@ -176,6 +212,12 @@
 			isa = PBXGroup;
 			children = (A30000000000000000000113 /* KiokuReader.swift */, A30000000000000000000115 /* TodayModel.swift */, A30000000000000000000117 /* TasksModel.swift */, A30000000000000000000119 /* SearchModel.swift */, A3000000000000000000011B /* NoteModel.swift */);
 			path = Reading;
+			sourceTree = "<group>";
+		};
+		A40000000000000000000025 /* Offline */ = {
+			isa = PBXGroup;
+			children = (A40000000000000000000001 /* SecureFiles.swift */, A40000000000000000000003 /* ChangeModels.swift */, A40000000000000000000005 /* TaskMaterializer.swift */, A40000000000000000000007 /* ChangeQueue.swift */, A40000000000000000000009 /* ReplicaStore.swift */, A4000000000000000000000B /* SyncedReader.swift */, A4000000000000000000000D /* NetworkMonitor.swift */, A4000000000000000000000F /* OutboxModel.swift */);
+			path = Offline;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -291,6 +333,17 @@
 				A30000000000000000000126 /* MarkdownView.swift in Sources */,
 				A30000000000000000000128 /* NoteView.swift in Sources */,
 				A3000000000000000000012A /* MainTabView.swift in Sources */,
+				A40000000000000000000002 /* SecureFiles.swift in Sources */,
+				A40000000000000000000004 /* ChangeModels.swift in Sources */,
+				A40000000000000000000006 /* TaskMaterializer.swift in Sources */,
+				A40000000000000000000008 /* ChangeQueue.swift in Sources */,
+				A4000000000000000000000A /* ReplicaStore.swift in Sources */,
+				A4000000000000000000000C /* SyncedReader.swift in Sources */,
+				A4000000000000000000000E /* NetworkMonitor.swift in Sources */,
+				A40000000000000000000010 /* OutboxModel.swift in Sources */,
+				A40000000000000000000012 /* KiokuChangeTransport.swift in Sources */,
+				A40000000000000000000014 /* OfflineParts.swift in Sources */,
+				A40000000000000000000016 /* CaptureSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -307,6 +360,13 @@
 				A3000000000000000000012E /* APIModelsTests.swift in Sources */,
 				A30000000000000000000130 /* MarkdownTests.swift in Sources */,
 				A30000000000000000000132 /* ReadModelsTests.swift in Sources */,
+				A40000000000000000000018 /* ChangeQueueTests.swift in Sources */,
+				A4000000000000000000001A /* TaskMaterializerTests.swift in Sources */,
+				A4000000000000000000001C /* SecureFilesTests.swift in Sources */,
+				A4000000000000000000001E /* ReplicaStoreTests.swift in Sources */,
+				A40000000000000000000020 /* ChangeTransportTests.swift in Sources */,
+				A40000000000000000000022 /* OutboxModelTests.swift in Sources */,
+				A40000000000000000000024 /* LocalDataWipeTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

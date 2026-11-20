@@ -3,18 +3,28 @@ import UIKit
 
 @main
 struct KiokuApp: App {
-    @StateObject private var model = ConnectionModel(
-        store: KeychainCredentialStore(),
-        client: KiokuClient(transport: URLSessionTransport()),
-        defaultDeviceName: Self.suggestedDeviceName()
-    )
+    private let localData: LocalDataStore
+    @StateObject private var model: ConnectionModel
+
+    init() {
+        // Réplica de lectura y cola de cambios viven en el almacén seguro; el modelo de conexión lo borra al desconectar.
+        let localData = LocalDataStore.standard()
+        self.localData = localData
+        _model = StateObject(wrappedValue: ConnectionModel(
+            store: KeychainCredentialStore(),
+            client: KiokuClient(transport: URLSessionTransport()),
+            defaultDeviceName: Self.suggestedDeviceName(),
+            localData: localData,
+            retirementMarker: FileRetirementMarker.standard()
+        ))
+    }
 
     var body: some Scene {
         WindowGroup {
             if Self.isRunningTests {
                 Color.clear // las pruebas unitarias no deben tocar el llavero ni la red
             } else {
-                RootView(model: model)
+                RootView(model: model, localData: localData)
             }
         }
     }

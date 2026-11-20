@@ -68,6 +68,8 @@ struct Chip: View {
 struct TaskRowView: View {
     let task: TaskItem
     let today: String?
+    /// Su cambio de estado aún no ha llegado al Mac.
+    var unsent = false
 
     private var closed: Bool { task.status == .done || task.status == .dropped }
     private var overdue: Bool { !closed && today.map { ISODay.isOverdue(task.due, today: $0) } ?? false }
@@ -79,6 +81,7 @@ struct TaskRowView: View {
                 .strikethrough(closed)
                 .foregroundStyle(closed ? .secondary : .primary)
             FlowLayout(spacing: 6) {
+                if unsent { Chip(text: "Sin enviar", systemImage: "clock", tint: .orange) }
                 if task.status == .doing { Chip(text: "En curso", systemImage: "play.circle", tint: .blue) }
                 if let priority = PriorityLabel.text(task.priority) {
                     Chip(text: priority, systemImage: task.priority == 1 ? "flag.fill" : "flag", tint: task.priority == 1 ? .orange : .secondary)
@@ -95,6 +98,7 @@ struct TaskRowView: View {
 
     private var accessibilityText: String {
         var parts = [task.title]
+        if unsent { parts.append("pendiente de enviar al Mac") }
         if closed { parts.append(task.status == .done ? "hecha" : "descartada") }
         if task.status == .doing { parts.append("en curso") }
         if let priority = PriorityLabel.text(task.priority) { parts.append("prioridad \(priority.lowercased())") }

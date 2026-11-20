@@ -1,7 +1,22 @@
 import SwiftUI
 
+/// Qué pantalla corresponde a cada fase. Mientras se retira el acceso solo existe la de reintento: la vista conectada se desmonta.
+enum RootScreen: Equatable {
+    case welcome, naming, connected, retiring
+
+    init(_ phase: ConnectionModel.Phase) {
+        switch phase {
+        case .welcome: self = .welcome
+        case .naming: self = .naming
+        case .connected: self = .connected
+        case .retiring: self = .retiring
+        }
+    }
+}
+
 struct RootView: View {
     @ObservedObject var model: ConnectionModel
+    let localData: LocalDataStore
 
     var body: some View {
         Group {
@@ -11,7 +26,9 @@ struct RootView: View {
             case .naming(let link):
                 NavigationStack { NameDeviceView(model: model, link: link) }
             case .connected(let connection):
-                MainTabView(model: model, connection: connection)
+                MainTabView(model: model, connection: connection, localData: localData)
+            case .retiring:
+                RetiringView(model: model)
             }
         }
         .privacyShield()
@@ -33,5 +50,30 @@ struct ProblemView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Pantalla única mientras se termina de retirar el acceso de este iPhone.
+struct RetiringView: View {
+    @ObservedObject var model: ConnectionModel
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "lock.trianglebadge.exclamationmark")
+                .font(.system(size: 44))
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text("Falta terminar de desconectar este iPhone")
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+            Text("No se pudo borrar del todo lo guardado en este iPhone o el acceso. Mientras tanto Kioku no muestra nada guardado. Desbloquea el iPhone e inténtalo de nuevo.")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            Button("Reintentar") { model.retryDisconnect() }
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

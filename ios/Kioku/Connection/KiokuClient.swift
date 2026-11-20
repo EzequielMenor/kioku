@@ -3,6 +3,15 @@ import Foundation
 /// Transporte HTTP abstracto: en producción es `URLSessionTransport`; en pruebas, un doble.
 protocol HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// Como `send`, pero solo si `token` sigue vigente en el instante en que se crea la tarea de red.
+    func send(_ request: URLRequest, token: SessionToken?) async throws -> (Data, HTTPURLResponse)
+}
+
+extension HTTPTransport {
+    func send(_ request: URLRequest, token: SessionToken?) async throws -> (Data, HTTPURLResponse) {
+        if let token { try token.perform {} } // lanza SessionToken.Ended si la sesión terminó
+        return try await send(request)
+    }
 }
 
 /// `URLSession` efímera, sin cookies ni caché, que no sigue ninguna redirección.
@@ -32,6 +41,49 @@ final class URLSessionTransport: NSObject, HTTPTransport, URLSessionTaskDelegate
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw KiokuError.badResponse }
         return (data, http)
+    }
+
+    /// La comprobación del token y la creación de la tarea ocurren bajo el mismo bloqueo: invalidar la sesión o la petición sale, o no sale.
+    func send(_ request: URLRequest, token: SessionToken?) async throws -> (Data, HTTPURLResponse) {
+        guard let token else { return try await send(request) }
+        let box = TaskBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
+                do {
+                    try token.perform {
+                        let task = session.dataTask(with: request) { data, response, error in
+                            if let error {
+                                continuation.resume(throwing: error)
+                            } else if let data, let http = response as? HTTPURLResponse {
+                                continuation.resume(returning: (data, http))
+                            } else {
+                                continuation.resume(throwing: KiokuError.badResponse)
+                            }
+                        }
+                        box.set(task)
+                        task.resume()
+                    }
+                } catch {
+                    continuation.resume(throwing: SessionToken.Ended())
+                }
+            }
+        } onCancel: { box.cancel() }
+    }
+
+    private final class TaskBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: URLSessionTask?
+        private var cancelled = false
+        func set(_ new: URLSessionTask) {
+            lock.lock(); defer { lock.unlock() }
+            task = new
+            if cancelled { new.cancel() }
+        }
+        func cancel() {
+            lock.lock(); defer { lock.unlock() }
+            cancelled = true
+            task?.cancel()
+        }
     }
 
     /// Ninguna redirección: la credencial nunca viaja a otro destino.
@@ -76,10 +128,10 @@ struct KiokuClient {
     }
 
     /// Comprueba que la credencial sigue vigente y es de tipo `mobile`.
-    func verifySession(origin: ServerOrigin, credential: String) async throws {
+    func verifySession(origin: ServerOrigin, credential: String, token: SessionToken? = nil) async throws {
         var request = baseRequest(url: origin.url(path: "/api/session"), method: "GET")
         request.setValue(credential, forHTTPHeaderField: Self.credentialHeader)
-        let (data, response) = try await perform(request)
+        let (data, response) = try await perform(request, token: token)
         switch response.statusCode {
         case 200: break
         case 401: throw KiokuError.revoked
@@ -93,9 +145,16 @@ struct KiokuClient {
 
     /// Lectura autenticada: GET con la credencial solo en `x-kioku-key`, sin redirecciones ni cookies, decodificada en un tipo propio.
     func get<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type, connection: StoredConnection) async throws -> T {
+        let data = try await getData(endpoint, connection: connection)
+        guard let value = try? JSONDecoder().decode(T.self, from: data) else { throw KiokuError.badResponse }
+        return value
+    }
+
+    /// Los bytes de una lectura autenticada (200) tal cual llegan; quien llama los decodifica. Sirve para guardar la copia sin conexión.
+    func getData(_ endpoint: KiokuEndpoint, connection: StoredConnection, token: SessionToken? = nil) async throws -> Data {
         var request = baseRequest(url: try endpoint.url(origin: connection.origin), method: "GET")
         request.setValue(connection.credential, forHTTPHeaderField: Self.credentialHeader)
-        let (data, response) = try await perform(request)
+        let (data, response) = try await perform(request, token: token)
         switch response.statusCode {
         case 200: break
         case 401: throw KiokuError.revoked
@@ -104,10 +163,8 @@ struct KiokuClient {
         case 500...599: throw KiokuError.serverError
         default: throw KiokuError.badResponse
         }
-        guard data.count <= KiokuEndpoint.maxResponseBytes, let value = try? JSONDecoder().decode(T.self, from: data) else {
-            throw KiokuError.badResponse
-        }
-        return value
+        guard data.count <= KiokuEndpoint.maxResponseBytes else { throw KiokuError.tooLarge }
+        return data
     }
 
     /// Extrae `kioku_key=<64 hex>` de una cabecera `Set-Cookie`. Nada más se acepta.
@@ -127,7 +184,7 @@ struct KiokuClient {
         value.utf8.count == 64 && value.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
     }
 
-    private func baseRequest(url: URL, method: String) -> URLRequest {
+    func baseRequest(url: URL, method: String) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         request.httpMethod = method
         request.httpShouldHandleCookies = false
@@ -135,12 +192,14 @@ struct KiokuClient {
         return request
     }
 
-    private func perform(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    func perform(_ request: URLRequest, token: SessionToken? = nil) async throws -> (Data, HTTPURLResponse) {
         do {
-            let (data, response) = try await transport.send(request)
+            let (data, response) = try await transport.send(request, token: token)
             if (300..<400).contains(response.statusCode) { throw KiokuError.redirected }
             if let sent = request.url?.host, let got = response.url?.host, sent != got { throw KiokuError.redirected }
             return (data, response)
+        } catch let ended as SessionToken.Ended {
+            throw ended
         } catch let error as KiokuError {
             throw error
         } catch is CancellationError {

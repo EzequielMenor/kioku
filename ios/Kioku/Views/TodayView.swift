@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TodayView: View {
     @ObservedObject var model: TodayModel
+    @EnvironmentObject private var outbox: OutboxModel
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -15,6 +16,7 @@ struct TodayView: View {
             }
         }
         .navigationTitle("Hoy")
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { CaptureButton() } }
         .task { if model.output == nil { await model.load() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, model.output != nil { Task { await model.load() } }
@@ -23,9 +25,15 @@ struct TodayView: View {
 
     private func content(_ today: TodayData) -> some View {
         List {
+            if let cachedAt = model.cachedAt {
+                Section { OfflineBanner(cachedAt: cachedAt) }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            }
             if let error = model.error {
                 Section { LoadFailureView(error: error) { Task { await model.load() } } }
             }
+            queued
             if let date = today.date, ISODay.number(date) != nil {
                 Section { Text(ISODay.human(date).capitalizedFirst).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader) }
                     .listRowBackground(Color.clear)
@@ -55,10 +63,13 @@ struct TodayView: View {
     @ViewBuilder
     private func nextStep(_ today: TodayData) -> some View {
         if let suggestion = today.suggestion {
+            let task = shown(suggestion.task)
             Section("Siguiente paso") {
-                NavigationLink(value: NoteRoute(path: suggestion.task.path)) {
+                HStack(alignment: .top, spacing: 4) {
+                    TaskCheckbox(task: task)
+                    NavigationLink(value: NoteRoute(path: suggestion.task.path)) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(suggestion.task.title).font(.headline)
+                        Text(task.title).font(.headline).strikethrough(isClosed(task))
                         if let project = suggestion.task.projectTitle, !project.isEmpty {
                             Label(project, systemImage: "folder").font(.subheadline).foregroundStyle(.secondary)
                         }
@@ -67,18 +78,23 @@ struct TodayView: View {
                         }
                     }
                     .accessibilityElement(children: .combine)
+                    }
                 }
                 if !today.alternatives.isEmpty {
                     DisclosureGroup("Otras opciones (\(today.alternatives.count))") {
                         ForEach(today.alternatives) { alternative in
-                            NavigationLink(value: NoteRoute(path: alternative.task.path)) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(alternative.task.title)
-                                    if !alternative.reasons.isEmpty {
-                                        Text(alternative.reasons.joined(separator: " · ").capitalizedFirst).font(.footnote).foregroundStyle(.secondary)
+                            let option = shown(alternative.task)
+                            HStack(alignment: .top, spacing: 4) {
+                                TaskCheckbox(task: option)
+                                NavigationLink(value: NoteRoute(path: alternative.task.path)) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(option.title).strikethrough(isClosed(option))
+                                        if !alternative.reasons.isEmpty {
+                                            Text(alternative.reasons.joined(separator: " · ").capitalizedFirst).font(.footnote).foregroundStyle(.secondary)
+                                        }
                                     }
+                                    .accessibilityElement(children: .combine)
                                 }
-                                .accessibilityElement(children: .combine)
                             }
                         }
                     }
@@ -92,6 +108,34 @@ struct TodayView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// La tarea con el estado que ya pidió el usuario, aunque el cambio aún no haya llegado al Mac.
+    private func shown(_ task: TaskItem) -> TaskItem {
+        guard let status = outbox.statusOverrides()[task.path], status != task.status else { return task }
+        return task.with(status: status, doneAt: task.doneAt)
+    }
+
+    private func isClosed(_ task: TaskItem) -> Bool { task.status == .done || task.status == .dropped }
+
+    /// Capturas y cambios que esperan a enviarse al Mac.
+    @ViewBuilder
+    private var queued: some View {
+        let captures = outbox.pendingCaptures
+        if !captures.isEmpty {
+            Section {
+                ForEach(captures) { capture in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(capture.title, systemImage: "tray.and.arrow.up").lineLimit(2)
+                        Text(capture.state == .failed ? "No se pudo enviar · mira Ajustes" : "Guardada en el iPhone · se enviará sola")
+                            .font(.footnote).foregroundStyle(capture.state == .failed ? Color.red : Color.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } header: {
+                Text("Pendientes de enviar")
             }
         }
     }

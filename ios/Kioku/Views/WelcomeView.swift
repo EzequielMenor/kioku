@@ -9,6 +9,10 @@ struct WelcomeView: View {
             VStack(alignment: .leading, spacing: 24) {
                 header
                 if let notice = model.notice { noticeView(notice) }
+                if model.discardedChanges > 0 {
+                    ProblemView(message: "Se borraron \(plural(model.discardedChanges, "cambio", "cambios")) que no se habían enviado al Mac.",
+                                advice: "Estaban solo en este iPhone. Si eran importantes, vuelve a hacerlos desde el Mac o tras conectarte de nuevo.")
+                }
                 VStack(alignment: .leading, spacing: 18) {
                     step(1, "Activa Tailscale", "Instala Tailscale en el Mac y en este iPhone e inicia sesión con la misma cuenta en los dos.")
                     step(2, "Prepara el código en el Mac", "En Kioku para Mac, abre Conexiones y sincronización → Añadir dispositivo. Aparecerá un código QR que dura 5 minutos.")

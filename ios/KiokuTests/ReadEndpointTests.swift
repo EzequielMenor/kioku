@@ -125,7 +125,7 @@ final class ReadEndpointTests: XCTestCase {
 
         StubURLProtocol.handler = { _ in .response(status: 200, headers: [:], body: Data(repeating: 0x20, count: KiokuEndpoint.maxResponseBytes + 1)) }
         do { _ = try await makeClient().get(.today, as: TodayData.self, connection: connection); XCTFail() }
-        catch { XCTAssertEqual(error as? KiokuError, .badResponse) }
+        catch { XCTAssertEqual(error as? KiokuError, .tooLarge) }
     }
 
     func testNetworkAndTLSFailures() async {

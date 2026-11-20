@@ -6,6 +6,7 @@ struct SearchView: View {
     var body: some View {
         content
             .navigationTitle("Buscar")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { CaptureButton() } }
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Buscar en tus notas")
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
