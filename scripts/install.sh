@@ -139,7 +139,7 @@ work="$(mktemp -d "$tmpbase/kioku-linux-work.XXXXXX")" || fail "no pude crear un
 if [ ! -d "$INSTALL_PARENT" ]; then mkdir -p "$INSTALL_PARENT" || fail "no pude crear $INSTALL_PARENT."; parent_created=1; fi
 stage="$(mktemp -d "$INSTALL_PARENT/.kioku-linux-stage.XXXXXX")" || fail "no pude preparar carpeta temporal en $INSTALL_PARENT."
 
-echo "Instalando Kioku en $INSTALL_DIR…"
+echo "Instalando Kioku en ${INSTALL_DIR}…"
 # 1) Node 24+: usa el del sistema si sirve; si no, descarga uno privado y verificado dentro de $INSTALL_DIR/runtime.
 sys_node_ok=0
 if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
@@ -155,7 +155,7 @@ else
   file="$(awk -v a="$NODE_ARCH" '$2 ~ "^node-v[0-9.]+-" a "\\.tar\\.gz$" {print $2; exit}' "$work/SHASUMS256.txt")"
   [ -n "$file" ] || fail "no encontré Node para $NODE_ARCH."
   expected="$(awk -v f="$file" '$2 == f {print $1}' "$work/SHASUMS256.txt")"
-  echo "Descargando $file…"
+  echo "Descargando ${file}…"
   curl -fsSL --proto '=https' --tlsv1.2 "$index/$file" -o "$work/node.tar.gz" || fail "falló la descarga de Node."
   if command -v sha256sum >/dev/null 2>&1; then
     actual="$(sha256sum "$work/node.tar.gz" | awk '{print $1}')"

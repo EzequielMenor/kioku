@@ -142,7 +142,7 @@ curl -fsSL --proto '=https' --tlsv1.2 "$index/SHASUMS256.txt" -o "$work/SHASUMS2
 file="$(awk -v a="$NODE_ARCH" '$2 ~ "^node-v[0-9.]+-" a "\\.tar\\.gz$" {print $2; exit}' "$work/SHASUMS256.txt")"
 [ -n "$file" ] || fail "no encontré Node para $NODE_ARCH."
 expected="$(awk -v f="$file" '$2 == f {print $1}' "$work/SHASUMS256.txt")"
-echo "Descargando $file…"
+echo "Descargando ${file}…"
 curl -fsSL --proto '=https' --tlsv1.2 "$index/$file" -o "$work/node.tar.gz" || fail "falló la descarga de Node."
 [ "$(shasum -a 256 "$work/node.tar.gz" | awk '{print $1}')" = "$expected" ] || fail "el checksum de Node no coincide; no se usa."
 mkdir "$work/node" && tar -xzf "$work/node.tar.gz" -C "$work/node" --strip-components=1 || fail "no pude extraer Node."
