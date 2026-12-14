@@ -1,5 +1,5 @@
 /* Kioku Companion: el personaje flotante y su panel compacto. Usa las variables de «tinta y papel». */
-.kio { position: fixed; right: 22px; bottom: 22px; z-index: 40; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; }
+.kio { position: fixed; right: 18px; bottom: 18px; z-index: 40; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; }
 .kio > * { pointer-events: auto; }
 .kio-button { width: auto; height: auto; padding: 0; border: 0; background: transparent; border-radius: 16px; cursor: pointer; line-height: 0; filter: drop-shadow(0 6px 14px rgba(0,0,0,.35)); transition: transform .15s ease, opacity .2s ease; }
 .kio-button:hover { background: transparent; transform: translateY(-2px); }

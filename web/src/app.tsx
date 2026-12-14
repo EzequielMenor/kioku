@@ -7,6 +7,7 @@ import { AssistantManagement } from "./assistant-management.tsx";
 import { Companion, CompanionModeButton, KioFace } from "./companion.tsx";
 import { ConnectionsView } from "./connections.tsx";
 import { UpdateBanner } from "./update-panel.tsx";
+import { MOD } from "./keys.ts";
 import { DeviceEnrollment } from "./device-access.tsx";
 import { enrollmentToken } from "./device-access-model.ts";
 import { DatabasesList, DatabaseView } from "./databases.tsx";
@@ -126,7 +127,7 @@ function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [overlay, setOverlay] = useState<null | "palette" | "capture" | "capture-task" | "help" | "context" | "endfocus" | "more" | "assistant-management">(null);
   const [ctxPath, setCtxPath] = useState<string | null>(null);
-  const [theme, setTheme] = useState(lsGet("theme") ?? "dark");
+  const [theme, setTheme] = useState(lsGet("theme") ?? "auto");
   const isLanding = route === "/inicio";
   const rev = useRevision((e) => { if (e.kind === "navigate" && e.route) setRoute(e.route); });
   const focus = useApi<FocusState>(isLanding ? null : "/api/focus", rev).data;
@@ -287,7 +288,7 @@ function App() {
         ))}
         <div class="spacer" />
         <button class="side-btn" onClick={() => setOverlay("capture")}>Capturar <kbd>c</kbd></button>
-        <button class="side-btn" onClick={() => setOverlay("palette")}>Buscar <kbd>Ctrl K</kbd></button>
+        <button class="side-btn" onClick={() => setOverlay("palette")}>Buscar <kbd>{MOD} K</kbd></button>
         <a href="#/conexiones" class={`side-link ${head === "conexiones" ? "active" : ""}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg><span>Conexiones y sincronización</span></a>
         <a href="#/ajustes" class={`side-link ${activeRoute === "/ajustes" && head !== "conexiones" ? "active" : ""}`}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg><span>Ajustes</span></a>
       </nav>
@@ -302,7 +303,7 @@ function App() {
       {overlay === "more" && <MoreSheet onCapture={() => setOverlay("capture")} onClose={() => setOverlay(null)} onSearch={() => setOverlay("palette")} onJournal={() => { setOverlay(null); void openJournal(); }} />}
       {overlay === "palette" && <Palette go={(r) => { setOverlay(null); setRoute(r); }} onClose={() => setOverlay(null)} newNote={() => { setOverlay(null); void newNote("note"); }}
         newProject={() => { setOverlay(null); void newNote("project"); }} journal={() => { setOverlay(null); void openJournal(); }} toggleFocus={() => { setOverlay(null); void toggleFocus(); }}
-        focusActive={!!focus?.active} manageAssistant={() => setOverlay("assistant-management")} />}
+        focusActive={!!focus?.active} manageAssistant={() => setOverlay("assistant-management")} setTheme={(t) => { setOverlay(null); setTheme(t); }} />}
       {overlay === "assistant-management" && !mobile && <AssistantManagement onClose={() => setOverlay(null)} go={setRoute} />}
       {(overlay === "capture" || overlay === "capture-task") && <CaptureOverlay initialKind={overlay === "capture-task" ? "task" : "capture"} onClose={() => setOverlay(null)} say={say} />}
       {overlay === "help" && <Help onClose={() => setOverlay(null)} />}
@@ -698,6 +699,19 @@ function humanDay(iso: string): string {
 
 // ───────────────────────────── Notas ─────────────────────────────
 
+/** «hace 5 min», «ayer», «12 nov»: cuándo se editó una nota, en lenguaje de persona. */
+function editedAgo(mtime: number): string {
+  const min = Math.round((Date.now() - mtime) / 60_000);
+  if (min < 1) return "ahora";
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `hace ${h} h`;
+  const d = Math.round(h / 24);
+  if (d === 1) return "ayer";
+  if (d < 7) return `hace ${d} días`;
+  return new Date(mtime).toLocaleDateString("es-ES", { day: "numeric", month: "short", ...(d > 300 ? { year: "numeric" } : {}) });
+}
+
 function NotesView({ rev, go, onNew, onJournal }: { rev: number; go: Go; onNew(type: "note" | "resource", folder?: string): void; onJournal(): void }) {
   const { data } = useApi<NoteListItem[]>("/api/notes", rev);
   const [type, setType] = useState<"all" | "note" | "resource">("all");
@@ -718,7 +732,7 @@ function NotesView({ rev, go, onNew, onJournal }: { rev: number; go: Go; onNew(t
       <header class="page-head">
         <h1>Notas</h1>
         <div class="row">
-          <input class="search" placeholder="Filtrar por título, #etiqueta o ruta…" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+          <input class="search" placeholder="Filtrar por título o #etiqueta…" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
           <button class="ghost" onClick={onJournal}>Diario de hoy</button>
           <button class="primary" onClick={() => onNew("note", createFolder)}>Nueva nota</button>
         </div>
@@ -744,17 +758,24 @@ function NotesView({ rev, go, onNew, onJournal }: { rev: number; go: Go; onNew(t
         {list.slice(0, 400).map((n) => {
           const fld = noteFolder(n.path);
           return (
-            <li key={n.path}>
+            <li key={n.path} class="note-row">
               {n.icon && <span class="note-row-icon" aria-hidden="true">{n.icon}</span>}
-              <a href={`#/nota/${enc(n.path)}`}>{n.title}</a>
-              {n.type === "resource" && <span class="chip">{label[n.type]}</span>}
-              {folders.length > 1 && <button type="button" class="chip btn folder-chip" onClick={() => setFolder(fld === activeFolder ? "all" : fld)} title="Filtrar por carpeta">{fld}</button>}
-              <span class="tags-inline">
-                {(n.tags ?? []).slice(0, 3).map((t) => (
-                  <button key={t} type="button" class="chip btn" onClick={() => setQ(`#${t}`)}>{t}</button>
-                ))}
-              </span>
-              <span class="muted small path">{n.path}</span>
+              <div class="note-row-main">
+                <div class="note-row-top">
+                  <a href={`#/nota/${enc(n.path)}`}>{n.title}</a>
+                  {n.type === "resource" && <span class="chip">{label[n.type]}</span>}
+                  <span class="tags-inline">
+                    {(n.tags ?? []).slice(0, 3).map((t) => (
+                      <button key={t} type="button" class="chip btn" onClick={() => setQ(`#${t}`)}>#{t}</button>
+                    ))}
+                  </span>
+                </div>
+                {n.excerpt && <div class="note-row-excerpt">{n.excerpt}</div>}
+              </div>
+              <div class="note-row-meta">
+                <span title={new Date(n.mtime).toLocaleString()}>{editedAgo(n.mtime)}</span>
+                {folders.length > 1 && <button type="button" class="link small folder-chip" onClick={() => setFolder(fld === activeFolder ? "all" : fld)} title="Filtrar por carpeta">{fld}</button>}
+              </div>
             </li>
           );
         })}
@@ -1027,7 +1048,7 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose(): v
 
 interface PaletteItem { label: string; hint?: string; snippet?: string; run(): void }
 
-function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; newProject(): void; journal(): void; toggleFocus(): void; focusActive: boolean; manageAssistant(): void }) {
+function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; newProject(): void; journal(): void; toggleFocus(): void; focusActive: boolean; manageAssistant(): void; setTheme(t: string): void }) {
   const [q, setQ] = useState("");
   const [response, setResponse] = useState<{ query: string; hits: SearchHit[] | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -1041,6 +1062,9 @@ function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; new
     { label: "Nueva nota", run: p.newNote },
     ...(isMobile() ? [] : [{ label: "Nuevo proyecto", run: p.newProject }, { label: "Modelo de Kio", run: p.manageAssistant }]),
     { label: "Abrir diario de hoy", run: p.journal },
+    { label: "Tema claro", run: () => p.setTheme("light") },
+    { label: "Tema oscuro", run: () => p.setTheme("dark") },
+    { label: "Tema como el sistema", run: () => p.setTheme("auto") },
     ...(isMobile() ? [] : [{ label: p.focusActive ? "Terminar foco" : "Iniciar foco", hint: "f", run: p.toggleFocus }]),
   ];
   useEffect(() => {
@@ -1056,13 +1080,16 @@ function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; new
   }, [query, attempt]);
   const ql = query.toLowerCase();
   const shownCmds = ql ? cmds.filter((c) => c.label.toLowerCase().includes(ql)) : cmds;
+  // Un comando que empieza por lo escrito («tema cl…») va antes que las notas; el resto, después.
+  const leading = ql ? shownCmds.filter((c) => c.label.toLowerCase().startsWith(ql)) : [];
   const items: PaletteItem[] = [
+    ...leading,
     ...hits.map((h) => ({
       label: h.title, hint: h.type,
       run: () => p.go(h.type === "project" ? `/proyecto/${h.path}` : `/nota/${h.path}`),
       snippet: h.snippet,
     })),
-    ...shownCmds,
+    ...shownCmds.filter((c) => !leading.includes(c)),
   ];
   useEffect(() => setSel(0), [q, hits.length]);
   useEffect(() => {
@@ -1115,9 +1142,9 @@ function snippetHtml(s: string): string {
 
 function Help({ onClose }: { onClose(): void }) {
   const rows: [string, string][] = [
-    ["Ctrl K  ·  /", "Buscar y comandos"], ["c", "Captura rápida"], ["a", "Hablar con el asistente"], ["f", "Iniciar / terminar foco"],
+    [`${MOD} K  ·  /`, "Buscar y comandos"], ["c", "Captura rápida"], ["a", "Hablar con el asistente"], ["f", "Iniciar / terminar foco"],
     ["g h · a · n · t · p · c · d  ·  b bandeja · g grafo · r propuestas · s ajustes", "Ir a Hoy · Kio · Notas · Tareas · Proyectos · Calendario · Bases (y a Sin organizar, Grafo, Propuestas o Ajustes)"],
-    ["Ctrl Enter (editor)", "Seguir [[enlace]] o marcar casilla"], ["/ · Ctrl B · Ctrl I (editor)", "Menú de formato · negrita · cursiva"], ["Ctrl S (editor)", "Guardar ahora (si no, autoguardado)"], ["j · k · Enter · x", "En listas: bajar · subir · abrir · marcar hecha"], ["Esc", "Cerrar"],
+    [`${MOD} Enter (editor)`, "Seguir [[enlace]] o marcar casilla"], [`/ · ${MOD} B · ${MOD} I (editor)`, "Menú de formato · negrita · cursiva"], [`${MOD} S (editor)`, "Guardar ahora (si no, autoguardado)"], ["j · k · Enter · x", "En listas: bajar · subir · abrir · marcar hecha"], ["Esc", "Cerrar"],
   ];
   return (
     <Modal title="Atajos" onClose={onClose}>

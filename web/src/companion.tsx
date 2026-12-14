@@ -113,7 +113,7 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
       {open && <CompanionPanel s={s} route={route} go={go} say={say} onClose={() => setOpen(false)} />}
       {peek && <button class="kio-peek" onClick={() => setOpen(true)}>{label}</button>}
       <button class="kio-button" aria-label={`${CHARACTER_NAME}, tu compañero: ${label}. ${open ? "Cerrar" : "Abrir"} el panel`} aria-expanded={open} title={`${CHARACTER_NAME} · ${label}  (.)`} onClick={() => setOpen(!open)}>
-        <KioFace state={fs} size={quiet && !open ? 34 : 56} />
+        <KioFace state={fs} size={open ? 48 : quiet ? 32 : 40} />
       </button>
     </div>
   );

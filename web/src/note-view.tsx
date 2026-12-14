@@ -15,6 +15,7 @@ import { materializeTask, reconcileTaskAcknowledgement } from "./offline/mobile-
 import type { TaskStatus } from "./offline/store.ts";
 import { needsTitleHeading } from "./notes-model.ts";
 import { sendToKio } from "./assistant.tsx";
+import { MOD } from "./keys.ts";
 import { KIO_NOTE_ACTIONS, kioNotePrompt, type KioNoteAction } from "./kio-actions.ts";
 
 type SaveState = "saved" | "dirty" | "saving" | "conflict" | "error";
@@ -177,17 +178,10 @@ function ChipListEditor({
 const isScalar = (v: unknown) => ["string", "number", "boolean"].includes(typeof v) || v instanceof Date;
 const asText = (v: unknown) => (Array.isArray(v) ? v.join(", ") : v === null || v === undefined ? "" : String(v));
 function ExtraProps({ fm, type, setProp }: { fm: Record<string, unknown>; type: string; setProp(p: Record<string, unknown>): Promise<void> }) {
-  const [name, setName] = useState("");
-  const [value, setValue] = useState("");
   const skip = new Set(TYPED_PROPS[type] ?? []);
   const keys = Object.keys(fm).filter((k) => !SYSTEM_PROPS.has(k) && !skip.has(k));
   const structured = keys.filter((k) => typeof fm[k] === "object" && fm[k] !== null && !Array.isArray(fm[k]) && !(fm[k] instanceof Date));
   const editable = keys.filter((k) => !structured.includes(k));
-  const add = () => {
-    const k = name.trim();
-    if (!k || SYSTEM_PROPS.has(k) || value.trim() === "") return;
-    void setProp({ [k]: parseValue(value) }).then(() => { setName(""); setValue(""); });
-  };
   return (
     <>
       {editable.map((k) => {
@@ -217,20 +211,40 @@ function ExtraProps({ fm, type, setProp }: { fm: Record<string, unknown>; type: 
         );
       })}
       {structured.length > 0 && <><dt>Definición</dt><dd class="muted small">{structured.join(", ")} (edita el texto de la nota)</dd></>}
-      <dt class="addprop-t">Nueva</dt>
-      <dd class="addprop">
-        <input placeholder="nombre" value={name} onInput={(e) => setName(e.currentTarget.value)} aria-label="Nombre de la nueva propiedad" />
-        <input placeholder="valor" value={value} onInput={(e) => setValue(e.currentTarget.value)} aria-label="Valor de la nueva propiedad"
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
-        <button disabled={!name.trim() || !value.trim()} onClick={add} aria-label="Añadir propiedad">+</button>
-      </dd>
     </>
   );
+}
+
+/** Añadir una propiedad propia: nombre y valor en su propia línea, para que no se corten en el panel. */
+function AddProp({ setProp }: { setProp(p: Record<string, unknown>): Promise<void> }) {
+  const [name, setName] = useState("");
+  const [value, setValue] = useState("");
+  const add = () => {
+    const k = name.trim();
+    if (!k || SYSTEM_PROPS.has(k) || value.trim() === "") return;
+    void setProp({ [k]: parseValue(value) }).then(() => { setName(""); setValue(""); });
+  };
+  return (
+    <div class="addprop" role="group" aria-label="Nueva propiedad">
+      <input placeholder="Nombre (p. ej. autor)" value={name} onInput={(e) => setName(e.currentTarget.value)} aria-label="Nombre de la nueva propiedad" />
+      <input placeholder="Valor" value={value} onInput={(e) => setValue(e.currentTarget.value)} aria-label="Valor de la nueva propiedad"
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
+      <button disabled={!name.trim() || !value.trim()} onClick={add} aria-label="Añadir propiedad">Añadir propiedad</button>
+    </div>
+  );
+}
+
+/** Carpeta de la nota para la cabecera, sin «.md» ni barras: «Notas › Temas». La ruta completa queda en el título emergente. */
+function folderCrumb(path: string): string {
+  const parts = path.split("/").slice(0, -1);
+  return parts.length ? parts.join(" › ") : "Raíz";
 }
 
 const TASK_STATUS = ["todo", "doing", "done", "dropped"];
 const STATUS_LABEL: Record<string, string> = { todo: "Pendiente", doing: "En curso", done: "Hecha", dropped: "Descartada" };
 const PROJECT_STATUS = ["active", "paused", "done", "someday"];
+const PROJECT_LABEL: Record<string, string> = { active: "Activo", paused: "En pausa", done: "Terminado", someday: "Algún día" };
+const TYPE_LABEL: Record<string, string> = { note: "Nota", resource: "Recurso", project: "Proyecto", task: "Tarea", capture: "Captura", journal: "Diario", area: "Área", block: "Bloque", event: "Evento" };
 
 export function NoteView(props: { path: string; rev: number; go(route: string): void; embedded?: boolean }) {
   return isMobile() ? <MobileNoteView key={props.path} {...props} /> : <DesktopNoteView {...props} />;
@@ -329,7 +343,7 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
     const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     setInfo(fresh);
   };
-  return <div class="note-layout"><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs">{path}</div>{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}</div><div class="save" title={message}>{label}</div></header>
+  return <div class="note-layout"><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}</div><div class="save" title={message}>{label}</div></header>
     {renaming && n && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleMobileRename} />}
     {message && <div class="banner warn" role="alert">{message}</div>}
     {label === "Conflicto" && <div class="banner warn">El original se conservó. Revisa la copia y resuelve el conflicto en Más.</div>}
@@ -373,6 +387,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
   const [info, setInfo] = useState<NoteInfo | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
+  const [iconsOpen, setIconsOpen] = useState(false);
 
   const mark = (st: SaveState, m = "") => { setState(st); setMsg(m); };
 
@@ -521,7 +536,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
         <header class="note-head">
           <div class="note-head-left">
             {curIcon && <span class="note-head-icon" aria-hidden="true">{curIcon}</span>}
-            <div class="crumbs">{path}</div>
+            <div class="crumbs" title={path}>{folderCrumb(path)}</div>
             {canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}
           </div>
           <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>
@@ -538,7 +553,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
         {n?.fmError && <div class="banner warn">El frontmatter YAML de esta nota es inválido; Kioku no lo modificará.</div>}
         {n && (n.type === "capture" || n.type === "task") && <h1 class="note-title">{n.title}</h1>}
         <div class="editor" ref={host} />
-        <div class="hint">Ctrl+Enter sigue un [[enlace]] o marca una casilla · escribe / para formato · [[ para enlazar</div>
+        <div class="hint" aria-hidden="true"><kbd>/</kbd> formato · <kbd>[[</kbd> enlazar · <kbd>{MOD} ↵</kbd> abrir enlace o marcar casilla</div>
       </div>
       <aside class="note-side">
         {n && (
@@ -552,13 +567,13 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
                     <option value="note">Nota</option>
                     <option value="resource">Recurso</option>
                   </select>
-                ) : n.type}
+                ) : TYPE_LABEL[n.type] ?? n.type}
               </dd>
               {n.type === "task" && (
                 <>
                   <dt>Estado</dt>
                   <dd><select value={String(fm.status ?? "todo")} onChange={(e) => void setProp({ status: e.currentTarget.value, ...(e.currentTarget.value === "done" ? {} : { done_at: null }) })}>
-                    {TASK_STATUS.map((x) => <option key={x}>{x}</option>)}
+                    {TASK_STATUS.map((x) => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}
                   </select></dd>
                   <dt>Fecha</dt>
                   <dd><input type="date" value={String(fm.due ?? "")} onChange={(e) => void setProp({ due: e.currentTarget.value || null })} /></dd>
@@ -571,7 +586,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
                 <>
                   <dt>Estado</dt>
                   <dd><select value={String(fm.status ?? "active")} onChange={(e) => void setProp({ status: e.currentTarget.value })}>
-                    {PROJECT_STATUS.map((x) => <option key={x}>{x}</option>)}
+                    {PROJECT_STATUS.map((x) => <option key={x} value={x}>{PROJECT_LABEL[x]}</option>)}
                   </select></dd>
                 </>
               )}
@@ -580,17 +595,18 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
                 <>
                   <dt>Icono</dt>
                   <dd>
-                    <div class="icon-row" role="group" aria-label="Icono de la nota">
+                    <button type="button" class="icon-toggle" aria-expanded={iconsOpen} onClick={() => setIconsOpen(!iconsOpen)}>{curIcon || "Ninguno"} <span aria-hidden="true">▾</span></button>
+                    {iconsOpen && <div class="icon-row" role="group" aria-label="Icono de la nota">
                       {NOTE_ICONS.map((ic) => (
                         <button
                           key={ic || "none"}
                           type="button"
                           class={`icon-opt ${curIcon === ic ? "on" : ""}`}
                           title={ic ? `Usar ${ic}` : "Sin icono"}
-                          onClick={() => void setProp({ icon: ic || null })}
+                          onClick={() => { setIconsOpen(false); void setProp({ icon: ic || null }); }}
                         >{ic || "×"}</button>
                       ))}
-                    </div>
+                    </div>}
                   </dd>
                   <dt>Etiquetas</dt>
                   <dd>
@@ -602,20 +618,20 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
                       onSave={(tags) => setProp({ tags })}
                     />
                   </dd>
-                  <dt>Alias</dt>
-                  <dd>
-                    <ChipListEditor
-                      items={aliases}
-                      placeholder="+ alias para [[enlazar]]"
-                      ariaLabel="Añadir alias"
-                      onSave={(next) => setProp({ aliases: next })}
-                    />
-                  </dd>
                 </>
               )}
               {n.fmError && n.tags.length > 0 && (<><dt>Etiquetas</dt><dd class="tagrow">{n.tags.map((t) => <span class="chip" key={t}>#{t}</span>)}</dd></>)}
             </dl>
-            {canRename && <button type="button" class="link small" onClick={() => setRenaming(true)}>Renombrar o mover archivo →</button>}
+            {!n.fmError && (
+              <details class="more-props">
+                <summary>Más opciones</summary>
+                <label class="more-label">Alias<span class="muted small"> · otros nombres para [[enlazar]] esta nota</span></label>
+                <ChipListEditor items={aliases} placeholder="+ alias" ariaLabel="Añadir alias" onSave={(next) => setProp({ aliases: next })} />
+                <label class="more-label">Propiedad nueva</label>
+                <AddProp setProp={setProp} />
+                {canRename && <button type="button" class="link small" onClick={() => setRenaming(true)}>Renombrar o mover archivo →</button>}
+              </details>
+            )}
             {n.type === "project" && !embedded && <button class="link" onClick={() => go(`/proyecto/${path}`)}>Abrir panel del proyecto →</button>}
           </section>
         )}

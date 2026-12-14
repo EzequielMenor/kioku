@@ -208,8 +208,8 @@ export function UpdateBanner({ go }: { go: (route: string) => void }) {
         )}
         {!activeOp && s.updateAvailable && (
           <>
-            <b>Actualización disponible</b>
-            {s.latest && <> · <code>{s.latest.shortCommit}</code>{s.latest.title ? ` · ${s.latest.title}` : ""}</>}
+            <b>Hay una versión nueva de Kioku</b>
+            {s.latest?.title && <span class="muted"> · {s.latest.title}</span>}
           </>
         )}
       </div>
@@ -219,8 +219,8 @@ export function UpdateBanner({ go }: { go: (route: string) => void }) {
       {!activeOp && s.canAutoUpdate && s.localAdmin && (
         <button class="primary" disabled={u.busy} onClick={() => void installUpdate()}>Actualizar ahora</button>
       )}
-      {!activeOp && <button onClick={() => go("/conexiones")}>Detalles</button>}
-      {!activeOp && <button onClick={dismissBanner}>Más tarde</button>}
+      {!activeOp && <button class="subtle" onClick={() => go("/conexiones")}>Detalles</button>}
+      {!activeOp && <button class="subtle" onClick={dismissBanner}>Más tarde</button>}
     </div>
   );
 }

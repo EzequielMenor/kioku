@@ -86,6 +86,8 @@ test("navegador · nota: renombrar título, .md y carpeta, personalizar propieda
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".rename-btn") && !!document.querySelector(".cm-content")`), "editor de nota");
 
     // Agrega un icono y una etiqueta desde el panel lateral de la nota
+    await t.p.ev(`document.querySelector(".icon-toggle")?.click()`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".icon-opt")`), "selector de iconos abierto");
     await t.p.ev(`(() => { const b = [...document.querySelectorAll(".icon-opt")].find((x) => x.textContent.trim() === "🧠"); if (b) b.click(); })()`);
     await until(() => t.p.ev<boolean>(`document.querySelector(".note-head-icon")?.textContent.trim() === "🧠"`), "icono aplicado");
 
