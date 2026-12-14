@@ -143,3 +143,19 @@ test("navegador · /grafo muestra solo notas de conocimiento y controles visuale
     assert.equal(await t.p.ev<boolean>(`!!document.querySelector(".graph-check input[type=checkbox]")`), true);
   } finally { await t.done(); }
 });
+
+test("navegador · la nota ofrece acciones de Kio y notas relacionadas sin enlazar", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openDesktop("/notas");
+  try {
+    await t.j.createNote({ title: "Kombucha casera", body: "Fermentación con bacterias y levaduras del scoby.\n" });
+    await t.j.createNote({ title: "Kéfir de agua", body: "Otra fermentación con bacterias y levaduras.\n" });
+    await t.p.ev(`location.hash = "#/nota/Notas/Kombucha casera.md"`);
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".kio-note-actions button").length === 4`), "acciones de Kio");
+    const labels = await t.p.ev<string[]>(`[...document.querySelectorAll(".kio-note-actions button")].map((b) => b.textContent ?? "")`);
+    assert.deepEqual(labels, ["Resumir", "Mejorar redacción", "Continuar escribiendo", "Sugerir conexiones"]);
+    await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".note-side h3")].some((h) => h.textContent === "Relacionadas sin enlazar")`), "relacionadas");
+    assert.ok(await t.p.ev<boolean>(`[...document.querySelectorAll(".note-side a")].some((a) => a.textContent === "Kéfir de agua")`));
+    await t.p.ev(`document.querySelector(".kio-note-actions button").click()`);
+    await until(() => t.p.ev<boolean>(`location.hash === "#/asistente"`), "abre la conversación con Kio");
+  } finally { await t.done(); }
+});

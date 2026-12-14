@@ -237,6 +237,14 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .embedded .note-layout { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .embedded .note-main { padding: 16px 24px 24px; margin: 0; max-width: none; }
 .embedded .note-side { background: transparent; }
+.kio-note-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.kio-note-actions .pill { cursor: pointer; }
+.kio-note-actions .pill:disabled { opacity: .55; cursor: default; }
+.kio-note-mobile { margin: 18px 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.kio-note-mobile summary { cursor: pointer; color: var(--fg2); font-size: 14px; }
+.kio-note-mobile .kio-note { margin-top: 10px; }
+.kio-note-mobile .kio-note h3 { display: none; }
+.kio-note-mobile .kio-note-actions .pill { padding: 8px 12px; font-size: 14px; }
 .note-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
 .note-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .note-head-icon { font-size: 16px; line-height: 1; }

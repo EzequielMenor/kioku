@@ -14,6 +14,8 @@ import { parseNote } from "../../src/core/markdown.ts";
 import { materializeTask, reconcileTaskAcknowledgement } from "./offline/mobile-editing.ts";
 import type { TaskStatus } from "./offline/store.ts";
 import { needsTitleHeading } from "./notes-model.ts";
+import { sendToKio } from "./assistant.tsx";
+import { KIO_NOTE_ACTIONS, kioNotePrompt, type KioNoteAction } from "./kio-actions.ts";
 
 type SaveState = "saved" | "dirty" | "saving" | "conflict" | "error";
 
@@ -333,7 +335,34 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
     {label === "Conflicto" && <div class="banner warn">El original se conservó. Revisa la copia y resuelve el conflicto en Más.</div>}
     {n && (n.type === "task" || n.type === "capture" || needsTitleHeading(info?.text ?? "", n.title)) && <h1 class="note-title">{n.title}</h1>}
     {n?.type === "task" && <label class="note-status">Estado <select value={status} onChange={e => host.current?.dispatchEvent(new CustomEvent("kioku-task-status", { detail: e.currentTarget.value }))}>{TASK_STATUS.map(x => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}</select></label>}
-    <div class="editor" ref={host} /></div></div>;
+    <div class="editor" ref={host} />
+    {n && <details class="kio-note-mobile"><summary>Pedir a Kio</summary><KioNoteActions path={path} go={go} beforeAsk={async () => undefined} /></details>}</div></div>;
+}
+
+/** Botones para pedirle a Kio algo sobre esta nota: guarda lo pendiente, abre la conversación y envía la petición. */
+function KioNoteActions({ path, go, beforeAsk }: { path: string; go(route: string): void; beforeAsk(): Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const ask = async (a: KioNoteAction) => {
+    if (busy) return;
+    setBusy(true); setError("");
+    try {
+      await beforeAsk();
+      const sent = sendToKio(kioNotePrompt(a, path), "/asistente");
+      go("/asistente");
+      if (!(await sent)) setError("Kio no está disponible ahora. Revisa el modelo en Ajustes → Modelo de Kio.");
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section class="kio-note" aria-label="Pedir a Kio">
+      <h3>Kio</h3>
+      <div class="kio-note-actions">
+        {KIO_NOTE_ACTIONS.map((a) => <button key={a.id} type="button" class="pill" title={a.hint} disabled={busy} onClick={() => void ask(a.id)}>{a.label}</button>)}
+      </div>
+      {error && <p class="notice bad small" role="alert">{error}</p>}
+    </section>
+  );
 }
 
 function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: number; go(route: string): void; embedded?: boolean }) {
@@ -590,6 +619,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
             {n.type === "project" && !embedded && <button class="link" onClick={() => go(`/proyecto/${path}`)}>Abrir panel del proyecto →</button>}
           </section>
         )}
+        <KioNoteActions path={path} go={go} beforeAsk={async () => { if (s.current.dirty) await save(); }} />
         <section><button class="link" onClick={() => go(`/grafo/${path}`)}>Ver grafo local →</button></section>
         <LinkList title="Enlaces entrantes" empty="Nadie enlaza aquí todavía." items={info?.backlinks ?? []} go={go} />
         <section>
@@ -605,6 +635,9 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
         </section>
         {(info?.unlinked ?? []).length > 0 && (
           <LinkList title="Menciones sin enlazar" empty="" items={info!.unlinked} go={go} />
+        )}
+        {(info?.related ?? []).length > 0 && (
+          <LinkList title="Relacionadas sin enlazar" empty="" items={info!.related!.map((r) => ({ path: r.path, title: r.title, context: `En común: ${r.shared.slice(0, 4).join(", ")}` }))} go={go} />
         )}
         {!isMobile() && <section><button class="danger" onClick={() => void trash()}>Mover a la papelera</button></section>}
       </aside>
