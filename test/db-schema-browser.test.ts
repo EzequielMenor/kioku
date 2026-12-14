@@ -155,14 +155,14 @@ test("menú de cabecera: renombrar con Deshacer, ocultar en la vista y borrar un
     await p.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 5, y: 5, button: "left", clickCount: 1 });
     await until(() => p.ev<boolean>(`!${q("[role=dialog]")}`), "un clic fuera cierra el menú");
 
-    // (c) Ocultar en esta vista: no escribe nada, deja un borrador.
+    // (c) Ocultar en esta vista: se guarda solo en la vista (la base), sin tocar las notas.
     const before = [read(root, "Bases/Libros.md"), read(root, "Libros/Dune.md"), read(root, "Libros/Hyperion.md")];
     await openMenu(p, "Autor");
     await clickText(p, "[role=dialog] button", "Ocultar en esta vista");
     await until(async () => !(await headers(p)).includes("Autor"), "columna oculta");
-    assert.ok(await p.ev<boolean>(`document.body.textContent.includes("Cambios sin guardar")`), "aparece «Cambios sin guardar»");
     await sleep(400);
-    assert.deepEqual([read(root, "Bases/Libros.md"), read(root, "Libros/Dune.md"), read(root, "Libros/Hyperion.md")], before, "ocultar no escribe ficheros");
+    assert.deepEqual([read(root, "Libros/Dune.md"), read(root, "Libros/Hyperion.md")], before.slice(1), "ocultar no toca las notas");
+    assert.notEqual(read(root, "Bases/Libros.md"), before[0], "la vista se guarda sola");
 
     // (d) Borrar propiedad (con un borrador activo): confirma, la columna desaparece y la clave se quita de las notas.
     await openMenu(p, "Estado");
@@ -599,7 +599,7 @@ test("Personalizar base: editar icono, título y origen sin abrir el YAML de Def
     "Notas/Apunte.md": FM("Autor: Yo\n") + "Apunte\n",
   });
   await withBase({ make }, async (p, root) => {
-    await clickText(p, `.page-head button`, "Personalizar");
+    await clickText(p, `.dbbar button`, "Ajustes");
     await until(() => p.ev<boolean>(`!!${q(`section[aria-label="Personalizar base"]`)}`), "panel Personalizar visible");
     assert.ok(await p.ev<boolean>(`!!${q(`section[aria-label="Personalizar base"] a[href="#/nota/Bases/Libros.md"]`)}`), "enlace a Definición accesible dentro de Personalizar");
 

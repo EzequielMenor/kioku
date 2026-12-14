@@ -150,7 +150,7 @@ export interface EditorHandle {
 export function createEditor(
   parent: HTMLElement,
   initial: string,
-  hooks: { onChange(): void; onFollow(target: string): void; onSave(): void },
+  hooks: { onChange(): void; onFollow(target: string): void; onSave(): void; placeholder?: string },
 ): EditorHandle {
   /** Enlace o casilla bajo el cursor: seguir enlace / alternar casilla. */
   const activate = (view: EditorView): boolean => {
@@ -177,7 +177,7 @@ export function createEditor(
     state: EditorState.create({
       doc: initial,
       extensions: [
-        placeholder("Escribe aquí…  / atajos y formato · [[ enlaza otra nota · - [ ] crea una tarea"), history(), drawSelection(), closeBrackets(), EditorView.lineWrapping,
+        placeholder(hooks.placeholder ?? "Escribe aquí…  / atajos y formato · [[ enlaza otra nota · - [ ] crea una tarea"), history(), drawSelection(), closeBrackets(), EditorView.lineWrapping,
         markdown(), syntaxHighlighting(highlight), decorate, doneLines,
         autocompletion({ override: [linkCompletions, slashCompletions], icons: false, interactionDelay: 0 }),
         keymap.of([

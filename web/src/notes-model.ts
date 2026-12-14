@@ -85,5 +85,28 @@ export function needsTitleHeading(text: string, title: string): boolean {
   const first = body.split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
   const m = /^#\s+(.+?)\s*#*\s*$/.exec(first.trim());
   const norm = (s: string) => s.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
-  return !m || norm(m[1]) !== norm(title);
+  if (m) return norm(m[1]) !== norm(title);
+  return titleFromBody(first) !== title.trim(); // primera línea normal que ya dice el título: no se repite
+}
+
+/** Las notas nuevas nacen sin pedir título; se nombran solas con su primera línea al salir de ellas. */
+export const UNTITLED = "Sin título";
+
+export function isUntitledPath(path: string): boolean {
+  const base = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  return new RegExp(`^${UNTITLED}(?: \\d+)?$`).test(base);
+}
+
+/** Primera línea con texto, sin marcas de markdown ni caracteres prohibidos en un nombre de archivo; máx. 60. */
+export function titleFromBody(body: string): string | null {
+  const first = body.split(/\r?\n/).find((l) => l.trim()) ?? "";
+  const t = first
+    .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|>\s*)/, "")
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a)
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`~]/g, "")
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, " ")
+    .replace(/\s+/g, " ").trim().replace(/^\.+|\.+$/g, "");
+  if (!t) return null;
+  return t.length > 60 ? `${t.slice(0, 60).trim()}…` : t;
 }

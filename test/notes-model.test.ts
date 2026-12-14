@@ -71,3 +71,23 @@ test("título visible: se muestra si el texto no empieza ya por ese mismo títul
   assert.equal(needsTitleHeading("---\nid: x\n---\n# Otra cosa\n", "Presupuesto cocina"), true, "un encabezado distinto no es el título");
   assert.equal(needsTitleHeading("", "Vacía"), true);
 });
+
+test("nota sin título: el título sale de la primera línea al salir", async () => {
+  const { UNTITLED, isUntitledPath, titleFromBody } = await import("../web/src/notes-model.ts");
+  assert.equal(UNTITLED, "Sin título");
+  assert.equal(isUntitledPath("Notas/Sin título.md"), true);
+  assert.equal(isUntitledPath("Notas/Temas/Sin título 3.md"), true);
+  assert.equal(isUntitledPath("Notas/Sin título de verdad.md"), false);
+  assert.equal(titleFromBody("\n\n# Ideas para el **viaje**\nmás"), "Ideas para el viaje");
+  assert.equal(titleFromBody("- [ ] comprar [[Pan]] y leche"), "comprar Pan y leche");
+  assert.equal(titleFromBody("a".repeat(90)), "a".repeat(60) + "…");
+  assert.equal(titleFromBody("  \n "), null);
+  assert.equal(titleFromBody("Ruta: a/b?"), "Ruta a b", "sin caracteres que no valen en un nombre de archivo");
+});
+
+test("needsTitleHeading: si la primera línea ya es el título (nota nombrada sola), no se repite", async () => {
+  const { needsTitleHeading } = await import("../web/src/notes-model.ts");
+  assert.equal(needsTitleHeading("Ideas para el viaje a Lisboa\nVer Alfama", "Ideas para el viaje a Lisboa"), false);
+  assert.equal(needsTitleHeading("**Ideas** para el viaje\nmás", "Ideas para el viaje"), false);
+  assert.equal(needsTitleHeading("Otra cosa\nIdeas", "Ideas"), true);
+});

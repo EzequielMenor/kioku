@@ -94,7 +94,13 @@ export function DatabaseView({ path, rev, go, guard, say }: { path: string; rev:
   const saved = db.views.find((v) => v.name === (viewName ?? db.views[0].name)) ?? db.views[0];
   const view = draft ?? saved;
   const kind = view.kind;
-  const edit = (patch: Partial<View>) => setDraft({ ...view, ...patch });
+  // Escritorio: cada cambio (tipo, orden, filtros, columnas) se guarda solo en la vista en curso; sin «Guardar vista».
+  // Móvil: queda como borrador local, como antes (las vistas se gestionan desde el ordenador).
+  const edit = (patch: Partial<View>) => {
+    const next = { ...view, ...patch };
+    setDraft(next);
+    if (!isMobile()) void guard(() => api("POST", "/api/database/view", { path, view: { ...next, name: saved.name } }));
+  };
   const pick = (n: string) => { setViewName(n); setDraft(null); lsSet(`db.view.${path}`, n); };
 
   const setCell = (row: ResultRow, key: string, value: unknown) =>
@@ -113,7 +119,7 @@ export function DatabaseView({ path, rev, go, guard, say }: { path: string; rev:
   };
 
   const saveView = async () => {
-    const name = await askText({ title: "Guardar vista", placeholder: "Nombre de la vista", confirm: "Guardar" });
+    const name = await askText({ title: "Nueva vista", placeholder: "Nombre (p. ej. Pendientes)", confirm: "Crear" });
     if (!name) return;
     const exists = db.views.some((v) => v.name === name);
     if (exists && !(await askConfirm({ title: `Reemplazar «${name}»`, body: "Ya existe una vista con ese nombre.", confirm: "Reemplazar" }))) return;
@@ -154,28 +160,25 @@ export function DatabaseView({ path, rev, go, guard, say }: { path: string; rev:
     <div class="page wide">
       <header class="page-head">
         <h1>{db.icon && <span class="db-head-icon" aria-hidden="true">{db.icon}</span>}{db.title}</h1>
-        <div class="row">
-          {!isMobile() && !tracker && <button type="button" onClick={() => setCustom(!custom)} aria-expanded={custom}>Personalizar</button>}
-          {!tracker && <button type="button" onClick={() => setPanel(!panel)} aria-expanded={panel}>Filtros y orden{view.filter.length + view.sort.length ? ` · ${view.filter.length + view.sort.length}` : ""}</button>}
-        </div>
       </header>
 
-      <div class="row dbbar">
-        <div class="seg" role="tablist" aria-label="Vistas">
-          {db.views.map((v) => <button key={v.name} role="tab" aria-selected={!draft && v.name === saved.name} class={!draft && v.name === saved.name ? "on" : ""} onClick={() => pick(v.name)}>{v.name}</button>)}
-        </div>
-        {!tracker && <span class="muted small">Mostrar como</span>}
-        {!tracker && <div class="seg" role="tablist" aria-label="Tipo de vista">
+      {/* Una sola barra: vistas guardadas (solo si hay más de una) · cómo se ve · acciones. Los cambios se guardan solos. */}
+      <div class="dbbar">
+        {(db.views.length > 1 || !isMobile()) && (
+          <div class="db-views" role="tablist" aria-label="Vistas">
+            {db.views.length > 1 && db.views.map((v) => <button key={v.name} role="tab" aria-selected={v.name === saved.name} class={`db-view ${v.name === saved.name ? "on" : ""}`} onClick={() => pick(v.name)}>{v.name}</button>)}
+            {!isMobile() && !tracker && <button type="button" class="db-view add" title="Guardar esta forma de ver la base con otro nombre" onClick={() => void saveView()}>+ Vista</button>}
+          </div>
+        )}
+        {!tracker && <div class="seg" role="tablist" aria-label="Mostrar como">
           {(["table", "board", "list"] as const).map((k) => <button key={k} role="tab" aria-selected={kind === k} class={kind === k ? "on" : ""} onClick={() => edit({ kind: k })}>{{ table: "Tabla", board: "Tablero", list: "Lista" }[k]}</button>)}
         </div>}
+        <span class="db-spacer" />
+        {!tracker && <button type="button" class="subtle" onClick={() => setPanel(!panel)} aria-expanded={panel}>Filtrar y ordenar{view.filter.length + view.sort.length ? ` · ${view.filter.length + view.sort.length}` : ""}</button>}
         {menu && !tracker && <AddPropertyButton ctx={menu} variant="btn" labelText="+ Columna" />}
-        {draft ? (
-          <>
-            <span class="chip accent">Cambios sin guardar</span>
-            {!isMobile() && <button class="primary" onClick={() => void saveView()}>Guardar vista</button>}
-            <button onClick={() => setDraft(null)}>Descartar</button>
-          </>
-        ) : db.views.length > 1 && !isMobile() && <button class="subtle" onClick={() => void deleteView()}>Borrar vista</button>}
+        {!isMobile() && !tracker && <button type="button" class="subtle" onClick={() => setCustom(!custom)} aria-expanded={custom} title="Nombre, icono, de dónde salen las filas y propiedades">Ajustes</button>}
+        {isMobile() && draft && <button class="subtle" onClick={() => setDraft(null)}>Deshacer cambios</button>}
+        {db.views.length > 1 && !isMobile() && <button class="subtle" title={`Borrar la vista «${saved.name}»`} onClick={() => void deleteView()}>Borrar vista</button>}
       </div>
 
       {db.warnings.length > 0 && <div class="notice warn" role="status">{db.warnings.map((w) => <div key={w}>{w}</div>)}</div>}

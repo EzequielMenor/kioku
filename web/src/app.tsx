@@ -28,7 +28,7 @@ import type { QueuedCapture, StoredMutation } from "./offline/store.ts";
 import { NoteView } from "./note-view.tsx";
 import { KioBox, KioRecent } from "./kio-box.tsx";
 import { HabitsToday } from "./db-trackers.tsx";
-import { extractFolders, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows } from "./notes-model.ts";
+import { UNTITLED, extractFolders, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows } from "./notes-model.ts";
 import { priorityLabel } from "./priority.ts";
 import { OpView } from "./proposal-ops.tsx";
 import { currentState, disablePush, enablePush, type PushState } from "./push.ts";
@@ -223,11 +223,8 @@ function App() {
   const openContext = (path: string) => { setCtxPath(path); setOverlay("context"); };
 
   const newNote = async (type: "note" | "project" | "resource", folder?: string) => {
-    const title = await askText(type === "project"
-      ? { title: "Nuevo proyecto", placeholder: "Nombre del proyecto", confirm: "Crear" }
-      : type === "resource"
-        ? { title: "Nuevo recurso", placeholder: "Título del recurso", confirm: "Crear" }
-        : { title: "Nueva nota", placeholder: "Título de la nota", confirm: "Crear" });
+    // Notas y recursos se abren al momento, en blanco: el título sale de la primera línea al salir (note-view).
+    const title = type === "project" ? await askText({ title: "Nuevo proyecto", placeholder: "Nombre del proyecto", confirm: "Crear" }) : UNTITLED;
     if (!title) return;
     await guard(async () => {
       if (type === "project") {

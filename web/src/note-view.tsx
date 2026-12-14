@@ -1,3 +1,4 @@
+import { Popover } from "./popover.tsx";
 import { askConfirm } from "./dialogs.tsx";
 import { isMobile } from "./role.ts";
 import { Fragment } from "preact";
@@ -13,7 +14,7 @@ import { loadMutations, persistDraft, readDraft, setTaskStatus, submitMutation }
 import { parseNote } from "../../src/core/markdown.ts";
 import { materializeTask, reconcileTaskAcknowledgement } from "./offline/mobile-editing.ts";
 import type { TaskStatus } from "./offline/store.ts";
-import { needsTitleHeading } from "./notes-model.ts";
+import { isUntitledPath, titleFromBody, needsTitleHeading } from "./notes-model.ts";
 import { sendToKio } from "./assistant.tsx";
 import { MOD } from "./keys.ts";
 import { KIO_NOTE_ACTIONS, kioNotePrompt, type KioNoteAction } from "./kio-actions.ts";
@@ -372,7 +373,11 @@ function KioNoteActions({ path, go, beforeAsk }: { path: string; go(route: strin
     <section class="kio-note" aria-label="Pedir a Kio">
       <h3>Kio</h3>
       <div class="kio-note-actions">
-        {KIO_NOTE_ACTIONS.map((a) => <button key={a.id} type="button" class="pill" title={a.hint} disabled={busy} onClick={() => void ask(a.id)}>{a.label}</button>)}
+        {KIO_NOTE_ACTIONS.map((a) => (
+          <button key={a.id} type="button" class="kio-act" title={a.hint} disabled={busy} onClick={() => void ask(a.id)}>
+            <span class="kio-act-label">{a.label}</span><span class="kio-act-hint">{a.hint}</span>
+          </button>
+        ))}
       </div>
       {error && <p class="notice bad small" role="alert">{error}</p>}
     </section>
@@ -388,6 +393,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [iconsOpen, setIconsOpen] = useState(false);
+  const iconBtn = useRef<HTMLButtonElement>(null);
 
   const mark = (st: SaveState, m = "") => { setState(st); setMsg(m); };
 
@@ -427,6 +433,23 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
     mark("saved");
   };
 
+  /**
+   * Al salir de una nota «Sin título»: si se escribió algo, toma su primera línea como título (y nombre de archivo);
+   * si quedó vacía, va a la papelera (recuperable) para no dejar notas en blanco por ahí.
+   */
+  const nameUntitled = async (body: string, saving: Promise<void>) => {
+    await saving;
+    const t = titleFromBody(body);
+    try {
+      if (!t) {
+        const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
+        if (!splitNote(d.text).body.trim()) await api("POST", "/api/note/delete", { path });
+        return;
+      }
+      await api("POST", "/api/note/rename", { path, title: t, fileName: cleanSlugName(t), hash: s.current.hash });
+    } catch { /* si falla, la nota se queda como «Sin título»: no se pierde nada */ }
+  };
+
   // Crear el editor al abrir la nota; guardar pendiente y destruirlo al salir.
   useEffect(() => {
     let dead = false;
@@ -442,6 +465,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
         c.editor = createEditor(host.current, body, {
           onChange: () => { c.dirty = true; mark("dirty"); clearTimeout(c.timer); c.timer = window.setTimeout(() => void save(), 800); },
           onSave: () => void save(),
+          ...(isUntitledPath(path) ? { placeholder: "Empieza a escribir: la primera línea será el título de la nota" } : {}),
           onFollow: async (target) => {
             const r = await api<{ path: string | null }>("GET", `/api/resolve?q=${encodeURIComponent(target)}`);
             if (r.path) go(`/nota/${r.path}`);
@@ -458,9 +482,10 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
     );
     return () => {
       dead = true;
-      if (c.dirty && c.editor) void save();
-      clearTimeout(c.timer);
       const ed = c.editor;
+      if (isUntitledPath(path) && ed) void nameUntitled(ed.getBody(), c.dirty ? save() : Promise.resolve());
+      else if (c.dirty && ed) void save();
+      clearTimeout(c.timer);
       // destruir tras iniciar el guardado (que ya capturó el cuerpo)
       setTimeout(() => ed?.destroy(), 0);
       c.editor = null;
@@ -535,13 +560,27 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
       <div class="note-main">
         <header class="note-head">
           <div class="note-head-left">
-            {curIcon && <span class="note-head-icon" aria-hidden="true">{curIcon}</span>}
+            {n && !n.fmError && (
+              <button type="button" ref={iconBtn} class={`icon-pick ${curIcon ? "set" : ""}`} aria-expanded={iconsOpen} title={curIcon ? "Cambiar icono" : "Añadir icono"} onClick={() => setIconsOpen(!iconsOpen)}>
+                {curIcon || <span class="icon-add">☺︎ Icono</span>}
+              </button>
+            )}
+            {iconsOpen && (
+              <Popover anchor={iconBtn.current} label="Icono de la nota" onClose={() => setIconsOpen(false)}>
+                <div class="icon-grid" role="group" aria-label="Icono de la nota">
+                  {NOTE_ICONS.map((ic) => (
+                    <button key={ic || "none"} type="button" class={`icon-opt ${curIcon === ic ? "on" : ""}`} title={ic ? `Usar ${ic}` : "Sin icono"}
+                      onClick={() => { setIconsOpen(false); void setProp({ icon: ic || null }); }}>{ic || "×"}</button>
+                  ))}
+                </div>
+              </Popover>
+            )}
             <div class="crumbs" title={path}>{folderCrumb(path)}</div>
             {canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}
           </div>
           <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>
         </header>
-        {n && needsTitleHeading(info?.text ?? "", n.title) && <h1 class="note-title">{n.title}</h1>}
+        {n && needsTitleHeading(info?.text ?? "", n.title) && !isUntitledPath(path) && <h1 class="note-title">{n.title}</h1>}
         {renaming && n && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleRename} />}
         {state === "conflict" && (
           <div class="banner warn" role="alert">
@@ -593,21 +632,6 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
               <ExtraProps fm={fm} type={n.type} setProp={setProp} />
               {!n.fmError && (
                 <>
-                  <dt>Icono</dt>
-                  <dd>
-                    <button type="button" class="icon-toggle" aria-expanded={iconsOpen} onClick={() => setIconsOpen(!iconsOpen)}>{curIcon || "Ninguno"} <span aria-hidden="true">▾</span></button>
-                    {iconsOpen && <div class="icon-row" role="group" aria-label="Icono de la nota">
-                      {NOTE_ICONS.map((ic) => (
-                        <button
-                          key={ic || "none"}
-                          type="button"
-                          class={`icon-opt ${curIcon === ic ? "on" : ""}`}
-                          title={ic ? `Usar ${ic}` : "Sin icono"}
-                          onClick={() => { setIconsOpen(false); void setProp({ icon: ic || null }); }}
-                        >{ic || "×"}</button>
-                      ))}
-                    </div>}
-                  </dd>
                   <dt>Etiquetas</dt>
                   <dd>
                     <ChipListEditor
@@ -630,6 +654,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
                 <label class="more-label">Propiedad nueva</label>
                 <AddProp setProp={setProp} />
                 {canRename && <button type="button" class="link small" onClick={() => setRenaming(true)}>Renombrar o mover archivo →</button>}
+                {!isMobile() && <button type="button" class="link small danger-link" onClick={() => void trash()}>Mover a la papelera</button>}
               </details>
             )}
             {n.type === "project" && !embedded && <button class="link" onClick={() => go(`/proyecto/${path}`)}>Abrir panel del proyecto →</button>}
@@ -655,7 +680,6 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
         {(info?.related ?? []).length > 0 && (
           <LinkList title="Relacionadas sin enlazar" empty="" items={info!.related!.map((r) => ({ path: r.path, title: r.title, context: `En común: ${r.shared.slice(0, 4).join(", ")}` }))} go={go} />
         )}
-        {!isMobile() && <section><button class="danger" onClick={() => void trash()}>Mover a la papelera</button></section>}
       </aside>
     </div>
   );

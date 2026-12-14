@@ -86,7 +86,7 @@ test("navegador · nota: renombrar título, .md y carpeta, personalizar propieda
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".rename-btn") && !!document.querySelector(".cm-content")`), "editor de nota");
 
     // Agrega un icono y una etiqueta desde el panel lateral de la nota
-    await t.p.ev(`document.querySelector(".icon-toggle")?.click()`);
+    await t.p.ev(`document.querySelector(".icon-pick")?.click()`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".icon-opt")`), "selector de iconos abierto");
     await t.p.ev(`(() => { const b = [...document.querySelectorAll(".icon-opt")].find((x) => x.textContent.trim() === "🧠"); if (b) b.click(); })()`);
     await until(() => t.p.ev<boolean>(`document.querySelector(".note-head-icon")?.textContent.trim() === "🧠"`), "icono aplicado");
@@ -153,7 +153,7 @@ test("navegador · la nota ofrece acciones de Kio y notas relacionadas sin enlaz
     await t.j.createNote({ title: "Kéfir de agua", body: "Otra fermentación con bacterias y levaduras.\n" });
     await t.p.ev(`location.hash = "#/nota/Notas/Kombucha casera.md"`);
     await until(() => t.p.ev<boolean>(`document.querySelectorAll(".kio-note-actions button").length === 4`), "acciones de Kio");
-    const labels = await t.p.ev<string[]>(`[...document.querySelectorAll(".kio-note-actions button")].map((b) => b.textContent ?? "")`);
+    const labels = await t.p.ev<string[]>(`[...document.querySelectorAll(".kio-note-actions .kio-act-label")].map((b) => b.textContent ?? "")`);
     assert.deepEqual(labels, ["Resumir", "Mejorar redacción", "Continuar escribiendo", "Sugerir conexiones"]);
     await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".note-side h3")].some((h) => h.textContent === "Relacionadas sin enlazar")`), "relacionadas");
     assert.ok(await t.p.ev<boolean>(`[...document.querySelectorAll(".note-side a")].some((a) => a.textContent === "Kéfir de agua")`));
