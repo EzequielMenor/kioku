@@ -309,3 +309,14 @@ test("API grafo: devuelve solo notas de conocimiento (note/resource) por defecto
     assert.deepEqual(q.database.source, { folder: "Libros/", type: null, tags: ["lectura"] });
   } finally { await s.done(); }
 });
+
+test("API: /api/note incluye notas relacionadas sin enlazar", async () => {
+  const s = await setup();
+  try {
+    await s.call("POST", "/api/note/create", { title: "Kombucha", body: "fermentación con bacterias y levaduras\n" });
+    await s.call("POST", "/api/note/create", { title: "Kéfir", body: "otra fermentación con bacterias y levaduras\n" });
+    const n = (await s.call("GET", "/api/note?path=" + encodeURIComponent("Notas/Kombucha.md"))).json;
+    assert.deepEqual(n.related.map((r: { path: string }) => r.path), ["Notas/Kéfir.md"]);
+    assert.ok(n.related[0].shared.includes("bacterias"));
+  } finally { await s.done(); }
+});

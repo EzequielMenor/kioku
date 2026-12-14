@@ -141,3 +141,28 @@ test("búsqueda: si no todas las palabras aparecen, completa con las notas que t
     assert.deepEqual(ix.search("¿qué es?"), [], "solo palabras vacías: nada");
   } finally { cleanup(); }
 });
+
+test("notas relacionadas: por contenido compartido, sin la propia nota ni las ya enlazadas", async () => {
+  const { root, cleanup } = tmpVault({
+    "Notas/Fermentación.md": "# Fermentación\nEl kéfir y la kombucha fermentan con bacterias y levaduras. Ver [[Masa madre]].\n",
+    "Notas/Masa madre.md": "# Masa madre\nLa masa madre fermenta con levaduras salvajes y bacterias lácticas.\n",
+    "Notas/Kombucha casera.md": "# Kombucha casera\nReceta de kombucha: té, azúcar y el scoby, una colonia de bacterias y levaduras.\n",
+    "Notas/Yogur.md": "# Yogur\nEl yogur se hace con bacterias lácticas a 43 grados.\n",
+    "Notas/Viajes.md": "# Viajes\nLisboa en primavera, tranvías y miradores.\n",
+  });
+  try {
+    const ix = new Index(":memory:");
+    await ix.sync(new Vault(root));
+    const r = ix.related("Notas/Fermentación.md");
+    const paths = r.map((x) => x.path);
+    assert.equal(paths[0], "Notas/Kombucha casera.md", "la que más comparte va primero");
+    assert.ok(paths.includes("Notas/Yogur.md"));
+    assert.ok(!paths.includes("Notas/Fermentación.md"), "nunca la propia nota");
+    assert.ok(!paths.includes("Notas/Masa madre.md"), "las ya enlazadas no se sugieren");
+    assert.ok(!paths.includes("Notas/Viajes.md"), "sin nada en común no aparece");
+    assert.ok(r[0].shared.includes("kombucha"), "dice qué términos comparte");
+    assert.deepEqual(ix.related("Notas/Masa madre.md").map((x) => x.path).includes("Notas/Fermentación.md"), false, "tampoco si la enlaza la otra");
+    assert.deepEqual(ix.related("No/Existe.md"), []);
+    assert.equal(ix.related("Notas/Fermentación.md", 1).length, 1);
+  } finally { cleanup(); }
+});

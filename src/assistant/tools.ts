@@ -155,6 +155,14 @@ const READ_DEFS: Def[] = [
     },
   },
   {
+    spec: { name: "related_notes", level: "read", description: "Notas que tratan lo mismo que una nota y aún no están enlazadas con ella (por términos en común): {path, title, snippet, shared}. Úsala para sugerir conexiones [[...]].", inputSchema: obj({ path: S, limit: { type: "number" } }, ["path"]) },
+    async run(c, a) {
+      const path = existingNote(c, a.path);
+      c.path = path;
+      return c.j.index.related(path, argInt(a, "limit", 8, 20) + 10).filter((r) => !isExcluded(r.path, c.exclude)).slice(0, argInt(a, "limit", 8, 20));
+    },
+  },
+  {
     spec: { name: "recent_activity", level: "read", description: "Actividad reciente (capturas, ediciones, foco, decisiones) de los últimos N días.", inputSchema: obj({ days: { type: "number" } }) },
     async run(c, a) {
       const since = new Date(Date.now() - argInt(a, "days", 7, 90) * 86_400_000).toISOString();

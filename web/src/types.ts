@@ -24,6 +24,8 @@ export interface NoteInfo {
   backlinks: { path: string; title: string; type: string; context: string }[];
   outgoing: { target: string; path: string | null; title: string | null }[];
   unlinked: { path: string; title: string; type: string; context: string }[];
+  /** Notas afines sin enlazar (no llega en la lectura sin conexión). */
+  related?: { path: string; title: string; type: string; snippet: string; shared: string[] }[];
 }
 export type { UndoRecord } from "../../src/assistant/undo.ts";
 export type { SchemaOp } from "../../src/core/database-schema.ts";

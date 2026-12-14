@@ -421,3 +421,18 @@ test("escritura: convert_capture acepta tÃ­tulo, etiquetas y fecha (Kio ordena Â
     j.close();
   } finally { cleanup(); }
 });
+
+test("herramientas: related_notes sugiere notas afines sin enlazar y respeta las exclusiones", async () => {
+  const { j, call, cleanup } = await setup(["Privado/"]);
+  try {
+    await j.createNote({ title: "Legumbres", body: "Guiso de lentejas y garbanzos, receta de la abuela" });
+    const r = await call("related_notes", { path: "Notas/Legumbres.md" });
+    assert.ok(!r.isError, r.text);
+    const paths = r.json.map((x: { path: string }) => x.path);
+    assert.ok(paths.includes("Notas/Cocina.md"), "comparte lentejas y receta");
+    assert.ok(paths.every((p: string) => !p.startsWith("Privado/")), "lo excluido no aparece");
+    assert.ok(r.json[0].shared.length >= 1);
+    assert.equal((await call("related_notes", { path: "Privado/Secreto.md" })).isError, true);
+    j.close();
+  } finally { cleanup(); }
+});

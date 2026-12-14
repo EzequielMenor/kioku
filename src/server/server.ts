@@ -516,6 +516,7 @@ export async function startServer(
             path: rel, text: r.text, hash: r.hash,
             note: r.note && { title: r.note.title, type: r.note.type, tags: r.note.tags, fm: r.note.fm, fmError: r.note.fmError },
             backlinks: j.index.backlinks(rel), outgoing: j.index.outgoing(rel), unlinked: j.index.unlinkedMentions(rel),
+            related: j.index.related(rel, 6),
           });
         }
         case "/api/proposals": {

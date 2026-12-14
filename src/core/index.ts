@@ -50,6 +50,15 @@ export interface SearchHit {
   score: number;
 }
 
+/** Nota que trata lo mismo que otra sin estar enlazada con ella. `shared`: términos en común (normalizados). */
+export interface RelatedNote {
+  path: string;
+  title: string;
+  type: NoteType;
+  snippet: string;
+  shared: string[];
+}
+
 export interface Backlink {
   path: string;
   title: string;
@@ -106,6 +115,24 @@ const STOPWORDS = new Set(("a al algo algún alguna algunas algunos ante como c�
   "cuantos cuántos cuantas cuántas de del desde donde dónde e el él ella ellas ellos en entre era es esa ese eso esta está este esto estos estas " +
   "fue ha han hay la las le les lo los me mi mí mis muy nos o os para pero por que qué quien quién se sea ser si sí sin sobre soy su sus " +
   "también te tengo tiene tienen tu tú tus un una uno unos unas y ya yo").split(" "));
+
+const NORM_STOPWORDS = new Set([...STOPWORDS].map((w) => normKey(w)));
+
+/** Términos más característicos de una nota: frecuencia en el cuerpo, el título y las etiquetas cuentan triple. */
+function topTerms(title: string, body: string, tags: string[], max: number): string[] {
+  const count = new Map<string, number>();
+  const add = (text: string, weight: number) => {
+    const clean = text.replace(/https?:\/\/\S+/g, " ").replace(/^---[\s\S]*?\n---\n/, " ");
+    for (const w of normKey(clean).split(/[^a-z0-9ñ]+/)) {
+      if (w.length < 4 || /^\d+$/.test(w) || NORM_STOPWORDS.has(w)) continue;
+      count.set(w, (count.get(w) ?? 0) + weight);
+    }
+  };
+  add(body, 1);
+  add(title, 3);
+  add(tags.join(" "), 3);
+  return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, max).map(([w]) => w);
+}
 
 function asString(x: unknown): string | null {
   if (x === null || x === undefined) return null;
@@ -442,6 +469,31 @@ export class Index {
       .filter((h) => h.path !== rel && !linked.has(h.path))
       .slice(0, limit)
       .map((h) => ({ path: h.path, title: h.title, type: h.type, context: contextLine(this.getNote(h.path)?.body ?? "", new Set([key])) || h.snippet }));
+  }
+
+  /**
+   * Notas que tratan lo mismo y aún no están enlazadas (en ningún sentido): se extraen los términos más
+   * característicos de la nota (el título pesa más) y se buscan por FTS/bm25. Determinista y sin red.
+   */
+  related(rel: string, limit = 8): RelatedNote[] {
+    const n = this.getNote(rel);
+    if (!n) return [];
+    const terms = topTerms(n.title, n.body, n.tags, 10);
+    if (!terms.length) return [];
+    const linked = new Set<string>([rel, ...this.backlinks(rel).map((b) => b.path)]);
+    for (const o of this.outgoing(rel)) if (o.path) linked.add(o.path);
+    const hits = this.ftsQuery(terms.map((t) => `"${t}"`).join(" OR "), limit + linked.size + 5, ["title", "body", "tags"]);
+    const out: RelatedNote[] = [];
+    for (const h of hits) {
+      if (linked.has(h.path)) continue;
+      const other = this.getNote(h.path);
+      const words = new Set(normKey(`${h.title} ${other?.body ?? ""} ${(other?.tags ?? []).join(" ")}`).split(/[^a-z0-9ñ]+/));
+      const shared = terms.filter((t) => words.has(t));
+      if (!shared.length) continue;
+      out.push({ path: h.path, title: h.title, type: h.type, snippet: h.snippet, shared });
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 
   /* ---------- búsqueda ---------- */
