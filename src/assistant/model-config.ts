@@ -13,7 +13,7 @@ const OPENCODE_GO_BASE = "https://opencode.ai/inference/go/openai/v1";
 /** API de proveedor de Command Code (planes Go/GOAT/Pro): compatible con OpenAI, clave de commandcode.ai/settings/keys. */
 const COMMANDCODE_BASE = "https://api.commandcode.ai/provider/v1";
 /** Proveedores con endpoint fijo: la URL la pone Kioku, nunca el vault ni el config de Hermes. */
-const FIXED_BASE: Record<string, string> = { "opencode-go": OPENCODE_GO_BASE, commandcode: COMMANDCODE_BASE };
+export const FIXED_BASE: Record<string, string> = { "opencode-go": OPENCODE_GO_BASE, commandcode: COMMANDCODE_BASE };
 
 /** Override que escribe la interfaz de Kioku: es un fichero aparte para no reescribir `assistant.json` (y sus exclusiones). */
 export const MODEL_OVERRIDE_FILE = "assistant-model.json";

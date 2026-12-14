@@ -66,7 +66,8 @@ export class RouterEngine implements AssistantEngine {
   }
 
   /** Modelos del endpoint nativo (para el selector); vacío si el motor vigente no es el nativo. */
-  async models(): Promise<string[]> {
+  async models(provider?: string): Promise<string[]> {
+    if (provider) return this.o.native.models(provider);
     const p = await this.pick();
     return "reason" in p || p.name !== "native" ? [] : this.o.native.models();
   }

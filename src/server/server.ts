@@ -398,8 +398,10 @@ export async function startServer(
         case "/api/assistant/conversations": return send(res, 200, await hub.conversations.list());
         case "/api/assistant/companion": return send(res, 200, await hub.view());
         case "/api/assistant/models": {
-          const engine = opts.assistant?.engine as { models?: () => Promise<string[]> } | undefined;
-          try { return send(res, 200, { models: (await engine?.models?.()) ?? [] }); }
+          const engine = opts.assistant?.engine as { models?: (provider?: string) => Promise<string[]> } | undefined;
+          const provider = q.get("provider") || undefined;
+          if (provider && role !== "full") throw new HttpError(403, "Solo desde el equipo principal");
+          try { return send(res, 200, { models: (await engine?.models?.(provider)) ?? [] }); }
           catch (e) { return send(res, 200, { models: [], error: e instanceof Error ? e.message : String(e) }); }
         }
         case "/api/push/key":

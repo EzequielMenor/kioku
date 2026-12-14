@@ -8,7 +8,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { soulText, type AskInput, type AssistantEngine, type EngineEvent, type EngineInfo } from "./engine.ts";
-import { ModelConfigError, isTrustedHost, resolveModelSettings, resolveProviderSecrets, type ModelSettings } from "./model-config.ts";
+import { FIXED_BASE, ModelConfigError, isTrustedHost, resolveModelSettings, resolveProviderSecrets, type ModelSettings } from "./model-config.ts";
 import type { AssistantSession } from "./session.ts";
 
 /** Proveedores que el motor nativo sabe atender (todos por «chat completions»). El resto sigue yendo por Hermes. */
@@ -337,11 +337,20 @@ export class NativeEngine implements AssistantEngine {
   }
 
   /** Modelos que ofrece el endpoint (`GET /models`), para elegir sin teclear el nombre. */
-  async models(): Promise<string[]> {
-    const { base, headers } = await this.settings();
+  async models(provider?: string): Promise<string[]> {
+    const { base, headers } = provider ? await this.catalogFor(provider) : await this.settings();
     const r = await this.fetch(modelsEndpoint(base), { headers, signal: AbortSignal.timeout(4000) });
     if (!r.ok) throw new Error(`El endpoint respondió ${r.status} al listar modelos`);
     return chatModelIds((await r.json()) as { data?: CatalogEntry[] }).sort();
+  }
+
+  /** Endpoint y clave de un proveedor aún no elegido (solo los de dirección conocida), para listar sus modelos antes de usarlo. */
+  private async catalogFor(provider: string): Promise<{ base: string; headers: Record<string, string> }> {
+    const base = FIXED_BASE[provider] ?? NATIVE_PROVIDERS[provider]?.baseUrl;
+    if (!base) throw new ModelConfigError(`Kioku no puede listar los modelos de "${provider}"`);
+    const secrets = await resolveProviderSecrets({ provider, baseUrl: base }, { userHome: this.userHome, env: this.o.env });
+    const key = Object.values(secrets)[0];
+    return { base, headers: key ? { authorization: `Bearer ${key}` } : {} };
   }
 
   /** Comprobación real y barata: ¿responde el endpoint y tiene el modelo? Se guarda unos segundos para no sondear en cada pulsación. */

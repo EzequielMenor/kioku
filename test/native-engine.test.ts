@@ -81,6 +81,10 @@ test("Command Code usa su API de proveedor, su clave y solo ofrece modelos con c
     },
   } });
   try {
+    // Antes de elegirlo: con la clave ya guardada, la lista se puede pedir para ofrecer un desplegable.
+    assert.deepEqual(await s.engine.models("commandcode"), ["deepseek/deepseek-v4-flash", "sin-lista"]);
+    assert.equal(requests.at(-1)?.headers.get("authorization"), "Bearer test-cmd-key");
+    await assert.rejects(s.engine.models("openai-codex"), /no puede listar/);
     const config = (model: string) => writeFileSync(path.join(s.root, ".kioku", "assistant.json"), JSON.stringify({ model: { provider: "commandcode", default: model } }));
     config("deepseek/deepseek-v4-flash");
     assert.deepEqual(await s.engine.models(), ["deepseek/deepseek-v4-flash", "sin-lista"]);

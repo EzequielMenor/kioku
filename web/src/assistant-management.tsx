@@ -144,14 +144,18 @@ function ModelSection({ data, onData }: { data: ModelResponse; onData(d: ModelRe
   const choice = CHOICES.find((c) => c.id === pick)!;
   const active = current === pick;
 
-  useEffect(() => { setModel(active ? eff?.model ?? "" : ""); setResult(null); }, [pick]);
-  // La lista de modelos la da el propio proveedor, así que solo se pide cuando ya es el que está en uso.
+  useEffect(() => { setModel(active ? eff?.model ?? "" : ""); setResult(null); setTyping(false); }, [pick]);
+  // La lista la da el propio proveedor (con la clave ya guardada, si la necesita); se vuelve a pedir al guardar la clave.
+  const [typing, setTyping] = useState(false);
   useEffect(() => {
-    if (!active || pick === "openai-codex") { setModels([]); return; }
+    setModels([]);
+    if (pick === "openai-codex") return;
     let dead = false;
-    api<{ models: string[] }>("GET", "/api/assistant/models").then((r) => { if (!dead) setModels(r.models ?? []); }, () => { if (!dead) setModels([]); });
+    api<{ models: string[] }>("GET", `/api/assistant/models?provider=${encodeURIComponent(pick)}`).then((r) => { if (!dead) setModels(r.models ?? []); }, () => {});
     return () => { dead = true; };
-  }, [pick, active, data]);
+  }, [pick, data]);
+  const listed = models.length > 0 && !typing;
+  const inList = models.includes(model);
 
   const save = async () => {
     setBusy(true); setResult(null);
@@ -182,9 +186,17 @@ function ModelSection({ data, onData }: { data: ModelResponse; onData(d: ModelRe
           {pick === "commandcode" && <CredentialForm key={pick} data={data} provider={pick} label={choice.title} onData={onData} />}
           <form class="am-form" onSubmit={(e) => { e.preventDefault(); if (!busy) void save(); }}>
             <label>Modelo
-              <input value={model} list="am-model-list" maxLength={200} spellcheck={false} autocomplete="off" required={choice.needsModel} placeholder={choice.modelHint} onInput={(e) => setModel(e.currentTarget.value)} />
-              <datalist id="am-model-list">{models.map((m) => <option key={m} value={m} />)}</datalist>
-              {choice.needsModel && !active && <span class="muted small">Cuando lo guardes podrás elegir de la lista de modelos disponibles.</span>}
+              {listed ? (
+                <select value={inList ? model : ""} onChange={(e) => { const v = e.currentTarget.value; if (v === "\u0000") { setTyping(true); return; } setModel(v); }}>
+                  {!inList && <option value="" disabled>{model ? `${model} (no está en la lista)` : "Elige un modelo…"}</option>}
+                  {models.map((m) => <option key={m} value={m}>{m}</option>)}
+                  <option value={"\u0000"}>Escribir otro…</option>
+                </select>
+              ) : (
+                <input value={model} maxLength={200} spellcheck={false} autocomplete="off" required={choice.needsModel} placeholder={choice.modelHint} onInput={(e) => setModel(e.currentTarget.value)} />
+              )}
+              {typing && models.length > 0 && <button type="button" class="link small" onClick={() => setTyping(false)}>Elegir de la lista</button>}
+              {!listed && !typing && choice.needsModel && <span class="muted small">{pick === "commandcode" ? "No he podido cargar la lista de Command Code: escribe el nombre del modelo." : "Abre Ollama y aparecerá la lista de modelos descargados."}</span>}
             </label>
             <div class="row">
               <button type="submit" class="primary" disabled={busy || (choice.needsModel && !model.trim())}>{busy ? "Guardando…" : active ? "Guardar cambios" : `Usar ${choice.title}`}</button>
