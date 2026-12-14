@@ -3,7 +3,9 @@ import { askConfirm } from "./dialogs.tsx";
 import { deviceRequest, enrollmentLink, enrollmentToken, localQrSvg } from "./device-access-model.ts";
 import "./device-access.css";
 
-interface Device { id: string; name: string; createdAt: string }
+type Access = "mobile" | "computer";
+interface Device { id: string; name: string; createdAt: string; access?: Access }
+const ACCESS_LABEL: Record<Access, string> = { mobile: "Móvil o tablet", computer: "Ordenador · acceso completo" };
 interface ConnectionCheck { id: string; label: string; ok: boolean; detail: string }
 interface Connection { connected: boolean; ready: boolean; canConfigure: boolean; localAdmin: boolean; publicOrigin: string | null; problem: string | null; checks?: ConnectionCheck[] }
 interface ProbeResult { ok: boolean; origin: string | null; ms?: number; reason?: string; status?: number; detail: string }
@@ -17,7 +19,8 @@ export function PrivateDevicesPanel() {
   const [probeResult, setProbeResult] = useState<ProbeResult | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [enrollment, setEnrollment] = useState<{ link: string; expiresAt: string } | null>(null);
+  const [enrollment, setEnrollment] = useState<{ link: string; expiresAt: string; access: Access } | null>(null);
+  const [access, setAccess] = useState<Access>("mobile");
   const [copied, setCopied] = useState(false);
 
   const refresh = async () => {
@@ -43,8 +46,8 @@ export function PrivateDevicesPanel() {
   });
   const enroll = () => run(async () => {
     if (!connection?.publicOrigin) throw new Error("Primero comprueba el acceso privado con Tailscale");
-    const result = await deviceRequest<{ token: string; expiresAt: string }>("POST", "/api/devices/enrollments", {});
-    setEnrollment({ link: enrollmentLink(connection.publicOrigin, result.token), expiresAt: result.expiresAt }); setCopied(false);
+    const result = await deviceRequest<{ token: string; expiresAt: string }>("POST", "/api/devices/enrollments", { access });
+    setEnrollment({ link: enrollmentLink(connection.publicOrigin, result.token), expiresAt: result.expiresAt, access }); setCopied(false);
   });
   const revoke = async (device: Device) => {
     if (!await askConfirm({ title: "Desconectar " + device.name, body: "Se retirará solo su acceso al servidor sin afectar al resto de dispositivos. Los datos que ya descargó pueden seguir en el dispositivo; no es un borrado remoto.", confirm: "Desconectar dispositivo", danger: true })) return;
@@ -87,13 +90,18 @@ export function PrivateDevicesPanel() {
       <h2>Dispositivos conectados</h2>
       {error && <p role="alert" class="bad-text">{error}</p>}
       <div data-device-list>
-        {!loaded ? <p>Cargando accesos…</p> : devices.length === 0 ? <p>Todavía no hay dispositivos con acceso individual.</p> : <ul>{devices.map((device) => <li key={device.id} class="private-device-row"><span><b>{device.name}</b><br /><small>Vinculado: {new Date(device.createdAt).toLocaleDateString()}</small></span><button disabled={busy} onClick={() => void revoke(device)}>Desconectar</button></li>)}</ul>}
+        {!loaded ? <p>Cargando accesos…</p> : devices.length === 0 ? <p>Todavía no hay dispositivos con acceso individual.</p> : <ul>{devices.map((device) => <li key={device.id} class="private-device-row"><span><b>{device.name}</b><br /><small>{ACCESS_LABEL[device.access ?? "mobile"]} · vinculado el {new Date(device.createdAt).toLocaleDateString()}</small></span><button disabled={busy} onClick={() => void revoke(device)}>Desconectar</button></li>)}</ul>}
       </div>
       <p class="muted small">Cada dispositivo tiene su propio acceso: desconectar uno no afecta a los demás.</p>
       {legacy && <p class="muted small">También hay un acceso antiguo con clave compartida, que no identifica cada teléfono. Los nuevos enlaces de este panel sí crean accesos individuales. No se migra ni revoca el acceso antiguo automáticamente.</p>}
+      <fieldset class="device-access-choice" disabled={busy || !connection?.ready}>
+        <legend>¿Qué vas a conectar?</legend>
+        <label><input type="radio" name="device-access" checked={access === "mobile"} onChange={() => setAccess("mobile")} /> <b>Móvil o tablet</b> <small class="muted">Leer, apuntar y editar; lo privado no sale del ordenador.</small></label>
+        <label><input type="radio" name="device-access" checked={access === "computer"} onChange={() => setAccess("computer")} /> <b>Otro ordenador</b> <small class="muted">Acceso completo a tus notas y a Kio. No puede administrar este equipo: dispositivos, conexión, actualizaciones ni claves de Kio.</small></label>
+      </fieldset>
       <button data-enroll-device class="primary" disabled={busy || !connection?.ready} onClick={() => void enroll()}>Añadir dispositivo</button>
       {enrollment && <div class="private-enrollment">
-        <h3>Escanea desde el otro dispositivo</h3>
+        <h3>{enrollment.access === "computer" ? "Abre este enlace en el otro ordenador" : "Escanea desde el otro dispositivo"}</h3>
         <div class="private-qr" role="img" aria-label="Código QR de conexión" dangerouslySetInnerHTML={{ __html: localQrSvg(enrollment.link) }} />
         <p>Vence a las {new Date(enrollment.expiresAt).toLocaleTimeString()}. Solo se puede usar una vez. No lo compartas ni lo publiques.</p>
         <input class="wide-input" aria-label="Enlace de conexión" value={enrollment.link} readOnly onFocus={(e) => e.currentTarget.select()} />
@@ -108,7 +116,7 @@ export function PrivateDevicesPanel() {
 /** Pantalla independiente: canjear un enlace no ejecuta la app ni borra réplicas por un 401 esperado. */
 export function DeviceEnrollment() {
   const token = enrollmentToken(location.hash);
-  const [name, setName] = useState("Mi teléfono");
+  const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submit = async (e: Event) => {
@@ -126,7 +134,7 @@ export function DeviceEnrollment() {
       <h1>¿Cómo llamamos a este dispositivo?</h1>
       <p>Usará un acceso propio que podrás retirar desde el ordenador. Tailscale debe estar conectado en ambos equipos.</p>
       <form onSubmit={(e) => void submit(e)}>
-        <label>Nombre del dispositivo<input class="wide-input" aria-label="Nombre del dispositivo" value={name} maxLength={80} required autoComplete="off" onInput={(e) => setName(e.currentTarget.value)} /></label>
+        <label>Nombre del dispositivo<input class="wide-input" aria-label="Nombre del dispositivo" value={name} maxLength={80} required autoComplete="off" placeholder="p. ej. iPhone, iPad u Omarchy" onInput={(e) => setName(e.currentTarget.value)} /></label>
         <button type="submit" class="primary" disabled={busy || !name.trim()}>{busy ? "Conectando…" : "Conectar este dispositivo"}</button>
       </form>
       {error && <p role="alert" class="bad-text">{error}</p>}

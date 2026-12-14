@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { ModelState } from "../../src/assistant/model-management.ts";
 import { ApiError, api } from "./api.ts";
-import { isMobile } from "./role.ts";
+import { isAdmin, isMobile } from "./role.ts";
 import "./assistant-management.css";
 
 export type ManagementSection = "model" | "status" | "iphone";
@@ -62,11 +62,11 @@ function Dialog({ onClose, children }: { onClose(): void; children: ComponentChi
 
 export function AssistantManagement(props: AssistantManagementProps) {
   // El rol móvil no tiene formulario ni hace ninguna petición de configuración, aunque el componente se invoque por error.
-  if (isMobile()) {
+  if (isMobile() || !isAdmin()) {
     return (
       <Dialog onClose={props.onClose}>
         <h2 id="am-title">Gestión del asistente</h2>
-        <p class="notice">El modelo y la conexión del asistente se gestionan solo desde el portátil, con la clave completa de Kioku.</p>
+        <p class="notice">El modelo y las claves de Kio se gestionan solo en el ordenador principal de Kioku.</p>
         <div class="row end"><button data-autofocus onClick={props.onClose}>Cerrar</button></div>
       </Dialog>
     );

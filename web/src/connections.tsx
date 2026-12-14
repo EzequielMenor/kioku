@@ -3,7 +3,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { DEMO_NOTICE, connectionGuide, describeHealth, probeHealth, recoveryChecklist, safeOrigin, type HealthState } from "./connections-model.ts";
 import { formatAgo, useOffline } from "./offline/runtime.ts";
-import { isMobile } from "./role.ts";
+import { isAdmin, isMobile } from "./role.ts";
 import { PrivateDevicesPanel } from "./device-access.tsx";
 import { UpdateSection } from "./update-panel.tsx";
 
@@ -53,7 +53,13 @@ export function ConnectionsView({ demo = false, mobile = isMobile(), children }:
         </section>
       )}
       {mobile && demo && <p class="muted small">La cola de sincronización no se muestra en la simulación: no hay ordenador al que enviar nada.</p>}
-      {!demo && !mobile && <PrivateDevicesPanel />}
+      {!demo && !mobile && (isAdmin() ? <PrivateDevicesPanel /> : (
+        <section class="card" data-secondary-computer>
+          <div class="eyebrow">Este ordenador</div>
+          <h2>Conectado a tu Kioku principal</h2>
+          <p>Trabajas con las mismas notas y el mismo Kio que en el ordenador principal. Los dispositivos, la conexión, las actualizaciones y el modelo de Kio se gestionan allí; desde allí también puedes desconectar este equipo.</p>
+        </section>
+      ))}
       {!demo && (
         <section class={`card${broken ? " private-recovery-alert" : ""}`} data-connection-recovery>
           <div class="eyebrow">Recuperación</div>
@@ -63,7 +69,7 @@ export function ConnectionsView({ demo = false, mobile = isMobile(), children }:
           </ol>
         </section>
       )}
-      {!demo && !mobile && <UpdateSection />}
+      {!demo && !mobile && isAdmin() && <UpdateSection />}
       <details><summary>Ayuda avanzada y acceso antiguo</summary>
       {connectionGuide(mobile).map((s) => (
         <section class="card" key={s.title}>

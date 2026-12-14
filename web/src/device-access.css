@@ -12,3 +12,8 @@
 .private-probe-ok { color: var(--good, #4c7a32); font-weight: 500; }
 .private-recovery-steps { margin: .5rem 0 0; padding-left: 1.25rem; display: grid; gap: .35rem; }
 .private-recovery-alert { border-color: var(--bad, #b3342b); }
+
+.device-access-choice { border: 0; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
+.device-access-choice legend { font-weight: 600; margin-bottom: 6px; }
+.device-access-choice label { display: grid; grid-template-columns: auto auto 1fr; gap: 2px 8px; align-items: baseline; }
+.device-access-choice label small { grid-column: 2 / -1; }

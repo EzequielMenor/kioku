@@ -84,8 +84,8 @@ test("móvil: la clave del móvil abre la API y /api/session dice qué rol tiene
   const s = await setup();
   try {
     assert.equal((await s.call("GET", "/api/today")).status, 200);
-    assert.deepEqual((await s.call("GET", "/api/session")).json, { role: "mobile" });
-    assert.deepEqual((await s.call("GET", "/api/session", undefined, KEY)).json, { role: "full" });
+    assert.deepEqual((await s.call("GET", "/api/session")).json, { role: "mobile", admin: false });
+    assert.deepEqual((await s.call("GET", "/api/session", undefined, KEY)).json, { role: "full", admin: true });
     assert.equal((await s.call("GET", "/api/session", undefined, null)).status, 401);
     assert.equal((await s.call("GET", "/api/today", undefined, "b".repeat(64))).status, 401);
   } finally { await s.done(); }

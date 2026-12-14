@@ -5,12 +5,18 @@ export type Role = "full" | "mobile";
 
 let role: Role = lsGet("role") === "mobile" ? "mobile" : "full"; // último rol visto: evita el parpadeo de controles al abrir
 
+let admin = lsGet("admin") !== "0"; // ¿es el ordenador principal? Un segundo ordenador emparejado tiene rol completo, sin administración
+
 export const getRole = (): Role => role;
 export const isMobile = (): boolean => role === "mobile";
+/** Ordenador principal: dispositivos, conexión, actualizaciones y modelo de Kio solo se gestionan aquí. */
+export const isAdmin = (): boolean => role === "full" && admin;
 
-export function setRole(r: Role): void {
+export function setRole(r: Role, isAdminDevice = r === "full"): void {
   role = r;
+  admin = isAdminDevice;
   lsSet("role", r);
+  lsSet("admin", isAdminDevice ? "1" : "0");
 }
 
 /**

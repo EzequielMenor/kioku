@@ -143,6 +143,13 @@ export interface ServerHandle {
   close(): Promise<void>;
 }
 
+/** Administración del equipo principal: nunca desde otro ordenador emparejado. */
+export function adminRoute(p: string, q: URLSearchParams): boolean {
+  const under = (base: string) => p === base || p.startsWith(base + "/");
+  return under("/api/devices") || under("/api/connections") || under("/api/update") || under("/api/assistant/model") || under("/api/desktop")
+    || (p === "/api/assistant/models" && q.has("provider"));
+}
+
 export async function startServer(
   j: Kioku,
   opts: {
@@ -172,8 +179,10 @@ export async function startServer(
   const devices = new Devices(j.vault.root);
   const mobileCredential = (given: string | undefined) => {
     const legacy = readMobileKey(j.vault.root);
-    return !!(legacy && keyMatches(legacy, given)) || devices.accepts(given);
+    return !!(legacy && keyMatches(legacy, given)) || devices.accepts(given, "mobile");
   };
+  /** Otro ordenador emparejado: rol completo sobre el conocimiento, nunca administración (releído del disco: revocar es inmediato). */
+  const computerCredential = (given: string | undefined) => devices.accepts(given, "computer");
   const sessions = new SessionRegistry();
   const undo = new UndoStore(j);
   const hub = new CompanionHub(j, undo, opts.agentState);
@@ -240,12 +249,15 @@ export async function startServer(
     // Las relaciones de una actividad pueden cambiar con el flujo abierto: la visibilidad se calcula con cada evento.
     let exclude: string[] | null = null;
     for (const [c, role] of sseClients) {
-      if (role === "mobile") {
+      const credential = sseCredentials.get(c);
+      if (role === "mobile" || credential !== undefined) {
         let paired = false;
-        try { paired = mobileCredential(sseCredentials.get(c)); }
+        try { paired = role === "mobile" ? mobileCredential(credential) : computerCredential(credential); }
         catch { /* Registro inválido: cerrar ese móvil, sin alterar el resultado de una escritura ya realizada. */ }
         if (!paired) { c.end(); sseClients.delete(c); sseCredentials.delete(c); continue; }
       }
+      // Otro ordenador no recibe órdenes del equipo principal (navegar su escritorio, estado de actualizaciones).
+      if (role === "full" && credential !== undefined && (ev.kind === "navigate" || ev.kind === "update")) continue;
       if (role === "full" || mobileEvent(ev, (exclude ??= currentExclude()))) c.write(data);
     }
   });
@@ -272,10 +284,11 @@ export async function startServer(
   }
 
   /** Quién es el que llama: la clave completa, la del móvil (releída del disco: revocar es inmediato) o nadie. */
-  function roleOf(req: http.IncomingMessage): Role | "companion" | null {
+  function roleOf(req: http.IncomingMessage): Role | "companion" | "computer" | null {
     const given = presentedKey(req.headers);
     if (keyMatches(key, given)) return "full";
     if (mobileCredential(given)) return "mobile";
+    if (computerCredential(given)) return "computer";
     // Compañero de escritorio: credencial propia, acotada por lista blanca a conversar, ver el estado y confirmar.
     const ck = readCompanionKey(j.vault.root);
     return ck && keyMatches(ck, given) ? "companion" : null;
@@ -308,10 +321,13 @@ export async function startServer(
     }
   }
 
-  async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL, role: Role, companion = false): Promise<void> {
+  async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL, role: Role, companion = false, admin = true): Promise<void> {
     const m = req.method ?? "GET";
     const p = url.pathname;
     const q = url.searchParams;
+    // Un segundo ordenador lo hace todo con tu conocimiento, pero no administra el equipo principal (dispositivos, conexión,
+    // actualizaciones, modelo y claves de Kio, su escritorio): así, si se pierde, basta con desconectarlo.
+    if (!admin && adminRoute(p, q)) throw new HttpError(403, "Esto solo se gestiona en el ordenador principal de Kioku");
     if (companion && !companionAllowed(m, p)) throw new HttpError(403, "Eso no se puede hacer desde el compañero de escritorio: hazlo en Kioku");
     if (role === "mobile" && !mobileAllowed(m, p)) throw new HttpError(403, "Eso no se puede hacer desde el móvil: hazlo en el portátil");
     if (role === "mobile") {
@@ -365,7 +381,7 @@ export async function startServer(
     if (p === "/api/devices" || p.startsWith("/api/devices/")) {
       if (role !== "full") throw new HttpError(403, "Los dispositivos se gestionan desde el ordenador");
       if (p === "/api/devices" && m === "GET") return sendJson(res, 200, { devices: devices.list(), legacyPaired: !!readMobileKey(j.vault.root) });
-      if (p === "/api/devices/enrollments" && m === "POST") return sendJson(res, 201, devices.enrollment());
+      if (p === "/api/devices/enrollments" && m === "POST") return sendJson(res, 201, devices.enrollment("access" in body ? body.access : "mobile"));
       const match = /^\/api\/devices\/([0-9a-f]{32})$/.exec(p);
       if (match && m === "DELETE") {
         const digest = devices.revoke(match[1]);
@@ -384,7 +400,7 @@ export async function startServer(
     if (m === "GET") {
       switch (p) {
         case "/api/health": return send(res, 200, { ok: true });
-        case "/api/session": return send(res, 200, { role: companion ? "companion" : role });
+        case "/api/session": return send(res, 200, companion ? { role: "companion" } : { role, admin: role === "full" && admin });
         case "/api/assistant/state": {
           const engine = opts.assistant ? await opts.assistant.engine.describe?.().catch(() => null) ?? null : null;
           return send(res, 200, { ...(await hub.state()), engine });
@@ -542,7 +558,7 @@ export async function startServer(
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
           res.write(": ok\n\n");
           sseClients.set(res, role);
-          if (role === "mobile") sseCredentials.set(res, presentedKey(req.headers)!);
+          if (role === "mobile" || !admin) sseCredentials.set(res, presentedKey(req.headers)!);
           req.on("close", () => { sseClients.delete(res); sseCredentials.delete(res); });
           return;
         }
@@ -562,7 +578,7 @@ export async function startServer(
         case "/api/push/subscribe": {
           if (!opts.push) throw new HttpError(404, "Los avisos al móvil no están activados en este daemon");
           const credential = presentedKey(req.headers);
-          await opts.push.add(body.subscription, credential && devices.accepts(credential) ? credentialDigest(credential) : undefined);
+          await opts.push.add(body.subscription, credential && devices.accessOf(credential) !== null ? credentialDigest(credential) : undefined);
           return send(res, 200, { ok: true });
         }
         case "/api/push/unsubscribe": {
@@ -767,6 +783,7 @@ export async function startServer(
             const visible = name === "today" ? (await mobileProposals("pending", ex)).length : 0;
             return send(res, 200, { ...r, text: mobileToolText(r.text, ex, name === "today" ? (o) => { if ("proposals" in o) o.proposals = visible; } : undefined) });
           }
+          if (askedWith.has(sess) && !computerCredential(askedWith.get(sess))) throw new HttpError(401, "Ese ordenador ya no está conectado");
           await loadExclude();
           return send(res, 200, await assistantTools.call(sess, str(body.name, "name"), body.args));
         }
@@ -816,6 +833,7 @@ export async function startServer(
             if (!avail.ok) throw new HttpError(503, avail.reason ?? "El asistente no está disponible");
             await loadExclude();
             const sess = sessions.open("full");
+            if (!admin) askedWith.set(sess, presentedKey(req.headers) ?? ""); // otro ordenador: al desconectarlo, su turno en curso deja de actuar
             const turn = await hub.begin({ conversation: typeof body.conversation === "string" && body.conversation ? body.conversation.slice(0, 120) : undefined, message, surface: companion ? "desktop" : typeof body.surface === "string" ? body.surface : "web", session: sess });
             try {
               await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length });
@@ -930,11 +948,11 @@ export async function startServer(
         const open = url.pathname === "/api/health" || BEARER_ROUTES.has(url.pathname);
         const role = roleOf(req);
         if (!open && !role) throw new HttpError(401, "Falta la clave de Kioku: abre la interfaz con `kioku open` (o `kioku url`)");
-        await api(req, res, url, role === "companion" ? "full" : role ?? "full", role === "companion");
+        await api(req, res, url, role === "companion" || role === "computer" ? "full" : role ?? "full", role === "companion", role !== "computer");
       } else if (req.method === "GET") {
         // Intercambio de clave: /…?k=<clave> deja la cookie y redirige a la ruta limpia (el fragmento #… lo conserva el navegador).
         const given = url.searchParams.get("k") ?? undefined;
-        const valid = keyMatches(key, given) ? key : mobileCredential(given) ? given : null;
+        const valid = keyMatches(key, given) ? key : mobileCredential(given) || computerCredential(given) ? given : null;
         if (valid) {
           url.searchParams.delete("k");
           res.writeHead(302, {

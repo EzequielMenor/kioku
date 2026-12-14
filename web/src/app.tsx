@@ -21,7 +21,7 @@ import { GraphView } from "./graph.tsx";
 import { DemoBar, LandingView } from "./landing.tsx";
 import { extractKey } from "./pairing.ts";
 import { SEAL_PATH } from "./seal.ts";
-import { MOBILE_HIDDEN, getRole, isMobile, setRole } from "./role.ts";
+import { MOBILE_HIDDEN, getRole, isAdmin, isMobile, setRole } from "./role.ts";
 import { discardCapture, formatAgo, loadQueue, retryCapture, startOffline, syncNow, useOffline, wipeOffline, loadMutations, retryMutation, resetMutationPath, setTaskStatus, type OfflineState } from "./offline/runtime.ts";
 import type { TaskStatus } from "./offline/store.ts";
 import type { QueuedCapture, StoredMutation } from "./offline/store.ts";
@@ -128,7 +128,7 @@ function App() {
   const [overlay, setOverlay] = useState<null | "palette" | "capture" | "capture-task" | "help" | "context" | "endfocus" | "more" | "assistant-management">(null);
   const [ctxPath, setCtxPath] = useState<string | null>(null);
   useEffect(() => {
-    const open = () => setOverlay("assistant-management");
+    const open = () => { if (isAdmin()) setOverlay("assistant-management"); };
     window.addEventListener(MANAGE_KIO_EVENT, open);
     return () => window.removeEventListener(MANAGE_KIO_EVENT, open);
   }, []);
@@ -161,8 +161,8 @@ function App() {
   useEffect(() => {
     if (demo) { setRole("full"); return; }
     startOffline(); // sin red el rol sale de lo último visto; startOffline solo actúa en el móvil
-    api<{ role: "full" | "mobile" }>("GET", "/api/session").then(
-      (r) => { const changed = r.role !== getRole(); setRole(r.role); startOffline(); if (changed) setRoleTick((n) => n + 1); },
+    api<{ role: "full" | "mobile"; admin?: boolean }>("GET", "/api/session").then(
+      (r) => { const admin = r.admin !== false && r.role === "full"; const changed = r.role !== getRole() || admin !== isAdmin(); setRole(r.role, admin); startOffline(); if (changed) setRoleTick((n) => n + 1); },
       () => {},
     );
   }, [demo]);
@@ -296,7 +296,7 @@ function App() {
       </nav>
       <div class="content">
         {demo && <DemoBar onReset={() => { resetDemoState(); say("Datos de prueba restaurados."); }} onLanding={() => setRoute("/inicio")} />}
-        {!mobile && !demo && !isLanding && <UpdateBanner go={setRoute} />}
+        {!mobile && !demo && !isLanding && isAdmin() && <UpdateBanner go={setRoute} />}
         {focus?.active && !mobile && <FocusBar focus={focus} onEnd={() => setOverlay("endfocus")} go={setRoute} />}
         <main class={sectionClass}>{mobile && !off.online && <div class="offline-bar" role="status">{off.lastSync ? `Sin conexión · datos de ${formatAgo(off.lastSync, Date.now())}` : "Sin conexión · aún sin copia"}</div>}{tabs && <SectionTabs tabs={tabs} active={subRoute!} />}{view}</main>
       </div>
@@ -969,7 +969,7 @@ function KioSettings({ mobile, onManage }: { mobile: boolean; onManage(): void }
       </h2>
       <p class="muted">{!status.data ? "Comprobando…" : status.data.ok ? (e?.local ? "Responde. Tus notas no salen de tu ordenador." : "Responde. Las notas que lee se envían a ese servidor.") : status.data.reason ?? "No responde."}</p>
       <p class="muted small">Kioku funciona igual sin Kio: puedes escribir, buscar y organizar a mano. Lo que escribas mientras no responde se guarda en «Sin organizar».</p>
-      {!mobile && <div class="row"><button onClick={onManage}>Cambiar modelo…</button><a class="pill" href="#/asistente/actividad">Lo que ha hecho Kio</a></div>}
+      {!mobile && <div class="row">{isAdmin() ? <button onClick={onManage}>Cambiar modelo…</button> : <span class="muted small">El modelo se cambia en el ordenador principal.</span>}<a class="pill" href="#/asistente/actividad">Lo que ha hecho Kio</a></div>}
     </section>
   );
 }
@@ -1062,7 +1062,7 @@ function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; new
   const cmds: PaletteItem[] = [
     ...visibleNav().map((n) => ({ label: `Ir a ${n.label}`, hint: isMobile() ? undefined : `g ${n.key}`, run: () => p.go(n.route) })),
     { label: "Nueva nota", run: p.newNote },
-    ...(isMobile() ? [] : [{ label: "Nuevo proyecto", run: p.newProject }, { label: "Modelo de Kio", run: p.manageAssistant }]),
+    ...(isMobile() ? [] : [{ label: "Nuevo proyecto", run: p.newProject }, ...(isAdmin() ? [{ label: "Modelo de Kio", run: p.manageAssistant }] : [])]),
     { label: "Abrir diario de hoy", run: p.journal },
     { label: "Tema claro", run: () => p.setTheme("light") },
     { label: "Tema oscuro", run: () => p.setTheme("dark") },

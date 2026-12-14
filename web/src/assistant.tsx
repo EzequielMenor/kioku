@@ -6,7 +6,7 @@ import { useApi } from "./hooks.ts";
 import { askConfirm } from "./dialogs.tsx";
 import type { Proposal, UndoRecord } from "./types.ts";
 import { activityOrigin, askErrorText, createChat, type Msg } from "./assistant-chat.ts";
-import { isMobile } from "./role.ts";
+import { isAdmin, isMobile } from "./role.ts";
 import { useOffline } from "./offline/runtime.ts";
 import { AssistantProposals } from "./assistant-proposals.tsx";
 import { KioFace, companion, useCompanion } from "./companion.tsx";
@@ -125,7 +125,7 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
       {status && !status.ok && (
         <div class="notice bad kio-down" role="alert">
           <p><strong>Kio no puede responder todavía.</strong> {status.reason}</p>
-          {!mobile && <button class="primary" onClick={() => window.dispatchEvent(new Event(MANAGE_KIO_EVENT))}>Configurar Kio</button>}
+          {isAdmin() && <button class="primary" onClick={() => window.dispatchEvent(new Event(MANAGE_KIO_EVENT))}>Configurar Kio</button>}
         </div>
       )}
       {offline && <div class="notice bad" role="status">Sin conexión con tu ordenador. Lo que escribas en Hoy se guarda y se envía al volver la red.</div>}

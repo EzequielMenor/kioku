@@ -69,7 +69,7 @@ test("app: no activa la demo por un 404 del daemon y pasa el estado real de la d
   assert.doesNotMatch(app, /lsGet\("kioku\.demo\.active"\)/);
   assert.match(app, /<ConnectionsView [^>]*demo=\{demo\}/);
   // la sesión real sigue pidiéndose con el api() existente y sigue bloqueando ante un 401
-  assert.match(app, /api<\{ role: "full" \| "mobile" \}>\("GET", "\/api\/session"\)/);
+  assert.match(app, /api<\{ role: "full" \| "mobile"; admin\?: boolean \}>\("GET", "\/api\/session"\)/);
   assert.match(app, /UNAUTHORIZED_EVENT/);
 });
 
