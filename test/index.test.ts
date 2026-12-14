@@ -166,3 +166,22 @@ test("notas relacionadas: por contenido compartido, sin la propia nota ni las ya
     assert.equal(ix.related("Notas/Fermentación.md", 1).length, 1);
   } finally { cleanup(); }
 });
+
+test("listNotes con extracto: primera línea útil, sin el título repetido ni marcas de Markdown", async () => {
+  const { root, cleanup } = tmpVault({
+    "Notas/Kombucha.md": "---\ntags: [cocina]\n---\n# Kombucha\n\n**Fermentación** con [[Scoby|el scoby]] y [té negro](https://x.example).\nSegunda línea.\n",
+    "Notas/Vacía.md": "# Vacía\n",
+    "Notas/Lista.md": "# Lista\n- uno\n- [ ] dos\n1. tres\n",
+    "Notas/Larga.md": "a".repeat(400),
+  });
+  try {
+    const ix = new Index(":memory:");
+    await ix.sync(new Vault(root));
+    const by = Object.fromEntries(ix.listNotes({ excerpt: true }).map((n) => [n.path, n.excerpt]));
+    assert.equal(by["Notas/Kombucha.md"], "Fermentación con el scoby y té negro. Segunda línea.");
+    assert.equal(by["Notas/Vacía.md"], "");
+    assert.equal(by["Notas/Lista.md"], "uno dos tres");
+    assert.ok(by["Notas/Larga.md"]!.length <= 141 && by["Notas/Larga.md"]!.endsWith("…"));
+    assert.equal(ix.listNotes()[0].excerpt, undefined, "sin pedirlo no se calcula");
+  } finally { cleanup(); }
+});

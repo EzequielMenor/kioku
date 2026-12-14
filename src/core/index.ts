@@ -116,6 +116,22 @@ const STOPWORDS = new Set(("a al algo algún alguna algunas algunos ante como c�
   "fue ha han hay la las le les lo los me mi mí mis muy nos o os para pero por que qué quien quién se sea ser si sí sin sobre soy su sus " +
   "también te tengo tiene tienen tu tú tus un una uno unos unas y ya yo").split(" "));
 
+/** Vista previa de una nota para listas: texto plano de las primeras líneas, sin el título repetido. Máximo 140 caracteres. */
+export function excerptOf(body: string, title: string): string {
+  const text = body
+    .split("\n")
+    .filter((l, i) => !(i < 3 && /^#\s/.test(l) && normKey(l.replace(/^#+\s*/, "")) === normKey(title)))
+    .map((l) => l.replace(/^\s*(?:[-+*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "").replace(/^\s*#+\s*/, ""))
+    .join(" ")
+    .replace(/!?\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+    .replace(/!?\[\[([^\]]+)\]\]/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`~>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length > 140 ? text.slice(0, 139).trimEnd() + "…" : text;
+}
+
 const NORM_STOPWORDS = new Set([...STOPWORDS].map((w) => normKey(w)));
 
 /** Términos más característicos de una nota: frecuencia en el cuerpo, el título y las etiquetas cuentan triple. */
@@ -375,20 +391,21 @@ export class Index {
     };
   }
 
-  listNotes(opts: { type?: NoteType; prefix?: string; limit?: number } = {}): Omit<NoteRow, "body" | "fm">[] {
+  listNotes(opts: { type?: NoteType; prefix?: string; limit?: number; excerpt?: boolean } = {}): (Omit<NoteRow, "body" | "fm"> & { excerpt?: string })[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (opts.type) { where.push("type=?"); args.push(opts.type); }
     if (opts.prefix) { where.push("path LIKE ?"); args.push(opts.prefix.replace(/[%_]/g, "") + "%"); }
     args.push(opts.limit ?? 1000);
     const rows = this.db
-      .prepare(`SELECT path,uid,type,title,mtime,size,hash,fm_error,tags_json,json_extract(fm_json, '$.icon') AS icon FROM notes ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY mtime DESC LIMIT ?`)
+      .prepare(`SELECT path,uid,type,title,mtime,size,hash,fm_error,tags_json,json_extract(fm_json, '$.icon') AS icon${opts.excerpt ? ", substr(body,1,600) AS head" : ""} FROM notes ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY mtime DESC LIMIT ?`)
       .all(...args) as Record<string, unknown>[];
     return rows.map((r) => ({
       path: r.path as string, uid: (r.uid as string) ?? null, type: r.type as NoteType, title: r.title as string,
       mtime: r.mtime as number, size: r.size as number, hash: r.hash as string, fmError: !!r.fm_error,
       tags: JSON.parse(r.tags_json as string),
       ...(typeof r.icon === "string" && r.icon ? { icon: r.icon } : {}),
+      ...(opts.excerpt ? { excerpt: excerptOf(String(r.head ?? ""), r.title as string) } : {}),
     }));
   }
 
