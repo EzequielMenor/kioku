@@ -13,6 +13,8 @@ export interface BuildInfo {
   repo: string;
   channel: InstallChannel;
   installedAt: string | null;
+  /** Fecha (ISO) del commit con que se construyó; sirve para no ofrecer «actualizar» a un commit más antiguo. */
+  commitDate?: string | null;
   installDir?: string | null;
   binDir?: string | null;
 }
@@ -114,6 +116,7 @@ export function readBuildInfo(appRoot: string, opts?: { inDocker?: boolean }): B
       repo: typeof stamped.repo === "string" && stamped.repo ? stamped.repo : DEFAULT_REPO,
       channel,
       installedAt: typeof stamped.installedAt === "string" ? stamped.installedAt : null,
+      commitDate: typeof stamped.commitDate === "string" && !Number.isNaN(Date.parse(stamped.commitDate)) ? stamped.commitDate : null,
       installDir: typeof stamped.installDir === "string" ? stamped.installDir : null,
       binDir: typeof stamped.binDir === "string" ? stamped.binDir : null,
     };

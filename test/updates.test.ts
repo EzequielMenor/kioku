@@ -417,3 +417,26 @@ test("UI escritorio muestra aviso de actualización y ejecuta Actualizar ahora t
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
+
+test("UpdateManager no ofrece «actualizar» a un commit más antiguo que el instalado (build local por delante de GitHub)", async () => {
+  const { root, cleanup } = tmpVault();
+  const appRoot = path.join(root, "fake-app");
+  mkdirSync(appRoot, { recursive: true });
+  const stamp = (commitDate: string) => writeFileSync(path.join(appRoot, "build-info.json"), JSON.stringify({
+    version: "0.8.0", commit: SHA_OLD, commitDate, ref: "main", repo: "EzequielMenor/kioku", channel: "macos-app", installedAt: "2026-12-14T10:00:00Z",
+  }));
+  try {
+    const mgr = new UpdateManager({
+      home: root, appRoot, now: () => 1_000_000, cacheTtlMs: 60_000,
+      fetcher: async () => new Response(ATOM_SAMPLE, { status: 200, headers: { "content-type": "application/atom+xml" } }),
+      runner: async () => ({ ok: true }), onRestart: () => {}, restartDelayMs: 0,
+    });
+    stamp("2026-12-14T09:00:00Z"); // posterior al último commit publicado (2026-11-15T19:00:00Z)
+    const ahead = await mgr.checkNow();
+    assert.equal(ahead.installed.commitDate, "2026-12-14T09:00:00Z");
+    assert.equal(ahead.updateAvailable, false);
+    stamp("2026-11-01T09:00:00Z"); // anterior: sí hay actualización
+    assert.equal(mgr.snapshot().updateAvailable, true);
+    mgr.close();
+  } finally { cleanup(); }
+});

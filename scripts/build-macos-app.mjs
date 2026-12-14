@@ -2,6 +2,7 @@
 // Construcción local: no descarga, instala ni ejecuta el runtime de otro sistema.
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { DEFAULT_REF, DEFAULT_REPO, readBuildInfo } from "../src/server/build-info.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -68,9 +69,13 @@ try {
   const ref = process.env.KIOKU_BUILD_REF || info.ref || DEFAULT_REF;
   const repo = process.env.KIOKU_BUILD_REPO || info.repo || DEFAULT_REPO;
   writeFileSync(path.join(app, "package.json"), JSON.stringify({ type: "module", private: true, version: info.version }));
+  // Fecha del commit (si se construye desde un checkout): evita ofrecer «actualizar» a un commit publicado más antiguo.
+  const dated = commit ? spawnSync("git", ["-C", root, "log", "-1", "--format=%cI", commit], { encoding: "utf8" }) : null;
+  const commitDate = dated?.status === 0 && !Number.isNaN(Date.parse(dated.stdout.trim())) ? dated.stdout.trim() : undefined;
   writeFileSync(path.join(app, "build-info.json"), JSON.stringify({
     version: info.version,
     commit,
+    commitDate,
     ref,
     repo,
     channel: "macos-app",

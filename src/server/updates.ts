@@ -339,8 +339,12 @@ export class UpdateManager {
     const reason = cannotAutoUpdateMessage(this.installed);
     const canAutoUpdate = reason === null;
     const unknownInstalledCommit = this.installed.commit === null;
+    // Un build local puede ir por delante de GitHub: si el commit publicado no es más reciente que el instalado, no hay nada que actualizar.
+    const builtAt = Date.parse(this.installed.commitDate ?? "");
+    const publishedAt = Date.parse(this.latest?.date ?? "");
+    const remoteIsOlder = Number.isFinite(builtAt) && Number.isFinite(publishedAt) && publishedAt <= builtAt;
     const updateAvailable = this.latest
-      ? (this.installed.commit ? this.installed.commit !== this.latest.commit : canAutoUpdate)
+      ? (this.installed.commit ? this.installed.commit !== this.latest.commit && !remoteIsOlder : canAutoUpdate)
       : false;
     return {
       installed: this.installed,
