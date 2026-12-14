@@ -17,8 +17,19 @@ export const NATIVE_PROVIDERS: Record<string, { baseUrl?: string; label: string 
   custom: { label: "endpoint compatible con OpenAI" },
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", label: "OpenRouter" },
   "opencode-go": { label: "OpenCode Go" },
+  commandcode: { label: "Command Code" },
   deepseek: { baseUrl: "https://api.deepseek.com/v1", label: "DeepSeek" },
 };
+
+type CatalogEntry = { id?: unknown; supported_endpoints?: unknown };
+
+/** IDs del catálogo que este motor puede usar: si el endpoint declara `supported_endpoints` (Command Code), solo los de chat completions. */
+function chatModelIds(j: { data?: CatalogEntry[] }): string[] {
+  return (j.data ?? [])
+    .filter((m) => !Array.isArray(m.supported_endpoints) || m.supported_endpoints.includes("/chat/completions"))
+    .map((m) => m.id)
+    .filter((x): x is string => typeof x === "string");
+}
 
 function modelsEndpoint(base: string): string {
   const url = new URL(base);
@@ -330,8 +341,7 @@ export class NativeEngine implements AssistantEngine {
     const { base, headers } = await this.settings();
     const r = await this.fetch(modelsEndpoint(base), { headers, signal: AbortSignal.timeout(4000) });
     if (!r.ok) throw new Error(`El endpoint respondió ${r.status} al listar modelos`);
-    const j = (await r.json()) as { data?: { id?: unknown }[] };
-    return (j.data ?? []).map((m) => m.id).filter((x): x is string => typeof x === "string").sort();
+    return chatModelIds((await r.json()) as { data?: CatalogEntry[] }).sort();
   }
 
   /** Comprobación real y barata: ¿responde el endpoint y tiene el modelo? Se guarda unos segundos para no sondear en cada pulsación. */
@@ -347,7 +357,7 @@ export class NativeEngine implements AssistantEngine {
       const r = await this.fetch(modelsEndpoint(cfg.base), { headers: cfg.headers, signal: AbortSignal.timeout(4000) });
       if (!r.ok) result = { ok: false, reason: this.explainStatus(r.status, "", cfg) };
       else {
-        const ids = (((await r.json().catch(() => ({}))) as { data?: { id?: unknown }[] }).data ?? []).map((m) => String(m.id));
+        const ids = chatModelIds((await r.json().catch(() => ({}))) as { data?: CatalogEntry[] });
         const wanted = cfg.settings.model!;
         const has = ids.length === 0 || ids.some((id) => id === wanted || id === `${wanted}:latest` || id.split(":")[0] === wanted);
         result = has ? { ok: true } : { ok: false, reason: `El modelo «${wanted}» no está disponible en ${new URL(cfg.base).origin}. Disponibles: ${ids.slice(0, 8).join(", ") || "ninguno"}${cfg.settings.provider === "ollama" ? `. Descárgalo con: ollama pull ${wanted}` : ""}` };

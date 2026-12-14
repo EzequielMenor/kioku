@@ -10,6 +10,10 @@ import { parse as parseYaml } from "yaml";
 
 export const DEFAULT_PROVIDER = "openai-codex";
 const OPENCODE_GO_BASE = "https://opencode.ai/inference/go/openai/v1";
+/** API de proveedor de Command Code (planes Go/GOAT/Pro): compatible con OpenAI, clave de commandcode.ai/settings/keys. */
+const COMMANDCODE_BASE = "https://api.commandcode.ai/provider/v1";
+/** Proveedores con endpoint fijo: la URL la pone Kioku, nunca el vault ni el config de Hermes. */
+const FIXED_BASE: Record<string, string> = { "opencode-go": OPENCODE_GO_BASE, commandcode: COMMANDCODE_BASE };
 
 /** Override que escribe la interfaz de Kioku: es un fichero aparte para no reescribir `assistant.json` (y sus exclusiones). */
 export const MODEL_OVERRIDE_FILE = "assistant-model.json";
@@ -45,6 +49,7 @@ const PROVIDERS: Record<string, ProviderSpec> = {
   "openai-codex": { keys: [] },
   openrouter: { keys: ["OPENROUTER_API_KEY"] },
   "opencode-go": { keys: ["OPENCODE_GO_API_KEY"] },
+  commandcode: { keys: ["COMMANDCODE_API_KEY", "CMD_API_KEY"] },
   anthropic: { keys: ["ANTHROPIC_API_KEY"] },
   gemini: { keys: ["GOOGLE_API_KEY", "GEMINI_API_KEY"] },
   deepseek: { keys: ["DEEPSEEK_API_KEY"] },
@@ -331,9 +336,8 @@ export async function resolveModel(o: { homeDir: string; userHome: string }): Pr
   const model = vault.default ?? (inherit.default !== undefined ? checkModelName(inherit.default, userWhere) : undefined);
   if (model) s.model = model;
   if (effectiveProvider !== DEFAULT_PROVIDER) {
-    const baseUrl = effectiveProvider === "opencode-go"
-      ? OPENCODE_GO_BASE
-      : vault.base_url ?? (inherit.base_url !== undefined ? checkBaseUrl(inherit.base_url, userWhere) : undefined);
+    const baseUrl = FIXED_BASE[effectiveProvider]
+      ?? vault.base_url ?? (inherit.base_url !== undefined ? checkBaseUrl(inherit.base_url, userWhere) : undefined);
     if (baseUrl) s.baseUrl = baseUrl;
     else if (effectiveProvider === "ollama") s.baseUrl = "http://localhost:11434/v1";
     else if (spec.ownBaseUrl) throw new ModelConfigError(`El proveedor "${effectiveProvider}" necesita «base_url» (URL https://, o http:// local): defínelo en .kioku/assistant.json → "model" o en tu config de Hermes`);

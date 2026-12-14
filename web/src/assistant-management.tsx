@@ -23,9 +23,12 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const PROVIDER_LABEL: Record<string, string> = {
   "openai-codex": "Codex (tu suscripción)", openrouter: "OpenRouter", anthropic: "Anthropic", gemini: "Google Gemini", deepseek: "DeepSeek",
-  "opencode-go": "OpenCode Go",
+  "opencode-go": "OpenCode Go", commandcode: "Command Code (plan Go/GOAT)",
   zai: "Z.AI (GLM)", "kimi-coding": "Kimi", minimax: "MiniMax", ollama: "Ollama (local)", "ollama-launch": "Ollama lanzado por Hermes (local)", custom: "Personalizado · endpoint compatible",
 };
+/** Proveedores con endpoint fijo y solo chat completions: el modelo es obligatorio y no hay modo de API que elegir. */
+const FIXED_CHAT: Record<string, string> = { "opencode-go": "ID del modelo de OpenCode Go", commandcode: "ID del modelo de Command Code (p. ej. deepseek/deepseek-v4-flash)" };
+
 const SOURCE_LABEL: Record<string, string> = {
   ui: "Elegido aquí, en Kioku", "assistant.json": "Fichero .kioku/assistant.json", hermes: "Tu configuración de Hermes (~/.hermes/config.yaml)", default: "Valor por defecto (Codex)",
 };
@@ -152,7 +155,7 @@ function ModelSection({ data, onData }: { data: ModelResponse; onData(d: ModelRe
     setBusy(false);
   };
   const save = () => send(
-    { provider, model, api_mode: provider === "opencode-go" ? "chat_completions" : apiMode, ...(info?.ownBaseUrl ? { base_url: baseUrl.trim(), confirm_origin: remote ? confirm : "" } : {}) },
+    { provider, model, api_mode: FIXED_CHAT[provider] ? "chat_completions" : apiMode, ...(info?.ownBaseUrl ? { base_url: baseUrl.trim(), confirm_origin: remote ? confirm : "" } : {}) },
     "Guardado. La próxima pregunta al asistente usará esta selección.",
   );
 
@@ -180,7 +183,7 @@ function ModelSection({ data, onData }: { data: ModelResponse; onData(d: ModelRe
           </select>
         </label>
         <label>Modelo
-          <input value={model} maxLength={200} spellcheck={false} autocomplete="off" required={provider === "opencode-go"} placeholder={provider === "opencode-go" ? "ID del modelo de OpenCode Go" : "Vacío = el modelo por defecto de Hermes"} onInput={(e) => setModel(e.currentTarget.value)} />
+          <input value={model} maxLength={200} spellcheck={false} autocomplete="off" required={!!FIXED_CHAT[provider]} placeholder={FIXED_CHAT[provider] ?? "Vacío = el modelo por defecto de Hermes"} onInput={(e) => setModel(e.currentTarget.value)} />
         </label>
         {info?.ownBaseUrl && (
           <label>Dirección del endpoint
@@ -197,7 +200,7 @@ function ModelSection({ data, onData }: { data: ModelResponse; onData(d: ModelRe
             </label>
           </div>
         )}
-        {provider !== "opencode-go" && <label>Modo de API
+        {!FIXED_CHAT[provider] && <label>Modo de API
           <select value={apiMode} onChange={(e) => setApiMode(e.currentTarget.value)}>
             <option value="">Predeterminado</option>
             {data.apiModes.map((m) => <option key={m} value={m}>{m}</option>)}

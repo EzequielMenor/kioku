@@ -62,6 +62,41 @@ async function setup(script: Reply[], o: { engineOpts?: object; models?: string[
   return { j, srv, root, model, engine, ask, done: async () => { await srv.close(); await model.close(); j.close(); cleanup(); } };
 }
 
+test("Command Code usa su API de proveedor, su clave y solo ofrece modelos con chat completions", async () => {
+  const requests: { url: string; headers: Headers }[] = [];
+  const catalog = [
+    { id: "deepseek/deepseek-v4-flash", supported_endpoints: ["/chat/completions", "/responses"] },
+    { id: "claude-sonnet-5-5", supported_endpoints: ["/messages"] },
+    { id: "sin-lista" },
+  ];
+  const s = await setup([], { engineOpts: {
+    env: { CMD_API_KEY: "test-cmd-key" },
+    fetchFn: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.startsWith("https://")) return fetch(input, init);
+      requests.push({ url, headers: new Headers(init?.headers) });
+      return url.endsWith("/models")
+        ? Response.json({ object: "list", data: catalog })
+        : Response.json({ choices: [{ message: { content: "Hecho." } }] });
+    },
+  } });
+  try {
+    const config = (model: string) => writeFileSync(path.join(s.root, ".kioku", "assistant.json"), JSON.stringify({ model: { provider: "commandcode", default: model } }));
+    config("deepseek/deepseek-v4-flash");
+    assert.deepEqual(await s.engine.models(), ["deepseek/deepseek-v4-flash", "sin-lista"]);
+    assert.equal(requests.at(-1)?.url, "https://api.commandcode.ai/provider/v1/models");
+    assert.deepEqual(await s.engine.available(), { ok: true });
+    assert.equal((await s.ask("Hola")).status, 200);
+    const send = requests.at(-1)!;
+    assert.equal(send.url, "https://api.commandcode.ai/provider/v1/chat/completions");
+    assert.equal(send.headers.get("authorization"), "Bearer test-cmd-key");
+    config("claude-sonnet-5-5");
+    const no = await s.engine.available();
+    assert.equal(no.ok, false);
+    assert.match(no.reason ?? "", /claude-sonnet-5-5/);
+  } finally { await s.done(); }
+});
+
 test("OpenCode Go usa el catálogo oficial y conserva la sesión entre envíos de una conversación", async () => {
   const requests: { url: string; headers: Headers; redirect?: RequestRedirect }[] = [];
   const s = await setup([], { engineOpts: {
