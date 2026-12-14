@@ -1,6 +1,7 @@
 // Kioku Companion dentro de Kioku: el personaje (Kio) flotando en una esquina y un panel compacto para hablarle.
 // Es una vista más del mismo agente: conversación, estado y ajustes vienen del daemon (companion-store), así que
 // lo que se haga aquí aparece igual en la página Asistente y en el compañero de escritorio.
+import { ChatText } from "./chat-text.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, lsGet, lsSet, onChange } from "./api.ts";
 import { CHARACTER_NAME, createFace, themePalette, type Face, type FaceState } from "./companion-face.ts";
@@ -195,7 +196,7 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
 function PanelMessage({ m, say, busy }: { m: MessageView; say: Say; busy: boolean }) {
   return (
     <div class={`bubble ${m.role}${m.error ? " error" : ""}`}>
-      <div class="btext">{m.text}</div>
+      <ChatText text={m.text} markdown={m.role !== "user" && !m.error} />
       {!!m.reads?.length && <div class="kio-reads muted small">Leyó {m.reads.length} {m.reads.length === 1 ? "nota" : "notas"}: {m.reads.slice(0, 3).map((p, i) => <span key={p}>{i > 0 && ", "}<a href={`#/nota/${encodeURI(p)}`}>{p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/, "")}</a></span>)}{m.reads.length > 3 && "…"}</div>}
       {m.actions.map((a) => <PanelAction key={a.id} a={a} say={say} />)}
       {m.proposals.map((p) => <PanelProposal key={p.id} p={p} say={say} busy={busy} />)}

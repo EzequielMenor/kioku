@@ -52,6 +52,8 @@ export class FakeEngine implements AssistantEngine {
       await tool("propose", { title: `Descartar «${inbox[0].title}»`, rationale: "Lo has pedido en el chat", ops: [{ op: "trash", path: inbox[0].path }] });
       return say("Borrar siempre necesita tu aprobación: he dejado una propuesta para que la confirmes.");
     }
+    // Respuesta con markdown, como las de un modelo real: sirve para ver el formato del chat.
+    if (/revisa/i.test(i.message)) return say(`No hice cambios. Resultado:\n\n- **Bandeja:** ${inbox.length} capturas.\n- **Enlaces rotos:** ninguno.\n- **Notas citadas:** \`${inbox[0]?.path ?? "Notas/Hola.md"}\` y [[Kioku MVP]].\n\nSi quieres cambiar algo, *dímelo* y te dejo una propuesta.`);
     if (i.context && /\besto\b|esta nota|qu[eé] veo/i.test(i.message)) return say(`Veo esto: ${i.context.replace(/^\[[^\]]*\]\s*/, "")}`);
     return say(inbox.length ? `Tienes ${inbox.length} capturas en la Bandeja:\n${inbox.map((c) => `· ${c.title}`).join("\n")}` : "La Bandeja está vacía.");
   }

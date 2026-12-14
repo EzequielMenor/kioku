@@ -1,4 +1,5 @@
 // Asistente: conversación con el motor (Hermes en jaula), actividad en vivo y Deshacer por acción.
+import { ChatText } from "./chat-text.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, lsGet, lsSet, onChange } from "./api.ts";
 import { useApi } from "./hooks.ts";
@@ -167,7 +168,7 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
 function Bubble({ m, say }: { m: Msg; say: Say }) {
   return (
     <div class={`bubble ${m.role}${m.error ? " error" : ""}`}>
-      <div class="btext">{m.text}</div>
+      <ChatText text={m.text} markdown={m.role !== "user" && !m.error} />
       {!!m.reads?.length && (
         <details class="reads"><summary>Ha leído {m.reads.length} {m.reads.length === 1 ? "nota" : "notas"}</summary>
           <ul>{m.reads.map((p) => <li key={p}><a href={`#/nota/${enc(p)}`}>{p}</a></li>)}</ul>
