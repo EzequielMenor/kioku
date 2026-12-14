@@ -220,6 +220,9 @@ export class HermesEngine implements AssistantEngine {
   }
   private get hermesBin(): string { return this.o.hermesBin ?? path.join(this.userHome, ".hermes/hermes-agent/venv/bin/hermes"); }
   private get bridgePath(): string { return this.o.bridgePath ?? fileURLToPath(new URL("./bridge.mjs", import.meta.url)); }
+  /** La imagen ya se encontró una vez: no se vuelve a inspeccionar en cada pregunta. */
+  private imageReady = false;
+  private get dockerImage(): string { return (this.o.env ?? process.env).KIOKU_HERMES_IMAGE ?? DOCKER_IMAGE; }
   private get realAuth(): string { return path.join(this.userHome, ".hermes/auth.json"); }
   private get useDocker(): boolean {
     if (this.o.platform) return this.o.platform === "darwin";
@@ -237,6 +240,12 @@ export class HermesEngine implements AssistantEngine {
     if (this.useDocker) {
       if (!onPath(this.o.dockerBin ?? "docker")) return { reason: "El asistente en Mac necesita Docker Desktop activo, su imagen de Hermes descargada y la red de host habilitada. Consultá docs/assistant-macos.md." };
       if (!existsSync(this.dockerHost.slice("unix://".length))) return { reason: "No encuentro el socket local de Docker. Iniciá Docker Desktop; no se ejecutará Hermes sin aislamiento." };
+      if (!this.imageReady) {
+        const image = this.dockerImage;
+        const found = await this.exec(this.o.dockerBin ?? "docker", ["--host", this.dockerHost, "image", "inspect", image], {}, true, 10_000).then(() => true, () => false);
+        if (!found) return { reason: `Falta la imagen de Hermes en Docker. Descárgala una vez con: docker pull ${image} (ocupa varios GB). Si prefieres no usar Docker, elige Command Code u Ollama como modelo de Kio: funcionan sin él.` };
+        this.imageReady = true;
+      }
     } else {
       if (!onPath(this.o.bwrapBin ?? "bwrap")) return { reason: "Falta bubblewrap (bwrap): el asistente solo corre aislado en una jaula. Instálalo con: sudo pacman -S bubblewrap" };
       if (!existsSync(this.hermesBin)) return { reason: `No encuentro Hermes Agent (${this.hermesBin}). Instálalo y autentícalo con tu suscripción.` };
@@ -340,9 +349,13 @@ export class HermesEngine implements AssistantEngine {
       const info = os.userInfo();
       const realAuth = settings.provider === DEFAULT_PROVIDER ? await fs.realpath(this.realAuth) : undefined;
       const lock = path.join(this.userHome, ".hermes/auth.lock");
+      // Docker Desktop solo comparte ciertas carpetas (no /Applications, donde vive Kioku.app): el puente se copia al espacio Kioku.
+      const bridge = path.join(runDir, "kioku-mcp.mjs");
+      await fs.copyFile(this.bridgePath, bridge);
+      await fs.chmod(bridge, 0o444);
       const dockerArgs = buildDockerArgs({
-        hermesDir: source, bridgePath: await fs.realpath(this.bridgePath),
-        image: (this.o.env ?? process.env).KIOKU_HERMES_IMAGE ?? DOCKER_IMAGE,
+        hermesDir: source, bridgePath: bridge,
+        image: this.dockerImage,
         name: `kioku-hermes-${randomBytes(12).toString("hex")}`, cidFile, uid: info.uid, gid: info.gid,
         args, realAuth, authLock: realAuth && existsSync(lock) ? await fs.realpath(lock) : undefined,
         secretNames: Object.keys(secrets),
