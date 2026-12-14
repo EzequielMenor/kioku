@@ -12,6 +12,9 @@ import { KioFace, companion, useCompanion } from "./companion.tsx";
 import { faceState } from "./companion-store.ts";
 import "./assistant-layered.css";
 
+/** Abre la configuración de Kio desde cualquier vista (la escucha app.tsx). */
+export const MANAGE_KIO_EVENT = "kioku:manage-kio";
+
 type Say = (text: string, error?: boolean) => void;
 
 // La conversación vive en memoria del cliente, fuera de la vista: sobrevive a cambiar de pantalla (también
@@ -118,7 +121,12 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
         <button class="ghost" onClick={reset} disabled={busy || !msgs.length}>Nueva conversación</button>
       </header>
 
-      {status && !status.ok && <div class="notice bad">Kio no está disponible: {status.reason}. Puedes seguir escribiendo en Hoy: se guarda en «Sin organizar».</div>}
+      {status && !status.ok && (
+        <div class="notice bad kio-down" role="alert">
+          <p><strong>Kio no puede responder todavía.</strong> {status.reason}</p>
+          {!mobile && <button class="primary" onClick={() => window.dispatchEvent(new Event(MANAGE_KIO_EVENT))}>Configurar Kio</button>}
+        </div>
+      )}
       {offline && <div class="notice bad" role="status">Sin conexión con tu ordenador. Lo que escribas en Hoy se guarda y se envía al volver la red.</div>}
 
       {!ack && (

@@ -2,7 +2,7 @@ import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "./app.css";
 import { UNAUTHORIZED_EVENT, api, lsGet, lsSet, setDemoTransport } from "./api.ts";
-import { AssistantActivity, AssistantMemory, AssistantView } from "./assistant.tsx";
+import { AssistantActivity, AssistantMemory, AssistantView, MANAGE_KIO_EVENT } from "./assistant.tsx";
 import { AssistantManagement } from "./assistant-management.tsx";
 import { Companion, CompanionModeButton, KioFace } from "./companion.tsx";
 import { ConnectionsView } from "./connections.tsx";
@@ -127,6 +127,11 @@ function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [overlay, setOverlay] = useState<null | "palette" | "capture" | "capture-task" | "help" | "context" | "endfocus" | "more" | "assistant-management">(null);
   const [ctxPath, setCtxPath] = useState<string | null>(null);
+  useEffect(() => {
+    const open = () => setOverlay("assistant-management");
+    window.addEventListener(MANAGE_KIO_EVENT, open);
+    return () => window.removeEventListener(MANAGE_KIO_EVENT, open);
+  }, []);
   const [theme, setTheme] = useState(lsGet("theme") ?? "auto");
   const isLanding = route === "/inicio";
   const rev = useRevision((e) => { if (e.kind === "navigate" && e.route) setRoute(e.route); });

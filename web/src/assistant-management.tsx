@@ -124,7 +124,100 @@ function fieldsOf(d: ModelResponse) {
   };
 }
 
+/** Las tres formas de usar Kio que cubren casi todo: suscripción, plan con clave o modelo local. El resto queda en «Otro proveedor». */
+const CHOICES: { id: string; title: string; sub: string; note: string; modelHint: string; needsModel: boolean }[] = [
+  { id: "openai-codex", title: "ChatGPT Plus", sub: "Tu suscripción de ChatGPT", note: "Usa la sesión de ChatGPT que ya iniciaste en Hermes. En Mac se ejecuta aislado dentro de Docker, así que necesita Docker Desktop abierto y la imagen de Hermes descargada.", modelHint: "Vacío = el modelo por defecto de tu suscripción", needsModel: false },
+  { id: "commandcode", title: "Command Code", sub: "Tu plan Go o GOAT", note: "Pega tu clave de commandcode.ai/settings/keys y elige un modelo. No necesita Docker.", modelHint: "Elige o escribe un modelo, p. ej. deepseek/deepseek-v4-flash", needsModel: true },
+  { id: "ollama", title: "En este Mac", sub: "Ollama: privado, sin internet", note: "Necesita la app Ollama abierta y un modelo descargado (por ejemplo, ollama pull qwen3.5:9b). No necesita Docker.", modelHint: "Elige o escribe un modelo, p. ej. qwen3.5:9b", needsModel: true },
+];
+
 function ModelSection({ data, onData }: { data: ModelResponse; onData(d: ModelResponse): void }) {
+  const eff = data.effective;
+  const current = eff?.provider ?? null;
+  const simple = CHOICES.some((c) => c.id === current);
+  const [pick, setPick] = useState(simple ? current! : CHOICES[0].id);
+  const [advanced, setAdvanced] = useState(!simple && current !== null);
+  const [model, setModel] = useState(simple ? eff?.model ?? "" : "");
+  const [models, setModels] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ text: string; bad?: boolean } | null>(null);
+  const choice = CHOICES.find((c) => c.id === pick)!;
+  const active = current === pick;
+
+  useEffect(() => { setModel(active ? eff?.model ?? "" : ""); setResult(null); }, [pick]);
+  // La lista de modelos la da el propio proveedor, así que solo se pide cuando ya es el que está en uso.
+  useEffect(() => {
+    if (!active || pick === "openai-codex") { setModels([]); return; }
+    let dead = false;
+    api<{ models: string[] }>("GET", "/api/assistant/models").then((r) => { if (!dead) setModels(r.models ?? []); }, () => { if (!dead) setModels([]); });
+    return () => { dead = true; };
+  }, [pick, active, data]);
+
+  const save = async () => {
+    setBusy(true); setResult(null);
+    try {
+      const d = await api<ModelResponse>("PUT", "/api/assistant/model", { provider: pick, model: model.trim(), ...(pick === "commandcode" ? { api_mode: "chat_completions" } : {}) });
+      onData(d);
+      setResult(d.readiness.ok ? { text: `Listo: Kio ya usa ${choice.title}.` } : { text: "Guardado. Arriba tienes lo que le falta a Kio.", bad: true });
+    } catch (e) { setResult({ text: errText(e), bad: true }); }
+    setBusy(false);
+  };
+
+  return (
+    <div>
+      <KioStatus data={data} />
+      <h3>¿Con qué piensa Kio?</h3>
+      <div class="am-choices" role="radiogroup" aria-label="Cómo funciona Kio">
+        {CHOICES.map((c) => (
+          <button key={c.id} type="button" role="radio" aria-checked={pick === c.id && !advanced} class={`am-choice ${pick === c.id && !advanced ? "on" : ""}`} onClick={() => { setPick(c.id); setAdvanced(false); }}>
+            <strong>{c.title}</strong>
+            <span>{c.sub}</span>
+            {current === c.id && <em>En uso</em>}
+          </button>
+        ))}
+      </div>
+      {!advanced && (
+        <div class="am-setup">
+          <p class="muted small">{choice.note}</p>
+          {pick === "commandcode" && <CredentialForm key={pick} data={data} provider={pick} label={choice.title} onData={onData} />}
+          <form class="am-form" onSubmit={(e) => { e.preventDefault(); if (!busy) void save(); }}>
+            <label>Modelo
+              <input value={model} list="am-model-list" maxLength={200} spellcheck={false} autocomplete="off" required={choice.needsModel} placeholder={choice.modelHint} onInput={(e) => setModel(e.currentTarget.value)} />
+              <datalist id="am-model-list">{models.map((m) => <option key={m} value={m} />)}</datalist>
+              {choice.needsModel && !active && <span class="muted small">Cuando lo guardes podrás elegir de la lista de modelos disponibles.</span>}
+            </label>
+            <div class="row">
+              <button type="submit" class="primary" disabled={busy || (choice.needsModel && !model.trim())}>{busy ? "Guardando…" : active ? "Guardar cambios" : `Usar ${choice.title}`}</button>
+            </div>
+            {result && <p class={`notice ${result.bad ? "bad" : ""}`} role={result.bad ? "alert" : "status"}>{result.text}</p>}
+          </form>
+        </div>
+      )}
+      <details class="am-advanced" open={advanced} onToggle={(e) => setAdvanced((e.currentTarget as HTMLDetailsElement).open)}>
+        <summary>Otro proveedor (avanzado)</summary>
+        {advanced && <AdvancedModelSection data={data} onData={onData} />}
+      </details>
+    </div>
+  );
+}
+
+const STATUS_NAME: Record<string, string> = { "openai-codex": "ChatGPT Plus", commandcode: "Command Code", ollama: "Ollama, en este Mac" };
+
+/** Una línea honesta arriba del todo: qué usa Kio ahora y si está listo, o qué le falta. */
+function KioStatus({ data }: { data: ModelResponse }) {
+  const eff = data.effective;
+  const name = eff ? STATUS_NAME[eff.provider] ?? PROVIDER_LABEL[eff.provider] ?? eff.provider : null;
+  const ok = data.readiness.ok;
+  return (
+    <div class={`am-status ${ok ? "ok" : "bad"}`} role="status">
+      <strong>{ok ? "Kio está listo" : "Kio no puede responder todavía"}</strong>
+      <span>{name ? <>Usa {name}{eff?.model ? <> · <code>{eff.model}</code></> : null}</> : "Sin configurar"}</span>
+      {!ok && <p>{data.readiness.reason ?? data.error ?? "Revisa la configuración de abajo."}</p>}
+    </div>
+  );
+}
+
+function AdvancedModelSection({ data, onData }: { data: ModelResponse; onData(d: ModelResponse): void }) {
   const ov = data.override.state === "ui" ? data.override : null;
   const eff = data.effective;
   const init = fieldsOf(data);
@@ -267,12 +360,12 @@ function CredentialForm({ data, provider, label, onData }: { data: ModelResponse
     <form class="am-form am-cred" aria-label={`Clave de API de ${label}`} onSubmit={(e) => { e.preventDefault(); if (!busy && value.trim()) void run(() => api<ModelResponse>("PUT", CREDENTIAL_URL, { provider, value }), effective ? "Clave guardada en Kioku. La próxima pregunta al asistente ya la usa." : `Clave guardada en Kioku. Se usará cuando guardes ${label} como modelo.`, true); }}>
       <h3>Clave de API</h3>
       <p class="am-keys" role="status">
-        {effective ? <CredentialLine data={data} /> : stored ? <>Hay una clave de {label} guardada en Kioku</> : <>Aún no hay clave de {label} guardada en Kioku (también se busca <code>{info?.keys[0]}</code> en <code>~/.hermes/.env</code> y en el entorno)</>}
+        {effective ? <CredentialLine data={data} /> : stored ? <>Hay una clave de {label} guardada en Kioku</> : <>Aún no hay clave de {label} guardada.</>}
         {info?.keylessLocal ? " (con un endpoint local es opcional)" : ""}
       </p>
       <label>Pegar la clave de {label}
         <input type="password" value={value} autocomplete="off" spellcheck={false} maxLength={4096} placeholder={stored ? "Pega otra para reemplazar la guardada" : "Pega aquí la clave"} onInput={(e) => setValue(e.currentTarget.value)} />
-        <span class="muted small">Se guarda en este equipo, fuera de tu bóveda, con permisos solo para ti. Kioku no la vuelve a mostrar ni la envía a nadie salvo al proveedor elegido en cada pregunta.</span>
+        <span class="muted small">Se guarda solo en este Mac, fuera de tus notas. Kioku no la vuelve a mostrar.</span>
       </label>
       <div class="row">
         <button type="submit" class="primary" disabled={busy || !value.trim()}>{busy ? "Guardando…" : "Guardar clave"}</button>
