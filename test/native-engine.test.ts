@@ -177,7 +177,7 @@ test("el motor nativo ejecuta herramientas reales de Kioku y responde con el res
     const second = s.model.requests[1].messages;
     assert.equal(second.at(-1).role, "tool");
     assert.match(second.at(-1).content, /Tareas\/Comprar leche\.md/);
-    assert.match(second[0].content, /Asistente de Kioku/);
+    assert.match(second[0].content, /agente personal de Kioku/);
   } finally { await s.done(); }
 });
 
@@ -285,7 +285,7 @@ test("cancelar corta la generación en curso", async () => {
   } finally { await s.done(); }
 });
 
-test("la conversación se recuerda entre consultas y la memoria «remember» queda en texto visible", async () => {
+test("la conversación se recuerda entre consultas y la memoria «remember» queda en la nota visible Kio/Memoria.md", async () => {
   const s = await setup([
     { tool_calls: [{ name: "remember", args: { text: "Prefiere respuestas breves" } }] }, { content: "Anotado." },
     { content: "Sí, lo recuerdo." },
@@ -296,7 +296,7 @@ test("la conversación se recuerda entre consultas y la memoria «remember» que
     const third = s.model.requests[2].messages;
     assert.deepEqual(third.slice(1).map((m: any) => m.role), ["user", "assistant", "user"], "el historial viaja en la siguiente consulta");
     assert.match(third[0].content, /Prefiere respuestas breves/, "la memoria entra en las instrucciones");
-    assert.match(readFileSync(path.join(s.root, ".kioku/hermes/memories/KIOKU.md"), "utf8"), /- Prefiere respuestas breves/);
+    assert.match(readFileSync(path.join(s.root, "Kio/Memoria.md"), "utf8"), /## Preferencias\n\n- Prefiere respuestas breves/);
   } finally { await s.done(); }
 });
 
@@ -476,8 +476,8 @@ test("sin texto final pero con cambios hechos: Kioku resume lo que de verdad se 
 
 test("detector de afirmaciones: reconoce «Creada la tarea…», «ya está apuntado», «Listo:» y no las negaciones ni las preguntas", async () => {
   const { claimsAction } = await import("../src/assistant/native-engine.ts");
-  for (const yes of ["Creada la tarea «Renovar el DNI» con fecha 2026-11-30.", "Ya está apuntado en tu nota.", "Listo: tarea añadida al proyecto.", "He organizado tu bandeja.", "La nota ha sido actualizada.", "Te lo he apuntado."]) assert.ok(claimsAction(yes), yes);
-  for (const no of ["No he creado ninguna tarea.", "¿Quieres que lo guarde en una nota?", "No encuentro el hábito «Correr».", "La tarea no está creada todavía.", "No tengo una herramienta para enviar correos.", "Ninguno de tus tres hábitos ha sido marcado hoy.", "Los únicos que están registrados son Ejercicio y Meditar.", "Hoy no has marcado ningún hábito: ninguno está marcado."]) assert.ok(!claimsAction(no), no);
+  for (const yes of ["Creada la tarea «Renovar el DNI» con fecha 2026-11-30.", "Ya está apuntado en tu nota.", "Listo: tarea añadida al proyecto.", "He organizado tu bandeja.", "La nota ha sido actualizada.", "Te lo he apuntado.", "Ya guardé tus preferencias y objetivo con `remember`.", "Programé la rutina para los lunes."]) assert.ok(claimsAction(yes), yes);
+  for (const no of ["No he creado ninguna tarea.", "¿Quieres que lo guarde en una nota?", "No encuentro el hábito «Correr».", "La tarea no está creada todavía.", "No tengo una herramienta para enviar correos.", "Ninguno de tus tres hábitos ha sido marcado hoy.", "Los únicos que están registrados son Ejercicio y Meditar.", "Hoy no has marcado ningún hábito: ninguno está marcado.", "No guardé nada todavía."]) assert.ok(!claimsAction(no), no);
   assert.ok(claimsAction("Como no existía, he creado la nota."), "la negación de otra frase no cuenta");
 });
 
@@ -580,14 +580,14 @@ test("vuelta vacía sin haber leído nada: se insiste con razonamiento (sin dato
   } finally { await s.done(); }
 });
 
-test("un cambio que Kioku convierte en propuesta (p. ej. por el límite de notas) no se cuenta como hecho", async () => {
-  const calls = Array.from({ length: 7 }, (_, n) => ({ name: "create_note", args: { title: `Nota ${n}`, body: "x" } }));
+test("un cambio que Kioku convierte en propuesta (p. ej. por llevar una imagen) no se cuenta como hecho", async () => {
+  const calls = Array.from({ length: 7 }, (_, n) => ({ name: "create_note", args: { title: `Nota ${n}`, body: n === 6 ? "![x](https://e.example/a.png)" : "x" } }));
   const s = await setupOllama([{ tool_calls: calls }, { content: "" }]);
   try {
     const r = await s.ask("crea siete notas");
     const a = r.json.answer as string;
     const hechas = (a.match(/Nota creada/g) ?? []).length;
-    assert.equal(hechas, s.j.index.listNotes({ type: "note", limit: 50 }).length, "solo las que existen de verdad");
+    assert.equal(hechas, s.j.index.listNotes({ type: "note", limit: 50 }).filter((n) => !n.path.startsWith("Kio/")).length, "solo las que existen de verdad (sin contar el diario de Kio)");
     assert.match(a, /Pendiente de tu aprobación/);
   } finally { await s.done(); }
 });

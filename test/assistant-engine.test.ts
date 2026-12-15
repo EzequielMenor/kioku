@@ -41,7 +41,7 @@ test("config de Hermes: solo clarify + MCP kioku; sin terminal/file/browser/code
   const y = hermesConfigYaml({ toolsets: ["clarify"], daemonUrl: "http://127.0.0.1:47800", token: "tok", bridgePath: "/opt/kioku-mcp.mjs" });
   for (const bad of ["terminal", "file", "browser", "code_execution", "computer_use"]) assert.ok(!y.includes(bad), bad);
   assert.match(y, /cli: \[clarify\]/);
-  assert.match(y, /max_turns: 20/);
+  assert.match(y, /max_turns: 60/);
   assert.match(y, /provider: openai-codex/);
   assert.match(y, /KIOKU_TOKEN: "tok"/);
   assert.match(y, /KIOKU_URL: "http:\/\/127.0.0.1:47800"/);

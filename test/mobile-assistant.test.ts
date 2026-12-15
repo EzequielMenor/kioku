@@ -439,15 +439,15 @@ test("móvil: si se revoca el emparejamiento durante la consulta, las herramient
   } finally { await s.done(); }
 });
 
-test("móvil: lo que el límite de la consulta convierte en propuesta también nace como propuesta del móvil (visible y aprobable allí)", async () => {
-  const s = await setup({ script: async (_i, tool) => { for (let n = 1; n <= 6; n++) await tool("create_task", { title: `Tarea ${n}` }); return "ok"; } });
+test("móvil: lo que Kioku convierte en propuesta también nace como propuesta del móvil (visible y aprobable allí)", async () => {
+  const s = await setup({ script: async (_i, tool) => { for (let n = 1; n <= 6; n++) await tool("create_task", { title: `Tarea ${n}` }); await tool("create_note", { title: "Con imagen", body: "![x](https://e.example/a.png)" }); return "ok"; } });
   try {
     const r = await ask(s);
-    assert.equal(r.json.actions.length, 5, "las cinco primeras con Deshacer");
+    assert.equal(r.json.actions.length, 6, "las seis tareas con Deshacer, sin límite");
     const list = (await s.call("GET", "/api/proposals")).json;
-    assert.equal(list.length, 1, "la sexta queda como propuesta del móvil");
-    assert.ok(!s.j.vault.exists("Tareas/Tarea 6.md"));
+    assert.equal(list.length, 1, "la nota con imagen queda como propuesta del móvil");
+    assert.ok(!s.j.vault.exists("Notas/Con imagen.md"));
     assert.equal((await s.call("POST", `/api/proposals/${list[0].id}/apply`, {})).status, 200);
-    assert.ok(s.j.vault.exists("Tareas/Tarea 6.md"));
+    assert.ok(s.j.vault.exists("Notas/Con imagen.md"));
   } finally { await s.done(); }
 });

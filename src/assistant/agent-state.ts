@@ -32,6 +32,16 @@ export function toolLabel(tool: string, path?: string | null): string {
   if (tool === "recent_activity") return "Repasando tu actividad reciente…";
   if (tool === "propose") return "Preparando una propuesta…";
   if (tool === "create_row") return `Añadiendo una fila${path ? ` a ${path}` : ""}…`;
+  if (tool === "create_rows") return `Añadiendo filas${path ? ` a ${path}` : ""}…`;
+  if (tool === "create_database") return "Creando una base de datos…";
+  if (tool === "update_notes") return "Actualizando varias notas…";
+  if (tool === "edit_note" || tool === "replace_in_note") return `Editando${p}…`;
+  if (tool === "move_notes") return "Renombrando y moviendo notas…";
+  if (tool === "edit_database") return `Ajustando la base${p}…`;
+  if (tool === "move_note") return `Moviendo${p}…`;
+  if (tool === "remember") return "Guardando en su memoria…";
+  if (tool === "delete_notes") return "Preparando un borrado para que lo apruebes…";
+  if (tool.endsWith("_routine") || tool === "list_routines") return "Gestionando rutinas…";
   if (tool.startsWith("create_") || tool.startsWith("add_") || tool === "append_to_note") return `Escribiendo${p}…`;
   if (tool === "set_props" || tool === "set_task_status" || tool === "convert_capture") return `Actualizando${p}…`;
   return `Consultando (${tool})…`;

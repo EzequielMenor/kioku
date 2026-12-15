@@ -17,6 +17,8 @@ import { isExcludedPath, parseAssistantConfig } from "../assistant/policy.ts";
 import { SessionRegistry, type AssistantSession } from "../assistant/session.ts";
 import { AssistantTools } from "../assistant/tools.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
+import { RoutineRunner, RoutineStore, describeSchedule, routinePrompt } from "../assistant/routines.ts";
+import { KioJournal } from "../assistant/journal.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
 import type { PushStore } from "./webpush.ts";
 import { assertMobileItem, calendarDto, calendarRange, hiddenCalendarPaths, mobileAreaCreateDenied, mobileCreateDenied } from "./calendar.ts";
@@ -146,7 +148,7 @@ export interface ServerHandle {
 /** Administración del equipo principal: nunca desde otro ordenador emparejado. */
 export function adminRoute(p: string, q: URLSearchParams): boolean {
   const under = (base: string) => p === base || p.startsWith(base + "/");
-  return under("/api/devices") || under("/api/connections") || under("/api/update") || under("/api/assistant/model") || under("/api/desktop")
+  return under("/api/devices") || under("/api/connections") || under("/api/update") || under("/api/assistant/model") || under("/api/desktop") || under("/api/assistant/routines")
     || (p === "/api/assistant/models" && q.has("provider"));
 }
 
@@ -174,6 +176,8 @@ export async function startServer(
     agentState?: AgentStateOptions;
     /** Kio ordena «Sin organizar» por su cuenta (el daemon real lo activa; las pruebas, solo cuando lo prueban). */
     organize?: boolean;
+    /** El planificador de rutinas de Kio corre solo (el daemon real lo activa; las pruebas lo lanzan a mano). */
+    routines?: boolean;
   },
 ): Promise<ServerHandle> {
   const devices = new Devices(j.vault.root);
@@ -192,7 +196,7 @@ export async function startServer(
     idle: () => !hub.agent.snapshot().busy,
     organize: async (paths) => {
       await loadExclude();
-      const sess = sessions.open("full");
+      const sess = sessions.open("full", "", "routine"); // tarea automática sobre capturas no fiables: no puede programar rutinas
       try {
         await j.log.record("ai.organize", null, { sessionId: sess.id, count: paths.length });
         await opts.assistant!.engine.ask({ message: organizePrompt(paths, (await j.today()).date as string), conversation: "kio-ordena", session: sess, daemonUrl: `http://127.0.0.1:${boundPort}` });
@@ -203,7 +207,40 @@ export async function startServer(
   const ops = new OpsLedger(j.vault);
   const mobileOps = new MobileOperations(j);
   const exclude: string[] = []; // misma referencia que usa AssistantTools; se refresca desde .kioku/assistant.json
-  const assistantTools = new AssistantTools(j, undo, { exclude });
+  const routines = new RoutineStore(j.vault);
+  const journal = new KioJournal(j, undo);
+  const assistantTools = new AssistantTools(j, undo, { exclude, routines });
+  /** Lo que el diario de Kio no debe mencionar: carpetas excluidas del asistente y privadas del móvil (el móvil sí lee el diario). */
+  const journalHidden = async (): Promise<(path: string) => boolean> => {
+    let mobile: string[] = [];
+    try { mobile = parseMobileConfig(await j.vault.readInternal("mobile.json")); } catch { /* roto: se oculta todo lo dudoso */ return () => true; }
+    const all = [...exclude, ...mobile];
+    return (p) => isExcludedPath(p, all);
+  };
+  /** Conversación donde Kio deja lo que hacen sus rutinas (la ves en el panel como cualquier otra). */
+  const ROUTINE_CONVERSATION = "kio-rutinas";
+  const routineRunner = opts.assistant ? new RoutineRunner({
+    store: routines,
+    ready: async () => (await opts.assistant!.engine.available().catch(() => ({ ok: false }))).ok,
+    idle: () => !hub.agent.snapshot().busy,
+    now: () => new Date(),
+    run: async (r) => {
+      await loadExclude();
+      const sess = sessions.open("full", "", "routine");
+      const message = routinePrompt(r, new Date());
+      const turn = await hub.begin({ conversation: ROUTINE_CONVERSATION, message, surface: "routine", session: sess });
+      try {
+        await j.log.record("ai.routine", null, { sessionId: sess.id, op: "run", id: r.id, title: r.title });
+        const { answer } = await opts.assistant!.engine.ask({ message, conversation: ROUTINE_CONVERSATION, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: turn.onEvent, signal: turn.signal });
+        await turn.done(answer);
+        await journal.record({ sessionId: sess.id, request: `Rutina «${r.title}»`, hidden: await journalHidden() }).catch(() => undefined);
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e);
+        await turn.fail(text);
+        throw e;
+      } finally { sessions.close(sess.id); }
+    },
+  }) : null;
   const readAssistantExclude = async (): Promise<string[]> => {
     try {
       return parseAssistantConfig(await j.vault.readInternal("assistant.json")).exclude;
@@ -447,6 +484,10 @@ export async function startServer(
           return send(res, 200, (await undo.list(200)).map((a) => mobileAction(a, ex)).filter((a) => a !== null).slice(0, 50));
         }
         case "/api/assistant/memory": return send(res, 200, await listMemory(j));
+        case "/api/assistant/routines": {
+          if (role === "mobile") throw new HttpError(404, "No existe");
+          return send(res, 200, (await routines.list()).map((r) => ({ ...r, when: describeSchedule(r.schedule) })));
+        }
         case "/api/assistant/tools/list": {
           bearer(req);
           return send(res, 200, assistantTools.specs());
@@ -802,6 +843,32 @@ export async function startServer(
           if (!seen) throw new HttpError(404, "No existe");
           return send(res, 200, mobileAction(await undo.undo(id), []));
         }
+        case "/api/assistant/routines":
+        case "/api/assistant/routines/update":
+        case "/api/assistant/routines/delete":
+        case "/api/assistant/routines/run": {
+          if (role === "mobile") throw new HttpError(404, "No existe");
+          try {
+            if (p === "/api/assistant/routines") return send(res, 200, await routines.create({ title: body.title, prompt: body.prompt, schedule: body.schedule, enabled: body.enabled }, "user"));
+            const id = str(body.id, "id");
+            if (p === "/api/assistant/routines/update") return send(res, 200, await routines.update(id, { title: body.title, prompt: body.prompt, schedule: body.schedule, enabled: body.enabled }));
+            if (p === "/api/assistant/routines/delete") return send(res, 200, await routines.remove(id));
+            if (!routineRunner) throw new HttpError(503, "El asistente no está configurado");
+            if (!(await routines.list()).some((r) => r.id === id)) throw new HttpError(404, "Rutina no encontrada");
+            void routineRunner.tick({ id }).catch(() => undefined); // corre en segundo plano; el resultado llega a «Rutinas de Kio»
+            return send(res, 200, { started: true, conversation: ROUTINE_CONVERSATION });
+          } catch (e) {
+            if (e instanceof AssistantError) throw new HttpError(400, e.message);
+            throw e;
+          }
+        }
+        case "/api/assistant/undo-job": {
+          // Deshace todo lo que hizo Kio en un trabajo (una petición). Solo el escritorio: el móvil deshace acción por acción.
+          if (role === "mobile") throw new HttpError(404, "No existe");
+          const sessionId = str(body.sessionId, "sessionId");
+          if (!/^[0-9a-f]{16}$/.test(sessionId)) throw new HttpError(400, "Trabajo no válido");
+          return send(res, 200, { undone: await undo.undoSession(sessionId) });
+        }
         case "/api/assistant/listening": { hub.agent.listening(body.active !== false); return send(res, 200, { ok: true }); }
         case "/api/assistant/cancel": return send(res, 200, { cancelled: hub.cancel() });
         case "/api/assistant/conversation/new": return send(res, 200, { id: await hub.newConversation() });
@@ -832,7 +899,7 @@ export async function startServer(
             const avail = await opts.assistant.engine.available();
             if (!avail.ok) throw new HttpError(503, avail.reason ?? "El asistente no está disponible");
             await loadExclude();
-            const sess = sessions.open("full");
+            const sess = sessions.open("full", "", admin ? "user" : "computer");
             if (!admin) askedWith.set(sess, presentedKey(req.headers) ?? ""); // otro ordenador: al desconectarlo, su turno en curso deja de actuar
             const turn = await hub.begin({ conversation: typeof body.conversation === "string" && body.conversation ? body.conversation.slice(0, 120) : undefined, message, surface: companion ? "desktop" : typeof body.surface === "string" ? body.surface : "web", session: sess });
             try {
@@ -842,6 +909,7 @@ export async function startServer(
                 context: hub.contextLine(body.context, exclude), onEvent: turn.onEvent, signal: turn.signal,
               });
               const { message: stored } = await turn.done(answer);
+              await journal.record({ sessionId: sess.id, request: message, hidden: await journalHidden() }).catch(() => undefined);
               return send(res, 200, { answer, reads: stored.reads ?? [], actions: stored.actions, conversation: turn.conversation, message: stored });
             } catch (e) {
               const text = e instanceof Error ? e.message : String(e);
@@ -993,6 +1061,7 @@ export async function startServer(
   boundPort = (server.address() as AddressInfo).port;
   port = boundPort;
   organizer?.start();
+  if (opts.routines) routineRunner?.start();
   return {
     port, url: `http://127.0.0.1:${port}`, sessions, assistantTools, key, companion: hub,
     close: () => new Promise((resolve) => {
@@ -1001,6 +1070,7 @@ export async function startServer(
       clearInterval(keepAlive);
       hub.close();
       organizer?.stop();
+      routineRunner?.stop();
       for (const c of sseClients.keys()) c.end();
       server.close(() => resolve());
       server.closeAllConnections();

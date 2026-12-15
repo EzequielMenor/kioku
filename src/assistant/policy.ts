@@ -9,8 +9,8 @@ export class AssistantError extends Error {
   }
 }
 
-/** Notas distintas que una consulta puede modificar sola; a partir de ahí, propuesta. */
-export const MAX_NOTES_PER_QUERY = 5;
+/** Tope de elementos por llamada de una herramienta en bloque (filas, cambios de propiedades): un trabajo grande se hace en varias llamadas. */
+export const MAX_BATCH = 200;
 
 /** Claves que solo el sistema fija: identidad, fecha de creación, tipo y el aparcado del foco. */
 const RESERVED_PROPS: readonly string[] = ["id", "created", "type", "parked"];
@@ -19,8 +19,6 @@ const DB_DEFINITION_PROPS: readonly string[] = ["source", "properties", "views"]
 const PROP_NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} _.\-]{0,59}$/u;
 const MAX_PROP_TEXT = 2000;
 const MAX_PROP_LIST = 50;
-
-const PROTECTED_PREFIXES = ["Notas/Importado/"];
 
 export function checkAssistantPath(rel: unknown, exclude: string[]): string {
   if (typeof rel !== "string" || !rel.toLowerCase().endsWith(".md")) throw new AssistantError("path", "Ruta de nota inválida (debe terminar en .md)");
@@ -51,10 +49,6 @@ export function hideExcluded(v: unknown, exclude: string[]): unknown {
   const bad = (o: object): boolean => ["path", "projectPath"].some((k) => { const x = (o as Record<string, unknown>)[k]; return typeof x === "string" && isExcludedPath(x, exclude); });
   if (Array.isArray(v)) return v.filter((x) => !(x && typeof x === "object" && bad(x))).map((x) => hideExcluded(x, exclude));
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x && typeof x === "object" && !Array.isArray(x) && bad(x) ? null : hideExcluded(x, exclude)]));
-}
-
-export function isProtectedPath(rel: string): boolean {
-  return PROTECTED_PREFIXES.some((p) => rel.startsWith(p));
 }
 
 const isScalar = (v: unknown): boolean =>

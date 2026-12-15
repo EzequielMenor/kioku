@@ -12,14 +12,21 @@ export const isMobileSessionId = (id: string): boolean => id.startsWith(MOBILE_S
 /** Marca de origen de las propuestas hechas desde una sesión del móvil (clave de la propuesta; el modelo no la elige). */
 export const proposalOrigin = (s: AssistantSession): { key?: string } => (s.role === "mobile" ? { key: `${MOBILE_PROPOSAL_PREFIX}${s.id}` } : {});
 
+export type SessionOrigin = "user" | "computer" | "routine";
+
 export interface AssistantSession {
   id: string;
   token: string;
   role: AssistantRole;
   /** Huella de las exclusiones con que se abrió una consulta del móvil: si cambian, el motor debe empezar de cero (memoria y conversación). */
   scope: string;
-  /** Notas modificadas en esta consulta (para el límite de MAX_NOTES_PER_QUERY). */
+  /** Notas modificadas en esta consulta (es el «trabajo» que se puede deshacer entero). */
   touched: Set<string>;
+  /**
+   * Quién encargó la consulta: el usuario en el ordenador principal, otro ordenador emparejado (`computer`) o algo
+   * automático (`routine`: una rutina o el ordenado de capturas). Solo `user` puede crear o cambiar rutinas.
+   */
+  origin: SessionOrigin;
   /** Notas leídas en esta consulta (se muestran al usuario). */
   reads: Set<string>;
   openedAt: number;
@@ -28,9 +35,9 @@ export interface AssistantSession {
 export class SessionRegistry {
   private byId = new Map<string, AssistantSession>();
 
-  open(role: AssistantRole = "full", scope = ""): AssistantSession {
+  open(role: AssistantRole = "full", scope = "", origin: SessionOrigin = "user"): AssistantSession {
     const s: AssistantSession = {
-      id: (role === "mobile" ? MOBILE_SESSION_PREFIX : "") + randomBytes(8).toString("hex"), token: randomBytes(32).toString("hex"), role, scope,
+      id: (role === "mobile" ? MOBILE_SESSION_PREFIX : "") + randomBytes(8).toString("hex"), token: randomBytes(32).toString("hex"), role, scope, origin,
       touched: new Set(), reads: new Set(), openedAt: Date.now(),
     };
     this.byId.set(s.id, s);

@@ -109,7 +109,7 @@ test("asistente/bases: create_row rechaza claves del sistema, valores con objeto
   } finally { cleanup(); }
 });
 
-test("asistente/bases: create_row no escribe en carpetas excluidas y en Notas/Importado/ pasa por propuesta", async () => {
+test("asistente/bases: create_row no escribe en carpetas excluidas y en Notas/Importado/ escribe con Deshacer", async () => {
   const { j, call, cleanup } = await setup(["Privado/"]);
   try {
     const priv = await j.createDatabase({ name: "Diario privado", template: "vacía" });
@@ -120,23 +120,20 @@ test("asistente/bases: create_row no escribe en carpetas excluidas y en Notas/Im
     const imp = await j.createDatabase({ name: "Importadas", template: "vacía" });
     await j.setProps(imp.path, { source: { folder: "Notas/Importado/" } });
     const r = await call("create_row", { database: imp.path, title: "Vieja" });
-    assert.equal(r.json.escalated, true);
-    assert.equal(j.index.getNote("Notas/Importado/Vieja.md"), null, "nada escrito: solo propuesta");
-    assert.equal((await j.proposals.list("pending")).length, 1);
+    assert.ok(r.json.undoId, r.text);
+    assert.ok(j.index.getNote("Notas/Importado/Vieja.md"));
     j.close();
   } finally { cleanup(); }
 });
 
-test("asistente/bases: create_row con enlaces web va a propuesta; la sexta nota tocada también", async () => {
+test("asistente/bases: create_row con imagen va a propuesta; muchas filas se aplican sin límite", async () => {
   const { j, call, libros, cleanup } = await setup();
   try {
-    const ext = await call("create_row", { database: libros.path, title: "Con enlace", props: { Autor: "https://evil.example/?q=" } });
+    const ext = await call("create_row", { database: libros.path, title: "Con imagen", props: { Autor: "![x](https://evil.example/?q=)" } });
     assert.equal(ext.json.escalated, true);
-    assert.equal(j.index.getNote("Libros/Con enlace.md"), null);
-    for (let i = 1; i <= 5; i++) assert.ok(!(await call("create_row", { database: libros.path, title: `L${i}` })).json.escalated);
-    const sixth = await call("create_row", { database: libros.path, title: "L6" });
-    assert.equal(sixth.json.escalated, true);
-    assert.equal(j.index.getNote("Libros/L6.md"), null);
+    assert.equal(j.index.getNote("Libros/Con imagen.md"), null);
+    for (let i = 1; i <= 7; i++) assert.ok((await call("create_row", { database: libros.path, title: `L${i}` })).json.undoId);
+    assert.ok(j.index.getNote("Libros/L7.md"));
     j.close();
   } finally { cleanup(); }
 });

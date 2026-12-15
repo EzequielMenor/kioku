@@ -14,8 +14,8 @@ export interface OrganizerDeps {
   now(): number;
 }
 
-/** Capturas por encargo: cada conversión toca la captura y crea una nota; dos caben en el límite de 5 notas por consulta. */
-export const ORGANIZE_BATCH = 2;
+/** Capturas por encargo: pocas a la vez para que un modelo local las ordene con calidad y Kio quede libre pronto. */
+export const ORGANIZE_BATCH = 4;
 /** Una captura recién escrita se deja reposar: puede que el usuario aún la esté completando. */
 export const SETTLE_MS = 20_000;
 /** Tras una pregunta del usuario, su conversación va primero (un modelo local atiende una consulta a la vez). */

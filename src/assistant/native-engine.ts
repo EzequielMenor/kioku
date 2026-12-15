@@ -82,16 +82,12 @@ class Fatal extends Error {}
 const HISTORY_MESSAGES = 16;
 const HISTORY_CHARS = 4000;
 const MEMORY_CHARS = 4000;
-const MEMORY_FILE = "KIOKU.md";
+const KIO_MEMORY = "Kio/Memoria.md";
+const VAULT_MEMORY_CHARS = 6000;
 const TOOL_RESULT_CHARS = 24_000;
 /** Contexto por defecto para Ollama: el prompt de Kio con sus herramientas ronda los 4.000 tokens y cada resultado suma. */
 export const OLLAMA_NUM_CTX = 16_384;
 
-const REMEMBER_TOOL: ToolSpecDto = {
-  name: "remember",
-  description: "Guarda una preferencia duradera del usuario o de su forma de trabajar (una frase). No es para hechos de notas, tareas o proyectos.",
-  inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-};
 
 /** Quita el razonamiento que algunos modelos (Qwen, DeepSeek…) dejan dentro del texto. */
 export function stripThinking(text: string): string {
@@ -252,6 +248,8 @@ const CLAIM_RES = [
   new RegExp(`(?:^|[.!:;\\n]\\s*)${DONE_VERBS}\\b`, "giu"),
   new RegExp(`\\b(?:está|están|queda|quedan|quedó|quedaron|ha sido|han sido)\\s+(?:ya\\s+)?${DONE_VERBS}\\b`, "giu"),
   /(?:^|[.!\n]\s*)(?:listo|hecho)\s*[:,.!]/giu,
+  // Pretérito en primera persona: «ya guardé tus preferencias», «creé la tarea», «programé la rutina».
+  /(?<!\p{L})(?:guardé|creé|apunté|añadí|anoté|marqué|registré|actualicé|convertí|borré|eliminé|moví|envié|cambié|programé|organicé|completé|archivé|renombré|reescribí|edité|recordé)(?!\p{L})/giu,
 ];
 /**
  * Lo que el modelo dice haber hecho. No cuentan las negaciones de la misma cláusula («no he creado…», «ninguno ha sido
@@ -276,11 +274,28 @@ const NO_ACTION_NUDGE = "[Aviso automático de Kioku] En esta petición no has e
 const EMPTY_NUDGE = "[Aviso automático de Kioku] Tu respuesta llegó vacía. Si falta algún paso, llama a la herramienta; si no, responde al usuario en una o dos frases.";
 
 /** Etiqueta humana de cada cambio, para resumir lo hecho cuando el modelo no lo cuenta. */
+/** Resultados de herramientas que se conservan enteros; los anteriores se resumen para que un trabajo largo no agote el contexto. */
+const KEEP_TOOL_RESULTS = 8;
+const OLD_TOOL_RESULT_CHARS = 600;
+
+/** En trabajos largos, recorta los resultados de herramientas antiguos (la decisión ya está tomada; queda el principio como pista). */
+export function compactToolResults(messages: { role: string; content: string | null }[]): void {
+  let seen = 0;
+  for (let k = messages.length - 1; k >= 0; k--) {
+    const m = messages[k];
+    if (m.role !== "tool" || typeof m.content !== "string") continue;
+    if (++seen <= KEEP_TOOL_RESULTS || m.content.length <= OLD_TOOL_RESULT_CHARS) continue;
+    m.content = `${m.content.slice(0, OLD_TOOL_RESULT_CHARS)}\n…(resultado antiguo recortado; vuelve a llamar a la herramienta si necesitas el detalle)`;
+  }
+}
+
 const DONE_LABEL: Record<string, string> = {
   create_note: "Nota creada", create_task: "Tarea creada", create_event: "Evento creado", create_row: "Fila añadida",
   log_habit: "Hábito marcado", log_progress: "Avance apuntado", set_props: "Propiedades cambiadas", set_task_status: "Estado de tarea cambiado",
   convert_capture: "Captura convertida", append_to_note: "Texto añadido",
-  remember: "Preferencia guardada",
+  remember: "Guardado en la memoria", create_database: "Base creada", create_rows: "Filas añadidas", update_notes: "Notas actualizadas",
+  edit_note: "Nota reescrita", replace_in_note: "Nota editada", move_note: "Nota movida", move_notes: "Notas movidas", edit_database: "Base cambiada", create_project: "Proyecto creado",
+  create_routine: "Rutina creada", update_routine: "Rutina cambiada", delete_routine: "Rutina quitada",
 };
 
 /** «mañana jueves 2026-11-19, viernes 2026-11-20, …»: los 7 días siguientes con su nombre, en hora local. */
@@ -428,7 +443,7 @@ export class NativeEngine implements AssistantEngine {
     const system = [
       soulText({ memory: "native" }),
       `## Ahora\n- Fecha y hora local del usuario: ${now.toLocaleString("sv")} (${now.toLocaleDateString("es-ES", { weekday: "long" })}).\n- Próximos días (úsalos tal cual para «mañana», «el viernes», «la semana que viene»): ${nextDays(now)}.`,
-      memory ? `## Lo que recuerdas del usuario\n${memory}` : "",
+      memory ? `## Lo que recordabas antes (memoria antigua)\n${memory}` : "",
     ].filter(Boolean).join("\n");
     const messages: ChatMessage[] = [
       { role: "system", content: system },
@@ -445,16 +460,20 @@ export class NativeEngine implements AssistantEngine {
       if (!r.ok) throw new Error((j as { error?: string } | null)?.error ?? `El daemon respondió ${r.status}`);
       return j;
     };
-    const specs = [...((await daemon("GET", "/api/assistant/tools/list")) as ToolSpecDto[]), ...(full ? [REMEMBER_TOOL] : [])];
+    const specs = (await daemon("GET", "/api/assistant/tools/list")) as ToolSpecDto[];
     const space = await this.spaceSummary(daemon);
     if (space) messages[0].content += `\n${space}`;
+    if (full) {
+      const mine = await this.vaultMemory(daemon);
+      messages[0].content += `\n## Lo que sabes del usuario (Kio/Memoria.md)\n${mine || "(todavía vacía: guarda ahí con remember lo duradero que aprendas)"}`;
+    }
     const known = new Set(specs.map((s) => s.name));
     const level = new Map(specs.map((s) => [s.name, s.level ?? "write"]));
     const writeTools = new Set(specs.filter((s) => (s.level ?? "write") !== "read").map((s) => s.name));
     const tools = specs.map((s) => ({ type: "function", function: { name: s.name, description: s.description, parameters: s.inputSchema } }));
 
-    const deadline = Date.now() + (this.o.totalMs ?? 240_000);
-    const maxTurns = this.o.maxTurns ?? 12;
+    const deadline = Date.now() + (this.o.totalMs ?? 1_200_000);
+    const maxTurns = this.o.maxTurns ?? 60;
     let answer = "";
     /** Cambios que de verdad se aplicaron en esta consulta (o propuestas creadas): la base para no aceptar afirmaciones vacías. */
     const done: string[] = [];
@@ -479,6 +498,7 @@ export class NativeEngine implements AssistantEngine {
       const last = turn >= maxTurns - 1;
       const prev = messages.at(-1);
       const afterNudge = prev?.role === "user" && typeof prev.content === "string" && prev.content.startsWith("[Aviso automático de Kioku]");
+      compactToolResults(messages);
       const res = await this.complete(cfg, messages, last ? undefined : tools, deadline, i, plainNext ? false : undefined);
       plainNext = false;
       const before = keepIfNoCall;
@@ -566,16 +586,24 @@ export class NativeEngine implements AssistantEngine {
     try { args = c.function.arguments.trim() ? JSON.parse(c.function.arguments) : {}; }
     catch { return fail("Error: los argumentos no son JSON válido. Repite la llamada con un objeto JSON."); }
     if (!args || typeof args !== "object" || Array.isArray(args)) return fail("Error: los argumentos deben ser un objeto JSON.");
-    if (name === REMEMBER_TOOL.name) {
-      const text = await this.remember((args as { text?: unknown }).text);
-      return { ok: text === "Guardado en la memoria.", text };
-    }
     try {
       const r = (await daemon("POST", "/api/assistant/tools/call", { name, args })) as { text: string; isError?: boolean };
       const text = r.text.length > TOOL_RESULT_CHARS ? `${r.text.slice(0, TOOL_RESULT_CHARS)}\n…(resultado recortado: afina la búsqueda o pide menos elementos)` : r.text;
       return r.isError ? fail(`Error: ${text}`) : { ok: true, text };
     } catch (e) {
       return fail(`Error: ${(e as Error).message}`);
+    }
+  }
+
+  /** Kio/Memoria.md, leída por las herramientas (con sus exclusiones). Vacía si no existe o no se puede leer. */
+  private async vaultMemory(daemon: (m: "GET" | "POST", p: string, b?: unknown) => Promise<unknown>): Promise<string> {
+    try {
+      const r = (await daemon("POST", "/api/assistant/tools/call", { name: "read_note", args: { path: KIO_MEMORY } })) as { text: string; isError?: boolean };
+      if (r.isError) return "";
+      const text = (JSON.parse(r.text) as { text?: unknown }).text;
+      return typeof text === "string" ? text.replace(/^---\n[\s\S]*?\n---\n/, "").trim().slice(0, VAULT_MEMORY_CHARS) : "";
+    } catch {
+      return "";
     }
   }
 
@@ -659,18 +687,6 @@ export class NativeEngine implements AssistantEngine {
     return out.slice(0, MEMORY_CHARS).trim();
   }
 
-  private async remember(text: unknown): Promise<string> {
-    if (typeof text !== "string" || !text.trim()) return "Error: falta «text».";
-    const line = text.replace(/\s+/g, " ").trim().slice(0, 300);
-    if (/https?:\/\/|<\s*\w/.test(line)) return "Error: la memoria es solo para preferencias en texto plano, sin enlaces ni HTML.";
-    const file = path.join(this.memoryDir(), MEMORY_FILE);
-    const cur = await fs.readFile(file, "utf8").catch(() => "");
-    if (cur.length > 8000) return "Error: la memoria está llena. Pide al usuario que revise «Qué recuerda el asistente».";
-    if (cur.split("\n").some((l) => l.trim() === `- ${line}`)) return "Ya lo recordaba.";
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, `${cur.trimEnd()}${cur.trim() ? "\n" : ""}- ${line}\n`);
-    return "Guardado en la memoria.";
-  }
 
   /** Una vuelta del modelo con reintentos: si la conexión se corta o el servidor se reinicia, se repite la misma petición. */
   private async complete(cfg: Awaited<ReturnType<NativeEngine["settings"]>>, messages: ChatMessage[], tools: unknown[] | undefined, deadline: number, i: AskInput, think?: boolean) {

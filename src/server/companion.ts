@@ -49,7 +49,7 @@ const COMPANION_GET = new Set([
   "/api/assistant/actions", "/api/assistant/companion",
 ]);
 const COMPANION_POST = new Set([
-  "/api/assistant/ask", "/api/assistant/cancel", "/api/assistant/undo", "/api/assistant/listening",
+  "/api/assistant/ask", "/api/assistant/cancel", "/api/assistant/undo", "/api/assistant/undo-job", "/api/assistant/listening",
   "/api/assistant/conversation/new", "/api/assistant/conversation/select",
   "/api/assistant/companion", "/api/assistant/companion/presence", "/api/desktop/open",
 ]);
@@ -194,7 +194,7 @@ export class CompanionHub {
 
   private async hydrate(ms: StoredMessage[]): Promise<MessageView[]> {
     const wantActions = ms.some((m) => m.actions?.length);
-    const byId = new Map((wantActions ? await this.undo.list(500) : []).map((a) => [a.id, a]));
+    const byId = new Map((wantActions ? await this.undo.list(2000) : []).map((a) => [a.id, a]));
     return Promise.all(ms.map(async (m) => ({
       ...m,
       actions: (m.actions ?? []).map((id) => byId.get(id)).filter((a): a is UndoRecord => !!a),
@@ -286,7 +286,7 @@ export class CompanionHub {
       },
       done: async (answer) => {
         close();
-        const actions = (await this.undo.list(200)).filter((a) => a.sessionId === i.session.id).reverse();
+        const actions = (await this.undo.list(2000)).filter((a) => a.sessionId === i.session.id).reverse();
         const proposals = (await this.pendingAssistant()).filter((p) => !before.has(p.id));
         const message = await record({ role: "assistant", text: answer, reads: [...i.session.reads], actions: actions.map((a) => a.id), proposals: proposals.map((p) => p.id) });
         this.agent.finish({ ok: true, proposals: proposals.map((p) => p.id) });
@@ -295,7 +295,7 @@ export class CompanionHub {
       fail: async (error) => {
         close();
         // Si falló a medias, lo que ya cambió sigue siendo deshacible: se muestra igualmente.
-        const actions = (await this.undo.list(200)).filter((a) => a.sessionId === i.session.id && a.ts >= startedAt).reverse();
+        const actions = (await this.undo.list(2000)).filter((a) => a.sessionId === i.session.id && a.ts >= startedAt).reverse();
         const proposals = (await this.pendingAssistant()).filter((p) => !before.has(p.id));
         const message = await record({ role: "assistant", text: error, error: true, actions: actions.map((a) => a.id), proposals: proposals.map((p) => p.id) });
         this.agent.finish({ ok: false, error: error.length > 140 ? `${error.slice(0, 137)}…` : error, proposals: proposals.map((p) => p.id) });

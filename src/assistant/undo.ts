@@ -40,7 +40,7 @@ export class UndoStore {
     for (const p of extra) if (!before.has(p)) before.set(p, null);
     const files: UndoRecord["files"] = [];
     for (const [path, beforeText] of before) {
-      const afterHash = this.j.vault.exists(path) ? (await this.j.vault.read(path)).hash : null;
+      const afterHash = this.j.vault.existsExact(path) ? (await this.j.vault.read(path)).hash : null;
       const unchanged = beforeText === null ? afterHash === null : afterHash === hashText(beforeText);
       if (!unchanged) files.push({ path, beforeText, afterHash });
     }
@@ -52,12 +52,34 @@ export class UndoStore {
   }
 
   async list(limit = 50): Promise<UndoRecord[]> {
+    return (await this.all()).sort((a, b) => b.id.localeCompare(a.id)).slice(0, limit);
+  }
+
+  /**
+   * Deshace un trabajo entero (todas las acciones de una sesión del asistente), de la última a la primera.
+   * Antes comprueba que ningún fichero cambió después del trabajo: si uno cambió, no toca nada.
+   */
+  async undoSession(sessionId: string): Promise<UndoRecord[]> {
+    const recs = (await this.all()).filter((r) => r.sessionId === sessionId && !r.undone).sort((a, b) => b.id.localeCompare(a.id));
+    if (!recs.length) throw new VaultError("not-found", "No hay nada que deshacer de ese trabajo");
+    const latest = new Map<string, string | null>();
+    for (const r of recs) for (const f of r.files) if (!latest.has(f.path)) latest.set(f.path, f.afterHash);
+    for (const [p, afterHash] of latest) {
+      const now = this.j.vault.existsExact(p) ? (await this.j.vault.read(p)).hash : null;
+      if (now !== afterHash) throw new VaultError("conflict", `«${p}» cambió después del trabajo: no se deshace para no pisar tus cambios`);
+    }
+    const out: UndoRecord[] = [];
+    for (const r of recs) out.push(await this.undo(r.id));
+    return out;
+  }
+
+  private async all(): Promise<UndoRecord[]> {
     const out: UndoRecord[] = [];
     for (const f of await this.j.vault.listInternal("undo")) {
       if (!f.endsWith(".json")) continue;
       try { out.push(JSON.parse((await this.j.vault.readInternal(`undo/${f}`)) ?? "") as UndoRecord); } catch { /* ilegible: se ignora */ }
     }
-    return out.sort((a, b) => b.id.localeCompare(a.id)).slice(0, limit);
+    return out;
   }
 
   async undo(id: string): Promise<UndoRecord> {
@@ -66,7 +88,7 @@ export class UndoStore {
     const rec = JSON.parse(text) as UndoRecord;
     if (rec.undone) throw new VaultError("invalid", "Esa acción ya está deshecha");
     for (const f of rec.files) {
-      const now = this.j.vault.exists(f.path) ? (await this.j.vault.read(f.path)).hash : null;
+      const now = this.j.vault.existsExact(f.path) ? (await this.j.vault.read(f.path)).hash : null;
       if (now !== f.afterHash) throw new VaultError("conflict", `«${f.path}» cambió después de la acción: no se deshace para no pisar tus cambios`);
     }
     await this.j.restoreSnapshot(rec.files.map((f) => ({ path: f.path, text: f.beforeText })));

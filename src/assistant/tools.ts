@@ -2,15 +2,17 @@
 //   read = libres · auto = reversibles con Deshacer · approval = solo como propuesta.
 import { randomUUID } from "node:crypto";
 import { parseBlock } from "../core/calendar.ts";
-import type { View } from "../core/database.ts";
-import { FOLDERS, type Kioku } from "../core/kioku.ts";
+import { PROP_TYPES, type PropType, type View } from "../core/database.ts";
+import type { SchemaOp } from "../core/database-schema.ts";
+import { DATABASE_TEMPLATES, FOLDERS, type DatabaseTemplate, type Kioku } from "../core/kioku.ts";
 import type { NoteType, TaskStatus } from "../core/index.ts";
-import { normKey, setFrontmatter } from "../core/markdown.ts";
+import { appendToSection, normKey, setFrontmatter, splitFrontmatter } from "../core/markdown.ts";
 import type { Op } from "../core/proposals.ts";
-import { VaultError } from "../core/vault.ts";
-import { AssistantError, MAX_NOTES_PER_QUERY, checkAssistantPath, filterProps, hideExcluded, isExcludedPath, isProtectedPath } from "./policy.ts";
+import { VaultError, sanitizeFileName } from "../core/vault.ts";
+import { AssistantError, MAX_BATCH, checkAssistantPath, filterProps, hideExcluded, isExcludedPath } from "./policy.ts";
 import { proposalOrigin, type AssistantSession } from "./session.ts";
 import type { UndoStore } from "./undo.ts";
+import { describeSchedule, type Routine, type RoutineStore } from "./routines.ts";
 
 export type ToolLevel = "read" | "auto" | "approval";
 
@@ -230,7 +232,7 @@ const hashOf = async (c: ToolCtx, rel: string): Promise<string> => (await c.j.va
 
 function existingNote(c: ToolCtx, raw: unknown): string {
   const p = checkAssistantPath(raw, c.exclude);
-  if (!c.j.vault.exists(p)) throw new AssistantError("invalid", `La nota «${p}» no existe`);
+  if (!c.j.vault.existsExact(p)) throw new AssistantError("invalid", `La nota «${p}» no existe`);
   return p;
 }
 
@@ -245,16 +247,6 @@ function projectPath(c: ToolCtx, v: string): string {
   return f.path;
 }
 
-function escalationReason(s: AssistantSession, paths: string[]): string | null {
-  const prot = paths.find(isProtectedPath);
-  if (prot) return `«${prot}» pertenece a la copia importada de Obsidian: ahí los cambios siempre necesitan la aprobación del usuario.`;
-  const fresh = paths.filter((p) => !s.touched.has(p)).length;
-  if (s.touched.size + fresh > MAX_NOTES_PER_QUERY) {
-    return `Esta consulta ya ha modificado ${s.touched.size} notas (límite ${MAX_NOTES_PER_QUERY}): el resto de cambios requieren la aprobación del usuario.`;
-  }
-  return null;
-}
-
 function writeDef(spec: Omit<ToolSpec, "level">, plan: (c: ToolCtx, a: Record<string, unknown>) => Promise<WritePlan>): Def {
   return {
     spec: { ...spec, level: "auto" },
@@ -264,12 +256,12 @@ function writeDef(spec: Omit<ToolSpec, "level">, plan: (c: ToolCtx, a: Record<st
       c.path = all[0];
       // Desde el móvil, nada de lo que el asistente cree o toque puede caer donde el móvil no ve (ni siquiera como propuesta).
       if (c.s.role === "mobile") for (const x of all) if (isExcluded(x, c.exclude)) throw new AssistantError("excluded", "Esa carpeta es privada y no se toca desde el móvil");
-      const reason = escalationReason(c.s, all) ?? externalContentReason(a);
+      const reason = externalContentReason(a);
       if (reason) {
         const prop = await c.j.createProposal({ source: "assistant", title: p.summary, rationale: reason, ops: await p.ops(), ...proposalOrigin(c.s) });
         return { escalated: true, proposalId: prop.id, reason, message: "No se ha cambiado nada: queda una propuesta pendiente para que el usuario la apruebe." };
       }
-      for (const x of all) c.s.touched.add(x); // se reserva antes de actuar: el límite cuenta también lo que falle a medias
+      for (const x of all) c.s.touched.add(x);
       const snap = await c.undo.capture(p.touches);
       let res: Awaited<ReturnType<WritePlan["apply"]>> | undefined;
       let failure: unknown;
@@ -288,10 +280,13 @@ function writeDef(spec: Omit<ToolSpec, "level">, plan: (c: ToolCtx, a: Record<st
   };
 }
 
-/** Texto que el asistente escribe y que un visor de Markdown cargaría solo (imágenes, enlaces, HTML): puede filtrar notas privadas, así que no se aplica sin aprobación. */
-const EXTERNAL_RE = /https?:\/\/|!\[|<\s*(?:img|script|iframe|link|svg|object|embed)\b|\bdata:/i;
+/**
+ * Texto que un visor de Markdown cargaría SOLO al mostrarlo (imágenes, HTML, `data:`): podría sacar contenido de tus notas
+ * hacia otro servidor sin que hagas nada, así que no se aplica sin aprobación. Un enlace web normal solo se abre si lo pulsas: se permite.
+ */
+const EXTERNAL_RE = /!\[|<\s*(?:img|script|iframe|link|svg|object|embed|video|audio|source|style|meta|base|form)\b|\bdata:[a-z]+\/|\bsrc\s*=|\burl\s*\(/i;
 function externalContentReason(args: Record<string, unknown>): string | null {
-  return EXTERNAL_RE.test(JSON.stringify(args)) ? "El texto incluye enlaces web, imágenes o HTML: podrían usarse para sacar contenido de tus notas, así que necesita tu aprobación." : null;
+  return EXTERNAL_RE.test(JSON.stringify(args)) ? "El texto incluye imágenes, HTML o contenido que se carga solo al abrir la nota: podría usarse para sacar contenido de tus notas, así que necesita tu aprobación." : null;
 }
 
 const CALENDAR_DEFS: Def[] = [
@@ -481,8 +476,8 @@ const WRITE_DEFS: Def[] = [
   writeDef(
     {
       name: "convert_capture",
-      description: "Convierte una captura de «Sin organizar» (Bandeja) en tarea (task) o nota (note) y la mueve a su carpeta. Pon un title corto y claro (será el nombre de la nota), tags útiles y, si es una tarea con día, due (AAAA-MM-DD). El texto del usuario se conserva tal cual.",
-      inputSchema: obj({ path: S, kind: S, title: S, tags: { type: "array", items: S }, due: S }, ["path", "kind"]),
+      description: "Convierte una captura de «Sin organizar» (Bandeja) en tarea (task) o nota (note) y la mueve a su carpeta. Pon un title corto y claro (será el nombre de la nota), tags útiles, si es una tarea con día due (AAAA-MM-DD) y, si pertenece a un proyecto, project (ruta o título). El texto del usuario se conserva tal cual.",
+      inputSchema: obj({ path: S, kind: S, title: S, tags: { type: "array", items: S }, due: S, project: S }, ["path", "kind"]),
     },
     async (c, a) => {
       const path = existingNote(c, a.path);
@@ -494,6 +489,8 @@ const WRITE_DEFS: Def[] = [
         tags: Array.isArray(a.tags) ? a.tags.filter((t): t is string => typeof t === "string").map((t) => t.slice(0, 60)) : undefined,
         due: typeof a.due === "string" ? a.due : undefined,
       };
+      const proj = argOpt(a, "project");
+      const projectLink = proj ? { project: `[[${c.j.index.getNote(projectPath(c, proj))!.title}]]` } : null;
       let plan: ReturnType<typeof c.j.planCaptureConversion>;
       try { plan = c.j.planCaptureConversion(path, kind, opts); }
       catch (e) { throw new AssistantError("invalid", e instanceof Error ? e.message : String(e)); }
@@ -502,9 +499,14 @@ const WRITE_DEFS: Def[] = [
         summary: `Ordenado como ${kind === "task" ? "tarea" : "nota"}: «${to.slice(to.lastIndexOf("/") + 1, -3)}»`, touches: [path], creates: [to],
         ops: async () => {
           const cur = await c.j.vault.read(path);
-          return [{ op: "update", path, before: cur.hash, text: plan.rewrite(cur.text) }, { op: "move", from: path, to, before: cur.hash }];
+          const text = plan.rewrite(cur.text);
+          return [{ op: "update", path, before: cur.hash, text: projectLink ? setFrontmatter(text, projectLink) : text }, { op: "move", from: path, to, before: cur.hash }];
         },
-        apply: async () => { const n = await c.j.convertCapture(path, kind, opts); return { out: { path: n.path }, created: [n.path] }; },
+        apply: async () => {
+          const n = await c.j.convertCapture(path, kind, opts);
+          if (projectLink) await c.j.setProps(n.path, projectLink);
+          return { out: { path: n.path, ...(projectLink ?? {}) }, created: [n.path] };
+        },
       };
     },
   ),
@@ -540,6 +542,399 @@ const WRITE_DEFS: Def[] = [
     },
   ),
 ];
+
+/* ───────── trabajo en bloque y edición libre ─────────
+   Todo «auto» con Deshacer (un solo registro por llamada, aunque toque muchas notas). Borrar sigue siendo solo propuesta. */
+
+/** Carpeta de las filas de cada plantilla (la de una base propia es su nombre). */
+const TEMPLATE_FOLDER: Partial<Record<DatabaseTemplate, string>> = { libros: "Libros", "hábitos": "Hábitos", biblia: "Biblia", tareas: FOLDERS.task, proyectos: FOLDERS.project };
+
+const PROP_KEY_RE = /^[\p{L}\p{N}][\p{L}\p{N} _.\-]{0,59}$/u;
+
+function argList(a: Record<string, unknown>, k: string): Record<string, unknown>[] {
+  const v = a[k];
+  if (!Array.isArray(v) || !v.length) throw new AssistantError("invalid", `«${k}» debe ser una lista con al menos un elemento`);
+  if (v.length > MAX_BATCH) throw new AssistantError("invalid", `Como mucho ${MAX_BATCH} elementos por llamada: divide el trabajo en varias llamadas`);
+  return v.map((x, i) => {
+    if (!x || typeof x !== "object" || Array.isArray(x)) throw new AssistantError("invalid", `«${k}[${i}]» debe ser un objeto`);
+    return x as Record<string, unknown>;
+  });
+}
+
+/** Propiedades de una base pedidas por el modelo: `{ Nombre: { type, options? } }` o `{ Nombre: "number" }`. */
+function dbProperties(raw: unknown): Record<string, { type: PropType; options?: string[] }> {
+  if (raw === undefined) return {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new AssistantError("invalid", "«properties» debe ser un objeto { Nombre: { type, options } }");
+  const out: Record<string, { type: PropType; options?: string[] }> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!PROP_KEY_RE.test(k) || ["id", "created", "type", "title", "source", "properties", "views"].includes(k)) throw new AssistantError("invalid", `Nombre de propiedad no válido: «${k}»`);
+    const spec = typeof v === "string" ? { type: v } : (v as { type?: unknown; options?: unknown });
+    if (!spec || !PROP_TYPES.includes(spec.type as PropType)) throw new AssistantError("invalid", `Tipo de «${k}» no válido (usa: ${PROP_TYPES.join(", ")})`);
+    const p: { type: PropType; options?: string[] } = { type: spec.type as PropType };
+    if (spec.options !== undefined) {
+      if (!Array.isArray(spec.options) || spec.options.length > 50 || !spec.options.every((o) => typeof o === "string" && o.trim() && o.length <= 60)) throw new AssistantError("invalid", `Las opciones de «${k}» deben ser una lista de textos`);
+      p.options = (spec.options as string[]).map((o) => o.trim());
+    }
+    out[k] = p;
+  }
+  return out;
+}
+
+const bodyOf = (text: string) => splitFrontmatter(text).body;
+const withBody = (text: string, body: string) => {
+  const { fmText } = splitFrontmatter(text);
+  return (fmText === null ? "" : `---\n${fmText}\n---\n`) + body.replace(/^\n+/, "").trimEnd() + "\n";
+};
+
+interface Move { path: string; title?: string; folder?: string; refs: string[] }
+
+/** Valida un movimiento sin tocar nada. `refs`: notas cuyos enlaces se reescribirán. */
+function planMove(c: ToolCtx, a: Record<string, unknown>): Move {
+  const path = existingNote(c, a.path);
+  const title = argOpt(a, "title")?.trim().slice(0, 120);
+  const folder = argOpt(a, "folder")?.trim().replace(/^\/+|\/+$/g, "");
+  if (!title && folder === undefined) throw new AssistantError("invalid", "Indica title, folder o ambos");
+  if (folder) checkAssistantPath(`${folder}/x.md`, c.exclude);
+  const refs = [...new Set(c.j.index.backlinks(path).map((b) => b.path))];
+  // Mover reescribe los enlaces de las notas que apuntan aquí: si alguna está en una carpeta vedada, no se toca nada.
+  if (refs.some((p) => isExcluded(p, c.exclude))) throw new AssistantError("excluded", "Hay notas en carpetas privadas que enlazan a esta: muévela tú desde Kioku");
+  return { path, refs, ...(title ? { title } : {}), ...(folder !== undefined ? { folder } : {}) };
+}
+
+const applyMove = async (c: ToolCtx, m: Move) =>
+  c.j.renameNote(m.path, { ...(m.title ? { title: m.title } : {}), ...(m.folder !== undefined ? { folder: m.folder } : {}) }, await hashOf(c, m.path));
+
+const noMoveProposal = async (): Promise<Op[]> => { throw new AssistantError("invalid", "Un movimiento no se puede proponer con imágenes o HTML en los argumentos"); };
+
+const BULK_DEFS: Def[] = [
+  writeDef(
+    {
+      name: "create_database",
+      description: "Crea una base de datos (tabla) y, si quieres, sus filas en la misma llamada. template: vacía, tareas, proyectos, libros, hábitos o biblia (biblia ya trae los 66 libros con capítulos). Para una base propia: properties {Nombre: {type: text|number|date|checkbox|select|multi|url, options: [..]}}, columns (orden de columnas de la tabla), board_by (propiedad select para una vista tablero), folder (carpeta de las filas) y rows [{title, props}].",
+      inputSchema: obj({ name: S, template: S, folder: S, properties: { type: "object" }, columns: { type: "array", items: S }, board_by: S, rows: { type: "array", items: { type: "object" } } }, ["name"]),
+    },
+    async (c, a) => {
+      const name = argStr(a, "name").trim().slice(0, 120);
+      const template = (argOpt(a, "template") ?? "vacía") as DatabaseTemplate;
+      if (!DATABASE_TEMPLATES.includes(template)) throw new AssistantError("invalid", `Plantilla desconocida (usa: ${DATABASE_TEMPLATES.join(", ")})`);
+      const props = dbProperties(a.properties);
+      const custom = template === "vacía";
+      if (!custom && (Object.keys(props).length || a.columns !== undefined || a.board_by !== undefined)) throw new AssistantError("invalid", "properties, columns y board_by solo valen con template «vacía» (base propia)");
+      const folder = argOpt(a, "folder")?.trim().replace(/^\/+|\/+$/g, "");
+      if (folder && !custom) throw new AssistantError("invalid", "folder solo vale con template «vacía»: las plantillas ya tienen su carpeta");
+      if (folder) checkAssistantPath(`${folder}/x.md`, c.exclude);
+      const rows = a.rows === undefined ? [] : argList(a, "rows").map((r) => ({ title: argStr(r, "title").slice(0, 200), props: r.props === undefined ? {} : filterProps(r.props) }));
+      const boardBy = argOpt(a, "board_by");
+      if (boardBy && props[boardBy]?.type !== "select") throw new AssistantError("invalid", "board_by debe ser una propiedad de tipo select");
+      const cols = Array.isArray(a.columns) ? a.columns.filter((x): x is string => typeof x === "string") : ["title", ...Object.keys(props)];
+      // Dónde caen la base y sus filas: ni en carpetas excluidas ni (desde el móvil) en privadas.
+      const dbRel = c.j.buildNote({ title: name, type: "database" }).rel;
+      const rowFolder = folder ?? TEMPLATE_FOLDER[template] ?? sanitizeFileName(name);
+      checkAssistantPath(dbRel, c.exclude);
+      checkAssistantPath(`${rowFolder}/x.md`, c.exclude);
+      return {
+        summary: `Crear la base «${name}»${rows.length ? ` con ${rows.length} filas` : ""}`, touches: [], creates: [dbRel, `${rowFolder}/x.md`],
+        ops: async () => { throw new AssistantError("invalid", "Una base nueva no se puede proponer: quita imágenes o HTML del contenido"); },
+        apply: async () => {
+          const created: string[] = [];
+          const before = new Set(c.j.index.noteRows().map((r) => r.path));
+          const db = await c.j.createDatabase({ name, template });
+          created.push(db.path);
+          if (custom || folder) {
+            const fm: Record<string, unknown> = {};
+            if (folder) fm.source = { folder: `${folder}/` };
+            if (custom) {
+              fm.properties = Object.fromEntries(Object.entries(props).map(([k, p]) => [k, p.options ? { type: p.type, options: p.options } : { type: p.type }]));
+              const views: unknown[] = [{ name: "Tabla", kind: "table", columns: cols, filter: [], sort: [], group: null }];
+              if (boardBy) views.push({ name: `Por ${boardBy}`, kind: "board", columns: ["title"], filter: [], sort: [], group: boardBy });
+              fm.views = views;
+            }
+            await c.j.setProps(db.path, fm);
+          }
+          for (const r of rows) created.push((await c.j.createRow(db.path, r)).path);
+          // Filas que creó la plantilla (p. ej. los 66 libros): solo las de su carpeta, nunca notas ajenas que aparecieran a la vez.
+          for (const n of c.j.index.noteRows()) if (!before.has(n.path) && !created.includes(n.path) && n.path.startsWith(`${rowFolder}/`)) created.push(n.path);
+          const q = c.j.queryDatabase(db.path);
+          return { out: { path: db.path, rows: q.rows.length, warnings: q.database.warnings }, created };
+        },
+      };
+    },
+  ),
+  writeDef(
+    { name: "create_rows", description: `Añade muchas filas a una base de una vez (hasta ${MAX_BATCH} por llamada): rows [{title, props}]. Un solo Deshacer para todas.`, inputSchema: obj({ database: S, rows: { type: "array", items: { type: "object" } } }, ["database", "rows"]) },
+    async (c, a) => {
+      const db = checkAssistantPath(a.database, c.exclude);
+      const rows = argList(a, "rows").map((r) => ({ title: argStr(r, "title").slice(0, 200), props: r.props === undefined ? {} : filterProps(r.props) }));
+      const planned = rows.map((r) => c.j.buildRow(db, r).rel);
+      for (const p of planned) checkAssistantPath(p, c.exclude);
+      return {
+        summary: `Añadir ${rows.length} filas a «${db}»`, touches: [], creates: planned,
+        ops: async () => rows.map((r) => { const b = c.j.buildRow(db, r); return { op: "create" as const, path: b.rel, text: b.text }; }),
+        apply: async () => {
+          const created: string[] = [];
+          for (const r of rows) created.push((await c.j.createRow(db, r)).path);
+          return { out: { database: db, created: created.length, paths: created.slice(0, 20) }, created };
+        },
+      };
+    },
+  ),
+  writeDef(
+    { name: "update_notes", description: `Cambia propiedades de muchas notas de una vez (hasta ${MAX_BATCH}): changes [{path, props}]. Mismas reglas que set_props. Un solo Deshacer para todo.`, inputSchema: obj({ changes: { type: "array", items: { type: "object" } } }, ["changes"]) },
+    async (c, a) => {
+      const changes = argList(a, "changes").map((ch) => {
+        const path = existingNote(c, ch.path);
+        const props = filterProps(ch.props, { database: c.j.index.getNote(path)?.type === "database" });
+        if (!Object.keys(props).length) throw new AssistantError("props", `«props» de ${path} está vacío`);
+        return { path, props };
+      });
+      const paths = [...new Set(changes.map((x) => x.path))];
+      return {
+        summary: `Cambiar propiedades de ${paths.length} notas`, touches: paths,
+        ops: async () => Promise.all(changes.map(async (x) => ({ op: "setProp" as const, path: x.path, before: await hashOf(c, x.path), props: x.props }))),
+        apply: async () => { for (const x of changes) await c.j.setProps(x.path, x.props); return { out: { updated: paths.length } }; },
+      };
+    },
+  ),
+  writeDef(
+    { name: "edit_note", description: "Reescribe el cuerpo de una nota (todo el texto bajo las propiedades, que se conservan). Para reorganizar, resumir, corregir o completar una nota cuando el usuario lo pide o forma parte del encargo. Léela con read_note justo antes, para no perder texto.", inputSchema: obj({ path: S, body: S }, ["path", "body"]) },
+    async (c, a) => {
+      const path = existingNote(c, a.path);
+      if (typeof a.body !== "string") throw new AssistantError("invalid", "Falta «body» (el texto nuevo de la nota)");
+      const body = a.body;
+      if (body.length > 100_000) throw new AssistantError("invalid", "Texto demasiado largo (máximo 100 000 caracteres)");
+      return {
+        summary: `Reescribir «${path}»`, touches: [path],
+        ops: async () => { const cur = await c.j.vault.read(path); return [{ op: "update", path, before: cur.hash, text: withBody(cur.text, body) }]; },
+        apply: async () => { const cur = await c.j.vault.read(path); await c.j.saveNote(path, withBody(cur.text, body), cur.hash); return { out: { path } }; },
+      };
+    },
+  ),
+  writeDef(
+    { name: "replace_in_note", description: "Sustituye un fragmento exacto del cuerpo de una nota por otro (find → replace). Si el fragmento aparece varias veces, pon all: true o da más contexto.", inputSchema: obj({ path: S, find: S, replace: S, all: { type: "boolean" } }, ["path", "find", "replace"]) },
+    async (c, a) => {
+      const path = existingNote(c, a.path);
+      const find = argStr(a, "find");
+      const replace = typeof a.replace === "string" ? a.replace : "";
+      const next = (text: string) => {
+        const body = bodyOf(text);
+        const n = body.split(find).length - 1;
+        if (!n) throw new AssistantError("invalid", "No encuentro ese fragmento en la nota: léela y copia el texto exacto");
+        if (n > 1 && a.all !== true) throw new AssistantError("invalid", `El fragmento aparece ${n} veces: da más contexto o pon all: true`);
+        return withBody(text, a.all === true ? body.split(find).join(replace) : body.replace(find, () => replace));
+      };
+      next((await c.j.vault.read(path)).text); // valida antes de actuar
+      return {
+        summary: `Editar «${path}»`, touches: [path],
+        ops: async () => { const cur = await c.j.vault.read(path); return [{ op: "update", path, before: cur.hash, text: next(cur.text) }]; },
+        apply: async () => { const cur = await c.j.vault.read(path); await c.j.saveNote(path, next(cur.text), cur.hash); return { out: { path } }; },
+      };
+    },
+  ),
+  writeDef(
+    { name: "move_note", description: "Renombra una nota (title) y/o la mueve a otra carpeta (folder, p. ej. «Proyectos/Casa»). Actualiza los enlaces [[...]] que apuntan a ella.", inputSchema: obj({ path: S, title: S, folder: S }, ["path"]) },
+    async (c, a) => {
+      const m = planMove(c, a);
+      return {
+        summary: `${m.title ? `Renombrar «${m.path}» a «${m.title}»` : `Mover «${m.path}»`}${m.folder ? ` a ${m.folder}/` : ""}`, touches: [...new Set([m.path, ...m.refs])],
+        ops: noMoveProposal,
+        apply: async () => { const r = await applyMove(c, m); return { out: { from: m.path, path: r.path, title: r.title }, created: [r.path] }; },
+      };
+    },
+  ),
+  writeDef(
+    { name: "move_notes", description: `Renombra o mueve muchas notas de una vez (hasta ${MAX_BATCH}): moves [{path, title?, folder?}]. Actualiza los enlaces. Devuelve las rutas nuevas y, en failed, las que no se pudieron mover. Un solo Deshacer para todo.`, inputSchema: obj({ moves: { type: "array", items: { type: "object" } } }, ["moves"]) },
+    async (c, a) => {
+      const moves = argList(a, "moves").map((m) => planMove(c, m));
+      if (new Set(moves.map((m) => m.path)).size !== moves.length) throw new AssistantError("invalid", "Hay notas repetidas en «moves»");
+      return {
+        summary: `Renombrar o mover ${moves.length} notas`, touches: [...new Set(moves.flatMap((m) => [m.path, ...m.refs]))],
+        ops: noMoveProposal,
+        apply: async () => {
+          const paths: { from: string; path: string }[] = [], failed: { path: string; error: string }[] = [];
+          for (const m of moves) {
+            try { paths.push({ from: m.path, path: (await applyMove(c, m)).path }); }
+            catch (e) {
+              if (!(e instanceof VaultError)) throw e;
+              failed.push({ path: m.path, error: e.message });
+            }
+          }
+          if (!paths.length) throw new AssistantError("invalid", `No se movió ninguna nota: ${failed[0].error}`);
+          return { out: { moved: paths.length, paths, ...(failed.length ? { failed } : {}) }, created: paths.map((p) => p.path) };
+        },
+      };
+    },
+  ),
+  writeDef(
+    {
+      name: "edit_database",
+      description: "Cambia la definición de una base que ya existe. properties {Nombre: {type, options}}: añade columnas o cambia su tipo. view {name, kind: table|board|list, columns, sort: [{prop, dir: asc|desc}], filter, group}: crea la vista o cambia solo lo que indiques de la que ya tiene ese nombre (para ver las filas en un orden, sort). rename_property {from, to}: renombra la columna también en sus filas. remove_view: quita una vista.",
+      inputSchema: obj({ database: S, properties: { type: "object" }, view: { type: "object" }, rename_property: obj({ from: S, to: S }, ["from", "to"]), remove_view: S }, ["database"]),
+    },
+    async (c, a) => {
+      const db = existingNote(c, a.database);
+      if (c.j.index.getNote(db)?.type !== "database") throw new AssistantError("invalid", `«${db}» no es una base`);
+      const skip = (p: string) => isExcluded(p, c.exclude);
+      const ops: SchemaOp[] = [];
+      const cur = c.j.queryDatabase(db, undefined, { skip }).database;
+      for (const [name, p] of Object.entries(dbProperties(a.properties))) {
+        const have = cur.available.find((x) => x.key === name);
+        if (!have) { ops.push({ op: "add-property", name, type: p.type, ...(p.options ? { options: p.options } : {}) }); continue; }
+        ops.push({ op: "set-type", name, type: p.type });
+        const known = new Set((have.options ?? []).map((o) => fold(o.name)));
+        for (const option of p.options ?? []) if (!known.has(fold(option))) ops.push({ op: "add-option", prop: name, option });
+      }
+      if (a.rename_property !== undefined) {
+        const r = (a.rename_property ?? {}) as Record<string, unknown>;
+        ops.push({ op: "rename-property", name: argStr(r, "from"), to: argStr(r, "to") });
+      }
+      const removeView = argOpt(a, "remove_view");
+      let view: View | null = null;
+      if (a.view !== undefined) {
+        if (!a.view || typeof a.view !== "object" || Array.isArray(a.view)) throw new AssistantError("invalid", "«view» debe ser un objeto con name");
+        const raw = a.view as Record<string, unknown>;
+        const name = argStr(raw, "name").trim();
+        const base = cur.views.find((v) => v.name === name) ?? { name, kind: "table", columns: [], filter: [], sort: [], group: null };
+        view = { ...base, ...raw, name } as View;
+      }
+      if (!ops.length && !view && !removeView) throw new AssistantError("invalid", "Indica properties, view, rename_property o remove_view");
+      // Filas que cambiaría cada paso (renombrar una columna toca sus notas): todas entran en el Deshacer.
+      const rename = ops.find((o) => o.op === "rename-property");
+      const rows = rename ? c.j.planDatabaseEdit(db, rename, { skip }).paths : [];
+      return {
+        summary: `Cambiar la base «${cur.title}»`, touches: [...new Set([db, ...rows])],
+        ops: async () => { throw new AssistantError("invalid", "La definición de una base no admite imágenes ni HTML"); },
+        apply: async () => {
+          for (const op of ops) await c.j.editDatabase(db, op, { skip, expect: [db, ...rows] });
+          if (view) await c.j.saveView(db, view);
+          if (removeView) await c.j.deleteView(db, removeView);
+          const q = c.j.queryDatabase(db, undefined, { skip }).database;
+          return { out: { path: db, columns: q.available.map((x) => x.key), views: q.views.map((v) => v.name), warnings: q.warnings } };
+        },
+      };
+    },
+  ),
+  writeDef(
+    { name: "create_project", description: "Crea un proyecto (con Objetivo, Decisiones y Bitácora). goal: el objetivo en una o dos frases.", inputSchema: obj({ title: S, goal: S }, ["title"]) },
+    async (c, a) => {
+      const title = argStr(a, "title").trim().slice(0, 120);
+      const goal = argOpt(a, "goal")?.trim().slice(0, 2000) ?? "";
+      const opts = { title, type: "project" as NoteType, fm: { status: "active" }, body: `# ${title}\n\n## Objetivo\n${goal ? `${goal}\n` : ""}\n## Decisiones\n\n## Bitácora\n` };
+      const { rel } = c.j.buildNote(opts);
+      return {
+        summary: `Crear proyecto «${title}»`, touches: [], creates: [rel],
+        ops: async () => { const b = c.j.buildNote(opts); return [{ op: "create", path: b.rel, text: b.text }]; },
+        apply: async () => { const n = await c.j.createNote(opts); return { out: { path: n.path }, created: [n.path] }; },
+      };
+    },
+  ),
+];
+
+/** Borrar es lo único que siempre decide el usuario: crea una propuesta con las notas a la papelera. */
+const DELETE_DEF: Def = {
+  spec: {
+    name: "delete_notes", level: "approval",
+    description: "Pide borrar notas (van a la papelera de Kioku). No se borra nada hasta que el usuario lo aprueba en Propuestas. reason: por qué.",
+    inputSchema: obj({ paths: { type: "array", items: S }, reason: S }, ["paths", "reason"]),
+  },
+  async run(c, a) {
+    if (!Array.isArray(a.paths) || !a.paths.length || a.paths.length > MAX_BATCH) throw new AssistantError("invalid", `«paths» debe ser una lista de 1 a ${MAX_BATCH} notas`);
+    const paths = [...new Set(a.paths.map((p) => existingNote(c, p)))];
+    c.path = paths[0];
+    const ops: Op[] = await Promise.all(paths.map(async (path) => ({ op: "trash" as const, path, before: await hashOf(c, path) })));
+    const p = await c.j.createProposal({ source: "assistant", title: paths.length === 1 ? `Borrar «${paths[0]}»` : `Borrar ${paths.length} notas`, rationale: argStr(a, "reason"), ops, ...proposalOrigin(c.s) });
+    return { proposalId: p.id, status: "pending", message: "Propuesta de borrado creada: el usuario debe aprobarla en Propuestas." };
+  },
+};
+
+/* ───────── memoria propia de Kio: una nota normal, visible y editable ───────── */
+
+export const KIO_MEMORY_PATH = "Kio/Memoria.md";
+const MEMORY_SECTIONS = ["Sobre ti", "Objetivos", "Preferencias", "Contexto"] as const;
+const MEMORY_TEMPLATE = `# Memoria de Kio\n\nLo que Kio sabe de ti. Es una nota normal: edítala o borra lo que quieras.\n\n${MEMORY_SECTIONS.map((s) => `## ${s}\n`).join("\n")}`;
+
+const MEMORY_DEF: Def = writeDef(
+  {
+    name: "remember",
+    description: `Guarda en tu memoria (la nota ${KIO_MEMORY_PATH}) algo duradero sobre el usuario: section ${MEMORY_SECTIONS.map((s) => `«${s}»`).join(", ")}; text: una frase. No es para hechos de notas, tareas o proyectos.`,
+    inputSchema: obj({ section: S, text: S }, ["text"]),
+  },
+  async (c, a) => {
+    if (c.s.role !== "full") throw new AssistantError("invalid", "La memoria de Kio solo se cambia desde el ordenador");
+    checkAssistantPath(KIO_MEMORY_PATH, c.exclude);
+    const text = argStr(a, "text").replace(/\s+/g, " ").trim().slice(0, 300);
+    const want = fold(argOpt(a, "section") ?? "Preferencias");
+    const section = MEMORY_SECTIONS.find((s) => fold(s) === want) ?? "Preferencias";
+    const exists = c.j.vault.exists(KIO_MEMORY_PATH);
+    if (exists && (await c.j.vault.read(KIO_MEMORY_PATH)).text.split("\n").some((l) => l.trim() === `- ${text}`)) throw new AssistantError("invalid", "Ya lo recordabas");
+    const next = (cur: string) => { const { fmText, body } = splitFrontmatter(cur); return (fmText === null ? "" : `---\n${fmText}\n---\n`) + appendToSection(body, section, text); };
+    return {
+      summary: `Recordar (${section}): ${text.slice(0, 80)}`, touches: exists ? [KIO_MEMORY_PATH] : [], creates: exists ? [] : [KIO_MEMORY_PATH],
+      ops: async () => { throw new AssistantError("invalid", "La memoria es texto plano: sin imágenes ni HTML"); },
+      apply: async () => {
+        if (!c.j.vault.exists(KIO_MEMORY_PATH)) await c.j.createNote({ title: "Memoria", folder: "Kio", body: MEMORY_TEMPLATE });
+        const cur = await c.j.vault.read(KIO_MEMORY_PATH);
+        await c.j.saveNote(KIO_MEMORY_PATH, next(cur.text), cur.hash);
+        return { out: { path: KIO_MEMORY_PATH, section }, created: [KIO_MEMORY_PATH] };
+      },
+    };
+  },
+);
+
+/* ───────── rutinas: encargos que Kio repite solo ───────── */
+
+const SCHEDULE_SCHEMA = { type: "object", description: "Horario: {every: \"day\", time: \"08:00\"} · {every: \"week\", time: \"09:00\", days: [1]} (1 = lunes … 7 = domingo) · {every: \"hours\", hours: 4}" };
+
+function routineGuard(c: ToolCtx, store: RoutineStore | undefined): RoutineStore {
+  if (!store) throw new AssistantError("invalid", "Las rutinas no están disponibles aquí");
+  if (c.s.role !== "full") throw new AssistantError("invalid", "Las rutinas solo se gestionan desde el ordenador");
+  if (c.s.origin === "routine") throw new AssistantError("invalid", "Una rutina en curso o una tarea automática no puede crear ni cambiar rutinas");
+  if (c.s.origin !== "user") throw new AssistantError("invalid", "Las rutinas solo se gestionan desde el ordenador principal");
+  return store;
+}
+
+function routineDefs(store: RoutineStore | undefined): Def[] {
+  const view = (r: Routine) => ({ id: r.id, title: r.title, prompt: r.prompt, when: describeSchedule(r.schedule), schedule: r.schedule, enabled: r.enabled, createdBy: r.createdBy, lastRun: r.lastRun, lastStatus: r.lastStatus ?? null });
+  return [
+    {
+      spec: { name: "list_routines", level: "read", description: "Rutinas programadas de Kio (encargos que se repiten solos): id, título, encargo, cuándo, si están activas y la última vez que corrieron.", inputSchema: obj({}) },
+      async run(c) { if (!store || c.s.role !== "full") return []; return (await store.list()).map(view); },
+    },
+    {
+      spec: { name: "create_routine", level: "auto", description: "Programa un encargo que Kio hará solo de forma periódica (p. ej. resumen del día cada mañana, revisión semanal). prompt: el encargo tal cual se lo dirías a Kio. Solo cuando el usuario lo pide.", inputSchema: obj({ title: S, prompt: S, schedule: SCHEDULE_SCHEMA }, ["title", "prompt", "schedule"]) },
+      async run(c, a) {
+        const r = await routineGuard(c, store).create({ title: a.title, prompt: a.prompt, schedule: a.schedule }, "kio");
+        await c.j.log.record("ai.routine", null, { sessionId: c.s.id, op: "create", id: r.id, title: r.title });
+        return view(r);
+      },
+    },
+    {
+      spec: { name: "update_routine", level: "auto", description: "Cambia una rutina: enabled (false = pausarla, true = reanudarla); en las que creaste tú, también title, prompt o schedule.", inputSchema: obj({ id: S, title: S, prompt: S, schedule: SCHEDULE_SCHEMA, enabled: { type: "boolean" } }, ["id"]) },
+      async run(c, a) {
+        const st = routineGuard(c, store);
+        const id = argStr(a, "id");
+        const cur = (await st.list()).find((x) => x.id === id);
+        if (!cur) throw new AssistantError("invalid", "Rutina no encontrada");
+        if (cur.createdBy !== "kio" && (a.title !== undefined || a.prompt !== undefined || a.schedule !== undefined)) throw new AssistantError("invalid", "Esa rutina la creó el usuario: solo puedes pausarla o reanudarla (enabled)");
+        const r = await st.update(id, { title: a.title, prompt: a.prompt, schedule: a.schedule, enabled: a.enabled });
+        await c.j.log.record("ai.routine", null, { sessionId: c.s.id, op: "update", id: r.id, title: r.title });
+        return view(r);
+      },
+    },
+    {
+      spec: { name: "delete_routine", level: "auto", description: "Quita una rutina que creaste tú (createdBy: kio). Las que creó el usuario solo puedes pausarlas con update_routine.", inputSchema: obj({ id: S }, ["id"]) },
+      async run(c, a) {
+        const st = routineGuard(c, store);
+        const id = argStr(a, "id");
+        const r = (await st.list()).find((x) => x.id === id);
+        if (!r) throw new AssistantError("invalid", "Rutina no encontrada");
+        if (r.createdBy !== "kio") throw new AssistantError("invalid", "Esa rutina la creó el usuario: solo él puede quitarla (tú puedes pausarla)");
+        await st.remove(id);
+        await c.j.log.record("ai.routine", null, { sessionId: c.s.id, op: "delete", id, title: r.title });
+        return { removed: id, title: r.title };
+      },
+    },
+  ];
+}
 
 const OP_KINDS = ["create", "update", "setProp", "move", "trash"];
 
@@ -580,7 +975,7 @@ async function buildProposalOps(c: ToolCtx, raw: unknown): Promise<Op[]> {
 const PROPOSE_DEF: Def = {
   spec: {
     name: "propose", level: "approval",
-    description: "Propone cambios que el usuario debe aprobar (borrar, mover, reescribir, crear en lote). Ops: create{path,text}, update{path,text}, setProp{path,props}, move{from,to}, trash{path}. No cambia nada hasta que el usuario acepta.",
+    description: "Propone cambios que el usuario debe aprobar. Úsalo solo para borrar junto a otros cambios, o si el usuario quiere revisar algo antes de aplicarlo (lo demás lo haces tú directamente). Ops: create{path,text}, update{path,text}, setProp{path,props}, move{from,to}, trash{path}. No cambia nada hasta que el usuario acepta.",
     inputSchema: obj({ title: S, rationale: S, ops: { type: "array", items: { type: "object" } } }, ["title", "rationale", "ops"]),
   },
   async run(c, a) {
@@ -602,11 +997,11 @@ export class AssistantTools {
   /** Las llamadas de una misma sesión se ejecutan de una en una: el límite y el Deshacer no admiten carreras. */
   private queues = new WeakMap<AssistantSession, Promise<unknown>>();
 
-  constructor(j: Kioku, undo: UndoStore, cfg: { exclude?: string[] } = {}) {
+  constructor(j: Kioku, undo: UndoStore, cfg: { exclude?: string[]; routines?: RoutineStore } = {}) {
     this.j = j;
     this.undo = undo;
     this.exclude = cfg.exclude ?? [];
-    for (const d of [...READ_DEFS, ...CALENDAR_DEFS, ...WRITE_DEFS, ...CALENDAR_WRITE_DEFS, PROPOSE_DEF]) this.defs.set(d.spec.name, d);
+    for (const d of [...READ_DEFS, ...CALENDAR_DEFS, ...WRITE_DEFS, ...BULK_DEFS, MEMORY_DEF, ...CALENDAR_WRITE_DEFS, ...routineDefs(cfg.routines), DELETE_DEF, PROPOSE_DEF]) this.defs.set(d.spec.name, d);
   }
 
   specs(): ToolSpec[] {
