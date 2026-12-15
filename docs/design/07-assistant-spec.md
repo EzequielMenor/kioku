@@ -13,6 +13,8 @@ Que la IA sea el punto de entrada principal: le hablas y ella lee, organiza y ac
 | A-3 | Memoria y skills de Hermes: sí, pero dentro de una carpeta **visible y gestionada por Kioku** (ver §7). |
 | A-4 | Interfaz: sustituir los `confirm()`/`alert()` nativos del navegador por diálogos propios. |
 
+Actualización 2026-12-14 (agente autónomo, [diseño](../superpowers/specs/2026-12-14-kio-agente-autonomo-design.md)): **A-1 cambia**: todo se aplica directamente con Deshacer (también un trabajo entero, `POST /api/assistant/undo-job`); **solo borrar** pide aprobación (`delete_notes`/`propose`), además del contenido que se carga solo (imágenes, HTML). Desaparecen el límite de 5 notas por consulta y la escalada de `Notas/Importado/`. Nuevas herramientas en bloque y de edición libre, rutinas programadas (`.kioku/routines.json`, conversación «kio-rutinas») y memoria visible en `Kio/Memoria.md` con diario en `Kio/Diario/`. Lo que sigue en §5–§8 sobre límites y «nada en segundo plano» queda sustituido por esto.
+
 Actualización JARV-34: el agente es el centro para **organizar y pensar**, responde también preguntas generales y no reescribe notas sin petición explícita. En Linux conserva `bwrap`; [en Mac usa Docker Desktop](../assistant-macos.md), todavía pendiente de validación real en macOS. El [móvil emparejado](../assistant-mobile.md) accede a chat y aprobaciones mientras el ordenador está disponible, con memoria y conversaciones separadas por privacidad.
 
 ## 3. Qué demostró la prueba (2026-10-26, datos de juguete, sin tocar datos reales)
