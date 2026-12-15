@@ -100,6 +100,11 @@ export function createCompanionStore(deps: CompanionDeps) {
       }
     },
     cancel: () => deps.api("POST", "/api/assistant/cancel", {}).catch(() => undefined),
+    /** Abre otra conversación (p. ej. «kio-rutinas», donde Kio deja lo que hacen sus rutinas). */
+    async selectConversation(id: string): Promise<void> {
+      await deps.api("POST", "/api/assistant/conversation/select", { id });
+      await loadConversation();
+    },
     async newConversation(): Promise<void> {
       await deps.api("POST", "/api/assistant/conversation/new", {});
       await loadConversation();

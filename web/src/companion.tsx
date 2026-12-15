@@ -8,6 +8,7 @@ import { CHARACTER_NAME, createFace, themePalette, type Face, type FaceState } f
 import { createCompanionStore, faceState, viewContext, type CompanionEvent, type CompanionState } from "./companion-store.ts";
 import { askConfirm } from "./dialogs.tsx";
 import { OpView } from "./proposal-ops.tsx";
+import { UndoJobButton } from "./kio-job.tsx";
 import type { CompanionMode, MessageView, Proposal, UndoRecord } from "./types.ts";
 import "./companion.css";
 
@@ -163,7 +164,7 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
         {status && !status.ok && <div class="notice bad">El asistente no está disponible: {status.reason}</div>}
         {!ack && (
           <div class="kio-ack">
-            <p>Para responder, {CHARACTER_NAME} <b>lee las notas que necesita</b> con las herramientas de Kioku y envía ese texto al modelo configurado{engine?.model ? <> (<b>{engine.local ? "local" : "remoto"}</b>: {engine.model})</> : null}. Lo pequeño lo hace solo, con <b>Deshacer</b>; borrar, mover o tocar muchas notas te lo propone antes.</p>
+            <p>Para responder, {CHARACTER_NAME} <b>lee las notas que necesita</b> con las herramientas de Kioku y envía ese texto al modelo configurado{engine?.model ? <> (<b>{engine.local ? "local" : "remoto"}</b>: {engine.model})</> : null}. Lo que le pidas lo hace solo, con <b>Deshacer</b> (también un trabajo entero); <b>borrar</b> siempre te lo pregunta antes.</p>
             <button class="primary" onClick={() => { lsSet("assistant.privacy.v2", "1"); setAck(true); }}>Entendido</button>
           </div>
         )}
@@ -199,6 +200,7 @@ function PanelMessage({ m, say, busy }: { m: MessageView; say: Say; busy: boolea
       <ChatText text={m.text} markdown={m.role !== "user" && !m.error} />
       {!!m.reads?.length && <div class="kio-reads muted small">Leyó {m.reads.length} {m.reads.length === 1 ? "nota" : "notas"}: {m.reads.slice(0, 3).map((p, i) => <span key={p}>{i > 0 && ", "}<a href={`#/nota/${encodeURI(p)}`}>{p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/, "")}</a></span>)}{m.reads.length > 3 && "…"}</div>}
       {m.actions.map((a) => <PanelAction key={a.id} a={a} say={say} />)}
+      {m.actions.length > 1 && <UndoJobButton actions={m.actions} say={say} onDone={() => companion.reload()} />}
       {m.proposals.map((p) => <PanelProposal key={p.id} p={p} say={say} busy={busy} />)}
     </div>
   );

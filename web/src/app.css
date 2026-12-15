@@ -859,3 +859,12 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .db-view.add { color: var(--muted); font-size: 13px; }
 .db-view:hover { color: var(--fg); }
 .db-spacer { flex: 1; }
+
+/* Rutinas de Kio */
+.routine-form { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.routine-form label { display: flex; flex-direction: column; gap: 4px; }
+.routine-form .row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.routine-form .pill.on { background: var(--accent); color: var(--accent-fg); }
+.card.routine.paused { opacity: .6; }
+.card.routine .row { display: flex; gap: 6px; flex-wrap: wrap; }
+.undo-job { margin-top: 6px; }

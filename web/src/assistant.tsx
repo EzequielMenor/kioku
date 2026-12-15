@@ -9,6 +9,7 @@ import { activityOrigin, askErrorText, createChat, type Msg } from "./assistant-
 import { isAdmin, isMobile } from "./role.ts";
 import { useOffline } from "./offline/runtime.ts";
 import { AssistantProposals } from "./assistant-proposals.tsx";
+import { UndoJobButton } from "./kio-job.tsx";
 import { KioFace, companion, useCompanion } from "./companion.tsx";
 import { faceState } from "./companion-store.ts";
 import "./assistant-layered.css";
@@ -53,7 +54,7 @@ export async function sendToKio(message: string, route: string): Promise<boolean
   return !companion.getState().problem;
 }
 
-const SUGGESTIONS = ["¿Qué hago hoy?", "Ordena lo que tengo sin organizar", "Revisa mi espacio: lo sin organizar, proyectos parados, enlaces rotos y duplicados. Propón lo necesario."];
+const SUGGESTIONS = ["¿Qué hago hoy?", "Ordena lo que tengo sin organizar", "Revisa mi espacio: lo sin organizar, proyectos parados, enlaces rotos y duplicados. Arregla lo que puedas."];
 
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
@@ -72,6 +73,16 @@ export function liveLabel(tool: string, path?: string | null): string {
   if (tool === "recent_activity") return "Repasando tu actividad reciente…";
   if (tool === "propose") return "Preparando una propuesta…";
   if (tool === "create_row") return `Añadiendo una fila${path ? ` a ${path}` : ""}…`;
+  if (tool === "create_rows") return `Añadiendo filas${path ? ` a ${path}` : ""}…`;
+  if (tool === "create_database") return "Creando una base de datos…";
+  if (tool === "update_notes") return "Actualizando varias notas…";
+  if (tool === "edit_note" || tool === "replace_in_note") return `Editando${p}…`;
+  if (tool === "move_notes") return "Renombrando y moviendo notas…";
+  if (tool === "edit_database") return `Ajustando la base${p}…`;
+  if (tool === "move_note") return `Moviendo${p}…`;
+  if (tool === "remember") return "Guardando en su memoria…";
+  if (tool === "delete_notes") return "Preparando un borrado para que lo apruebes…";
+  if (tool.endsWith("_routine") || tool === "list_routines") return "Gestionando rutinas…";
   if (tool.startsWith("create_") || tool.startsWith("add_") || tool === "append_to_note") return `Escribiendo${p}…`;
   if (tool === "set_props" || tool === "set_task_status" || tool === "convert_capture") return `Actualizando${p}…`;
   return `Consultando (${tool})…`;
@@ -140,7 +151,7 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
       <div class="chat" aria-live="polite">
         {msgs.length === 0 && ack && (
           <div class="chat-empty">
-            <p class="muted">Pregúntame o cuéntame algo: lo guardo donde toca, organizo lo pendiente, planifico tu día o te ayudo a retomar un proyecto. Lo que hago se puede deshacer y lo importante te lo pregunto antes.</p>
+            <p class="muted">Pídeme lo que quieras sobre tu espacio: te contesto con lo que hay en tus notas, creo bases, proyectos y tareas, reorganizo, reescribo y me encargo de tareas largas de principio a fin. Todo se puede deshacer (también un trabajo entero) y nunca borro nada sin preguntarte. También puedo hacer cosas solo cada día o cada semana: mira «Rutinas».</p>
             <div class="pills">{SUGGESTIONS.map((s) => <button key={s} class="pill" onClick={() => void send(s)}>{s.length > 40 ? "Revisar mi espacio" : s}</button>)}</div>
           </div>
         )}
@@ -175,6 +186,7 @@ function Bubble({ m, say }: { m: Msg; say: Say }) {
         </details>
       )}
       {m.actions?.map((a) => <ActionRow key={a.id} a={a} say={say} />)}
+      {!!m.actions?.length && <UndoJobButton actions={m.actions} say={say} onDone={() => companion.reload()} />}
 
     </div>
   );
@@ -203,7 +215,7 @@ export function AssistantActivity({ rev, say }: { rev: number; say: Say }) {
   const { data, reload } = useApi<UndoRecord[]>("/api/assistant/actions", rev);
   return (
     <div class="page narrow">
-      <header class="page-head"><h1>Lo que ha hecho Kio</h1>{!isMobile() && <a class="pill" href="#/asistente/memoria">Qué recuerda</a>}</header>
+      <header class="page-head"><h1>Lo que ha hecho Kio</h1>{!isMobile() && <a class="pill" href="#/asistente/memoria">Qué recuerda</a>}{!isMobile() && <a class="pill" href="#/asistente/rutinas">Rutinas</a>}</header>
       <p class="muted">Cada cambio que Kio hace por su cuenta queda aquí con Deshacer (también los cambios de estructura de una tabla, marcados «Desde la tabla»). Si editaste la nota después, Deshacer avisa del conflicto y no pisa nada.</p>
       {data && data.length === 0 && <div class="empty">Kio aún no ha hecho cambios por su cuenta.</div>}
       <ul class="cards">
@@ -245,7 +257,7 @@ export function AssistantMemory({ rev, say }: { rev: number; say: Say }) {
   return (
     <div class="page narrow">
       <header class="page-head"><h1>Qué recuerda Kio</h1><a class="pill" href="#/asistente/actividad">Volver</a></header>
-      <p class="muted">Preferencias que le has pedido recordar. Son ficheros de texto dentro de tu espacio: puedes borrar lo que no quieras que recuerde.</p>
+      <p class="muted">La memoria principal de Kio es la nota <a href="#/nota/Kio/Memoria.md">Kio/Memoria.md</a> (lo que sabe de ti, tus objetivos y preferencias): edítala como cualquier nota. Lo que hace cada día queda en <a href="#/notas">Kio/Diario</a>. Abajo, la memoria antigua y la interna del motor: puedes borrar lo que no quieras que recuerde.</p>
       {data && data.length === 0 && <div class="empty">Todavía no recuerda nada.</div>}
       <ul class="cards">
         {(data ?? []).map((m) => (
