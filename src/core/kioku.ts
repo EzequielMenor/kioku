@@ -365,9 +365,11 @@ export class Kioku {
 
   /** Restaura ficheros a un estado anterior (Deshacer del asistente). `text: null` = el fichero no debe existir. */
   async restoreSnapshot(files: { path: string; text: string | null }[]): Promise<void> {
-    for (const f of files) {
+    // Primero se quita lo que sobra: si una nota solo cambió de mayúsculas, ambas rutas son el mismo fichero en Mac y
+    // quitar después de restaurar se llevaría la nota recién restaurada.
+    for (const f of [...files.filter((x) => x.text === null), ...files.filter((x) => x.text !== null)]) {
       if (f.text === null) {
-        if (this.vault.exists(f.path)) await this.vault.trash(f.path);
+        if (this.vault.existsExact(f.path)) await this.vault.trash(f.path);
         this.index.tx(() => { this.index.removeNote(f.path); });
       } else {
         await this.vault.write(f.path, f.text);
@@ -422,7 +424,7 @@ export class Kioku {
     if (destRel === rel && !titleChanged) {
       return { path: rel, title: parsed.title, hash: cur.hash, moved: false };
     }
-    if (destRel !== rel && this.vault.exists(destRel)) {
+    if (destRel !== rel && this.vault.exists(destRel) && !this.vault.isCaseRename(rel, destRel)) {
       throw new VaultError("exists", `Ya existe una nota en ${destRel}`);
     }
 

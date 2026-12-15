@@ -1,7 +1,7 @@
 // Acceso al disco. Única puerta de escritura: todo pasa por aquí.
 // Garantías: nunca se sale de la raíz, escritura atómica, detección de conflictos, borrado = papelera.
 import { createHash, randomUUID } from "node:crypto";
-import { promises as fs, statSync } from "node:fs";
+import { promises as fs, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 export class VaultError extends Error {
@@ -82,6 +82,27 @@ export class Vault {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Como `exists`, pero con el nombre tal cual: en discos que no distinguen mayúsculas (Mac, Windows), si solo hay
+   * «Génesis.md», `exists("GÉNESIS.md")` es cierto y esto no.
+   */
+  existsExact(rel: string): boolean {
+    if (!this.exists(rel)) return false;
+    const full = this.abs(rel);
+    const name = path.basename(full).normalize("NFC");
+    return readdirSync(path.dirname(full)).some((n) => n.normalize("NFC") === name);
+  }
+
+  /** `to` es el mismo fichero que `from` con otras mayúsculas (disco que no las distingue): renombrar no pisa nada. */
+  isCaseRename(from: string, to: string): boolean {
+    const key = (p: string) => p.normalize("NFC").toLowerCase();
+    if (from === to || key(from) !== key(to)) return false;
+    try {
+      const a = statSync(this.abs(from)), b = statSync(this.abs(to));
+      return a.ino === b.ino && a.dev === b.dev;
+    } catch { return false; }
   }
 
   async read(rel: string): Promise<ReadResult> {
@@ -220,7 +241,7 @@ export class Vault {
   async move(from: string, to: string): Promise<void> {
     this.assertUserPath(from);
     this.assertUserPath(to);
-    if (this.exists(to)) throw new VaultError("exists", `Ya existe: ${to}`);
+    if (this.exists(to) && !this.isCaseRename(from, to)) throw new VaultError("exists", `Ya existe: ${to}`);
     await fs.mkdir(path.dirname(this.abs(to)), { recursive: true });
     await fs.rename(this.abs(from), this.abs(to));
   }
