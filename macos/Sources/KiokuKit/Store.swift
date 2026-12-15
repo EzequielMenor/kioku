@@ -289,7 +289,8 @@ public final class CompanionStore {
         problem = nil
         changed()
         // Una consulta puede tardar minutos (modelo local): el progreso llega por eventos, no por esta respuesta.
-        api.post("/api/assistant/ask", ["message": m, "surface": "desktop"], timeout: 900) { [weak self] r in
+        // Kio puede trabajar hasta 20 min en un encargo: el cliente espera un poco más que el daemon.
+        api.post("/api/assistant/ask", ["message": m, "surface": "desktop"], timeout: 1260) { [weak self] r in
             guard let self else { return }
             if case .failure(let e) = r {
                 // Los fallos de una consulta ya abierta llegan como mensaje de la conversación; aquí solo los previos.
