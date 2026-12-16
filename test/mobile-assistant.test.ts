@@ -87,6 +87,80 @@ test("móvil: preguntar al asistente funciona y la consulta se identifica como m
   } finally { await s.done(); }
 });
 
+test("móvil: el texto llega antes de que termine el motor, sin razonamiento ni acciones provisionales", async () => {
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => { finish = resolve; });
+  const s = await setup({ script: async (i, tool) => {
+    await tool("search", { query: "TEXTO DE LA BÚSQUEDA" });
+    i.onEvent?.({ type: "reasoning", text: "RAZONAMIENTO INTERNO" });
+    i.onEvent?.({ type: "delta", text: "Hola, " });
+    await finished;
+    return "Hola, esta es la respuesta completa.";
+  } });
+  try {
+    const r = await fetch(s.srv.url + "/api/assistant/ask", {
+      method: "POST", signal: AbortSignal.timeout(3000),
+      headers: { "x-kioku-key": s.mk, "content-type": "application/json", accept: "application/x-ndjson" },
+      body: JSON.stringify({ message: "Hola" }),
+    });
+    assert.match(r.headers.get("content-type") ?? "", /^application\/x-ndjson/);
+    const reader = r.body!.getReader();
+    const decoder = new TextDecoder();
+    let seen = "";
+    while (!seen.includes('"type":"delta"')) {
+      const { done, value } = await reader.read();
+      assert.equal(done, false);
+      seen += decoder.decode(value, { stream: true });
+    }
+    assert.match(seen, /Hola, /);
+    assert.match(seen, /Buscando en tus notas/);
+    assert.doesNotMatch(seen, /RAZONAMIENTO INTERNO|TEXTO DE LA BÚSQUEDA|actions|sources/);
+    finish();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      seen += decoder.decode(value, { stream: true });
+    }
+    const events = seen.trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(events.at(-1), {
+      type: "done", answer: "Hola, esta es la respuesta completa.", reads: [], actions: [],
+    });
+  } finally { finish(); await s.done(); }
+});
+
+test("móvil: la emisión se cierra si la privacidad cambia antes del texto provisional", async () => {
+  let updatePrivacy = () => {};
+  const s = await setup({ script: async (i, tool) => {
+    await tool("read_note", { path: "Notas/Publica.md" });
+    updatePrivacy();
+    i.onEvent?.({ type: "delta", text: "Texto público original." });
+    return "Texto público original.";
+  } });
+  updatePrivacy = () => s.config("mobile.json", ["Privado/", "Notas/"]);
+  try {
+    const r = await s.call("POST", "/api/assistant/ask", { message: "Cuéntame la nota" }, s.mk, { accept: "application/x-ndjson" });
+    assert.equal(r.status, 200);
+    assert.doesNotMatch(r.text, /Texto público|Publica.md/);
+    assert.deepEqual(JSON.parse(r.text.trim().split("\n").at(-1)!), { type: "error", status: 409 });
+  } finally { await s.done(); }
+});
+
+test("móvil: el flujo no entrega el borrador ni el resultado si se revoca durante la consulta", async () => {
+  let revoke = () => {};
+  const s = await setup({ script: async (i) => {
+    revoke();
+    i.onEvent?.({ type: "delta", text: "Contenido de una sesión anterior." });
+    return "Contenido de una sesión anterior.";
+  } });
+  revoke = () => { revokeMobileKey(s.root); };
+  try {
+    const r = await s.call("POST", "/api/assistant/ask", { message: "Hola" }, s.mk, { accept: "application/x-ndjson" });
+    assert.equal(r.status, 200);
+    assert.doesNotMatch(r.text, /Contenido de una sesión anterior/);
+    assert.deepEqual(JSON.parse(r.text.trim().split("\n").at(-1)!), { type: "error", status: 401 });
+  } finally { await s.done(); }
+});
+
 test("móvil: lo privado no existe para el asistente (buscar, leer, escribir, listar) y nada cambia ni se filtra", async () => {
   const seen: string[] = [];
   const s = await setup({
@@ -415,10 +489,10 @@ test("herramientas en el móvil: los elementos de lista que nombran algo oculto 
   assert.deepEqual(JSON.parse(mobileToolText(JSON.stringify({ proposals: 9, x: 1 }), ex, (o) => { o.proposals = 1; })), { proposals: 1, x: 1 });
 });
 
-test("lista blanca del móvil: del asistente solo estado y actividad, preguntar, deshacer y aprobar o descartar propuestas por id", () => {
+test("lista blanca del móvil: del asistente solo estado, actividad y sus propias conversaciones; preguntar, deshacer y aprobar o descartar propuestas por id", () => {
   const id = "0".repeat(26);
-  for (const [m, p] of [["GET", "/api/assistant/status"], ["GET", "/api/assistant/actions"], ["GET", "/api/proposals"], ["POST", "/api/assistant/ask"], ["POST", "/api/assistant/undo"], ["POST", `/api/proposals/${id}/apply`], ["POST", `/api/proposals/${id}/reject`]]) assert.equal(mobileAllowed(m, p), true, `${m} ${p}`);
-  for (const [m, p] of [["GET", "/api/assistant/memory"], ["GET", "/api/assistant/tools/list"], ["GET", "/api/assistant/otra"], ["GET", `/api/proposals/${id}`], ["POST", "/api/assistant/tools/call"], ["POST", "/api/assistant/memory/delete"], ["POST", "/api/proposals/corto/apply"], ["POST", `/api/proposals/${id}/borrar`], ["PUT", `/api/proposals/${id}/apply`], ["GET", "/api/ai"]]) assert.equal(mobileAllowed(m, p), false, `${m} ${p}`);
+  for (const [m, p] of [["GET", "/api/assistant/status"], ["GET", "/api/assistant/actions"], ["GET", "/api/assistant/conversations"], ["GET", "/api/assistant/conversation"], ["GET", "/api/proposals"], ["POST", "/api/assistant/ask"], ["POST", "/api/assistant/undo"], ["POST", `/api/proposals/${id}/apply`], ["POST", `/api/proposals/${id}/reject`]]) assert.equal(mobileAllowed(m, p), true, `${m} ${p}`);
+  for (const [m, p] of [["GET", "/api/assistant/memory"], ["GET", "/api/assistant/tools/list"], ["GET", "/api/assistant/otra"], ["GET", "/api/assistant/state"], ["POST", "/api/assistant/conversation/new"], ["POST", "/api/assistant/conversation/select"], ["GET", `/api/proposals/${id}`], ["POST", "/api/assistant/tools/call"], ["POST", "/api/assistant/memory/delete"], ["POST", "/api/proposals/corto/apply"], ["POST", `/api/proposals/${id}/borrar`], ["PUT", `/api/proposals/${id}/apply`], ["GET", "/api/ai"]]) assert.equal(mobileAllowed(m, p), false, `${m} ${p}`);
 });
 
 test("móvil: si se revoca el emparejamiento durante la consulta, las herramientas y la respuesta dejan de valer", async () => {
@@ -449,5 +523,60 @@ test("móvil: lo que Kioku convierte en propuesta también nace como propuesta d
     assert.ok(!s.j.vault.exists("Notas/Con imagen.md"));
     assert.equal((await s.call("POST", `/api/proposals/${list[0].id}/apply`, {})).status, 200);
     assert.ok(s.j.vault.exists("Notas/Con imagen.md"));
+  } finally { await s.done(); }
+});
+
+// ───────── historial: la conversación del móvil se guarda en el Mac y solo el móvil ve las suyas ─────────
+
+test("móvil: la conversación se guarda en el Mac y se puede volver a abrir", async () => {
+  const s = await setup({ script: async (_i, tool) => { await tool("read_note", { path: "Notas/Publica.md" }); return "Hay una nota pública."; } });
+  try {
+    assert.equal((await ask(s, "¿qué hay?", "c1")).status, 200);
+    const list = await s.call("GET", "/api/assistant/conversations");
+    assert.equal(list.status, 200);
+    assert.equal(list.json.length, 1);
+    const id = list.json[0].id as string;
+    assert.match(id, /^mobile:[0-9a-f]{12}:c1$/);
+    assert.equal(list.json[0].title, "¿qué hay?");
+    assert.equal(list.json[0].count, 2);
+    const conv = await s.call("GET", `/api/assistant/conversation?id=${encodeURIComponent(id)}`);
+    assert.equal(conv.status, 200);
+    assert.deepEqual(conv.json.messages.map((m: any) => [m.role, m.text]), [["user", "¿qué hay?"], ["assistant", "Hay una nota pública."]]);
+    assert.deepEqual(conv.json.messages[1].reads, ["Notas/Publica.md"]);
+    // Seguir la misma conversación no crea otra.
+    assert.equal((await ask(s, "¿y mañana?", "c1")).status, 200);
+    assert.equal((await s.call("GET", "/api/assistant/conversations")).json.length, 1);
+    assert.equal((await s.call("GET", `/api/assistant/conversation?id=${encodeURIComponent(id)}`)).json.messages.length, 4);
+  } finally { await s.done(); }
+});
+
+test("móvil: el historial no trae las del escritorio ni rutas privadas", async () => {
+  const s = await setup({ script: async (_i, tool) => { await tool("read_note", { path: "Privado/Secreto.md" }); return "Respuesta."; } });
+  try {
+    assert.equal((await s.call("POST", "/api/assistant/ask", { message: "Desde el Mac" }, KEY)).status, 200);
+    assert.equal((await ask(s, "¿y lo privado?", "c2")).status, 200);
+    const mine = await s.call("GET", "/api/assistant/conversations");
+    assert.equal(mine.json.length, 1, "el móvil solo ve la suya");
+    const conv = await s.call("GET", `/api/assistant/conversation?id=${encodeURIComponent(mine.json[0].id)}`);
+    assert.deepEqual(conv.json.messages[1].reads, [], "una ruta privada no viaja en el historial");
+    assert.doesNotMatch(conv.text, /MARCASECRETA/);
+    // Ni la del escritorio ni una de otra huella de privacidad se abren desde el móvil.
+    const desktopId = (await s.call("GET", "/api/assistant/conversation", undefined, KEY)).json.id as string;
+    assert.equal((await s.call("GET", `/api/assistant/conversation?id=${encodeURIComponent(desktopId)}`)).status, 404);
+    assert.equal((await s.call("GET", `/api/assistant/conversation?id=${encodeURIComponent(`mobile:${"0".repeat(12)}:c2`)}`)).status, 404);
+    // El escritorio sí ve las dos.
+    assert.equal((await s.call("GET", "/api/assistant/conversations", undefined, KEY)).json.length, 2);
+  } finally { await s.done(); }
+});
+
+test("móvil: un fallo del motor deja la pregunta y el error en el historial", async () => {
+  const s = await setup({ script: async () => { throw new Error("El modelo no responde"); } });
+  try {
+    const r = await ask(s, "¿qué pasa?", "c3");
+    assert.equal(r.status, 502);
+    const list = await s.call("GET", "/api/assistant/conversations");
+    const conv = await s.call("GET", `/api/assistant/conversation?id=${encodeURIComponent(list.json[0].id)}`);
+    assert.deepEqual(conv.json.messages.map((m: any) => [m.role, m.error === true]), [["user", false], ["assistant", true]]);
+    assert.match(conv.json.messages[1].text, /El modelo no responde/);
   } finally { await s.done(); }
 });

@@ -91,6 +91,41 @@ test("móvil: la clave del móvil abre la API y /api/session dice qué rol tiene
   } finally { await s.done(); }
 });
 
+test("móvil: Tus notas filtra antes del límite y deja las filas en Bases", async () => {
+  const s = await setup();
+  try {
+    const body = "planbrujula";
+    const note = await s.j.createNote({ title: "Viaje", folder: "Ideas", body });
+    const resource = await s.j.createNote({ title: "Mapa", type: "resource", body });
+    const base = await s.j.createDatabase({ name: "Libros", template: "libros" });
+    const book = await s.j.createRow(base.path, { title: "Libro" });
+    const bookText = await s.j.readNote(book.path);
+    await s.j.saveNote(book.path, `${bookText.text}\n${body}`, bookText.hash);
+    const lookalike = await s.j.createNote({ title: "Próximo viaje", folder: "Libros pendientes", body });
+    const diary = await s.j.createNote({ title: "Diario automático", folder: "Kio/Diario", body });
+    const memory = await s.j.createNote({ title: "Memoria", folder: "Kio", body });
+    const task = await s.j.createNote({ title: "Una tarea", type: "task", body });
+    const project = await s.j.createNote({ title: "Un proyecto", type: "project", body });
+    const privateNote = await s.j.createNote({ title: "Una nota privada", folder: "Privado", body });
+    const large = await s.j.createNote({ title: "Archivo grande", body: body.padEnd(8_000_001, " ") });
+    await s.j.createNote({ title: "Todas las notas", type: "database", fm: { source: { type: "note", folder: "Notas/" } } });
+    await s.j.createNote({ title: "Base privada", type: "database", folder: "Privado", fm: { source: { folder: "Ideas/" } } });
+
+    const notes = (await s.call("GET", "/api/notes?collection=notes&limit=4")).json;
+    assert.deepEqual(new Set(notes.map((n: { path: string }) => n.path)), new Set([note.path, resource.path, lookalike.path, "Notas/Publica.md"]));
+    const hits = (await s.call("GET", "/api/search?collection=notes&q=planbrujula&limit=3")).json;
+    assert.deepEqual(new Set(hits.map((n: { path: string }) => n.path)), new Set([note.path, resource.path, lookalike.path]));
+    const unscoped = (await s.call("GET", "/api/notes", undefined, KEY)).json;
+    for (const hidden of [book, diary, task, project, privateNote, large, memory]) {
+      assert.ok(unscoped.some((n: { path: string }) => n.path === hidden.path), hidden.path);
+    }
+    const rows = (await s.call("GET", `/api/database?path=${encodeURIComponent(base.path)}`)).json.rows;
+    assert.deepEqual(rows.map((n: { path: string }) => n.path), [book.path]);
+    assert.equal((await s.call("GET", `/api/note?path=${encodeURIComponent(memory.path)}`)).status, 404);
+    assert.equal((await s.call("GET", "/api/resolve?q=Memoria")).json.path, null);
+  } finally { await s.done(); }
+});
+
 test("móvil: solo puede leer y escribir lo permitido; borrar, memoria y herramientas del asistente, escritorio y mantenimiento → 403", async () => {
   const s = await setup();
   try {

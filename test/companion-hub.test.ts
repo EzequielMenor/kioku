@@ -187,15 +187,21 @@ test("escribir en una interfaz pone al agente a escuchar, y caduca solo", async 
   } finally { await s.done(); }
 });
 
-test("el móvil no ve el estado, la conversación ni los ajustes del escritorio", async () => {
+test("el móvil no ve el estado, la conversación ni los ajustes del escritorio; de las conversaciones, solo las suyas", async () => {
   const s = await setup();
   try {
     const { loadOrCreateMobileKey } = await import("../src/server/key.ts");
     const mob = s.as(loadOrCreateMobileKey(s.root));
-    for (const p of ["/api/assistant/state", "/api/assistant/conversation", "/api/assistant/conversations", "/api/assistant/companion", "/api/assistant/models"]) {
+    await s.call("POST", "/api/assistant/ask", { message: "hola desde el escritorio" });
+    for (const p of ["/api/assistant/state", "/api/assistant/companion", "/api/assistant/models"]) {
       assert.equal((await mob("GET", p)).status, 403, p);
     }
-    for (const p of ["/api/assistant/cancel", "/api/assistant/companion", "/api/assistant/listening", "/api/assistant/conversation/new"]) {
+    // Sin id no hay conversación activa para el móvil, y la lista no trae la del escritorio.
+    assert.equal((await mob("GET", "/api/assistant/conversation")).status, 404);
+    assert.deepEqual((await mob("GET", "/api/assistant/conversations")).json, []);
+    const desktopId = (await s.call("GET", "/api/assistant/conversation")).json.id as string;
+    assert.equal((await mob("GET", `/api/assistant/conversation?id=${encodeURIComponent(desktopId)}`)).status, 404);
+    for (const p of ["/api/assistant/cancel", "/api/assistant/companion", "/api/assistant/listening", "/api/assistant/conversation/new", "/api/assistant/conversation/select"]) {
       assert.equal((await mob("POST", p, {})).status, 403, p);
     }
   } finally { await s.done(); }

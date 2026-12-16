@@ -28,6 +28,7 @@ import type { PushStore } from "./webpush.ts";
 import { assertMobileItem, calendarDto, calendarRange, hiddenCalendarPaths, mobileAreaCreateDenied, mobileCreateDenied } from "./calendar.ts";
 import { OpsLedger, validOp } from "./ops.ts";
 import { MobileOperations, operationErrorStatus } from "./mobile-operations.ts";
+import { ASSISTANT_STREAM_TYPE, mobileAssistantStream } from "./mobile-assistant-stream.ts";
 import { keyMatches, newKey, presentedKey, readCompanionKey, readMobileKey } from "./key.ts";
 import { credentialDigest, DeviceError, Devices } from "./devices.ts";
 import { ConnectionError, PrivateConnection, savedRemoteHost, type ConnectionProbeFetch, type ConnectionRunner } from "./private-connection.ts";
@@ -35,7 +36,7 @@ import { UpdateError, UpdateManager } from "./updates.ts";
 import { CompanionHub, companionAllowed } from "./companion.ts";
 import { AssistantError } from "../assistant/policy.ts";
 import type { AgentStateOptions } from "../assistant/agent-state.ts";
-import { exclusionScope, hiddenRelation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileProposalVisible, mobileToolText, mobileView, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
+import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
 
 export const DEFAULT_PORT = 47800;
 /** Sincronización móvil: tope de rutas por petición y de texto por respuesta (lo que no cabe vuelve en `pending`). */
@@ -290,6 +291,7 @@ export async function startServer(
   /** Clave móvil con la que se abrió cada consulta del móvil: si se revoca o se rota mientras corre, sus herramientas y su respuesta dejan de valer. */
   const askedWith = new WeakMap<AssistantSession, string>();
   const stillPaired = (s: AssistantSession) => mobileCredential(askedWith.get(s));
+  const mobileAssistantProgress = new WeakMap<AssistantSession, (tool: string) => void>();
   /** Propuestas pendientes (o del estado pedido) que el móvil puede ver ahora mismo. */
   const mobileProposals = async (status: "pending" | "applied" | "rejected" | "failed", ex: string[]) =>
     (await j.proposals.list(status)).filter((pr) => mobileProposalVisible(pr, ex, (t) => j.index.resolve(t)));
@@ -500,6 +502,7 @@ export async function startServer(
     if (p === "/api/assistant/model/credential") return assistantModel(m, role, body, res, true);
 
     if (m === "GET") {
+      const mobileLibrary = role === "mobile" && q.get("collection") === "notes";
       switch (p) {
         case "/api/health": return send(res, 200, { ok: true });
         case "/api/session": return send(res, 200, companion ? { role: "companion" } : { role, admin: role === "full" && admin });
@@ -512,8 +515,21 @@ export async function startServer(
           const e = opts.assistant ? await opts.assistant.engine.describe?.().catch(() => null) ?? null : null;
           return send(res, 200, e ? { model: e.model, local: e.local, origin: e.local ? null : e.origin } : { model: null, local: false, origin: null });
         }
-        case "/api/assistant/conversation": return send(res, 200, await hub.conversation(q.get("id") ?? undefined));
-        case "/api/assistant/conversations": return send(res, 200, await hub.conversations.list());
+        case "/api/assistant/conversation": {
+          if (role !== "mobile") return send(res, 200, await hub.conversation(q.get("id") ?? undefined));
+          // El móvil solo abre las suyas y siempre por id: la activa del escritorio puede citar carpetas privadas.
+          const id = q.get("id") ?? "";
+          const { scope, exclude } = await mobileScope();
+          if (!isOwnMobileConversation(id, scope)) throw new HttpError(404, "No existe");
+          const c = await hub.conversations.get(id);
+          return send(res, 200, { id, title: c?.title ?? "", messages: (c?.messages ?? []).slice(-120).map((m) => mobileStoredMessage(m, exclude)) });
+        }
+        case "/api/assistant/conversations": {
+          const list = await hub.conversations.list();
+          if (role !== "mobile") return send(res, 200, list);
+          const { scope } = await mobileScope();
+          return send(res, 200, list.filter((c) => isOwnMobileConversation(c.id, scope)));
+        }
         case "/api/assistant/companion": return send(res, 200, await hub.view());
         case "/api/assistant/models": {
           const engine = opts.assistant?.engine as { models?: (provider?: string) => Promise<string[]> } | undefined;
@@ -532,7 +548,10 @@ export async function startServer(
         }
         case "/api/focus": return send(res, 200, j.focusState());
         case "/api/inbox": return send(res, 200, j.inbox().map((n) => ({ path: n.path, title: n.title, mtime: n.mtime, excerpt: n.body.trim().slice(0, 200) })));
-        case "/api/search": return send(res, 200, j.index.search(q.get("q") ?? "", Number(q.get("limit") ?? 20)));
+        case "/api/search": {
+          const paths = mobileLibrary ? mobileLibraryPaths(j.index, mobileExclude) : undefined;
+          return send(res, 200, j.index.search(q.get("q") ?? "", Number(q.get("limit") ?? 20), paths));
+        }
         case "/api/ai": {
           const cfg = await j.aiConfig();
           return send(res, 200, cfg ? { configured: true, model: cfg.model, baseUrl: cfg.baseUrl, local: isLocalUrl(cfg.baseUrl), apiKeyEnv: cfg.apiKeyEnv ?? null } : { configured: false });
@@ -592,7 +611,9 @@ export async function startServer(
         case "/api/suggest-links": return send(res, 200, j.index.suggestLinks(q.get("q") ?? "", 8));
         case "/api/notes": {
           const type = q.get("type") as NoteType | null;
-          return send(res, 200, j.index.listNotes({ type: type ?? undefined, limit: Number(q.get("limit") ?? 2000), excerpt: true }));
+          const paths = mobileLibrary ? mobileLibraryPaths(j.index, mobileExclude) : undefined;
+          const notes = j.index.listNotes({ type: type ?? undefined, limit: Number(q.get("limit") ?? 2000), excerpt: true, paths });
+          return send(res, 200, mobileLibrary ? notes.map(({ path, title, type, excerpt }) => ({ path, title, type, excerpt })) : notes);
         }
         case "/api/sync/manifest": return send(res, 200, j.index.listNotes({ limit: 1_000_000 }).map((n) => ({ path: n.path, mtime: n.mtime, hash: n.hash })));
         case "/api/sync/notes": {
@@ -854,9 +875,12 @@ export async function startServer(
         case "/api/database/schema": {
           const { path: rel, op } = schemaRequest(body);
           const plan = j.planDatabaseEdit(rel, op, { skip });
-          const done = await j.editDatabase(rel, op, { skip, expect: plan.paths });
-          // La instantánea es lo que `editDatabase` sobrescribió de verdad (no una foto previa, que otra escritura podría adelantar).
-          const rec = await undo.commit({ before: done.before }, { sessionId: "ui", tool: `database.${op.op}`, summary: done.summary });
+          // En un turno: una edición entre el cambio y su registro quedaría apuntada como parte de él y Deshacer la pisaría.
+          const { done, rec } = await j.vault.exclusive(async () => {
+            const done = await j.editDatabase(rel, op, { skip, expect: plan.paths });
+            // La instantánea es lo que `editDatabase` sobrescribió de verdad (no una foto previa, que otra escritura podría adelantar).
+            return { done, rec: await undo.commit({ before: done.before }, { sessionId: "ui", tool: `database.${op.op}`, summary: done.summary }) };
+          });
           return send(res, 200, { undoId: rec.id, summary: done.summary, affected: done.affected });
         }
         case "/api/database/meta": {
@@ -898,6 +922,7 @@ export async function startServer(
             if (current.scope !== sess.scope) return send(res, 200, { isError: true, text: "La privacidad cambió durante la consulta: volvé a preguntar." });
             const ex = current.exclude;
             const name = str(body.name, "name");
+            if (body.quiet !== true) mobileAssistantProgress.get(sess)?.(name);
             const r = await assistantTools.call(sess, name, body.args, ex);
             if (r.isError) return send(res, 200, r);
             const visible = name === "today" ? (await mobileProposals("pending", ex)).length : 0;
@@ -1032,32 +1057,47 @@ export async function startServer(
             }
           }
           // Fail-closed: el móvil solo pregunta si el motor mantiene separados la memoria y el estado de ese rol.
-          if (mobile && !opts.assistant.engine.isolatesMobile) throw new HttpError(503, MOBILE_ISOLATION_REASON);
+          if (!opts.assistant.engine.isolatesMobile) throw new HttpError(503, MOBILE_ISOLATION_REASON);
           const avail = await opts.assistant.engine.available();
           if (!avail.ok) throw new HttpError(503, avail.reason ?? "El asistente no está disponible");
-          await loadExclude();
-          const scope = mobile ? await mobileScope() : null;
-          const sess = sessions.open(role, scope?.scope);
-          if (mobile) askedWith.set(sess, presentedKey(req.headers) ?? "");
+          const scope = await mobileScope();
+          const sess = sessions.open("mobile", scope.scope);
+          askedWith.set(sess, presentedKey(req.headers) ?? "");
+          const conversationId = mobileConversation(scope.scope, (typeof body.conversation === "string" && body.conversation ? body.conversation : "default").slice(0, 120));
+          const validate = async () => {
+            const current = await mobileScope();
+            if (!stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
+            if (current.scope !== sess.scope) throw new HttpError(409, "La privacidad cambió durante la consulta: volvé a preguntar.");
+            return current.exclude;
+          };
+          const stream = req.headers.accept === ASSISTANT_STREAM_TYPE
+            ? mobileAssistantStream(res, validate, () => sessions.close(sess.id))
+            : null;
+          if (stream) mobileAssistantProgress.set(sess, stream.tool);
           try {
             await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length, ...(mobile ? { role } : {}) });
-            const conversation = typeof body.conversation === "string" && body.conversation ? body.conversation : "default";
+            // La conversación del móvil se guarda en el Mac, como las del escritorio: es lo que permite verla después.
+            await hub.conversations.append(conversationId, { role: "user", text: message, surface: "mobile" });
             const { answer } = await opts.assistant.engine.ask({
-              message, conversation: scope ? mobileConversation(scope.scope, conversation.slice(0, 120)) : conversation,
-              session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
+              message, conversation: conversationId,
+              session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: stream?.event, signal: stream?.signal,
             });
             const mine = (await undo.list(200)).filter((a) => a.sessionId === sess.id).reverse();
-            if (!mobile) return send(res, 200, { answer, reads: [...sess.reads], actions: mine });
-            if (!stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
             // Lo leído y lo hecho se vuelven a filtrar con la privacidad de AHORA (puede haber cambiado durante la consulta).
-            const current = await mobileScope();
-            if (current.scope !== sess.scope) throw new HttpError(409, "La privacidad cambió durante la consulta: volvé a preguntar.");
-            const ex = current.exclude;
-            return send(res, 200, { answer, reads: [...sess.reads].filter((r) => !isPrivate(r, ex)), actions: mine.map((a) => mobileAction(a, ex)).filter((a) => a !== null) });
+            const ex = await validate();
+            const reads = [...sess.reads].filter((r) => !isPrivate(r, ex));
+            const actions = mine.map((a) => mobileAction(a, ex)).filter((a) => a !== null);
+            await hub.conversations.append(conversationId, { role: "assistant", text: answer, reads, actions: actions.map((a) => a.id) });
+            const reply = { answer, reads, actions };
+            if (stream) return stream.done(mobileView(p, reply, ex) as object);
+            return send(res, 200, reply);
           } catch (e) {
+            await hub.conversations.append(conversationId, { role: "assistant", text: e instanceof Error ? e.message : String(e), error: true }).catch(() => undefined);
+            if (stream) return stream.fail(e instanceof HttpError ? e.status : 502);
             if (e instanceof HttpError || e instanceof VaultError) throw e;
             throw new HttpError(502, e instanceof Error ? e.message : String(e));
           } finally {
+            mobileAssistantProgress.delete(sess);
             sessions.close(sess.id);
           }
         }

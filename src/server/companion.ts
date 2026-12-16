@@ -36,6 +36,9 @@ export type MessageView = Omit<StoredMessage, "actions" | "proposals"> & { actio
 
 const FILE = "companion.json";
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+/** Las del móvil van atadas a su rol y a su huella de privacidad: el escritorio puede abrirlas para leerlas o seguirlas. */
+const MOBILE_ID_RE = /^mobile:[0-9a-f]{12}:[A-Za-z0-9_-]{1,80}$/;
+const isConversationId = (x: unknown): x is string => typeof x === "string" && (ID_RE.test(x) || MOBILE_ID_RE.test(x));
 const PRESENCE_MS = 25_000;
 
 const ROUTE_LABEL: Record<string, string> = {
@@ -149,7 +152,7 @@ export class CompanionHub {
     const o = raw.overlay;
     const s: CompanionSettings = {
       mode: MODES.includes(raw.mode as CompanionMode) ? (raw.mode as CompanionMode) : "active",
-      conversation: typeof raw.conversation === "string" && ID_RE.test(raw.conversation) ? raw.conversation : newConversationId(),
+      conversation: isConversationId(raw.conversation) ? raw.conversation : newConversationId(),
       overlay: o && Number.isFinite(o.x) && Number.isFinite(o.y) ? { x: clampPx(o.x), y: clampPx(o.y) } : null,
     };
     this.cached = s;
@@ -168,7 +171,7 @@ export class CompanionHub {
       s.mode = patch.mode as CompanionMode;
     }
     if (patch.conversation !== undefined) {
-      if (typeof patch.conversation !== "string" || !ID_RE.test(patch.conversation)) throw new AssistantError("invalid", "Conversación no válida");
+      if (!isConversationId(patch.conversation)) throw new AssistantError("invalid", "Conversación no válida");
       s.conversation = patch.conversation;
     }
     if (patch.overlay !== undefined) {

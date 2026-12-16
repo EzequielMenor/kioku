@@ -3,10 +3,13 @@
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { isExcludedPath, parseAssistantConfig } from "../assistant/policy.ts";
+import { JOURNAL_FOLDER } from "../assistant/journal.ts";
+import { LEGACY_MEMORY_NOTE_PATH } from "../assistant/memory.ts";
 import { MOBILE_PROPOSAL_PREFIX, isMobileSessionId } from "../assistant/session.ts";
 import type { UndoRecord } from "../assistant/undo.ts";
+import { matchesSource, parseDatabase } from "../core/database.ts";
 import type { Proposal } from "../core/proposals.ts";
-import { relationTarget } from "../core/index.ts";
+import { KNOWLEDGE_TYPES, relationTarget, type Index } from "../core/index.ts";
 
 export type Role = "full" | "mobile";
 
@@ -21,8 +24,8 @@ const WRITES = new Set([
   "POST /api/assistant/ask", "POST /api/assistant/undo", // asistente: solo en línea (nunca en la cola sin conexión) y con la privacidad del móvil
 ]);
 
-/** Del asistente el móvil solo lee su estado y su actividad: ni memoria ni herramientas (esas son del escritorio y del puente). */
-const ASSISTANT_READS = new Set(["/api/assistant/status", "/api/assistant/actions", "/api/assistant/engine"]);
+/** Del asistente el móvil solo lee su estado, su actividad y sus propias conversaciones: ni memoria ni herramientas (esas son del escritorio y del puente). */
+const ASSISTANT_READS = new Set(["/api/assistant/status", "/api/assistant/actions", "/api/assistant/engine", "/api/assistant/conversations", "/api/assistant/conversation"]);
 const PROPOSAL_ACTION = /^\/api\/proposals\/[0-9A-Z]{26}\/(?:apply|reject)$/;
 
 const under = (p: string, base: string) => p === base || p.startsWith(`${base}/`);
@@ -39,6 +42,23 @@ const PATH_PARAMS = ["path", "folder", "focus", "project", "taskPath", "projectP
 const canonical = (p: string) => path.posix.normalize(p.replace(/\\/g, "/")).replace(/^(\.?\/)+/, "");
 
 export const isPrivate = (p: string, exclude: string[]) => isExcludedPath(p, exclude) || isExcludedPath(canonical(p), exclude);
+
+/** Biblioteca del iPhone: una vista con carpeta propia recoge sus filas; una vista global no se apropia de las notas. */
+export function mobileLibraryPaths(index: Index, exclude: string[]): ReadonlySet<string> {
+  const rows = index.noteRows([...KNOWLEDGE_TYPES, "database"]);
+  const normalFolders = new Set(["notas", "recursos"]);
+  const bases = rows.filter((row) => row.type === "database" && !isPrivate(row.path, exclude))
+    .map(parseDatabase).filter(({ source }) => {
+      if (!source.folder) return false;
+      return !normalFolders.has(canonical(source.folder).replace(/\/+$/, "").toLowerCase());
+    });
+  const hidden = [...exclude, `${JOURNAL_FOLDER}/`];
+  const maxBytes = 8_000_000; // Mismo tope de lectura que KiokuEndpoint.maxResponseBytes.
+  return new Set(rows.filter((row) =>
+    KNOWLEDGE_TYPES.includes(row.type) && row.size < maxBytes && !isPrivate(row.path, hidden) &&
+    !bases.some((base) => matchesSource(base, row)),
+  ).map((row) => row.path));
+}
 
 export function touchesPrivate(sources: (URLSearchParams | Record<string, unknown>)[], exclude: string[]): boolean {
   return sources.some((s) => PATH_PARAMS.some((k) => {
@@ -60,10 +80,10 @@ export function hiddenRelation(raw: unknown, resolve: (target: string) => string
   return !found || isPrivate(found, exclude);
 }
 
-/** `.kioku/mobile.json`: `{ "exclude": ["Privado/"] }`. Sin fichero = nada privado; roto = falla cerrado. */
+/** `.kioku/mobile.json` añade exclusiones a la antigua nota de memoria, reservada siempre al Mac. */
 export function parseMobileConfig(text: string | null): string[] {
   try {
-    return parseAssistantConfig(text).exclude;
+    return [LEGACY_MEMORY_NOTE_PATH, ...parseAssistantConfig(text).exclude];
   } catch {
     throw new Error("mobile.json no es JSON válido: corrígelo para usar Kioku en el móvil (así no se salta ninguna carpeta privada)");
   }
@@ -136,6 +156,24 @@ export function exclusionScope(exclude: string[]): string {
 
 /** Identificador de conversación del móvil: atado al rol y a la huella de privacidad vigente, nunca igual al del escritorio. */
 export const mobileConversation = (scope: string, id: string) => `mobile:${scope}:${id}`;
+
+const MOBILE_CONVERSATION_ID = /^mobile:[0-9a-f]{12}:[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * ¿Esa conversación guardada es de ESTE móvil? Solo las de su rol y su huella de privacidad vigente: la del escritorio puede
+ * citar carpetas privadas, y las de otra huella se escribieron con otra privacidad.
+ */
+export function isOwnMobileConversation(id: string, scope: string): boolean {
+  return MOBILE_CONVERSATION_ID.test(id) && id.startsWith(`mobile:${scope}:`);
+}
+
+/** Mensaje guardado tal como lo puede ver el móvil: texto, momento y las notas que leyó que hoy no son privadas. */
+export function mobileStoredMessage(m: { id: string; role: string; text: string; ts: string; error?: boolean; reads?: string[] }, exclude: string[]) {
+  return {
+    id: m.id, role: m.role, text: m.text, ts: m.ts, ...(m.error ? { error: true } : {}),
+    reads: (m.reads ?? []).filter((r) => !isPrivate(r, exclude)),
+  };
+}
 
 /** Resultado de una herramienta para una sesión del móvil: el mismo filtro que las lecturas del móvil, y fuera los elementos de lista que nombran algo oculto. */
 export function mobileToolText(text: string, exclude: string[], patch?: (v: Obj) => void): string {
