@@ -9,7 +9,7 @@ Notas en Markdown, tareas, proyectos y bases de datos al estilo Notion, con un a
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5%2024-339933)](https://nodejs.org)
 [![Local-first](https://img.shields.io/badge/local--first-sin%20nube-2f6f4f)](#privacidad-y-seguridad)
-[![Tests](https://img.shields.io/badge/tests-1050%20OK-brightgreen)](#desarrollo)
+[![Tests](https://img.shields.io/badge/tests-1053%20OK-brightgreen)](#desarrollo)
 
 <img src="docs/img/hoy.png" alt="Pantalla Hoy: captura rápida, siguiente paso con sus razones, lo último que ha hecho Kio y proyectos para retomar" width="860">
 
@@ -44,7 +44,7 @@ Además trae **bases de datos** (tabla, tablero y lista sobre tus propias notas)
     <td colspan="2"><img src="docs/img/nota-lectura.png" alt="Nota abierta en modo lectura con el panel lateral de propiedades, acciones de Kio y enlaces entrantes"><br><sub><b>Notas en modo lectura.</b> Se abren renderizadas y se editan con un clic. El panel lateral (propiedades, acciones de Kio y enlaces entrantes) se pliega y queda anclado al borde.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/img/kio-apariencias.png" alt="Ajustes de Kio con la galería de 13 apariencias animadas"><br><sub><b>Apariencias de Kio.</b> 13 diseños animados en <i>Ajustes → Kio</i>, con vista previa de cada estado (reposo, escribiendo, pensando, respondiendo). La elección se comparte entre la web, el Mac y Linux, y respeta «reducir movimiento».</sub></td>
+    <td colspan="2"><img src="docs/img/kio-apariencias.png" alt="Ajustes de Kio con la galería de 31 apariencias ilustradas"><br><sub><b>Apariencias de Kio.</b> 31 personajes ilustrados en <i>Ajustes → Kio</i> (robot, búho, dragón, panda, cohete…). Kio sigue con la mirada lo que escribes, piensa entre motas que orbitan, late al responder, se duerme tras un rato sin actividad y cada personaje tiene su propio efecto (lluvia, fuego, burbujas, música…). La elección se comparte entre la web, el Mac y Linux, y respeta «reducir movimiento». ¿Quieres crear uno? Sigue <a href="docs/kio-appearances.md">la guía de apariencias</a>.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/img/papelera.png" alt="Papelera con una nota borrada y el botón Restaurar"><br><sub><b>Papelera.</b> Borrar desde notas, tareas, proyectos y bases manda todo a <code>.kioku/trash</code>; desde aquí se restaura a su carpeta original.</sub></td>
@@ -382,7 +382,7 @@ Diseño completo en [`docs/design`](docs/design) (PRD, arquitectura y decisiones
 ## Desarrollo
 
 ```bash
-npm test               # 850+ pruebas (node:test), todas sobre bóvedas temporales
+npm test               # 1000+ pruebas (node:test), todas sobre bóvedas temporales
 npm run typecheck      # tsc --noEmit
 npm run build:web      # empaqueta la interfaz con esbuild en dist/web
 npm run dev            # daemon en primer plano
@@ -391,6 +391,8 @@ npm run dev            # daemon en primer plano
 Pila: Node 24 (TypeScript nativo, `node:sqlite`), Preact, CodeMirror 6, esbuild. Dependencias de ejecución mínimas y fijadas (`yaml`, `preact`, `@codemirror/*`).
 
 Las pruebas y la validación manual usan siempre carpetas temporales (`KIOKU_HOME`); nunca tocan datos reales. Resultados y límites conocidos en [`docs/validation.md`](docs/validation.md).
+
+Para añadir o cambiar una apariencia de Kio (PNG de 256 × 256 más su entrada en `src/assistant/kio-appearances.json`; la animación la pone el código), sigue [`docs/kio-appearances.md`](docs/kio-appearances.md).
 
 ## Hoja de ruta
 
