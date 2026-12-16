@@ -5,6 +5,16 @@
 .kio-button:hover { background: transparent; transform: translateY(-2px); }
 .kio-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .kio-face { display: block; }
+.kio-customization-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 12px 0 16px; }
+.kio-animate, .kio-preview-state, .kio-size { display: flex; align-items: center; gap: 8px; }
+.kio-designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--kio-card-min, 140px), 100%), 1fr)); gap: 10px; min-width: 0; border: 0; margin: 0; padding: 0; }
+.kio-design { position: relative; display: grid; place-items: center; gap: 6px; min-height: 132px; padding: 12px 8px 10px; cursor: pointer; border: 1px solid var(--line); border-radius: 10px; background: radial-gradient(ellipse at 50% 34%, var(--surface), var(--raised) 82%); }
+.kio-design input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.kio-design:hover { background: var(--hover); border-color: var(--line2); }
+.kio-design:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.kio-design:has(:checked)::after { content: ""; position: absolute; inset: 9px 9px auto auto; width: 7px; height: 4px; border: solid var(--accent); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+.kio-design:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kio-design span { font-size: 13px; font-weight: 600; }
 .kio.quiet:not(.open) .kio-button { opacity: .55; filter: none; }
 .kio.quiet:not(.open) .kio-button:hover { opacity: 1; }
 
@@ -12,11 +22,11 @@
 .kio[data-state="awaiting_confirmation"] .kio-peek { border-color: var(--warn-line); color: var(--fg); }
 .kio[data-state="error"] .kio-peek { border-color: color-mix(in srgb, var(--bad) 55%, transparent); color: var(--bad); white-space: normal; }
 
-.kio-panel { width: min(380px, calc(100vw - 32px)); height: min(540px, calc(100vh - 130px)); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line2); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; animation: kio-in .16s ease-out; }
+.kio-panel { width: min(380px, calc(100vw - 32px)); height: min(540px, calc(100vh - var(--kio-size, 64px) - 70px)); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line2); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; animation: kio-in .16s ease-out; }
 @keyframes kio-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .kio-head { display: flex; align-items: center; gap: 6px; padding: 9px 8px 9px 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
 .kio-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.kio-title strong { font: 600 15px/1.2 var(--serif); letter-spacing: .02em; }
+.kio-title strong { font: 600 15px/1.2 var(--sans); letter-spacing: .02em; }
 .kio-status { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
 .kio-icon { min-width: 28px; height: 28px; padding: 0 6px; border: 0; background: transparent; color: var(--fg2); border-radius: 6px; font-size: 15px; line-height: 1; }
 .kio-icon:hover { background: var(--hover); color: var(--fg); }

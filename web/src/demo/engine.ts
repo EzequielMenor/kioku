@@ -11,6 +11,7 @@ import type { Proposal } from "../../../src/core/proposals.ts";
 import { ApiError, lsGet, lsSet, type ChangeEvent } from "../api.ts";
 import type { AreaRow, CalendarEntry, CalendarProject, CalendarResponse, CalendarTask, CaptureResult, FocusState, NoteInfo, NoteListItem, ResumeCard, Suggestion, TodayView, UndoRecord, AgentSnapshot, CompanionView, MessageView } from "../types.ts";
 import { buildSeedState, simpleHash, type DemoState } from "./seed.ts";
+import { DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE } from "../../../src/assistant/kio-appearance.ts";
 
 const STORAGE_KEY = "kioku.demo.state.v1";
 const DEMO_MODE_KEY = "kioku.demo.active";
@@ -1459,7 +1460,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
   if (route === "/api/assistant/engine" && method === "GET") return demoEngine as T;
   if (route === "/api/assistant/state" && method === "GET") {
     const agent: AgentSnapshot = { state: "idle", label: null, activity: null, conversation: null, since: "", busy: false, awaiting: [] };
-    const view: CompanionView = { mode: "active", conversation: DEMO_CONVERSATION, overlay: null, quiet: false, focusSession: false, webForeground: true };
+    const view: CompanionView = { mode: "active", appearance: DEFAULT_KIO_APPEARANCE, animation: true, size: DEFAULT_KIO_SIZE, conversation: DEMO_CONVERSATION, overlay: null, quiet: false, focusSession: false, webForeground: true };
     return { agent, companion: view, engine: demoEngine, live: null } as T;
   }
   if (route === "/api/assistant/conversation" && method === "GET") return { id: DEMO_CONVERSATION, messages: demoThread } as T;

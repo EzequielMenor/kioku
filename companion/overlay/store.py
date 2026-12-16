@@ -11,7 +11,7 @@ import threading
 from client import KiokuError, in_thread
 
 IDLE = {"state": "idle", "label": None, "conversation": None, "since": "", "busy": False, "awaiting": []}
-DEFAULT_VIEW = {"mode": "active", "conversation": "", "overlay": None, "quiet": False, "focusSession": False, "webForeground": False}
+DEFAULT_VIEW = {"mode": "active", "appearance": "classic", "animation": True, "size": "medium", "conversation": "", "overlay": None, "quiet": False, "focusSession": False, "webForeground": False}
 
 STATE_TEXT = {
     "idle": "Listo", "listening": "Te escucho", "thinking": "Pensando…", "responding": "Respondiendo…",

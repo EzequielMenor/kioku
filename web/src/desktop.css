@@ -31,7 +31,7 @@ td.col-more, th.col-more { width: 1%; text-align: right; white-space: nowrap; }
 
   /* ── Barra lateral ── */
   .sidebar { width: 228px; padding: 18px 12px 12px; gap: 0; }
-  .brand { font: 600 19px/1 var(--serif); letter-spacing: .01em; text-transform: none; color: var(--fg); padding: 2px 8px 18px; }
+  .brand { font: 600 19px/1 var(--sans); letter-spacing: .01em; text-transform: none; color: var(--fg); padding: 2px 8px 18px; }
   .seal { width: 24px; height: 24px; }
   .side-new, .side-search { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 10px; border-radius: 10px; text-align: left; font-size: 14px; }
   .side-new span, .side-search span { flex: 1; }
@@ -49,7 +49,6 @@ td.col-more, th.col-more { width: 1%; text-align: right; white-space: nowrap; }
   .side-foot { display: flex; align-items: center; gap: 4px; padding-top: 10px; }
   .sidebar .side-foot a { margin: 0; }
   .side-foot a:first-child { flex: 1; }
-  .sidebar .side-conn { flex: none; width: 36px; padding: 0; justify-content: center; }
 
   /* ── Página ── */
   .page { padding: 36px 40px 96px; }
@@ -147,8 +146,8 @@ td.col-more, th.col-more { width: 1%; text-align: right; white-space: nowrap; }
   /* ── Nota ── */
   .note-head-left .icon-pick:not(.set) { order: 2; }
   .note-main { padding: 26px 48px 80px; }
-  .note-head-right { display: flex; align-items: center; gap: 8px; flex: none; }
-  .note-title { font: 600 30px/1.25 var(--serif); letter-spacing: 0; }
+  .note-head-right { display: flex; align-items: center; gap: 8px; flex: none; margin-inline-start: auto; }
+  .note-title { font: 600 30px/1.25 var(--sans); letter-spacing: 0; }
   .note-side h3 { font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--fg2); }
   .priority-selector button { min-height: 30px; padding: 3px 10px; font-size: 13px; }
   .priority-selector button[aria-pressed="true"] { outline: 0; background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 600; }
@@ -165,7 +164,7 @@ td.col-more, th.col-more { width: 1%; text-align: right; white-space: nowrap; }
   .item-panel { width: 348px; flex: none; overflow-y: auto; padding: 16px 18px 24px; background: var(--surface); border-left: 1px solid var(--line); outline: none; }
   .item-panel:focus-visible { outline: none; }
   .ip-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-  .ip-title { display: block; width: 100%; margin: 0; padding: 2px 6px; border: 1px solid transparent; background: transparent; font: 600 20px/1.3 var(--serif); resize: none; overflow: hidden; overflow-wrap: anywhere; }
+  .ip-title { display: block; width: 100%; margin: 0; padding: 2px 6px; border: 1px solid transparent; background: transparent; font: 600 20px/1.3 var(--sans); resize: none; overflow: hidden; overflow-wrap: anywhere; }
   h2.ip-title { padding: 0; }
   textarea.ip-title:hover { border-color: var(--line2); }
   .ip-title.is-done { color: var(--muted); text-decoration: line-through; }

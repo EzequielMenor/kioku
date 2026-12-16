@@ -15,7 +15,11 @@ async function openDesktop(route: string) {
   const { root, cleanup } = tmpVault();
   const j = await Kioku.open({ root });
   const today = new Date().toISOString().slice(0, 10);
-  await j.createNote({ title: "Nota Origen", type: "note", body: "Ver [[Recurso Enlazado]]\n" });
+  await j.createNote({ title: "Nota Origen", type: "note", body: [
+    "## Lectura", "", "Ver [[Recurso Enlazado|Recurso]] y **texto importante**.", "",
+    "> Una cita", "", "- [x] Hecho", "", "| Clave | Valor |", "| --- | --- |", "| Uno | Dos |", "",
+    "[Web](https://example.com) [Inseguro](javascript:alert)", "", "<script>document.body.dataset.noteScript = 1</script>", "",
+  ].join("\n") });
   await j.createNote({ title: "Recurso Enlazado", type: "resource", body: "Refiere a [[Nota Origen]]\n" });
   await j.createNote({ title: "Subnota", type: "note", folder: "Notas/Temas", fm: { tags: ["arquitectura"] }, body: "En subcarpeta\n" });
   const proj = await j.createProject("Proyecto oculto en notas");
@@ -83,16 +87,28 @@ test("navegador · /notas separa notas de conocimiento, filtra por carpeta y agr
 test("navegador · nota: renombrar título, .md y carpeta, personalizar propiedades y usar menú / en CM6", { skip: browserSkip, timeout: 60_000 }, async () => {
   const t = await openDesktop("/nota/Notas/Nota%20Origen.md");
   try {
-    await until(() => t.p.ev<boolean>(`!!document.querySelector(".rename-btn") && !!document.querySelector(".cm-content")`), "editor de nota");
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading h2")`), "nota en lectura");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".note-reading h2").textContent.trim()`), "Lectura");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".note-reading strong").textContent`), "texto importante");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".note-reading blockquote").textContent.trim()`), "Una cita");
+    assert.equal(await t.p.ev<boolean>(`!!document.querySelector(".note-reading input:checked:disabled")`), true);
+    assert.equal(await t.p.ev<string>(`document.querySelector(".note-reading td").textContent`), "Uno");
+    assert.equal(await t.p.ev<boolean>(`!!document.querySelector(".note-reading script, .note-reading a[href^='javascript:'], .editor:not([hidden]), .note-side:not([hidden])")`), false);
+    assert.deepEqual(await t.p.ev<string[]>(`[...document.querySelectorAll(".note-reading a")].map((a) => a.textContent)`), ["Recurso", "Web"]);
+    await t.p.ev(`document.querySelector(".note-reading a").click()`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading") && decodeURIComponent(location.hash).endsWith("Recurso Enlazado.md")`), "enlace a otra nota");
+    await t.p.ev(`location.hash = "/nota/Notas/Nota%20Origen.md"`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading h2")`), "regreso a lectura");
 
     // Agrega un icono y una etiqueta desde el panel lateral de la nota
     await t.p.ev(`document.querySelector(".icon-pick")?.click()`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".icon-opt")`), "selector de iconos abierto");
     await t.p.ev(`(() => { const b = [...document.querySelectorAll(".icon-opt")].find((x) => x.textContent.trim() === "🧠"); if (b) b.click(); })()`);
-    await until(() => t.p.ev<boolean>(`document.querySelector(".note-head-icon")?.textContent.trim() === "🧠"`), "icono aplicado");
+    await until(() => t.p.ev<boolean>(`document.querySelector(".icon-pick.set")?.textContent.trim() === "🧠"`), "icono aplicado");
 
     // Escribe /h1 en el editor CM6 y acepta con Enter
-    await t.p.ev(`(() => { const c = document.querySelector(".cm-content"); c.focus(); })()`);
+    await t.p.ev(`document.querySelector(".note-actions .primary").click()`);
+    await until(() => t.p.ev<boolean>(`document.activeElement?.classList.contains("cm-content")`), "editor visible y enfocado");
     await t.p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "End", code: "End", windowsVirtualKeyCode: 35, modifiers: 2 });
     await t.p.send("Input.dispatchKeyEvent", { type: "keyUp", key: "End", code: "End", windowsVirtualKeyCode: 35, modifiers: 2 });
     await t.p.send("Input.insertText", { text: "\n" });
@@ -102,9 +118,11 @@ test("navegador · nota: renombrar título, .md y carpeta, personalizar propieda
     assert.match(tipText, /Título 1/);
     await t.p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
     await t.p.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-    await t.p.send("Input.insertText", { text: "Sección" });
+    await t.p.send("Input.insertText", { text: "Sección\n\n" });
     const bodyNow = await t.p.ev<string>(`document.querySelector(".cm-content")?.textContent ?? ""`);
     assert.match(bodyNow, /# Sección/, `contenido real en CM6 (tip="${tipText}"): ${JSON.stringify(bodyNow)}`);
+    await t.p.ev(`document.querySelector(".note-actions button").click()`);
+    await until(() => t.p.ev<boolean>(`document.querySelector(".note-reading h1")?.textContent.trim() === "Sección"`), "vista de lectura actualizada al salir del editor");
 
     // Espera autoguardado para tener hash limpio antes de renombrar
     await until(() => t.p.ev<boolean>(`!/Guardando|Sin guardar/.test(document.body.textContent ?? "")`), "guardado inicial");
@@ -149,14 +167,43 @@ test("navegador · /grafo muestra solo notas de conocimiento y controles visuale
 test("navegador · la nota ofrece acciones de Kio y notas relacionadas sin enlazar", { skip: browserSkip, timeout: 60_000 }, async () => {
   const t = await openDesktop("/notas");
   try {
-    await t.j.createNote({ title: "Kombucha casera", body: "Fermentación con bacterias y levaduras del scoby.\n" });
+    await t.j.createNote({ title: "Kombucha casera", body: "Fermentación con bacterias y levaduras del scoby.\n\n".repeat(36) });
     await t.j.createNote({ title: "Kéfir de agua", body: "Otra fermentación con bacterias y levaduras.\n" });
     await t.p.ev(`location.hash = "#/nota/Notas/Kombucha casera.md"`);
-    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".kio-note-actions button").length === 4`), "acciones de Kio");
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-actions button[aria-expanded=false]")`), "botón del panel");
+    const panelToggle = (attribute: string) => t.p.ev<string>(`document.querySelector(".note-panel-toggle").getAttribute(${JSON.stringify(attribute)})`);
+    const panelIcon = () => t.p.ev<string>(`document.querySelector(".note-panel-toggle svg path:last-child").getAttribute("d")`);
+    const closedIcon = await panelIcon();
+    assert.equal(await panelToggle("aria-label"), "Mostrar panel");
+    await t.p.ev(`document.querySelector(".note-actions button[aria-expanded=false]").click()`);
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".note-side:not([hidden]) .kio-note-actions button").length === 4`), "panel de nota abierto");
+    assert.equal(await panelToggle("aria-label"), "Ocultar panel");
+    assert.notEqual(await panelIcon(), closedIcon);
+    for (const width of [1680, 900]) {
+      await t.p.send("Emulation.setDeviceMetricsOverride", { width, height: 840, deviceScaleFactor: 1, mobile: false });
+      assert.deepEqual(await t.p.ev<number[]>(`(() => {
+        const area = document.querySelector("main").getBoundingClientRect();
+        const panel = document.querySelector(".note-side").getBoundingClientRect();
+        return [panel.top - area.top, area.right - panel.right];
+      })()`), [0, 0], `panel pegado al borde a ${width} px`);
+    }
+    assert.equal(await t.p.ev<boolean>(`(() => {
+      const body = document.querySelector(".note-main");
+      const panel = document.querySelector(".note-side");
+      const top = panel.getBoundingClientRect().top;
+      body.scrollTop = 160;
+      const docked = body.scrollTop > 0 && panel.getBoundingClientRect().top === top;
+      body.scrollTop = 0;
+      return docked;
+    })()`), true, "el panel se mantiene arriba al desplazar la nota");
     const labels = await t.p.ev<string[]>(`[...document.querySelectorAll(".kio-note-actions .kio-act-label")].map((b) => b.textContent ?? "")`);
     assert.deepEqual(labels, ["Resumir", "Mejorar redacción", "Continuar escribiendo", "Sugerir conexiones"]);
     await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".note-side h3")].some((h) => h.textContent === "Relacionadas sin enlazar")`), "relacionadas");
     assert.ok(await t.p.ev<boolean>(`[...document.querySelectorAll(".note-side a")].some((a) => a.textContent === "Kéfir de agua")`));
+    await t.p.ev(`document.querySelector(".note-actions button[aria-expanded=true]").click()`);
+    assert.equal(await t.p.ev<boolean>(`document.querySelector(".note-side").hidden`), true);
+    assert.equal(await panelIcon(), closedIcon);
+    await t.p.ev(`document.querySelector(".note-actions button[aria-expanded=false]").click()`);
     await t.p.ev(`document.querySelector(".kio-note-actions button").click()`);
     await until(() => t.p.ev<boolean>(`location.hash === "#/asistente"`), "abre la conversación con Kio");
   } finally { await t.done(); }

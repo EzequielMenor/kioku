@@ -7,6 +7,14 @@ import Foundation
 public enum Geometry {
     public static let char = 64.0
     public static let charQuiet = 40.0
+    public static func charSize(_ name: String, quiet: Bool = false) -> Double {
+        switch name {
+        case "small": return quiet ? 40.0 : 60.0
+        case "large": return quiet ? 58.0 : 104.0
+        case "xlarge": return quiet ? 68.0 : 128.0
+        default: return quiet ? 48.0 : 80.0
+        }
+    }
     public static let padRatio = 0.14
     public static let defaultMargin = 24.0
     public static let dragThreshold = 6.0

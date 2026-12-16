@@ -3,7 +3,7 @@ import { RowMenu } from "./row-menu.tsx";
 import { askConfirm } from "./dialogs.tsx";
 import { isMobile } from "./role.ts";
 import { Fragment } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "./api.ts";
 import { createEditor, splitNote, type EditorHandle } from "./editor.ts";
 import { useApi } from "./hooks.ts";
@@ -20,6 +20,7 @@ import { isUntitledPath, titleFromBody, needsTitleHeading } from "./notes-model.
 import { sendToKio } from "./assistant.tsx";
 import { MOD } from "./keys.ts";
 import { KIO_NOTE_ACTIONS, kioNotePrompt, type KioNoteAction } from "./kio-actions.ts";
+import { NoteMarkdown } from "./note-markdown.tsx";
 
 type SaveState = "saved" | "dirty" | "saving" | "conflict" | "error";
 
@@ -250,12 +251,34 @@ const PROJECT_LABEL: Record<string, string> = { active: "Activo", paused: "En pa
 const TYPE_LABEL: Record<string, string> = { note: "Nota", resource: "Recurso", project: "Proyecto", task: "Tarea", capture: "Captura", journal: "Diario", area: "Área", block: "Bloque", event: "Evento" };
 
 export function NoteView(props: { path: string; rev: number; go(route: string): void; embedded?: boolean }) {
-  return isMobile() ? <MobileNoteView key={props.path} {...props} /> : <DesktopNoteView {...props} />;
+  return isMobile() ? <MobileNoteView key={props.path} {...props} /> : <DesktopNoteView key={props.path} {...props} />;
+}
+
+function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId }: {
+  editing: boolean; onEdit(): void; panelOpen: boolean; onPanel(): void; panelId: string;
+}) {
+  const panelLabel = panelOpen ? "Ocultar panel" : "Mostrar panel";
+  return <div class="note-actions">
+    <button type="button" class={editing ? "" : "primary"} onClick={onEdit}>{editing ? "Ver nota" : "Editar"}</button>
+    <button type="button" class="note-panel-toggle" aria-label={panelLabel} title={panelLabel} aria-expanded={panelOpen} aria-controls={panelId} onClick={onPanel}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="5" width="18" height="14" rx="2" />
+        <path d="M15 5v14" />
+        <path d={panelOpen ? "m8 9 3 3-3 3" : "m11 9-3 3 3 3"} />
+      </svg>
+    </button>
+  </div>;
 }
 
 function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(route: string): void; embedded?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<EditorHandle | null>(null);
+  const flush = useRef<(() => void) | null>(null);
   const [info, setInfo] = useState<NoteInfo | null>(null);
+  const [reading, setReading] = useState("");
+  const [editing, setEditing] = useState(() => isUntitledPath(path));
+  const [panelOpen, setPanelOpen] = useState(false);
+  const panelId = useId();
   const [label, setLabel] = useState("Cargando…");
   const [message, setMessage] = useState("");
   const [status, setStatus] = useState("todo");
@@ -270,6 +293,7 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
       queued = version;
       void submitMutation({ kind: "edit", path, text, baseHash: hash }).then(() => { if (!dead && version === generation) setLabel("Pendiente de sincronizar"); }, e => { if (queued === version) queued = 0; showError(e); });
     };
+    flush.current = enqueue;
     const change = () => {
       if (!editor) return;
       latest = fm + editor.getBody(); generation++;
@@ -285,7 +309,7 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
       const text = draft?.text ?? d.text;
       const parts = splitNote(text); fm = parts.fm; hash = draft?.baseHash ?? d.hash; latest = text;
       const parsed = parseNote(text, path);
-      setStatus(String(parsed.frontmatter.status ?? "todo")); setInfo(d);
+      setStatus(String(parsed.frontmatter.status ?? "todo"));
       const operations = await loadMutations();
       if (dead || !host.current) return;
       setLabel(operations.some(o => o.body.path === path && o.state === "conflict") ? "Conflicto" : draft ? "Pendiente de sincronizar" : "Guardado");
@@ -293,6 +317,9 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
         const r = await api<{ path: string | null }>("GET", `/api/resolve?q=${encodeURIComponent(target)}`);
         if (r.path) go(`/nota/${r.path}`);
       } });
+      editorRef.current = editor;
+      setReading(parts.body);
+      setInfo(d);
       if (draft && !operations.some(o => o.body.path === path && o.state !== "applied" && o.body.text === draft.text)) { generation = 1; enqueue(); }
       void api("POST", "/api/note/open", { path }).catch(() => {});
     })().catch(showError);
@@ -327,8 +354,15 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
     window.addEventListener("kioku:mutations", onMutations);
     host.current?.addEventListener("kioku-task-status", onTask);
     const node = host.current;
-    return () => { if (!deletingRef.current) enqueue(); dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); node?.removeEventListener("kioku-task-status", onTask); editor?.destroy(); };
+    return () => { if (!deletingRef.current) enqueue(); dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); node?.removeEventListener("kioku-task-status", onTask); editor?.destroy(); editorRef.current = null; flush.current = null; };
   }, [path]);
+  const toggleEditing = () => {
+    if (editing) {
+      setReading(editorRef.current?.getBody() ?? reading);
+      flush.current?.();
+    } else requestAnimationFrame(() => editorRef.current?.focus());
+    setEditing(!editing);
+  };
   const n = info?.note;
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -356,14 +390,21 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
     const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     setInfo(fresh);
   };
-  return <div class="note-layout"><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}{n && <button type="button" class="link small danger-link mobile-trash" disabled={deleting} onClick={() => void trashMobile()}>Borrar</button>}</div><div class="save" title={message}>{label}</div></header>
+  return <div class="note-layout"><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}{n && <button type="button" class="link small danger-link mobile-trash" disabled={deleting} onClick={() => void trashMobile()}>Borrar</button>}</div><div class="save" title={message}>{label}</div>
+    {info && <NoteActions editing={editing} onEdit={toggleEditing} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
+    </header>
+    <aside id={panelId} class="note-side" hidden={!panelOpen} aria-label="Panel de la nota">
+      {n && <KioNoteActions path={path} go={go} beforeAsk={async () => { flush.current?.(); }} />}
+      <LinkList title="Enlaces entrantes" empty="Nadie enlaza aquí todavía." items={info?.backlinks ?? []} go={go} />
+    </aside>
     {renaming && n && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleMobileRename} />}
     {message && <div class="banner warn" role="alert">{message}</div>}
     {label === "Conflicto" && <div class="banner warn">El original se conservó. Revisa la copia y resuelve el conflicto en Más.</div>}
-    {n && (n.type === "task" || n.type === "capture" || needsTitleHeading(info?.text ?? "", n.title)) && <h1 class="note-title">{n.title}</h1>}
+    {n && (n.type === "task" || n.type === "capture" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
     {n?.type === "task" && <label class="note-status">Estado <select value={status} onChange={e => host.current?.dispatchEvent(new CustomEvent("kioku-task-status", { detail: e.currentTarget.value }))}>{TASK_STATUS.map(x => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}</select></label>}
-    <div class="editor" ref={host} />
-    {n && <details class="kio-note-mobile"><summary>Pedir a Kio</summary><KioNoteActions path={path} go={go} beforeAsk={async () => undefined} /></details>}</div></div>;
+    {!editing && info && <NoteMarkdown body={reading} go={go} />}
+    <div class="editor" ref={host} hidden={!editing} />
+  </div></div>;
 }
 
 /** Botones para pedirle a Kio algo sobre esta nota: guarda lo pendiente, abre la conversación y envía la petición. */
@@ -402,6 +443,10 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
   const [state, setState] = useState<SaveState>("saved");
   const [msg, setMsg] = useState("");
   const [info, setInfo] = useState<NoteInfo | null>(null);
+  const [reading, setReading] = useState("");
+  const [editing, setEditing] = useState(() => isUntitledPath(path));
+  const [panelOpen, setPanelOpen] = useState(false);
+  const panelId = useId();
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [iconsOpen, setIconsOpen] = useState(false);
@@ -433,6 +478,15 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
     }
   };
 
+  const toggleEditing = () => {
+    const c = s.current;
+    if (editing) {
+      setReading(c.editor?.getBody() ?? reading);
+      if (c.dirty) void save();
+    } else requestAnimationFrame(() => c.editor?.focus());
+    setEditing(!editing);
+  };
+
   const reloadFromDisk = async () => {
     const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     const { fm, body } = splitNote(d.text);
@@ -441,6 +495,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
     s.current.dirty = false;
     s.current.editor?.setBody(body);
     s.current.dirty = false;
+    setReading(body);
     setInfo(d);
     mark("saved");
   };
@@ -473,6 +528,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
         if (dead || !host.current) return;
         const { fm, body } = splitNote(d.text);
         c.fm = fm; c.hash = d.hash;
+        setReading(body);
         setInfo(d);
         c.editor = createEditor(host.current, body, {
           onChange: () => { c.dirty = true; mark("dirty"); clearTimeout(c.timer); c.timer = window.setTimeout(() => void save(), 800); },
@@ -488,7 +544,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
           },
         });
         void api("POST", "/api/note/open", { path });
-        if (!body.trim()) c.editor.focus();
+        if (isUntitledPath(path)) c.editor.focus();
       },
       (e: Error) => { if (!dead) setLoadErr(e.message); },
     );
@@ -515,6 +571,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
       const { fm, body } = splitNote(fresh.text);
       c.fm = fm; c.hash = fresh.hash;
       if (c.editor.getBody() !== body) { c.editor.setBody(body); c.dirty = false; }
+      setReading(body);
     } else if (state !== "saving") {
       mark("conflict", "El archivo cambió fuera de Kioku mientras editabas.");
     }
@@ -551,6 +608,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
     if (s.current.editor && s.current.editor.getBody() !== parts.body) {
       s.current.editor.setBody(parts.body);
     }
+    setReading(parts.body);
     setInfo(d);
   };
 
@@ -591,6 +649,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
           </div>
           <div class="note-head-right">
             <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>
+            {info && <NoteActions editing={editing} onEdit={toggleEditing} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
             {n && <RowMenu label="Opciones de la nota" items={[
               canRename && { label: "Renombrar o mover", icon: "edit", run: () => setRenaming(true) },
               { label: "Ver en el grafo", icon: "graph", run: () => go(`/grafo/${path}`) },
@@ -598,7 +657,6 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
             ]} />}
           </div>
         </header>
-        {n && needsTitleHeading(info?.text ?? "", n.title) && !isUntitledPath(path) && <h1 class="note-title">{n.title}</h1>}
         {renaming && n && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleRename} />}
         {state === "conflict" && (
           <div class="banner warn" role="alert">
@@ -608,11 +666,12 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
           </div>
         )}
         {n?.fmError && <div class="banner warn">El frontmatter YAML de esta nota es inválido; Kioku no lo modificará.</div>}
-        {n && (n.type === "capture" || n.type === "task") && <h1 class="note-title">{n.title}</h1>}
-        <div class="editor" ref={host} />
-        <div class="hint" aria-hidden="true"><kbd>/</kbd> formato · <kbd>[[</kbd> enlazar · <kbd>{MOD} ↵</kbd> abrir enlace o marcar casilla</div>
+        {n && !isUntitledPath(path) && (n.type === "capture" || n.type === "task" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
+        {!editing && info && <NoteMarkdown body={reading} go={go} />}
+        <div class="editor" ref={host} hidden={!editing} />
+        {editing && <div class="hint" aria-hidden="true"><kbd>/</kbd> formato · <kbd>[[</kbd> enlazar · <kbd>{MOD} ↵</kbd> abrir enlace o marcar casilla</div>}
       </div>
-      <aside class="note-side">
+      <aside id={panelId} class="note-side" hidden={!panelOpen} aria-label="Panel de la nota">
         {n && (
           <section>
             <h3>Propiedades</h3>

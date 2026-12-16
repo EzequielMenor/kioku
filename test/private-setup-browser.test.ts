@@ -26,8 +26,13 @@ test("private setup UI: confirm Tailscale, create local QR, enroll by name and r
   let page: Awaited<ReturnType<typeof launch>> | undefined;
   try {
     page = await launch(profile);
-    await page.send("Page.navigate", { url: `${srv.url}/?k=${srv.key}#/conexiones` });
+    await page.send("Page.navigate", { url: `${srv.url}/?k=${srv.key}#/ajustes` });
+    await until(() => page!.ev<boolean>(`!!document.querySelector('.settings a[aria-current="page"][href="#/ajustes"]')`), "Apariencia seleccionada");
+    assert.equal(await page.ev<boolean>(`!!document.querySelector('.sidebar a[href="#/conexiones"], [data-private-setup]')`), false);
+    await page.ev(`document.querySelector('.settings a[href="#/ajustes/conexiones"]').click()`);
     await until(() => page!.ev<boolean>(`!!document.querySelector('[data-private-setup]')`), "panel privado");
+    assert.equal(await page.ev<boolean>(`!!document.querySelector('.sidebar a[href="#/ajustes"].active')`), true);
+    assert.equal(await page.ev<boolean>(`!!document.querySelector('.settings a[href="#/ajustes/conexiones"][aria-current="page"]')`), true);
     await until(() => page!.ev<boolean>(`!!document.querySelector('[data-configure-private]:not(:disabled)')`), "configuración disponible");
     await page.ev(`document.querySelector('[data-configure-private]').click()`);
     await until(() => page!.ev<boolean>(`!!document.querySelector('[role=alertdialog]')`), "confirmación de red");
@@ -45,7 +50,7 @@ test("private setup UI: confirm Tailscale, create local QR, enroll by name and r
     assert.equal(await page.ev<boolean>(`document.documentElement.scrollWidth <= innerWidth`), true);
     await page.ev(`document.querySelector('[data-device-enrollment] button[type=submit]').click()`);
     await until(() => page!.ev<boolean>(`localStorage.getItem('role') === 'mobile'`), "credencial móvil");
-    await page.send("Page.navigate", { url: `${srv.url}/?k=${srv.key}#/conexiones` });
+    await page.send("Page.navigate", { url: `${srv.url}/?k=${srv.key}#/ajustes/conexiones` });
     await until(() => page!.ev<boolean>(`document.querySelector('[data-device-list]')?.textContent.includes('iPhone de prueba')`), "inventario");
     await page.ev(`document.querySelector('[data-device-list] button').click()`);
     await until(() => page!.ev<boolean>(`!!document.querySelector('[role=alertdialog] .danger-solid')`), "confirmación de revocación");
@@ -53,6 +58,7 @@ test("private setup UI: confirm Tailscale, create local QR, enroll by name and r
     await until(() => page!.ev<boolean>(`document.querySelector('[data-device-list]')?.textContent.includes('Todavía no hay dispositivos')`), "revocado");
     await page.send("Page.navigate", { url: srv.url + "/" + new URL(link).hash });
     await until(() => page!.ev<boolean>(`!!document.querySelector('[data-device-enrollment]')`), "enlace usado");
+    await page.ev(`(() => { const input = document.querySelector('[aria-label="Nombre del dispositivo"]'); input.value = 'Segundo intento'; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await page.ev(`document.querySelector('[data-device-enrollment] button[type=submit]').click()`);
     await until(() => page!.ev<boolean>(`!!document.querySelector('[data-device-enrollment] [role=alert]')`), "error de un uso");
     assert.match(await page.ev<string>(`document.querySelector('[data-device-enrollment] [role=alert]').textContent`), /caducado|usó/);

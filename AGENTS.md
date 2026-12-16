@@ -12,6 +12,7 @@ commits y registra los commits como evidencia con `log_progress` / `complete_iss
 - Sin instalar software global ni operaciones destructivas sin preguntar.
 - TDD: `npm test` y `npm run typecheck` en verde antes de dar algo por hecho. Web: `npm run build:web`.
 - Diseño: `docs/design/` (spec del asistente en `07-assistant-spec.md`, decisiones D-xx en `02-TRD-architecture.md`); validación en `docs/validation.md`.
+- Apariencias de Kio (iconos animados): antes de crear o cambiar una, sigue `docs/kio-appearances.md`. Cada diseño es un PNG de 256 × 256 en `web/icons/kio/<id>.png` más su entrada en `src/assistant/kio-appearances.json`. La animación la genera el código; no se dibujan fotogramas.
 - Si el MCP projectos no está disponible, se puede empezar trabajo local sin next_work. Registra el avance en odd/tasks/ y no inventes claves de issues ni registros de ProjectOS.
 
 <!-- agentes-dev: inicio -->

@@ -1,5 +1,6 @@
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import "./typography.css";
 import "./quick.css";
 import { api } from "./api.ts";
 import type { CaptureResult, SearchHit } from "./types.ts";

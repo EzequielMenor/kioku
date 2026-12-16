@@ -9,9 +9,9 @@ Notas en Markdown, tareas, proyectos y bases de datos al estilo Notion, con un a
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5%2024-339933)](https://nodejs.org)
 [![Local-first](https://img.shields.io/badge/local--first-sin%20nube-2f6f4f)](#privacidad-y-seguridad)
-[![Tests](https://img.shields.io/badge/tests-851%20OK-brightgreen)](#desarrollo)
+[![Tests](https://img.shields.io/badge/tests-1053%20OK-brightgreen)](#desarrollo)
 
-<img src="docs/img/hoy.png" alt="Pantalla Hoy: siguiente paso, capturas sin procesar y proyectos para retomar" width="860">
+<img src="docs/img/hoy.png" alt="Pantalla Hoy: captura rápida, siguiente paso con sus razones, lo último que ha hecho Kio y proyectos para retomar" width="860">
 
 </div>
 
@@ -37,15 +37,34 @@ Además trae **bases de datos** (tabla, tablero y lista sobre tus propias notas)
 
 ## Capturas
 
+### Novedades
+
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/bases-tabla.png" alt="Base de datos en vista Tabla"><br><sub><b>Bases · Tabla</b> con propiedades tipadas editables en la propia celda.</sub></td>
-    <td width="50%"><img src="docs/img/bases-tablero.png" alt="Base de datos en vista Tablero"><br><sub><b>Bases · Tablero</b>: arrastra tarjetas entre columnas y se reescribe la propiedad.</sub></td>
+    <td colspan="2"><img src="docs/img/nota-lectura.png" alt="Nota abierta en modo lectura con el panel lateral de propiedades, acciones de Kio y enlaces entrantes"><br><sub><b>Notas en modo lectura.</b> Se abren renderizadas y se editan con un clic. El panel lateral (propiedades, acciones de Kio y enlaces entrantes) se pliega y queda anclado al borde.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/img/grafo.png" alt="Grafo de notas, proyectos y tareas"><br><sub><b>Grafo</b> de enlaces entre proyectos, tareas y notas.</sub></td>
+    <td colspan="2"><img src="docs/img/kio-apariencias.png" alt="Ajustes de Kio con la galería de 31 apariencias ilustradas"><br><sub><b>Apariencias de Kio.</b> 31 personajes ilustrados en <i>Ajustes → Kio</i> (robot, búho, dragón, panda, cohete…). Kio sigue con la mirada lo que escribes, piensa entre motas que orbitan, late al responder, se duerme tras un rato sin actividad y cada personaje tiene su propio efecto (lluvia, fuego, burbujas, música…). La elección se comparte entre la web, el Mac y Linux, y respeta «reducir movimiento». ¿Quieres crear uno? Sigue <a href="docs/kio-appearances.md">la guía de apariencias</a>.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/papelera.png" alt="Papelera con una nota borrada y el botón Restaurar"><br><sub><b>Papelera.</b> Borrar desde notas, tareas, proyectos y bases manda todo a <code>.kioku/trash</code>; desde aquí se restaura a su carpeta original.</sub></td>
+    <td width="50%"><img src="docs/img/tarea-formulario.png" alt="Formulario de nueva tarea con campos y selectores de la misma altura"><br><sub><b>Formularios coherentes.</b> Selectores, fechas y campos de texto miden lo mismo en toda la app, también en macOS e iOS.</sub></td>
   </tr>
 </table>
+
+### Bases y grafo
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/bases-tabla.png" alt="Base de datos en vista Tabla con el panel de filtros, orden y columnas"><br><sub><b>Bases · Tabla</b> con propiedades tipadas editables en la celda, y filtros, orden y agrupación por vista.</sub></td>
+    <td width="50%"><img src="docs/img/bases-tablero.png" alt="Base de datos en vista Tablero agrupada por estado"><br><sub><b>Bases · Tablero</b>: arrastra tarjetas entre columnas y se reescribe la propiedad.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/img/grafo.png" alt="Grafo de conocimiento de notas y libros"><br><sub><b>Grafo</b> de enlaces entre notas, recursos y proyectos.</sub></td>
+  </tr>
+</table>
+
+<sub>Capturas tomadas del <a href="docs/demo.md">modo demo</a>, con datos de ejemplo.</sub>
 
 ## Instalación
 
@@ -68,11 +87,11 @@ curl -fsSL https://raw.githubusercontent.com/EzequielMenor/kioku/main/scripts/in
 Instala Kioku completo con la app de escritorio, **Kio** integrado, **Conexiones y sincronización** por Tailscale y el **motor nativo del agente** (listo para Ollama y modelos locales o compatibles con OpenAI sin Docker).
 
 - **macOS (Intel o compilación local):** también puedes descargar el [ZIP de `main`](https://codeload.github.com/EzequielMenor/kioku/zip/main), extraerlo y hacer doble clic en **`Instalar Kioku.command`**. Descarga un Node 24+ oficial verificado y crea `~/Applications/Kioku.app`.
-- **Linux:** instala en `~/.local/share/kioku`, añade el comando `kioku` en `~/.local/bin` (incluyendo un Node 24 privado si no lo tienes instalado), ofrece activar el servicio de usuario `systemd` y abre **Conexiones y sincronización**.
+- **Linux:** instala en `~/.local/share/kioku`, añade el comando `kioku` en `~/.local/bin` (incluyendo un Node 24 privado si no lo tienes instalado), ofrece activar el servicio de usuario `systemd` y abre **Ajustes → Conexiones y sincronización**.
 
 ### Actualizar
 
-Desde el propio ordenador (en **macOS** y en **Linux**), Kioku comprueba automáticamente el historial público de `main` en GitHub (sin enviar ningún dato tuyo). Si hay cambios nuevos, muestra un aviso en la parte superior y en **Conexiones y sincronización → Actualizaciones** con los botones **Buscar actualizaciones** y **Actualizar ahora**.
+Desde el propio ordenador (en **macOS** y en **Linux**), Kioku comprueba automáticamente el historial público de `main` en GitHub (sin enviar ningún dato tuyo). Si hay cambios nuevos, muestra un aviso en la parte superior y en **Ajustes → Actualizaciones** con los botones **Buscar actualizaciones** y **Actualizar ahora**.
 
 Si prefieres actualizar desde terminal:
 
@@ -123,7 +142,7 @@ Si no haces el paso 3, usa `bin/kioku` desde la carpeta del proyecto.
 
 ### Conectar tus dispositivos
 
-Desde la propia aplicación, abre **Conexiones y sincronización** en la barra lateral (o `kioku open /conexiones`):
+Desde la propia aplicación, abre **Ajustes → Conexiones y sincronización** (o `kioku open /ajustes/conexiones`):
 
 1. **Comprobar requisitos de Tailscale:** la pantalla muestra paso a paso qué está listo y qué falta (Tailscale instalado, sesión iniciada, MagicDNS, HTTPS y acceso privado).
 2. **Activar acceso privado:** con un clic configura `tailscale serve` en HTTPS dentro de tu tailnet, sin abrir puertos públicos ni usar Funnel.
@@ -302,10 +321,10 @@ Ajustes opcionales en `.kioku/notifications.json`: `{"desktop": true, "eventLead
 Kioku es una app web: el móvil la abre desde tu portátil a través de [Tailscale](https://tailscale.com) (una VPN privada entre tus dispositivos; no se abre ningún puerto a Internet). Sirve para **leer, repasar y apuntar** fuera de casa; lo demás (asistente, propuestas, foco, borrar, bases) sigue siendo cosa del portátil. **Sin conexión (0.6):** la app instalada guarda una copia de tus notas (todo menos las carpetas privadas): Hoy, Tareas, Proyectos, Bandeja y Notas se abren sin red con la marca «sincronizado hace X», se puede abrir y buscar una nota, y lo que captures queda pendiente y se envía solo, **una vez**, al abrir la app con red (iOS no deja sincronizar en segundo plano). **Edición y tareas (0.7):** los borradores y cambios de estado se guardan en IndexedDB antes del envío. Si la nota cambió en el portátil, se conserva el original y se crea una copia de conflicto. En «Más» puedes revisar la copia y confirmar el descarte de cambios locales; no se sobrescribe automáticamente. Si el almacenamiento persistente no está disponible, estas escrituras se rechazan. Crear notas y editar otras propiedades sin conexión no está incluido.
 
 1. Instala [Tailscale](https://tailscale.com) en el ordenador y en el móvil (misma cuenta) y activa HTTPS en tu tailnet. En Linux, si Tailscale pide permiso para configurarse sin `root`, ejecuta una vez `sudo tailscale set --operator=$USER`.
-2. Abre **Conexiones y sincronización** en el ordenador (desde la barra lateral o con `kioku open /conexiones`) y pulsa **Activar acceso privado** en la tarjeta **Acceso privado**.
+2. Abre **Ajustes → Conexiones y sincronización** en el ordenador (o ejecuta `kioku open /ajustes/conexiones`) y pulsa **Activar acceso privado** en la tarjeta **Acceso privado**.
 3. **Carpetas privadas (recomendado):** crea `.kioku/mobile.json` con `{"exclude": ["Privado/"]}`; lo que esté ahí no sale del portátil.
 4. En esa misma pantalla pulsa **Añadir dispositivo**, escribe el nombre del móvil o tablet y escanea el **código QR** (o abre el enlace de un solo uso válido 5 minutos). En Safari pulsa Compartir → **Añadir a pantalla de inicio** (o en Chrome → **Instalar aplicación**).
-5. Para desconectar un móvil o tablet concreto: pulsa **Desconectar** junto a ese dispositivo en **Conexiones y sincronización** (surte efecto al instante).
+5. Para desconectar un móvil o tablet concreto, pulsa **Desconectar** junto a ese dispositivo en **Ajustes → Conexiones y sincronización**. Surte efecto al instante.
 
 Si prefieres hacerlo sin interfaz desde la terminal (`kioku doctor`, `KIOKU_ALLOWED_HOSTS`, `kioku pair` / `kioku pair --revoke`), tienes la guía paso a paso en [docs/connections.md](docs/connections.md). Cada dispositivo vinculado desde la interfaz recibe su propia credencial móvil limitada; también se conserva el modo clásico con `kioku pair` (`.kioku/secret-mobile`). Ten en cuenta que, tras abrir una nota, su texto queda en la copia del teléfono.
 
@@ -363,7 +382,7 @@ Diseño completo en [`docs/design`](docs/design) (PRD, arquitectura y decisiones
 ## Desarrollo
 
 ```bash
-npm test               # 850+ pruebas (node:test), todas sobre bóvedas temporales
+npm test               # 1000+ pruebas (node:test), todas sobre bóvedas temporales
 npm run typecheck      # tsc --noEmit
 npm run build:web      # empaqueta la interfaz con esbuild en dist/web
 npm run dev            # daemon en primer plano
@@ -372,6 +391,8 @@ npm run dev            # daemon en primer plano
 Pila: Node 24 (TypeScript nativo, `node:sqlite`), Preact, CodeMirror 6, esbuild. Dependencias de ejecución mínimas y fijadas (`yaml`, `preact`, `@codemirror/*`).
 
 Las pruebas y la validación manual usan siempre carpetas temporales (`KIOKU_HOME`); nunca tocan datos reales. Resultados y límites conocidos en [`docs/validation.md`](docs/validation.md).
+
+Para añadir o cambiar una apariencia de Kio (PNG de 256 × 256 más su entrada en `src/assistant/kio-appearances.json`; la animación la pone el código), sigue [`docs/kio-appearances.md`](docs/kio-appearances.md).
 
 ## Hoja de ruta
 

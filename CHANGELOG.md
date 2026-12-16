@@ -5,7 +5,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 ## [Sin publicar]
 
 ### Escritorio más claro, con las ideas del iPhone
-- **Barra lateral:** «Anotar» y «Buscar» arriba, siempre a la vista. Debajo, lo de cada día en el mismo orden que las pestañas del iPhone (Hoy, Notas, Kio, Tareas, Calendario) y, aparte, Proyectos y Bases. Ajustes y Conexiones comparten una sola línea al pie.
+- **Barra lateral:** «Anotar» y «Buscar» arriba, siempre a la vista. Debajo, lo de cada día en el mismo orden que las pestañas del iPhone (Hoy, Notas, Kio, Tareas, Calendario) y, aparte, Proyectos y Bases. Ajustes queda al pie, y Conexiones es una de sus pestañas.
 - **Hoy en dos columnas:** a la izquierda la caja de Kio, el siguiente paso y lo que retomar; a la derecha la agenda de hoy (antes solo en el móvil), lo pendiente, lo que está sin organizar y los hábitos. Si no hay ancho, una columna.
 - **Ficha lateral:** al pulsar una tarea (en Hoy, Tareas o un proyecto) o algo sin organizar, se abre al lado de la lista en vez de taparla. La fecha, la prioridad, el estado, el proyecto y el título se guardan al cambiarlos, y desde ella se empieza un foco, se abre la nota, se pregunta a Kio o se mueve a la papelera. Esc la cierra. En el móvil y en ventanas de menos de 721 px sigue el formulario.
 - **Tareas agrupadas por cuándo tocan** (En curso, Vencidas, Hoy, Próximas, Sin fecha), como en el móvil, en lugar de una sola lista de pendientes.

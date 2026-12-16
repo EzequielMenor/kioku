@@ -4,7 +4,7 @@ import { filterSlashCommands, matchSlashTrigger, toggleInlineWrap } from "./edit
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorState, RangeSetBuilder } from "@codemirror/state";
+import { Annotation, EditorState, RangeSetBuilder } from "@codemirror/state";
 import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, placeholder, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { api } from "./api.ts";
@@ -147,6 +147,8 @@ export interface EditorHandle {
   destroy(): void;
 }
 
+const diskUpdate = Annotation.define<boolean>();
+
 export function createEditor(
   parent: HTMLElement,
   initial: string,
@@ -188,7 +190,9 @@ export function createEditor(
           { key: "Tab", run: acceptCompletion },
           indentWithTab, ...defaultKeymap, ...historyKeymap,
         ]),
-        EditorView.updateListener.of((u) => { if (u.docChanged) hooks.onChange(); }),
+        EditorView.updateListener.of((u) => {
+          if (u.transactions.some((tr) => tr.docChanged && !tr.annotation(diskUpdate))) hooks.onChange();
+        }),
         EditorView.domEventHandlers({
           click(e, v) {
             if (!(e.ctrlKey || e.metaKey)) return false;
@@ -204,7 +208,10 @@ export function createEditor(
   });
   return {
     getBody: () => view.state.doc.toString(),
-    setBody: (body) => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: body } }),
+    setBody: (body) => view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: body },
+      annotations: diskUpdate.of(true),
+    }),
     focus: () => view.focus(),
     destroy: () => view.destroy(),
   };

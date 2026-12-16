@@ -83,6 +83,15 @@ class GeometryTest(unittest.TestCase):
         pw, ph = G.panel_size(1024, 600)
         self.assertTrue(pw <= 1024 - 2 * G.GAP and 240 <= ph <= 600 - G.TOP_GUARD)
 
+    def test_configurable_char_sizes(self):
+        self.assertEqual(G.char_size("small"), 60)
+        self.assertEqual(G.char_size("medium"), 80)
+        self.assertEqual(G.char_size("large"), 104)
+        self.assertEqual(G.char_size("xlarge"), 128)
+        self.assertEqual(G.char_size("xlarge", quiet=True), 68)
+        self.assertEqual(G.char_size("unknown"), 80)
+        self.assertEqual(G.char_size("unknown", quiet=True), 48)
+
 
 class FakeClient:
     def __init__(self):
