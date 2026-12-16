@@ -751,10 +751,11 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .notes-section { display: flex; flex-direction: column; }
 .notes-section > .section-tabs, .notes-section > .page, .notes-section > .graph-page { width: 100%; flex-shrink: 0; }
 .notes-section > .graph-page { flex-grow: 1; height: auto; max-width: 1040px; margin: 0 auto; padding-inline: 44px; }
-.settings-title { font-size: 20px; margin: 34px 0 6px; }
+.settings .section-tabs { max-width: none; padding: 0; margin: 14px 0 16px; flex-wrap: wrap; overflow: visible; }
 .settings .seg { margin-top: 6px; }
 @media (max-width: 720px) {
   .section-tabs { padding: 10px 16px 0; }
+  .settings .section-tabs a { display: flex; align-items: center; min-height: 44px; }
   .section-tabs:has(+ .page.narrow) { max-width: 720px; box-sizing: content-box; }
   .section-tabs:has(+ .page.wide) { max-width: 1240px; }
   .section-tabs + .page { padding-top: 14px; }

@@ -5,7 +5,6 @@ import { DEMO_NOTICE, connectionGuide, describeHealth, probeHealth, recoveryChec
 import { formatAgo, useOffline } from "./offline/runtime.ts";
 import { isAdmin, isMobile } from "./role.ts";
 import { PrivateDevicesPanel } from "./device-access.tsx";
-import { UpdateSection } from "./update-panel.tsx";
 
 export interface ConnectionsViewProps {
   /** Demostración en el navegador: se muestra como simulación y no se sondea ninguna red. */
@@ -35,7 +34,6 @@ export function ConnectionsView({ demo = false, mobile = isMobile(), children }:
   const broken = health.state === "unreachable" || health.state === "error";
   return (
     <div class="connections">
-      <h2 class="settings-title">Conexiones y sincronización</h2>
       {demo && <p class="card" role="note"><b>{DEMO_NOTICE}</b></p>}
       <section class="card" aria-live="polite">
         <div class="eyebrow">{demo ? "Estado (simulado)" : "Estado"}</div>
@@ -69,7 +67,6 @@ export function ConnectionsView({ demo = false, mobile = isMobile(), children }:
           </ol>
         </section>
       )}
-      {!demo && !mobile && isAdmin() && <UpdateSection />}
       <details><summary>Ayuda avanzada y acceso antiguo</summary>
       {connectionGuide(mobile).map((s) => (
         <section class="card" key={s.title}>

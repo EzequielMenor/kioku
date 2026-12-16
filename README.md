@@ -68,11 +68,11 @@ curl -fsSL https://raw.githubusercontent.com/EzequielMenor/kioku/main/scripts/in
 Instala Kioku completo con la app de escritorio, **Kio** integrado, **Conexiones y sincronización** por Tailscale y el **motor nativo del agente** (listo para Ollama y modelos locales o compatibles con OpenAI sin Docker).
 
 - **macOS (Intel o compilación local):** también puedes descargar el [ZIP de `main`](https://codeload.github.com/EzequielMenor/kioku/zip/main), extraerlo y hacer doble clic en **`Instalar Kioku.command`**. Descarga un Node 24+ oficial verificado y crea `~/Applications/Kioku.app`.
-- **Linux:** instala en `~/.local/share/kioku`, añade el comando `kioku` en `~/.local/bin` (incluyendo un Node 24 privado si no lo tienes instalado), ofrece activar el servicio de usuario `systemd` y abre **Conexiones y sincronización**.
+- **Linux:** instala en `~/.local/share/kioku`, añade el comando `kioku` en `~/.local/bin` (incluyendo un Node 24 privado si no lo tienes instalado), ofrece activar el servicio de usuario `systemd` y abre **Ajustes → Conexiones y sincronización**.
 
 ### Actualizar
 
-Desde el propio ordenador (en **macOS** y en **Linux**), Kioku comprueba automáticamente el historial público de `main` en GitHub (sin enviar ningún dato tuyo). Si hay cambios nuevos, muestra un aviso en la parte superior y en **Conexiones y sincronización → Actualizaciones** con los botones **Buscar actualizaciones** y **Actualizar ahora**.
+Desde el propio ordenador (en **macOS** y en **Linux**), Kioku comprueba automáticamente el historial público de `main` en GitHub (sin enviar ningún dato tuyo). Si hay cambios nuevos, muestra un aviso en la parte superior y en **Ajustes → Actualizaciones** con los botones **Buscar actualizaciones** y **Actualizar ahora**.
 
 Si prefieres actualizar desde terminal:
 
@@ -123,7 +123,7 @@ Si no haces el paso 3, usa `bin/kioku` desde la carpeta del proyecto.
 
 ### Conectar tus dispositivos
 
-Desde la propia aplicación, abre **Conexiones y sincronización** en la barra lateral (o `kioku open /conexiones`):
+Desde la propia aplicación, abre **Ajustes → Conexiones y sincronización** (o `kioku open /ajustes/conexiones`):
 
 1. **Comprobar requisitos de Tailscale:** la pantalla muestra paso a paso qué está listo y qué falta (Tailscale instalado, sesión iniciada, MagicDNS, HTTPS y acceso privado).
 2. **Activar acceso privado:** con un clic configura `tailscale serve` en HTTPS dentro de tu tailnet, sin abrir puertos públicos ni usar Funnel.
@@ -302,10 +302,10 @@ Ajustes opcionales en `.kioku/notifications.json`: `{"desktop": true, "eventLead
 Kioku es una app web: el móvil la abre desde tu portátil a través de [Tailscale](https://tailscale.com) (una VPN privada entre tus dispositivos; no se abre ningún puerto a Internet). Sirve para **leer, repasar y apuntar** fuera de casa; lo demás (asistente, propuestas, foco, borrar, bases) sigue siendo cosa del portátil. **Sin conexión (0.6):** la app instalada guarda una copia de tus notas (todo menos las carpetas privadas): Hoy, Tareas, Proyectos, Bandeja y Notas se abren sin red con la marca «sincronizado hace X», se puede abrir y buscar una nota, y lo que captures queda pendiente y se envía solo, **una vez**, al abrir la app con red (iOS no deja sincronizar en segundo plano). **Edición y tareas (0.7):** los borradores y cambios de estado se guardan en IndexedDB antes del envío. Si la nota cambió en el portátil, se conserva el original y se crea una copia de conflicto. En «Más» puedes revisar la copia y confirmar el descarte de cambios locales; no se sobrescribe automáticamente. Si el almacenamiento persistente no está disponible, estas escrituras se rechazan. Crear notas y editar otras propiedades sin conexión no está incluido.
 
 1. Instala [Tailscale](https://tailscale.com) en el ordenador y en el móvil (misma cuenta) y activa HTTPS en tu tailnet. En Linux, si Tailscale pide permiso para configurarse sin `root`, ejecuta una vez `sudo tailscale set --operator=$USER`.
-2. Abre **Conexiones y sincronización** en el ordenador (desde la barra lateral o con `kioku open /conexiones`) y pulsa **Activar acceso privado** en la tarjeta **Acceso privado**.
+2. Abre **Ajustes → Conexiones y sincronización** en el ordenador (o ejecuta `kioku open /ajustes/conexiones`) y pulsa **Activar acceso privado** en la tarjeta **Acceso privado**.
 3. **Carpetas privadas (recomendado):** crea `.kioku/mobile.json` con `{"exclude": ["Privado/"]}`; lo que esté ahí no sale del portátil.
 4. En esa misma pantalla pulsa **Añadir dispositivo**, escribe el nombre del móvil o tablet y escanea el **código QR** (o abre el enlace de un solo uso válido 5 minutos). En Safari pulsa Compartir → **Añadir a pantalla de inicio** (o en Chrome → **Instalar aplicación**).
-5. Para desconectar un móvil o tablet concreto: pulsa **Desconectar** junto a ese dispositivo en **Conexiones y sincronización** (surte efecto al instante).
+5. Para desconectar un móvil o tablet concreto, pulsa **Desconectar** junto a ese dispositivo en **Ajustes → Conexiones y sincronización**. Surte efecto al instante.
 
 Si prefieres hacerlo sin interfaz desde la terminal (`kioku doctor`, `KIOKU_ALLOWED_HOSTS`, `kioku pair` / `kioku pair --revoke`), tienes la guía paso a paso en [docs/connections.md](docs/connections.md). Cada dispositivo vinculado desde la interfaz recibe su propia credencial móvil limitada; también se conserva el modo clásico con `kioku pair` (`.kioku/secret-mobile`). Ten en cuenta que, tras abrir una nota, su texto queda en la copia del teléfono.
 

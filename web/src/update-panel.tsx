@@ -245,7 +245,7 @@ export function UpdateBanner({ go }: { go: (route: string) => void }) {
       {!activeOp && s.canAutoUpdate && s.localAdmin && (
         <button class="primary" disabled={u.busy} onClick={() => void installUpdate()}>Actualizar ahora</button>
       )}
-      {!activeOp && <button class="subtle" onClick={() => go("/conexiones")}>Detalles</button>}
+      {!activeOp && <button class="subtle" onClick={() => go("/ajustes/actualizaciones")}>Detalles</button>}
       {!activeOp && <button class="subtle" onClick={dismissBanner}>Más tarde</button>}
     </div>
   );

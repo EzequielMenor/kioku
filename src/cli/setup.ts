@@ -93,7 +93,7 @@ export function setupGuide(): string[] {
     "   Configura KIOKU_ALLOWED_HOSTS con ese nombre antes de arrancar Kioku. En Linux, kioku service install conserva la variable; en Docker debes configurarla en Compose y recrear juntos los servicios según docs/connections.md.",
     '5. Antes de emparejar, marca carpetas privadas en .kioku/mobile.json: {"exclude":["Privado/"]}. Luego ejecuta kioku pair y abre su enlace solo en tu dispositivo.',
     "6. iPhone/iPad: Safari → Compartir → Añadir a pantalla de inicio. Android: Chrome → menú → Instalar aplicación o Añadir a pantalla de inicio. Abre siempre el mismo origen privado para conservar la cola local.",
-    "7. En Kioku abre Conexiones y sincronización. Comprueba el acceso desde otro dispositivo y prueba una captura sin red; vuelve a abrir con red para enviarla.",
+    "7. En Kioku abre Ajustes → Conexiones y sincronización. Comprueba el acceso desde otro dispositivo y prueba una captura sin red; vuelve a abrir con red para enviarla.",
     "El ordenador debe estar encendido, sin suspensión. No hay sincronización móvil garantizada en segundo plano; notas, capturas y tareas usan la cola existente, calendario y asistente requieren red.",
     "Para revocar la clave móvil compartida: kioku pair --revoke (desconecta TODOS los móviles). No borra lo que ya descargaron. Para volver a conectar, ejecuta kioku pair otra vez.",
     "Guía completa y Mac/Docker: docs/connections.md",

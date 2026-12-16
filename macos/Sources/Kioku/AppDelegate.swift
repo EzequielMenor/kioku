@@ -306,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuOpenKioku() { showWorkspace(route: nil) }
-    @objc private func menuConnections() { showWorkspace(route: "/conexiones") }
+    @objc private func menuConnections() { showWorkspace(route: "/ajustes/conexiones") }
     @objc private func menuTogglePanel() { togglePanel() }
     @objc private func menuToggleHidden() { model.store.setMode(model.store.companion.mode == "hidden" ? "active" : "hidden") }
     @objc private func menuToggleFocus() { model.store.setMode(model.store.companion.mode == "focus" ? "active" : "focus") }

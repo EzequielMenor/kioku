@@ -392,7 +392,7 @@ test("UI escritorio muestra aviso de actualización y ejecuta Actualizar ahora t
     await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
     await page.send("Page.navigate", { url: `${srv.url}/?k=${mobKey}#/conexiones` });
     await until(() => page.ev<boolean>(`!!document.querySelector('.connections') && localStorage.getItem('role') === 'mobile'`), "pantalla conexiones móvil");
-    assert.equal(await page.ev<boolean>(`!!document.querySelector('.updatebar, [data-updates-panel]')`), false);
+    assert.equal(await page.ev<boolean>(`!!document.querySelector('.updatebar, [data-updates-panel], .settings a[href="#/ajustes/actualizaciones"]')`), false);
 
     // 2) En escritorio muestra banner + tarjeta, pide confirmación y avanza a reinicio.
     await page.send("Network.clearBrowserCookies");
@@ -400,10 +400,12 @@ test("UI escritorio muestra aviso de actualización y ejecuta Actualizar ahora t
     await page.ev(`localStorage.clear(); sessionStorage.clear();`);
     await page.send("Page.navigate", { url: `${srv.url}/?k=${key}#/hoy` });
     await until(() => page.ev<boolean>(`!!document.querySelector('.updatebar .primary')`), "banner de actualización en escritorio");
-    assert.match(await page.ev<string>(`document.querySelector('.updatebar').textContent`), /2222222/);
+    assert.match(await page.ev<string>(`document.querySelector('.updatebar').textContent`), /Hay una versión nueva de Kioku/);
 
-    await page.ev(`location.hash = '/conexiones'`);
-    await until(() => page.ev<boolean>(`!!document.querySelector('[data-updates-panel] .primary')`), "tarjeta de actualizaciones en Conexiones");
+    await page.ev(`[...document.querySelectorAll('.updatebar button')].find((button) => button.textContent === 'Detalles').click()`);
+    await until(() => page.ev<boolean>(`!!document.querySelector('[data-updates-panel] .primary')`), "tarjeta de Actualizaciones en Ajustes");
+    assert.equal(await page.ev<string>(`document.querySelector('.settings a[aria-current="page"]').textContent`), "Actualizaciones");
+    assert.equal(await page.ev<boolean>(`!!document.querySelector('.connections')`), false);
     assert.match(await page.ev<string>(`document.querySelector('[data-updates-panel]').textContent`), /Hay una actualización disponible/);
 
     await page.ev(`document.querySelector('[data-updates-panel] .primary').click()`);
