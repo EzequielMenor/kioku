@@ -121,6 +121,20 @@ actor ChangeQueue {
                                         state: .pending, receipt: nil, failure: nil, updatedAt: now()))
     }
 
+    /// Encola mover una nota a la papelera. El servidor comprueba el `baseHash` y no crea copia de conflicto: si la nota cambió, falla y se reintenta a mano.
+    @discardableResult
+    func enqueueDelete(path: String, title: String, base: NoteBase? = nil) async throws -> PendingChange {
+        guard KiokuEndpoint.isValidNotePath(path) else { throw QueueError.invalid }
+        try requireWritable()
+        var start = try await startingPoint(for: path, local: base)
+        if start.predecessor == nil, let chained = chainablePredecessor(at: path), let hash = chained.baseHash {
+            start = (chained, "", hash)
+        }
+        return try append(PendingChange(opId: newID(), kind: .delete, createdAt: now(), path: path, title: title, status: nil,
+                                        text: "", baseHash: start.hash, predecessor: start.predecessor?.opId, attempted: false,
+                                        state: .pending, receipt: nil, failure: nil, updatedAt: now()))
+    }
+
     /// La edición debe partir de la misma versión que estaba visible al abrir el editor.
     @discardableResult
     func enqueueEdit(path: String, title: String, text: String, baseHash: String,
@@ -141,6 +155,9 @@ actor ChangeQueue {
             guard predecessor.kind != .task else {
                 throw QueueError.refused("Esta nota tiene un cambio pendiente en una tarea. Espera a que se envíe antes de editarla.")
             }
+            guard predecessor.kind != .delete else {
+                throw QueueError.refused("Esta nota está pendiente de moverse a la papelera.")
+            }
             guard predecessor.baseHash == baseHash else {
                 throw QueueError.refused("La nota cambió desde que abriste el editor. Recárgala antes de guardar.")
             }
@@ -159,7 +176,7 @@ actor ChangeQueue {
     /// Un cambio nuevo solo se encadena detrás del último de la nota si aún puede aplicarse; tras un rechazo, un conflicto o dentro de una
     /// cadena parada, es un cambio nuevo (si se encadenara, esperaría para siempre).
     private func chainablePredecessor(at path: String) -> PendingChange? {
-        guard let last = changes.last(where: { $0.path == path && $0.kind != .capture }), last.state == .pending,
+        guard let last = changes.last(where: { $0.path == path && $0.kind != .capture }), last.kind != .delete, last.state == .pending,
               ChangeChain.blocked(containing: last.opId, in: changes) == nil else { return nil }
         return last
     }
@@ -169,7 +186,7 @@ actor ChangeQueue {
         var candidates: [NoteBase] = []
         if let local { candidates.append(local) }
         // Lo último que el Mac devolvió para esta nota tras un cambio de este iPhone puede ser más nuevo que la copia guardada.
-        if let applied = changes.last(where: { $0.path == path && $0.kind != .capture && $0.state == .applied }),
+        if let applied = changes.last(where: { $0.path == path && $0.kind != .capture && $0.kind != .delete && $0.state == .applied }),
            let receipt = applied.receipt, let text = receipt.text {
             candidates.append(NoteBase(text: text, hash: receipt.hash, asOf: applied.updatedAt))
         }
@@ -282,7 +299,7 @@ actor ChangeQueue {
                 change.state = .applied
                 change.text = nil
                 report.applied += 1
-            case .task, .edit:
+            case .task, .edit, .delete:
                 let body = MobileOperationBody(opId: change.opId, kind: change.kind.rawValue, path: change.path ?? "",
                                                baseHash: change.baseHash ?? "", text: change.text ?? "", status: change.status?.rawValue)
                 switch try await transport.send(body) {
@@ -336,8 +353,13 @@ actor ChangeQueue {
     /// y solo se sigue si su hash es justo el devuelto (si no, otra persona la cambió y el cambio no se envía).
     private func freeze(_ change: PendingChange) async throws -> PendingChange {
         var frozen = change
-        if change.kind != .capture, let before = change.predecessor,
-           let prior = changes.first(where: { $0.opId == before }), prior.state == .applied, let receipt = prior.receipt {
+        if change.kind == .delete {
+            if let before = change.predecessor,
+               let prior = changes.first(where: { $0.opId == before }), prior.state == .applied, let receipt = prior.receipt {
+                frozen.baseHash = receipt.hash
+            }
+        } else if change.kind != .capture, let before = change.predecessor,
+                  let prior = changes.first(where: { $0.opId == before }), prior.state == .applied, let receipt = prior.receipt {
             var canonical = receipt.text
             if canonical == nil {
                 guard live else { throw CancellationError() }
@@ -444,7 +466,7 @@ actor ChangeQueue {
         let needed = Set(changes.compactMap { $0.state == .pending ? $0.predecessor : nil })
         var latestPerNote: Set<String> = []
         var seenNotes: Set<String> = []
-        for change in changes.reversed() where change.state == .applied && change.kind != .capture {
+        for change in changes.reversed() where change.state == .applied && change.kind != .capture && change.kind != .delete {
             if let path = change.path, seenNotes.insert(path).inserted { latestPerNote.insert(change.opId) }
         }
         var kept = 0

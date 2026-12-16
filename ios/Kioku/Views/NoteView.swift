@@ -16,8 +16,13 @@ struct NoteView: View {
     @State private var missingTarget: String?
     @State private var resolveError: KiokuError?
     @State private var editSession: NoteEditSession?
+    @State private var confirmTrash = false
+    @Environment(\.dismiss) private var dismiss
     private var pending: PendingChange? {
-        outbox.changes.last { $0.path == model.route.path && $0.kind != .capture && $0.state == .pending }
+        outbox.changes.last { $0.path == model.route.path && $0.kind != .capture && $0.kind != .delete && $0.state == .pending }
+    }
+    private var hasPendingDelete: Bool {
+        outbox.changes.contains { $0.path == model.route.path && $0.kind == .delete && $0.state == .pending }
     }
 
     init(route: NoteRoute, reader: any KiokuReader) {
@@ -42,7 +47,13 @@ struct NoteView: View {
                     workspace.ask(about: model.route.path)
                 }
                 Button("Editar", systemImage: "pencil") { beginEditing() }
-                    .disabled(!ChangeQueue.isHash(model.output?.hash ?? "") || pending?.kind == .task)
+                    .disabled(!ChangeQueue.isHash(model.output?.hash ?? "") || pending?.kind == .task || hasPendingDelete)
+                Menu("Más opciones", systemImage: "ellipsis.circle") {
+                    Button(role: .destructive) { confirmTrash = true } label: {
+                        Label("Mover a la papelera", systemImage: "trash")
+                    }
+                    .disabled(model.output == nil || hasPendingDelete)
+                }
             }
         }
         .sheet(item: $editSession) { session in
@@ -81,6 +92,12 @@ struct NoteView: View {
         } message: {
             Text(resolveError?.advice ?? "")
         }
+        .confirmationDialog("¿Mover «\(model.output?.title ?? NoteName.title(fromPath: model.route.path))» a la papelera?", isPresented: $confirmTrash, titleVisibility: .visible) {
+            Button("Mover a la papelera", role: .destructive) { trashNote() }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Va a la papelera de Kioku; podrás recuperarla desde el Mac.")
+        }
     }
 
     private func content(_ note: NoteContent) -> some View {
@@ -114,6 +131,13 @@ struct NoteView: View {
         }
         .background(Color.kiokuPage.ignoresSafeArea())
         .refreshable { await model.load() }
+    }
+
+    private func trashNote() {
+        guard let note = model.output else { return }
+        Task {
+            if await outbox.trash(path: model.route.path, title: note.title) { dismiss() }
+        }
     }
 
     private func beginEditing() {

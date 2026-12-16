@@ -161,6 +161,7 @@ struct ItemSheet: View {
     @EnvironmentObject private var workspace: WorkspaceRouter
     @EnvironmentObject private var outbox: OutboxModel
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmTrash = false
 
     /// La tarea con el estado que ya pidió el usuario, aunque el cambio aún no haya llegado al Mac.
     private var shownTask: TaskItem? {
@@ -197,11 +198,20 @@ struct ItemSheet: View {
                         }
                     }
                     Button { askKio() } label: { Label("Preguntar a Kio", systemImage: "sparkles") }
+                    Button(role: .destructive) { confirmTrash = true } label: {
+                        Label("Mover a la papelera", systemImage: "trash")
+                    }
                 }
             }
             .navigationTitle(item.kind.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { dismiss() } } }
+        }
+        .confirmationDialog("¿Mover «\(item.title)» a la papelera?", isPresented: $confirmTrash, titleVisibility: .visible) {
+            Button("Mover a la papelera", role: .destructive) { trashItem() }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("Va a la papelera de Kioku; podrás recuperarla desde el Mac.")
         }
         .privacyShield()
         .task(id: "\(shownTask?.path ?? "")|\(shownTask?.status.rawValue ?? "")|\(outbox.repaintGeneration)") {
@@ -219,6 +229,12 @@ struct ItemSheet: View {
     private func askKio() {
         workspace.ask(about: item.path)
         dismiss()
+    }
+
+    private func trashItem() {
+        Task {
+            if await outbox.trash(path: item.path, title: item.title) { dismiss() }
+        }
     }
 
     private func toggle(_ task: TaskItem) {

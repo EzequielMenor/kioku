@@ -207,6 +207,30 @@ final class OutboxModel: ObservableObject {
         Task { await flush() }
     }
 
+    /// Mueve una nota a la papelera de Kioku (cola offline; el Mac comprueba el hash y no crea copias de conflicto).
+    @discardableResult
+    func trash(path: String, title: String) async -> Bool {
+        guard !stopped else { return false }
+        let base = await noteBase(path)
+        do { try await queue.enqueueDelete(path: path, title: title, base: base) } catch {
+            switch error {
+            case ChangeQueue.QueueError.noBase:
+                show("Sin conexión y sin copia de esta nota. Ábrela una vez con conexión para poder borrarla.", isProblem: true)
+            case ChangeQueue.QueueError.refused(let message):
+                show(message, isProblem: true)
+            case ChangeQueue.QueueError.unauthorized:
+                if !stopped { onUnauthorized() }
+            default:
+                show("No se ha podido guardar el cambio en este iPhone. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
+            }
+            return false
+        }
+        await refresh(announce: false)
+        show(isOnline ? "Movida a la papelera" : "Se moverá a la papelera al recuperar la conexión", isProblem: false)
+        Task { await flush() }
+        return true
+    }
+
     private func enqueueTask(path: String, title: String, status: TaskState, base: NoteBase?) async -> Bool {
         guard !stopped else { return false }
         do { try await queue.enqueueTask(path: path, title: title, status: status, base: base) } catch {
@@ -352,6 +376,7 @@ extension PendingChange {
         switch kind {
         case .capture: return "Captura: «\(title)»"
         case .edit: return "Cambios en «\(title)»"
+        case .delete: return "Mover a la papelera: «\(title)»"
         case .task:
             switch status {
             case .done?: return "Marcar como hecha: «\(title)»"

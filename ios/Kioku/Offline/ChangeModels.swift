@@ -36,7 +36,7 @@ struct ChangeReceipt: Codable, Equatable, Sendable {
 /// Es lo que se guarda en la cola: la intención se persiste antes de enviar nada, y el cuerpo exacto se congela
 /// (`attempted`) antes del primer envío para que un reintento mande el mismo contenido con el mismo `opId`.
 struct PendingChange: Codable, Equatable, Identifiable, Sendable, CustomStringConvertible {
-    enum Kind: String, Codable, Sendable { case capture, task, edit }
+    enum Kind: String, Codable, Sendable { case capture, task, edit, delete }
     /// `conflict`: el Mac devolvió 409 y guardó tu versión como copia de conflicto. `stale`: la cola vio, antes de enviar, que la nota había
     /// cambiado en el Mac y no envió nada (no existe copia en el Mac).
     enum State: String, Codable, Sendable { case pending, applied, conflict, failed, stale }

@@ -642,4 +642,44 @@ final class ChangeQueueTests: XCTestCase {
         }
         XCTAssertTrue(transport.fetches.isEmpty)
     }
+
+    // MARK: borrado en la cola
+
+    func testDeleteIsQueuedOfflineWithBaseHashAndCanBeRetried() async throws {
+        let queue = makeQueue()
+        let change = try await queue.enqueueDelete(path: Fixture.path, title: "Pagar", base: Fixture.baseA)
+        XCTAssertEqual(change.kind, .delete)
+        XCTAssertEqual(change.baseHash, Fixture.hashA)
+        transport.sendHandler = { _ in throw ChangeFailure.retryLater }
+        let first = await queue.flush()
+        XCTAssertTrue(first.stopped)
+        transport.sendHandler = { body in
+            .applied(ChangeReceipt(path: body.path, hash: body.baseHash, text: nil))
+        }
+        let restarted = makeQueue()
+        let second = await restarted.flush()
+        XCTAssertEqual(second.applied, 1)
+        XCTAssertEqual(transport.operations.count, 2)
+        XCTAssertEqual(transport.operations[0], transport.operations[1])
+        XCTAssertEqual(transport.operations[0].kind, "delete")
+        XCTAssertEqual(transport.operations[0].baseHash, Fixture.hashA)
+        XCTAssertTrue(transport.fetches.isEmpty)
+        let stored = await restarted.snapshot().changes
+        XCTAssertEqual(stored.first?.kind, .delete)
+        XCTAssertEqual(stored.first?.state, .applied)
+    }
+
+    func testDeleteAfterPendingTaskUsesReceiptHash() async throws {
+        let queue = makeQueue()
+        let task = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
+        let del = try await queue.enqueueDelete(path: Fixture.path, title: "Pagar", base: Fixture.baseA)
+        XCTAssertEqual(del.predecessor, task.opId)
+        transport.sendHandler = { body in
+            .applied(ChangeReceipt(path: body.path, hash: body.kind == "delete" ? body.baseHash : Fixture.hashB, text: body.kind == "delete" ? nil : Fixture.doneNote))
+        }
+        let report = await queue.flush()
+        XCTAssertEqual(report.applied, 2)
+        XCTAssertEqual(transport.operations.map(\.kind), ["task", "delete"])
+        XCTAssertEqual(transport.operations[1].baseHash, Fixture.hashB)
+    }
 }

@@ -230,6 +230,20 @@ final class ChangeTransportTests: XCTestCase {
         }
         XCTAssertEqual(StubURLProtocol.requests.count, 1, "no se siguió la redirección")
     }
+
+    func testDeleteOperationSendsEmptyTextWithoutStatusAndAcceptsReceipt() async throws {
+        reply(200, #"{"outcome":"applied","path":"Tareas/Pagar.md","hash":"\#(Fixture.hashA)"}"#)
+        let body = MobileOperationBody(opId: "00000000-0000-0000-0000-00000000000d", kind: "delete",
+                                       path: "Tareas/Pagar.md", baseHash: Fixture.hashA, text: "", status: nil)
+        let outcome = try await transport.send(body)
+        XCTAssertEqual(outcome, .applied(ChangeReceipt(path: "Tareas/Pagar.md", hash: Fixture.hashA, text: nil)))
+        let request = try XCTUnwrap(http.requests.first)
+        let json = try bodyJSON(request)
+        XCTAssertEqual(json["kind"] as? String, "delete")
+        XCTAssertEqual(json["text"] as? String, "")
+        XCTAssertNil(json["status"])
+        XCTAssertEqual(json["baseHash"] as? String, Fixture.hashA)
+    }
 }
 
 /// Punto 4 (ronda 2): corte de sesión síncrono.
