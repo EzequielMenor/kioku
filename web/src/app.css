@@ -242,7 +242,10 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 /* Nota */
 .note-layout { display: flex; min-height: 100%; }
 .note-main { flex: 1; min-width: 0; padding: 30px 48px 80px; max-width: 880px; margin: 0 auto; }
-.note-side { width: 272px; flex: none; border-left: 1px solid var(--line); background: var(--side); padding: 22px 18px 96px; overflow: auto; }
+.note-side { width: clamp(200px, 26vw, 272px); flex: none; border-left: 1px solid var(--line); background: var(--side); padding: 22px 18px 96px; overflow: auto; }
+.note-side[hidden] { display: none; }
+.note-main > .note-side { width: auto; margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.note-main > .note-side section:last-child { margin-bottom: 0; }
 .note-side section { margin-bottom: 24px; }
 .embedded .note-layout { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .embedded .note-main { padding: 16px 24px 24px; margin: 0; max-width: none; }
@@ -250,13 +253,11 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .kio-note-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .kio-note-actions .pill { cursor: pointer; }
 .kio-note-actions .pill:disabled { opacity: .55; cursor: default; }
-.kio-note-mobile { margin: 18px 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
-.kio-note-mobile summary { cursor: pointer; color: var(--fg2); font-size: 14px; }
-.kio-note-mobile .kio-note { margin-top: 10px; }
-.kio-note-mobile .kio-note h3 { display: none; }
-.kio-note-mobile .kio-note-actions .pill { padding: 8px 12px; font-size: 14px; }
-.note-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+.note-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 .note-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.note-head .save { margin-inline-start: auto; }
+.note-actions { display: flex; gap: 6px; margin-inline-start: auto; }
+.note-actions button { padding: 4px 10px; white-space: nowrap; }
 .note-head-icon { font-size: 16px; line-height: 1; }
 .crumbs { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rename-btn { color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 2px 8px; flex: none; }
@@ -286,7 +287,25 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .props select, .props input { width: 100%; padding: 3px 8px; } .tagrow { display: flex; gap: 4px; flex-wrap: wrap; }
 .note-title { font-size: 28px; margin: 14px 0 6px; font-weight: 650; letter-spacing: -.02em; }
 .broken { color: var(--bad); }
-@media (max-width: 1000px) { .note-side { display: none; } .sidebar { width: 160px; } .page { padding: 24px 20px 60px; } .note-main { padding: 20px; } }
+@media (max-width: 1000px) { .sidebar { width: 160px; } .page { padding: 24px 20px 60px; } .note-main { padding: 20px; } }
+
+/* Lectura */
+.note-reading { font-size: 16px; line-height: 1.65; overflow-wrap: anywhere; }
+.note-reading :is(h1, h2, h3, h4, h5, h6) { margin: 1em 0 .4em; color: var(--fg); text-transform: none; letter-spacing: normal; }
+.note-reading h3 { font-size: 16px; }
+.note-reading > :first-child { margin-top: 0; }
+.note-reading p { margin: .6em 0; }
+.note-reading li > p { margin: 0; }
+.note-reading a { color: var(--accent); text-decoration: underline; }
+.note-reading blockquote { margin-inline: 0; padding-inline-start: 14px; border-inline-start: 3px solid var(--line2); color: var(--fg2); }
+.note-reading hr { border: 0; border-top: 1px solid var(--line2); margin: 1.25em 0; }
+.note-reading pre { padding: 10px 14px; border-radius: 6px; background: var(--raised); overflow: auto; }
+.note-reading pre code { border: 0; padding: 0; }
+.note-reading img { max-width: 100%; height: auto; }
+.note-check input { margin-inline-end: 4px; vertical-align: middle; }
+.note-table { overflow-x: auto; }
+.note-table table { border-collapse: collapse; }
+.note-table th, .note-table td { border: 1px solid var(--line2); padding: 5px 10px; text-align: start; }
 
 /* Editor */
 .cm-editor { font-size: 16px; line-height: 1.75; background: transparent; color: var(--fg); }

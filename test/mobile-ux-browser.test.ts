@@ -17,7 +17,7 @@ async function openMobile(route: string) {
   const j = await Kioku.open({ root });
   const today = new Date().toISOString().slice(0, 10);
   const proj = await j.createProject("Reforma del piso");
-  await j.createNote({ title: "Guía de pintura", type: "note", body: "Colores y rodillos\n" });
+  await j.createNote({ title: "Guía de pintura", type: "note", body: "**Colores** y rodillos\n" });
   await j.createTask({ title: "Llamar al fontanero", due: today, projectPath: proj.path });
   await j.calendar.create({ id: "evento-ux-0001", title: "Tutoría con Marta", kind: "event", start: `${today}T10:00`, end: `${today}T11:00` });
   const srv = await startServer(j, { port: 0, webDir: WEB, key: KEY });
@@ -87,6 +87,22 @@ test("móvil · proyecto: la nota embebida no trae «Atrás» y las fechas de su
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".tasks .task")`), "tareas del proyecto");
     assert.equal(await t.p.ev<boolean>(`!!document.querySelector(".embedded .back")`), false, "sin «Atrás» dentro de la página del proyecto");
     assert.equal(await t.p.ev<boolean>(`!/\\d{4}-\\d{2}-\\d{2}/.test(document.querySelector(".tasks .task").textContent)`), true, "sin fecha ISO cruda");
+  } finally { await t.done(); }
+});
+
+test("móvil · una nota se abre renderizada y permite volver a la lectura tras editar", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openMobile("/nota/Notas/Gu%C3%ADa%20de%20pintura.md");
+  try {
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-head .back") && document.querySelector(".note-reading strong")?.textContent === "Colores"`), "lectura móvil");
+    assert.equal(await t.p.ev<boolean>(`document.querySelector(".editor").hidden && document.querySelector(".note-side").hidden`), true);
+    await t.p.ev(`document.querySelector(".note-actions button[aria-expanded=false]").click()`);
+    await until(() => t.p.ev<boolean>(`!document.querySelector(".note-side").hidden`), "panel móvil");
+    await t.p.ev(`document.querySelector(".note-actions button[aria-expanded=true]").click()`);
+    await t.p.ev(`document.querySelector(".note-actions .primary").click()`);
+    await until(() => t.p.ev<boolean>(`document.activeElement?.classList.contains("cm-content")`), "editor móvil");
+    await t.p.send("Input.insertText", { text: "## Materiales\n\n" });
+    await t.p.ev(`document.querySelector(".note-actions button").click()`);
+    await until(() => t.p.ev<boolean>(`document.querySelector(".note-reading h2")?.textContent.trim() === "Materiales"`), "lectura con borrador actualizado");
   } finally { await t.done(); }
 });
 
