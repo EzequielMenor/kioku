@@ -30,6 +30,7 @@ El móvil emparejado (`kioku pair`) puede hablar con el mismo asistente de Kioku
 | Origen de cada cosa | Las sesiones del móvil se identifican (`mobile-…`) y sus propuestas llevan la marca `mobile:<sesión>` que fija el servidor. Deshacer y propuestas del escritorio **no existen** para el móvil (404). |
 | Revisión al operar | Al listar, aplicar, descartar o deshacer se recomprueba que **todas** las rutas (origen y destino), textos y enlaces `[[…]]` sigan visibles. Si ahora tocan algo oculto: 404 y nada cambia. |
 | Conversaciones separadas | El móvil usa `mobile:<huella>:<id>`; el escritorio conserva su identificador tal cual. La huella cambia si cambian las exclusiones: la misma conversación pasa a otro espacio (no se borra nada). |
+| Historial solo del móvil | Cada turno del móvil se guarda en `.kioku/conversations` (texto plano, como las del escritorio). `GET /api/assistant/conversations` y `GET /api/assistant/conversation?id=` solo devuelven las del propio rol y la huella vigente, sin las rutas que hoy sean privadas; sin `id` no hay conversación activa para el móvil. El escritorio ve las dos en su lista, pero no puede cambiar la conversación activa del móvil. |
 | Revocar corta | Si el emparejamiento se revoca o rota mientras corre una consulta, sus herramientas y su respuesta dejan de valer (401). |
 
 ## Requisito del motor (fail-closed)

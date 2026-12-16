@@ -4,6 +4,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### Kioku en el iPhone (app nativa) y Kio
+- **Barra de formato en el editor de notas**, pegada al teclado: título (cicla `#`, `##`, `###`), negrita, cursiva, código, lista, casilla, cita y enlace `[[…]]`. Actúan sobre la selección y, pulsadas otra vez, quitan la marca; sin selección dejan las dos marcas con el cursor en medio.
+- **Los avisos de captura ya no quedan en mitad de la pantalla:** «Se guarda en el Mac» y los errores del formulario van al pie, junto al teclado.
+- **Ficha de elemento:** tocar una fila de cualquier lista (tarea, evento, bloque, proyecto, nota, fila de una base) ya no abre la nota de golpe. Abre una ficha que dice qué es y ofrece abrir la nota, marcar la tarea como hecha o por hacer y preguntar a Kio.
+- **Historial de conversaciones de Kio.** En el iPhone, botón «Conversaciones» en el chat: el servidor guarda cada turno del móvil en `.kioku/conversations` con su rol y su huella de privacidad, y el rol `mobile` solo lista y abre las suyas (sin `id` no hay conversación activa; fuera de su huella, 404). En el Mac, menú «Conversaciones anteriores» en el panel de Kio, que también puede abrir las del móvil. Seguir desde el Mac un hilo del móvil muestra la transcripción, pero el contexto del modelo empieza de cero allí.
+
 ### Cierre: Kio fiable con qwen3.5:9b real, búsqueda que encuentra y menos ruido
 - **Ollama por su API nativa con 16.384 tokens de contexto.** Por «chat completions», Ollama ignora `num_ctx` y se queda en 4.096 tokens. El prompt de Kio con sus herramientas ya ocupa unos 3.975, así que con el modelo real casi todas las respuestas llegaban vacías («(El modelo no devolvió texto.)»). Ahora el motor nativo usa `/api/chat` con `num_ctx` (cambiable con `KIOKU_OLLAMA_NUM_CTX`). qwen3.5:9b pasa de 5,6 a 6,6 GB en memoria.
 - **Kio no afirma lo que no ha hecho.** Si dice «he creado…» o «Creada la tarea…» sin haber ejecutado ninguna herramienta, Kioku se lo hace notar una vez. Si insiste, la respuesta dice claramente que no se ha cambiado nada. Si el modelo termina sin texto, Kioku resume lo que de verdad se hizo, con las rutas que devolvió Kioku. Las propuestas aparecen como «Pendiente de tu aprobación», nunca como «Hecho». Si la consulta se corta, el error dice lo que ya se había cambiado.
