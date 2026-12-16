@@ -391,11 +391,12 @@ export class Index {
     };
   }
 
-  listNotes(opts: { type?: NoteType; prefix?: string; limit?: number; excerpt?: boolean } = {}): (Omit<NoteRow, "body" | "fm"> & { excerpt?: string })[] {
+  listNotes(opts: { type?: NoteType; prefix?: string; limit?: number; excerpt?: boolean; paths?: ReadonlySet<string> } = {}): (Omit<NoteRow, "body" | "fm"> & { excerpt?: string })[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (opts.type) { where.push("type=?"); args.push(opts.type); }
     if (opts.prefix) { where.push("path LIKE ?"); args.push(opts.prefix.replace(/[%_]/g, "") + "%"); }
+    if (opts.paths) { where.push("path IN (SELECT value FROM json_each(?))"); args.push(JSON.stringify([...opts.paths])); }
     args.push(opts.limit ?? 1000);
     const rows = this.db
       .prepare(`SELECT path,uid,type,title,mtime,size,hash,fm_error,tags_json,json_extract(fm_json, '$.icon') AS icon${opts.excerpt ? ", substr(body,1,600) AS head" : ""} FROM notes ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY mtime DESC LIMIT ?`)
@@ -410,10 +411,12 @@ export class Index {
   }
 
   /** Todas las notas con su frontmatter, en una sola consulta: la materia prima de las bases de datos. */
-  noteRows(): { path: string; title: string; type: NoteType; tags: string[]; mtime: number; fm: Frontmatter }[] {
-    const rows = this.db.prepare("SELECT path,type,title,mtime,tags_json,fm_json FROM notes ORDER BY path").all() as Record<string, unknown>[];
+  noteRows(types?: readonly NoteType[]): { path: string; title: string; type: NoteType; tags: string[]; mtime: number; size: number; fm: Frontmatter }[] {
+    const where = types ? " WHERE type IN (SELECT value FROM json_each(?))" : "";
+    const rows = this.db.prepare(`SELECT path,type,title,mtime,size,tags_json,fm_json FROM notes${where} ORDER BY path`)
+      .all(...(types ? [JSON.stringify(types)] : [])) as Record<string, unknown>[];
     return rows.map((r) => ({
-      path: r.path as string, title: r.title as string, type: r.type as NoteType, mtime: r.mtime as number,
+      path: r.path as string, title: r.title as string, type: r.type as NoteType, mtime: r.mtime as number, size: r.size as number,
       tags: JSON.parse(r.tags_json as string), fm: JSON.parse(r.fm_json as string),
     }));
   }
@@ -524,16 +527,17 @@ export class Index {
     return this.titleCache;
   }
 
-  private ftsQuery(match: string, limit: number, cols?: string[]): SearchHit[] {
+  private ftsQuery(match: string, limit: number, cols?: string[], paths?: string): SearchHit[] {
     const colFilter = cols ? `{${cols.join(" ")}} : ` : "";
+    const pathFilter = paths ? " AND n.path IN (SELECT value FROM json_each(?))" : "";
     try {
       const rows = this.db
         .prepare(
           `SELECT n.path, n.title, n.type, snippet(notes_fts, 1, '«', '»', '…', 14) AS snip, bm25(notes_fts, 10.0, 1.0, 5.0) AS rank
            FROM notes_fts JOIN notes n ON n.rid = notes_fts.rowid
-           WHERE notes_fts MATCH ? ORDER BY rank LIMIT ?`,
+           WHERE notes_fts MATCH ?${pathFilter} ORDER BY rank LIMIT ?`,
         )
-        .all(colFilter + match, limit) as { path: string; title: string; type: NoteType; snip: string; rank: number }[];
+        .all(colFilter + match, ...(paths ? [paths] : []), limit) as { path: string; title: string; type: NoteType; snip: string; rank: number }[];
       return rows.map((r) => ({ path: r.path, title: r.title, type: r.type, snippet: r.snip, kind: "content", score: -r.rank }));
     } catch {
       return [];
@@ -541,13 +545,15 @@ export class Index {
   }
 
   /** Búsqueda combinada: coincidencia difusa de título primero, luego texto completo (FTS5/bm25). */
-  search(query: string, limit = 20): SearchHit[] {
+  search(query: string, limit = 20, paths?: ReadonlySet<string>): SearchHit[] {
     const q = query.trim();
     if (!q) return [];
     const qk = normKey(q);
     const out = new Map<string, SearchHit>();
+    const pathFilter = paths && JSON.stringify([...paths]);
 
     for (const t of this.titles()) {
+      if (paths && !paths.has(t.path)) continue;
       const s = fuzzyScore(qk, t.key);
       if (s > 0) {
         const body = (this.db.prepare("SELECT substr(body,1,140) b FROM notes WHERE path=?").get(t.path) as { b: string }).b;
@@ -559,12 +565,12 @@ export class Index {
     const toks = meaningful.length ? meaningful : all;
     if (toks.length) {
       const match = toks.map((t) => `"${t}"*`).join(" ");
-      for (const h of this.ftsQuery(match, limit)) if (!out.has(h.path)) out.set(h.path, h);
+      for (const h of this.ftsQuery(match, limit, undefined, pathFilter)) if (!out.has(h.path)) out.set(h.path, h);
     }
     // Si no todas las palabras aparecen («fontanero cocina precio»), se completa con las notas que tienen alguna,
     // por relevancia (bm25 premia las que tienen más), siempre por debajo de las que las tienen todas.
     if (meaningful.length > 1 && out.size < limit) {
-      for (const h of this.ftsQuery(meaningful.map((t) => `"${t}"*`).join(" OR "), limit)) {
+      for (const h of this.ftsQuery(meaningful.map((t) => `"${t}"*`).join(" OR "), limit, undefined, pathFilter)) {
         if (!out.has(h.path)) out.set(h.path, { ...h, score: h.score - 1000 });
       }
     }

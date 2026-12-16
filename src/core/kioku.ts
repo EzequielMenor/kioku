@@ -243,13 +243,15 @@ export class Kioku {
   }
 
   private async reindexPath(rel: string): Promise<NoteRow> {
-    const r = await this.vault.read(rel);
-    const row = this.index.tx(() => {
-      const n = this.index.upsertNote(rel, r.text, { mtimeMs: r.mtimeMs, size: Buffer.byteLength(r.text) });
-      this.index.resolveAll();
-      return n;
+    // Con turno: una lectura anterior no puede llegar tarde y dejar en el índice un texto ya sustituido.
+    return this.vault.exclusive(async () => {
+      const r = await this.vault.read(rel);
+      return this.index.tx(() => {
+        const n = this.index.upsertNote(rel, r.text, { mtimeMs: r.mtimeMs, size: Buffer.byteLength(r.text) });
+        this.index.resolveAll();
+        return n;
+      });
     });
-    return row;
   }
 
   /** Actualiza el índice y avisa de una nota publicada por otra puerta del vault. */
@@ -259,7 +261,7 @@ export class Kioku {
   }
 
   private changed(kind: string, p: string | null): void {
-    this.bus.emit("change", { kind, path: p });
+    this.vault.outsideTurn(() => { this.bus.emit("change", { kind, path: p }); });
   }
 
   /* ---------------- notas ---------------- */
@@ -275,8 +277,10 @@ export class Kioku {
 
   /** Guarda desde el editor. Falla con VaultError("conflict") si el archivo cambió fuera. */
   async saveNote(rel: string, text: string, baseHash: string): Promise<{ hash: string; note: NoteRow }> {
-    const { hash } = await this.vault.write(rel, text, baseHash);
-    const note = await this.reindexPath(rel);
+    const { hash, note } = await this.vault.exclusive(async () => {
+      const { hash } = await this.vault.write(rel, text, baseHash);
+      return { hash, note: await this.reindexPath(rel) };
+    });
     const last = this.lastEditLogged.get(rel) ?? 0;
     if (Date.now() - last > 5 * 60_000) {
       this.lastEditLogged.set(rel, Date.now());
@@ -305,19 +309,33 @@ export class Kioku {
   async createNote(opts: {
     title: string; type?: NoteType; folder?: string; body?: string; fm?: Record<string, unknown>; parked?: string | null;
   }): Promise<NoteRow> {
-    const { rel, text } = this.buildNote(opts);
-    await this.vault.write(rel, text, null);
-    const note = await this.reindexPath(rel);
-    this.changed("note", rel);
+    return this.writeNew(() => this.buildNote(opts));
+  }
+
+  /** Elige el nombre y escribe en el mismo turno: dos altas a la vez con el mismo título no acaban en el mismo fichero. */
+  private async writeNew(build: () => { rel: string; text: string }): Promise<NoteRow> {
+    const note = await this.vault.exclusive(async () => {
+      const { rel, text } = build();
+      await this.vault.write(rel, text, null);
+      return this.reindexPath(rel);
+    });
+    this.changed("note", note.path);
     return note;
   }
 
   /** Cambia propiedades del frontmatter conservando todo lo demás. */
   async setProps(rel: string, props: Record<string, unknown>): Promise<NoteRow> {
-    const cur = await this.vault.read(rel);
-    const next = setFrontmatter(cur.text, props);
-    await this.vault.write(rel, next, cur.hash);
-    const note = await this.reindexPath(rel);
+    return this.rewrite(rel, (text) => setFrontmatter(text, props));
+  }
+
+  /** Cambia una nota a partir de su texto del disco, en un solo turno: dos cambios a la vez se suman en vez de pisarse. */
+  private async rewrite(rel: string, fn: (text: string) => string): Promise<NoteRow> {
+    const note = await this.vault.exclusive(async () => {
+      const cur = await this.vault.read(rel);
+      const next = fn(cur.text);
+      if (next !== cur.text) await this.vault.write(rel, next, cur.hash);
+      return this.reindexPath(rel);
+    });
     this.changed("note", rel);
     return note;
   }
@@ -327,17 +345,19 @@ export class Kioku {
    * fichero), etiquetas que se suman a las que tenga y, en tareas, fecha (AAAA-MM-DD). El texto del usuario no se toca.
    */
   async convertCapture(rel: string, kind: "task" | "note", opts: CaptureConversion = {}): Promise<NoteRow> {
-    const n = this.index.getNote(rel);
-    if (!n || n.type !== "capture") throw new VaultError("invalid", "Solo se pueden convertir capturas de la Bandeja");
-    const plan = this.planCaptureConversion(rel, kind, opts);
-    const cur = await this.vault.read(rel);
-    await this.vault.write(rel, plan.rewrite(cur.text), cur.hash);
-    await this.vault.move(rel, plan.to);
-    this.index.tx(() => { this.index.removeNote(rel); });
-    const moved = await this.reindexPath(plan.to);
-    await this.log.record("capture.convert", plan.to, { from: rel, kind });
-    this.changed("note", plan.to);
-    return moved;
+    return this.vault.exclusive(async () => {
+      const n = this.index.getNote(rel);
+      if (!n || n.type !== "capture") throw new VaultError("invalid", "Solo se pueden convertir capturas de la Bandeja");
+      const plan = this.planCaptureConversion(rel, kind, opts);
+      const cur = await this.vault.read(rel);
+      await this.vault.write(rel, plan.rewrite(cur.text), cur.hash);
+      await this.vault.move(rel, plan.to);
+      this.index.tx(() => { this.index.removeNote(rel); });
+      const moved = await this.reindexPath(plan.to);
+      await this.log.record("capture.convert", plan.to, { from: rel, kind });
+      this.changed("note", plan.to);
+      return moved;
+    });
   }
 
   /** Destino y propiedades de una conversión, sin tocar nada (lo usan la acción y su versión como propuesta). */
@@ -370,35 +390,41 @@ export class Kioku {
 
   /** Restaura ficheros a un estado anterior (Deshacer del asistente). `text: null` = el fichero no debe existir. */
   async restoreSnapshot(files: { path: string; text: string | null }[]): Promise<void> {
-    // Primero se quita lo que sobra: si una nota solo cambió de mayúsculas, ambas rutas son el mismo fichero en Mac y
-    // quitar después de restaurar se llevaría la nota recién restaurada.
-    for (const f of [...files.filter((x) => x.text === null), ...files.filter((x) => x.text !== null)]) {
-      if (f.text === null) {
-        if (this.vault.existsExact(f.path)) await this.vault.trash(f.path);
-        this.index.tx(() => { this.index.removeNote(f.path); });
-      } else {
-        await this.vault.write(f.path, f.text);
-        await this.reindexPath(f.path);
+    return this.vault.exclusive(async () => {
+      // Primero se quita lo que sobra: si una nota solo cambió de mayúsculas, ambas rutas son el mismo fichero en Mac y
+      // quitar después de restaurar se llevaría la nota recién restaurada.
+      for (const f of [...files.filter((x) => x.text === null), ...files.filter((x) => x.text !== null)]) {
+        if (f.text === null) {
+          if (this.vault.existsExact(f.path)) await this.vault.trash(f.path);
+          this.index.tx(() => { this.index.removeNote(f.path); });
+        } else {
+          await this.vault.write(f.path, f.text);
+          await this.reindexPath(f.path);
+        }
       }
-    }
-    this.index.tx(() => { this.index.resolveAll(); });
-    for (const f of files) this.changed(f.text === null ? "delete" : "note", f.path);
+      this.index.tx(() => { this.index.resolveAll(); });
+      for (const f of files) this.changed(f.text === null ? "delete" : "note", f.path);
+    });
   }
 
   async deleteNote(rel: string): Promise<string> {
-    const dest = await this.vault.trash(rel);
-    this.index.tx(() => { this.index.removeNote(rel); this.index.resolveAll(); });
-    this.changed("delete", rel);
-    return dest;
+    return this.vault.exclusive(async () => {
+      const dest = await this.vault.trash(rel);
+      this.index.tx(() => { this.index.removeNote(rel); this.index.resolveAll(); });
+      this.changed("delete", rel);
+      return dest;
+    });
   }
 
   /** Saca una nota de la papelera y la vuelve a indexar. */
   async restoreNote(rel: string): Promise<NoteRow> {
-    await this.vault.restoreFromTrash(rel);
-    const note = await this.reindexPath(rel);
-    this.index.tx(() => { this.index.resolveAll(); });
-    this.changed("note", rel);
-    return note;
+    return this.vault.exclusive(async () => {
+      await this.vault.restoreFromTrash(rel);
+      const note = await this.reindexPath(rel);
+      this.index.tx(() => { this.index.resolveAll(); });
+      this.changed("note", rel);
+      return note;
+    });
   }
 
   /** Renombra título/archivo o mueve de carpeta comprobando hash y actualizando referencias entrantes. */
@@ -407,75 +433,77 @@ export class Kioku {
     opts: RenameOpts,
     baseHash: string,
   ): Promise<{ path: string; title: string; hash: string; moved: boolean }> {
-    this.vault.assertUserPath(rel);
-    const cur = await this.vault.read(rel);
-    if (cur.hash !== baseHash) throw new VaultError("conflict", "La nota ha cambiado en el disco desde que se abrió");
-    const parsed = parseNote(cur.text, path.posix.basename(rel));
-    const curType = this.index.getNote(rel)?.type;
-    if (curType === "block" || curType === "area") {
-      throw new VaultError("invalid", "Las actividades y áreas se renombran desde el Calendario");
-    }
-
-    let plan;
-    try {
-      plan = planNoteRename(rel, parsed.title, opts, sanitizeFileName);
-    } catch (e) {
-      if (e instanceof RenamePlanError) throw new VaultError("invalid", e.message);
-      throw e;
-    }
-
-    const { destRel, nextTitle, nextBase } = plan;
-    const titleChanged = opts.title !== undefined && nextTitle !== parsed.title;
-    if (destRel === rel && !titleChanged) {
-      return { path: rel, title: parsed.title, hash: cur.hash, moved: false };
-    }
-    if (destRel !== rel && this.vault.exists(destRel) && !this.vault.isCaseRename(rel, destRel)) {
-      throw new VaultError("exists", `Ya existe una nota en ${destRel}`);
-    }
-
-    let nextText = cur.text;
-    if (!parsed.frontmatterError && titleChanged) {
-      nextText = setFrontmatter(nextText, { title: nextTitle });
-      nextText = replaceLeadingHeading(nextText, parsed.title, nextTitle);
-    }
-
-    const backlinkPaths = this.index.backlinks(rel).map((b) => b.path);
-    if (nextText !== cur.text) await this.vault.write(rel, nextText, cur.hash);
-    if (destRel !== rel) {
-      const focus = curType === "task" || curType === "project" ? this.focusState() : null;
-      const targetPath = curType === "task" ? focus?.taskPath : focus?.projectPath;
-      await this.vault.move(rel, destRel);
-      if (focus?.id && targetPath === rel) {
-        await this.log.record("focus.move", destRel, { startedAt: focus.id, type: curType });
+    return this.vault.exclusive(async () => {
+      this.vault.assertUserPath(rel);
+      const cur = await this.vault.read(rel);
+      if (cur.hash !== baseHash) throw new VaultError("conflict", "La nota ha cambiado en el disco desde que se abrió");
+      const parsed = parseNote(cur.text, path.posix.basename(rel));
+      const curType = this.index.getNote(rel)?.type;
+      if (curType === "block" || curType === "area") {
+        throw new VaultError("invalid", "Las actividades y áreas se renombran desde el Calendario");
       }
-    }
-    const after = await this.vault.read(destRel);
 
-    const mapper = createRenameLinkMapper(rel, parsed.title, destRel, nextBase, titleChanged ? nextTitle : parsed.title);
-    const updatedRefs: { path: string; text: string; mtimeMs: number; hash: string }[] = [];
-    for (const refPath of backlinkPaths) {
-      if (refPath === rel || refPath === destRel) continue;
-      const refRead = await this.vault.read(refPath).catch(() => null);
-      if (!refRead) continue;
-      const rewritten = rewriteWikilinks(refRead.text, mapper);
-      if (rewritten === refRead.text) continue;
+      let plan;
       try {
-        await this.vault.write(refPath, rewritten, refRead.hash);
-        const afterRef = await this.vault.read(refPath);
-        updatedRefs.push({ path: refPath, text: afterRef.text, mtimeMs: afterRef.mtimeMs, hash: afterRef.hash });
+        plan = planNoteRename(rel, parsed.title, opts, sanitizeFileName);
       } catch (e) {
-        if (!(e instanceof VaultError && e.code === "conflict")) throw e;
+        if (e instanceof RenamePlanError) throw new VaultError("invalid", e.message);
+        throw e;
       }
-    }
 
-    this.index.tx(() => {
-      if (destRel !== rel) this.index.removeNote(rel);
-      this.index.upsertNote(destRel, after.text, { mtimeMs: after.mtimeMs, size: Buffer.byteLength(after.text) });
-      for (const u of updatedRefs) this.index.upsertNote(u.path, u.text, { mtimeMs: u.mtimeMs, size: Buffer.byteLength(u.text) });
-      this.index.resolveAll();
+      const { destRel, nextTitle, nextBase } = plan;
+      const titleChanged = opts.title !== undefined && nextTitle !== parsed.title;
+      if (destRel === rel && !titleChanged) {
+        return { path: rel, title: parsed.title, hash: cur.hash, moved: false };
+      }
+      if (destRel !== rel && this.vault.exists(destRel) && !this.vault.isCaseRename(rel, destRel)) {
+        throw new VaultError("exists", `Ya existe una nota en ${destRel}`);
+      }
+
+      let nextText = cur.text;
+      if (!parsed.frontmatterError && titleChanged) {
+        nextText = setFrontmatter(nextText, { title: nextTitle });
+        nextText = replaceLeadingHeading(nextText, parsed.title, nextTitle);
+      }
+
+      const backlinkPaths = this.index.backlinks(rel).map((b) => b.path);
+      if (nextText !== cur.text) await this.vault.write(rel, nextText, cur.hash);
+      if (destRel !== rel) {
+        const focus = curType === "task" || curType === "project" ? this.focusState() : null;
+        const targetPath = curType === "task" ? focus?.taskPath : focus?.projectPath;
+        await this.vault.move(rel, destRel);
+        if (focus?.id && targetPath === rel) {
+          await this.log.record("focus.move", destRel, { startedAt: focus.id, type: curType });
+        }
+      }
+      const after = await this.vault.read(destRel);
+
+      const mapper = createRenameLinkMapper(rel, parsed.title, destRel, nextBase, titleChanged ? nextTitle : parsed.title);
+      const updatedRefs: { path: string; text: string; mtimeMs: number; hash: string }[] = [];
+      for (const refPath of backlinkPaths) {
+        if (refPath === rel || refPath === destRel) continue;
+        const refRead = await this.vault.read(refPath).catch(() => null);
+        if (!refRead) continue;
+        const rewritten = rewriteWikilinks(refRead.text, mapper);
+        if (rewritten === refRead.text) continue;
+        try {
+          await this.vault.write(refPath, rewritten, refRead.hash);
+          const afterRef = await this.vault.read(refPath);
+          updatedRefs.push({ path: refPath, text: afterRef.text, mtimeMs: afterRef.mtimeMs, hash: afterRef.hash });
+        } catch (e) {
+          if (!(e instanceof VaultError && e.code === "conflict")) throw e;
+        }
+      }
+
+      this.index.tx(() => {
+        if (destRel !== rel) this.index.removeNote(rel);
+        this.index.upsertNote(destRel, after.text, { mtimeMs: after.mtimeMs, size: Buffer.byteLength(after.text) });
+        for (const u of updatedRefs) this.index.upsertNote(u.path, u.text, { mtimeMs: u.mtimeMs, size: Buffer.byteLength(u.text) });
+        this.index.resolveAll();
+      });
+      this.changed("note", destRel);
+      return { path: destRel, title: parsed.frontmatterError ? parsed.title : nextTitle, hash: after.hash, moved: destRel !== rel };
     });
-    this.changed("note", destRel);
-    return { path: destRel, title: parsed.frontmatterError ? parsed.title : nextTitle, hash: after.hash, moved: destRel !== rel };
   }
 
   /* ---------------- bases de datos ---------------- */
@@ -520,19 +548,10 @@ export class Kioku {
     opts: { title?: string; icon?: string | null; source?: { folder?: unknown; type?: unknown; tags?: unknown } },
   ): Promise<NoteRow> {
     this.databaseDef(rel);
-    const run = async () => {
-      const cur = await this.vault.read(rel);
-      let nextText: string;
-      try { nextText = applyDatabaseMetaText(cur.text, rel, opts).text; }
+    return this.rewrite(rel, (text) => {
+      try { return applyDatabaseMetaText(text, rel, opts).text; }
       catch (e) { throw e instanceof SchemaError ? new VaultError("invalid", e.message) : e; }
-      if (nextText !== cur.text) await this.vault.write(rel, nextText, cur.hash);
-      const note = await this.reindexPath(rel);
-      this.changed("note", rel);
-      return note;
-    };
-    const result = this.viewsQueue.then(run, run);
-    this.viewsQueue = result.catch(() => undefined);
-    return result;
+    });
   }
 
   /** Una vista llegada de fuera (API, asistente) se valida con el mismo parser tolerante: si algo se descartaría, se rechaza. */
@@ -617,22 +636,12 @@ export class Kioku {
    * y en serie, para que dos guardados simultáneos no se pisen.
    */
   private mutateViews(rel: string, fn: (raw: unknown[]) => unknown[]): Promise<NoteRow> {
-    const run = async () => {
-      const cur = await this.vault.read(rel);
-      const views = parseNote(cur.text, rel).frontmatter.views;
+    return this.rewrite(rel, (text) => {
+      const views = parseNote(text, rel).frontmatter.views;
       const next = fn(Array.isArray(views) ? [...views] : []);
-      const text = setFrontmatter(cur.text, { views: next.length ? next : null });
-      await this.vault.write(rel, text, cur.hash);
-      const note = await this.reindexPath(rel);
-      this.changed("note", rel);
-      return note;
-    };
-    const result = this.viewsQueue.then(run, run);
-    this.viewsQueue = result.catch(() => undefined);
-    return result;
+      return setFrontmatter(text, { views: next.length ? next : null });
+    });
   }
-
-  private viewsQueue: Promise<unknown> = Promise.resolve();
 
   /** Plan de un cambio de esquema sobre el frontmatter `fm` de la base y las filas visibles (no toca disco). */
   private schemaPlan(rel: string, title: string, fm: Record<string, unknown>, op: SchemaOp, skip?: (path: string) => boolean): { plan: SchemaPlan; paths: string[] } {
@@ -661,7 +670,7 @@ export class Kioku {
    */
   async editDatabase(rel: string, op: SchemaOp, opts: { skip?: (path: string) => boolean; expect?: string[] } = {}): Promise<{ note: NoteRow; paths: string[]; summary: string; affected: number; before: Map<string, string | null> }> {
     this.databaseDef(rel);
-    const run = async () => {
+    return this.vault.exclusive(async () => {
       const cur = await this.vault.read(rel);
       const parsed = parseNote(cur.text, rel);
       if (parsed.frontmatterError) throw new VaultError("invalid", `El frontmatter de «${rel}» no es YAML válido`);
@@ -708,10 +717,7 @@ export class Kioku {
       }
       // Lo que había en cada fichero que se sobrescribió (leído con el hash que protegió la escritura): base exacta para Deshacer.
       return { note: note!, paths, summary: plan.summary, affected: paths.length - 1, before: new Map(written.map((w) => [w.path, w.text])) };
-    };
-    const result = this.viewsQueue.then(run, run);
-    this.viewsQueue = result.catch(() => undefined);
-    return result;
+    });
   }
 
   private applyRowEdit(text: string, e: RowEdit): string {
@@ -720,11 +726,7 @@ export class Kioku {
 
   /** Nueva fila: una nota normal en la carpeta/tipo de origen. `id`, `type` y `created` son del sistema y nunca se aceptan. */
   async createRow(rel: string, opts: { title: string; props?: Record<string, unknown> }): Promise<NoteRow> {
-    const { rel: p, text } = this.buildRow(rel, opts);
-    await this.vault.write(p, text, null);
-    const note = await this.reindexPath(p);
-    this.changed("note", p);
-    return note;
+    return this.writeNew(() => this.buildRow(rel, opts));
   }
 
   /** Ruta y texto de la fila sin escribirla (lo usa el asistente para decidir entre aplicar y proponer). */
@@ -912,9 +914,11 @@ export class Kioku {
   }
 
   private async writeEntry(projectPath: string, kind: "decision" | "checkpoint", text: string): Promise<void> {
-    const { before, next } = await this.withEntry(projectPath, kind, text);
-    await this.vault.write(projectPath, next, before);
-    await this.reindexPath(projectPath);
+    await this.vault.exclusive(async () => {
+      const { before, next } = await this.withEntry(projectPath, kind, text);
+      await this.vault.write(projectPath, next, before);
+      await this.reindexPath(projectPath);
+    });
     await this.log.record(kind, projectPath, { text, project: projectPath });
     this.changed("note", projectPath);
   }
@@ -1095,13 +1099,15 @@ export class Kioku {
   /* ---------------- diario ---------------- */
 
   async journal(date = this.today_()): Promise<NoteRow> {
-    const rel = `${FOLDERS.journal}/${date}.md`;
-    const ex = this.index.getNote(rel);
-    if (ex) return ex;
-    await this.vault.write(rel, renderNote({ id: ulid(this.now().getTime()), type: "journal", created: this.now().toISOString() }, `# ${date}\n\n`), null);
-    const n = await this.reindexPath(rel);
-    this.changed("note", rel);
-    return n;
+    return this.vault.exclusive(async () => {
+      const rel = `${FOLDERS.journal}/${date}.md`;
+      const ex = this.index.getNote(rel);
+      if (ex) return ex;
+      await this.vault.write(rel, renderNote({ id: ulid(this.now().getTime()), type: "journal", created: this.now().toISOString() }, `# ${date}\n\n`), null);
+      const n = await this.reindexPath(rel);
+      this.changed("note", rel);
+      return n;
+    });
   }
 
   /* ---------------- propuestas ---------------- */
@@ -1189,38 +1195,40 @@ export class Kioku {
 
   /** Aplica una propuesta: valida TODOS los hashes antes de tocar nada. */
   async applyProposal(id: string): Promise<Proposal> {
-    const p = await this.proposals.get(id);
-    if (!p) throw new VaultError("not-found", "Propuesta no encontrada");
-    if (p.status !== "pending") throw new VaultError("invalid", `La propuesta ya está ${p.status}`);
+    return this.vault.exclusive(async () => {
+      const p = await this.proposals.get(id);
+      if (!p) throw new VaultError("not-found", "Propuesta no encontrada");
+      if (p.status !== "pending") throw new VaultError("invalid", `La propuesta ya está ${p.status}`);
 
-    const touched = new Set<string>();
-    const check = async (rel: string, before: string | null) => {
-      if (touched.has(rel)) return;
-      touched.add(rel);
-      let cur: string | null = null;
-      try { cur = (await this.vault.read(rel)).hash; } catch (e) { if (!(e instanceof VaultError) || e.code !== "not-found") throw e; }
-      if (before === null ? cur !== null : cur !== before) {
-        throw new VaultError("conflict", `«${rel}» cambió desde que se hizo la propuesta; no se aplica nada`);
+      const touched = new Set<string>();
+      const check = async (rel: string, before: string | null) => {
+        if (touched.has(rel)) return;
+        touched.add(rel);
+        let cur: string | null = null;
+        try { cur = (await this.vault.read(rel)).hash; } catch (e) { if (!(e instanceof VaultError) || e.code !== "not-found") throw e; }
+        if (before === null ? cur !== null : cur !== before) {
+          throw new VaultError("conflict", `«${rel}» cambió desde que se hizo la propuesta; no se aplica nada`);
+        }
+      };
+      try {
+        for (const op of p.ops) {
+          if (op.op === "create") await check(op.path, null);
+          else if (op.op === "move") { await check(op.from, op.before); await check(op.to, null); touched.add(op.to); }
+          else await check(op.path, op.before);
+        }
+        for (const op of p.ops) await this.runOp(op);
+      } catch (e) {
+        const conflict = e instanceof VaultError && e.code === "conflict";
+        if (!conflict) { p.status = "failed"; p.error = (e as Error).message; p.resolvedAt = this.now().toISOString(); await this.proposals.save(p); }
+        throw e;
       }
-    };
-    try {
-      for (const op of p.ops) {
-        if (op.op === "create") await check(op.path, null);
-        else if (op.op === "move") { await check(op.from, op.before); await check(op.to, null); touched.add(op.to); }
-        else await check(op.path, op.before);
-      }
-      for (const op of p.ops) await this.runOp(op);
-    } catch (e) {
-      const conflict = e instanceof VaultError && e.code === "conflict";
-      if (!conflict) { p.status = "failed"; p.error = (e as Error).message; p.resolvedAt = this.now().toISOString(); await this.proposals.save(p); }
-      throw e;
-    }
-    p.status = "applied";
-    p.resolvedAt = this.now().toISOString();
-    await this.proposals.save(p);
-    await this.log.record("proposal.applied", null, { id: p.id, title: p.title });
-    this.changed("proposals", null);
-    return p;
+      p.status = "applied";
+      p.resolvedAt = this.now().toISOString();
+      await this.proposals.save(p);
+      await this.log.record("proposal.applied", null, { id: p.id, title: p.title });
+      this.changed("proposals", null);
+      return p;
+    });
   }
 
   private async runOp(op: Op): Promise<void> {
@@ -1252,15 +1260,17 @@ export class Kioku {
   }
 
   async rejectProposal(id: string): Promise<Proposal> {
-    const p = await this.proposals.get(id);
-    if (!p) throw new VaultError("not-found", "Propuesta no encontrada");
-    if (p.status !== "pending") throw new VaultError("invalid", `La propuesta ya está ${p.status}`);
-    p.status = "rejected";
-    p.resolvedAt = this.now().toISOString();
-    await this.proposals.save(p);
-    await this.log.record("proposal.rejected", null, { id: p.id, title: p.title });
-    this.changed("proposals", null);
-    return p;
+    return this.vault.exclusive(async () => {
+      const p = await this.proposals.get(id);
+      if (!p) throw new VaultError("not-found", "Propuesta no encontrada");
+      if (p.status !== "pending") throw new VaultError("invalid", `La propuesta ya está ${p.status}`);
+      p.status = "rejected";
+      p.resolvedAt = this.now().toISOString();
+      await this.proposals.save(p);
+      await this.log.record("proposal.rejected", null, { id: p.id, title: p.title });
+      this.changed("proposals", null);
+      return p;
+    });
   }
 
   /** Contexto exacto que se entregaría a un modelo/agente para un proyecto (inspeccionable, sin memoria oculta). */

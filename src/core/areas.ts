@@ -46,16 +46,18 @@ export class Areas {
   }
 
   async create(input: AreaInput): Promise<AreaRow> {
-    if (typeof input.id !== "string" || !AREA_ID.test(input.id)) throw new VaultError("invalid", "Identificador de área inválido");
-    const title = parseAreaTitle(input.title), color = parseColor(input.color);
-    const path = `${AREA_FOLDER}/${input.id}.md`;
-    if (this.host.index.getNote(path)) {
-      const old = this.get(path);
-      if (!old || old.title !== title || old.color !== color) throw new VaultError("conflict", "El identificador ya corresponde a otra área");
-      return old;
-    }
-    await this.host.createNote({ title: input.id, type: "area", folder: AREA_FOLDER, fm: { title, color } });
-    return this.get(path)!;
+    return this.host.vault.exclusive(async () => {
+      if (typeof input.id !== "string" || !AREA_ID.test(input.id)) throw new VaultError("invalid", "Identificador de área inválido");
+      const title = parseAreaTitle(input.title), color = parseColor(input.color);
+      const path = `${AREA_FOLDER}/${input.id}.md`;
+      if (this.host.index.getNote(path)) {
+        const old = this.get(path);
+        if (!old || old.title !== title || old.color !== color) throw new VaultError("conflict", "El identificador ya corresponde a otra área");
+        return old;
+      }
+      await this.host.createNote({ title: input.id, type: "area", folder: AREA_FOLDER, fm: { title, color } });
+      return this.get(path)!;
+    });
   }
 
   async update(path: string, title: string, color: string, hash: string): Promise<AreaRow> {

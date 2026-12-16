@@ -1,5 +1,6 @@
 // Acceso al disco. Única puerta de escritura: todo pasa por aquí.
 // Garantías: nunca se sale de la raíz, escritura atómica, detección de conflictos, borrado = papelera.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs, readdirSync, statSync } from "node:fs";
 import path from "node:path";
@@ -51,6 +52,36 @@ export class Vault {
 
   constructor(root: string) {
     this.root = path.resolve(root);
+  }
+
+  private turns: Promise<unknown> = Promise.resolve();
+  private readonly turn = new AsyncLocalStorage<{ open: boolean; created: Set<string> } | undefined>();
+
+  /**
+   * Turno de escritura de la bóveda: lo que se lee, decide y escribe dentro de `fn` no se mezcla con otra escritura de Kioku.
+   * Es reentrante (dentro se puede llamar a `write`, `move`…). No esperes dentro a trabajo lanzado fuera que también escriba
+   * notas: se esperarían mutuamente. Obsidian y otros programas no pasan por aquí; para ellos sigue estando el hash.
+   */
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.turn.getStore()?.open) return fn();
+    const run = async (): Promise<T> => {
+      const held = { open: true, created: new Set<string>() };
+      // Lo que se lance dentro y siga vivo después hereda el contexto: al cerrarlo, vuelve a pedir turno como los demás.
+      try { return await this.turn.run(held, fn); } finally { held.open = false; }
+    };
+    const result = this.turns.then(run);
+    this.turns = result.catch(() => undefined);
+    return result;
+  }
+
+  /** Rutas que no existían y se han ocupado en el turno actual (aunque la operación haya fallado a medias). */
+  createdThisTurn(): string[] {
+    return [...(this.turn.getStore()?.created ?? [])];
+  }
+
+  /** Ejecuta `fn` sin el turno actual (avisos a terceros: si escriben, que esperen su turno). */
+  outsideTurn(fn: () => void): void {
+    this.turn.run(undefined, fn);
   }
 
   /** Resuelve una ruta relativa garantizando que queda dentro de la raíz. */
@@ -121,56 +152,62 @@ export class Vault {
    * expectHash: hash que el llamante leyó. `null` = el archivo NO debe existir. `undefined` = sin comprobación.
    */
   async write(rel: string, text: string, expectHash?: string | null): Promise<{ hash: string }> {
-    this.assertUserPath(rel);
-    const full = this.abs(rel);
-    if (expectHash !== undefined) {
-      let current: string | null = null;
-      try {
-        current = hashText(await fs.readFile(full, "utf8"));
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    return this.exclusive(async () => {
+      this.assertUserPath(rel);
+      const full = this.abs(rel);
+      if (expectHash !== undefined) {
+        let current: string | null = null;
+        try {
+          current = hashText(await fs.readFile(full, "utf8"));
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+        }
+        if (expectHash === null && current !== null) throw new VaultError("exists", `Ya existe: ${rel}`);
+        if (expectHash !== null && current !== expectHash) {
+          throw new VaultError("conflict", `El archivo cambió fuera de Kioku: ${rel}`);
+        }
       }
-      if (expectHash === null && current !== null) throw new VaultError("exists", `Ya existe: ${rel}`);
-      if (expectHash !== null && current !== expectHash) {
-        throw new VaultError("conflict", `El archivo cambió fuera de Kioku: ${rel}`);
-      }
-    }
-    await this.writeRaw(full, text);
-    return { hash: hashText(text) };
+      const isNew = !this.exists(rel);
+      await this.writeRaw(full, text);
+      if (isNew) this.turn.getStore()?.created.add(rel);
+      return { hash: hashText(text) };
+    });
   }
 
   /** Publica sin reemplazar; el enlace interno conserva la prueba de propiedad para reintentos. */
   async writeExclusive(rel: string, text: string, owner: string): Promise<{ hash: string }> {
-    this.assertUserPath(rel);
-    if (!/^[0-9a-f-]{8,64}$/i.test(owner)) throw new VaultError("invalid", "Identificador inválido");
-    const full = this.abs(rel);
-    const internal = this.abs(INTERNAL_DIR);
-    const dir = this.abs(`${INTERNAL_DIR}/mobile-operations`);
-    for (const folder of [internal, dir]) {
-      await fs.mkdir(folder, { recursive: true });
-      const st = await fs.lstat(folder);
-      if (!st.isDirectory() || st.isSymbolicLink()) throw new VaultError("invalid", "Directorio interno inválido");
-    }
-    const stage = path.join(dir, `${owner}.stage`);
-    const tmp = path.join(dir, `${owner}.${randomUUID()}.tmp`);
-    await fs.writeFile(tmp, text, { encoding: "utf8", flag: "wx", mode: 0o600 });
-    try {
-      try { await fs.link(tmp, stage); }
-      catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
-    } finally { await fs.unlink(tmp); }
-    const staged = await fs.lstat(stage);
-    if (!staged.isFile() || staged.isSymbolicLink() || hashText(await fs.readFile(stage, "utf8")) !== hashText(text)) {
-      throw new VaultError("invalid", "Copia preparada inválida");
-    }
-    try { await fs.link(stage, full); }
-    catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const existing = await fs.lstat(full);
-      if (!existing.isFile() || existing.isSymbolicLink() || existing.dev !== staged.dev || existing.ino !== staged.ino) {
-        throw new VaultError("exists", `Ya existe: ${rel}`);
+    return this.exclusive(async () => {
+      this.assertUserPath(rel);
+      if (!/^[0-9a-f-]{8,64}$/i.test(owner)) throw new VaultError("invalid", "Identificador inválido");
+      const full = this.abs(rel);
+      const internal = this.abs(INTERNAL_DIR);
+      const dir = this.abs(`${INTERNAL_DIR}/mobile-operations`);
+      for (const folder of [internal, dir]) {
+        await fs.mkdir(folder, { recursive: true });
+        const st = await fs.lstat(folder);
+        if (!st.isDirectory() || st.isSymbolicLink()) throw new VaultError("invalid", "Directorio interno inválido");
       }
-    }
-    return { hash: hashText(text) };
+      const stage = path.join(dir, `${owner}.stage`);
+      const tmp = path.join(dir, `${owner}.${randomUUID()}.tmp`);
+      await fs.writeFile(tmp, text, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      try {
+        try { await fs.link(tmp, stage); }
+        catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+      } finally { await fs.unlink(tmp); }
+      const staged = await fs.lstat(stage);
+      if (!staged.isFile() || staged.isSymbolicLink() || hashText(await fs.readFile(stage, "utf8")) !== hashText(text)) {
+        throw new VaultError("invalid", "Copia preparada inválida");
+      }
+      try { await fs.link(stage, full); this.turn.getStore()?.created.add(rel); }
+      catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        const existing = await fs.lstat(full);
+        if (!existing.isFile() || existing.isSymbolicLink() || existing.dev !== staged.dev || existing.ino !== staged.ino) {
+          throw new VaultError("exists", `Ya existe: ${rel}`);
+        }
+      }
+      return { hash: hashText(text) };
+    });
   }
 
   private async writeRaw(full: string, text: string): Promise<void> {
@@ -216,34 +253,42 @@ export class Vault {
 
   /** Mueve a .kioku/trash/ (nunca borra de verdad). Devuelve la ruta en la papelera. */
   async trash(rel: string): Promise<string> {
-    this.assertUserPath(rel);
-    const src = this.abs(rel);
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const dest = `${INTERNAL_DIR}/trash/${stamp}__${rel.replaceAll("/", "__")}`;
-    await fs.mkdir(path.dirname(this.abs(dest)), { recursive: true });
-    await fs.rename(src, this.abs(dest));
-    return dest;
+    return this.exclusive(async () => {
+      this.assertUserPath(rel);
+      const src = this.abs(rel);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const dest = `${INTERNAL_DIR}/trash/${stamp}__${rel.replaceAll("/", "__")}`;
+      await fs.mkdir(path.dirname(this.abs(dest)), { recursive: true });
+      await fs.rename(src, this.abs(dest));
+      return dest;
+    });
   }
 
   /** Devuelve a su sitio la última copia de `rel` que está en la papelera. Falla si ya hay algo en `rel` o si no hay copia. */
   async restoreFromTrash(rel: string): Promise<void> {
-    this.assertUserPath(rel);
-    if (this.exists(rel)) throw new VaultError("exists", `Ya existe: ${rel}`);
-    const suffix = `__${rel.replaceAll("/", "__")}`;
-    const dir = this.abs(`${INTERNAL_DIR}/trash`);
-    const names = (await fs.readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(suffix) && !n.slice(0, -suffix.length).includes("__")).sort();
-    const last = names[names.length - 1];
-    if (!last) throw new VaultError("not-found", "No hay copia en la papelera");
-    await fs.mkdir(path.dirname(this.abs(rel)), { recursive: true });
-    await fs.rename(path.join(dir, last), this.abs(rel));
+    return this.exclusive(async () => {
+      this.assertUserPath(rel);
+      if (this.exists(rel)) throw new VaultError("exists", `Ya existe: ${rel}`);
+      const suffix = `__${rel.replaceAll("/", "__")}`;
+      const dir = this.abs(`${INTERNAL_DIR}/trash`);
+      const names = (await fs.readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(suffix) && !n.slice(0, -suffix.length).includes("__")).sort();
+      const last = names[names.length - 1];
+      if (!last) throw new VaultError("not-found", "No hay copia en la papelera");
+      await fs.mkdir(path.dirname(this.abs(rel)), { recursive: true });
+      await fs.rename(path.join(dir, last), this.abs(rel));
+      this.turn.getStore()?.created.add(rel);
+    });
   }
 
   async move(from: string, to: string): Promise<void> {
-    this.assertUserPath(from);
-    this.assertUserPath(to);
-    if (this.exists(to) && !this.isCaseRename(from, to)) throw new VaultError("exists", `Ya existe: ${to}`);
-    await fs.mkdir(path.dirname(this.abs(to)), { recursive: true });
-    await fs.rename(this.abs(from), this.abs(to));
+    return this.exclusive(async () => {
+      this.assertUserPath(from);
+      this.assertUserPath(to);
+      if (this.exists(to) && !this.isCaseRename(from, to)) throw new VaultError("exists", `Ya existe: ${to}`);
+      await fs.mkdir(path.dirname(this.abs(to)), { recursive: true });
+      await fs.rename(this.abs(from), this.abs(to));
+      this.turn.getStore()?.created.add(to);
+    });
   }
 
   /** Devuelve `rel` si está libre; si no, añade -2, -3… antes de la extensión. */

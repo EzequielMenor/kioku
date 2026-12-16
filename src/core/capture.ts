@@ -47,16 +47,17 @@ export function parseCapture(input: string, today: string): ParsedCapture {
 
   // Metadatos estructurados solo tienen sentido en tarea/decisión; en captura/nota se conserva el texto tal cual.
   if (kind === "task" || kind === "decision") {
-    text = text.replace(/@\[([^\]]+)\]|@([\p{L}\p{N}_-]+)/gu, (_m, a: string, b: string) => {
+    // Una «@» pegada a lo anterior es de un correo (ana@empresa.com), no un proyecto.
+    text = text.replace(/(^|[^\p{L}\p{N}._%+-])(?:@\[([^\]]+)\]|@([\p{L}\p{N}_-]+))/gu, (_m, before: string, a: string, b: string) => {
       projectQuery = (a ?? b).replace(/-/g, " ").trim();
-      return "";
+      return before;
     });
     if (kind === "task") {
-      text = text.replace(/(?:^|\s)!(\S+)/g, (m, tok: string) => {
+      text = text.replace(/(?:^|\s)!(pasado\s+mañana|\S+?)([.,;:)]*)(?=\s|$)/giu, (m, tok: string, after: string) => {
         const d = parseWhen(tok, today);
         if (d) due = d;
         else unparsed.push(`!${tok}`);
-        return d ? " " : m;
+        return d ? `${after} ` : m;
       });
       text = text.replace(/(?:^|\s)p([123])(?=\s|$)/gi, (_m, n: string) => {
         priority = Number(n) as 1 | 2 | 3;

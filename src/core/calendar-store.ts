@@ -70,28 +70,30 @@ export class Calendar {
   }
 
   async create(input: CalendarInput): Promise<CalendarItem> {
-    if (typeof input.id !== "string" || !/^[a-zA-Z0-9-]{8,64}$/.test(input.id)) throw new VaultError("invalid", "Identificador de calendario inválido");
-    if (typeof input.title !== "string" || !input.title.trim()) throw new VaultError("invalid", "Escribí un título");
-    const fm: Record<string, unknown> = { kind: input.kind, start: input.start, end: input.end };
-    for (const [key, type] of [["taskPath", "task"], ["projectPath", "project"]] as const) {
-      const ref = input[key];
-      if (!ref) continue;
-      const n = this.host.index.getNote(ref);
-      if (!n || n.type !== type || /[\[\]#|\n\r]/.test(ref)) throw new VaultError("invalid", type === "task" ? "La tarea no existe o no es válida" : "El proyecto no existe o no es válido");
-      fm[type] = "[[" + ref.replace(/\.md$/i, "") + "]]";
-    }
-    if (input.areaPath !== undefined && input.areaPath !== null) fm.area = this.areaLink(input.areaPath);
-    try { parseBlock(fm); } catch (e) { throw new VaultError("invalid", (e as Error).message); }
-    const path = "Calendario/" + input.id + ".md";
-    if (this.host.index.getNote(path)) {
-      const old = this.item(path);
-      if (old.title !== input.title.trim() || old.kind !== input.kind || old.start !== input.start || old.end !== input.end || old.task !== fm.task || old.project !== fm.project || old.area !== fm.area) {
-        throw new VaultError("conflict", "El identificador ya corresponde a otra actividad");
+    return this.host.vault.exclusive(async () => {
+      if (typeof input.id !== "string" || !/^[a-zA-Z0-9-]{8,64}$/.test(input.id)) throw new VaultError("invalid", "Identificador de calendario inválido");
+      if (typeof input.title !== "string" || !input.title.trim()) throw new VaultError("invalid", "Escribí un título");
+      const fm: Record<string, unknown> = { kind: input.kind, start: input.start, end: input.end };
+      for (const [key, type] of [["taskPath", "task"], ["projectPath", "project"]] as const) {
+        const ref = input[key];
+        if (!ref) continue;
+        const n = this.host.index.getNote(ref);
+        if (!n || n.type !== type || /[\[\]#|\n\r]/.test(ref)) throw new VaultError("invalid", type === "task" ? "La tarea no existe o no es válida" : "El proyecto no existe o no es válido");
+        fm[type] = "[[" + ref.replace(/\.md$/i, "") + "]]";
       }
-      return old;
-    }
-    await this.host.createNote({ title: input.id, type: "block", folder: "Calendario", fm: { ...fm, title: input.title.trim() } });
-    return this.item(path);
+      if (input.areaPath !== undefined && input.areaPath !== null) fm.area = this.areaLink(input.areaPath);
+      try { parseBlock(fm); } catch (e) { throw new VaultError("invalid", (e as Error).message); }
+      const path = "Calendario/" + input.id + ".md";
+      if (this.host.index.getNote(path)) {
+        const old = this.item(path);
+        if (old.title !== input.title.trim() || old.kind !== input.kind || old.start !== input.start || old.end !== input.end || old.task !== fm.task || old.project !== fm.project || old.area !== fm.area) {
+          throw new VaultError("conflict", "El identificador ya corresponde a otra actividad");
+        }
+        return old;
+      }
+      await this.host.createNote({ title: input.id, type: "block", folder: "Calendario", fm: { ...fm, title: input.title.trim() } });
+      return this.item(path);
+    });
   }
 
   /** El enlace `[[Areas/<id>]]` de un área existente y válida; cualquier otra ruta se rechaza antes de escribir. */
@@ -128,10 +130,12 @@ export class Calendar {
 
   /** Crea una tarea nueva (título literal) y la enlaza a la actividad. La actividad y su `hash` se comprueban antes de crear nada. */
   async linkNewTask(path: string, task: TaskInput, hash: string): Promise<CalendarItem> {
-    this.item(path);
-    await this.current(path, hash);
-    const created = await this.host.createTask(task);
-    return this.linkTask(path, created.path, hash);
+    return this.host.vault.exclusive(async () => {
+      this.item(path);
+      await this.current(path, hash);
+      const created = await this.host.createTask(task);
+      return this.linkTask(path, created.path, hash);
+    });
   }
 
   async move(path: string, start: string, end: string, hash: string): Promise<CalendarItem> {
@@ -166,10 +170,12 @@ export class Calendar {
 
   /** Borrar manda la actividad a la papelera (`restore` la devuelve); nunca borra de verdad. */
   async remove(path: string, hash: string): Promise<void> {
-    this.item(path);
-    const current = await this.host.readNote(path);
-    if (typeof hash !== "string" || !hash || current.hash !== hash) throw new VaultError("conflict", "La actividad cambió: recargá antes de borrarla");
-    await this.host.deleteNote(path);
+    return this.host.vault.exclusive(async () => {
+      this.item(path);
+      const current = await this.host.readNote(path);
+      if (typeof hash !== "string" || !hash || current.hash !== hash) throw new VaultError("conflict", "La actividad cambió: recargá antes de borrarla");
+      await this.host.deleteNote(path);
+    });
   }
 
   /** Deshacer un borrado: recupera de la papelera la última copia de esa actividad. */
