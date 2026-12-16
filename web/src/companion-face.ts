@@ -2,6 +2,7 @@
 // El mismo algoritmo (mismos parámetros, mismos tiempos) está portado a Cairo en `companion/overlay/face.py`
 // para el escritorio: si cambias uno, cambia el otro. Solo usa primitivas que existen en ambos (arcos, líneas, rellenos).
 import spec from "../../companion/character.json" with { type: "json" };
+import { DEFAULT_KIO_APPEARANCE, isKioAppearance, KIO_DESIGNS, type KioAppearance, type KioDecal } from "../../src/assistant/kio-appearance.ts";
 
 export type FaceState = keyof typeof spec.states;
 export type Palette = { accent: string; ink: string; good: string; bad: string; warn: string; muted: string; paper: string };
@@ -70,8 +71,12 @@ export function eyeMotion(name: string, t: number, look: [number, number]): [num
   }
 }
 
-export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; reducedMotion?: boolean }): Face {
+const EXPANSION: Partial<Record<FaceState, number>> = { listening: 1.03, thinking: 1.12, responding: 1.06, quiet: 0.79 };
+const SIGNAL_SPEED: Partial<Record<FaceState, number>> = { listening: 4, thinking: 7, responding: 13 };
+
+export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; reducedMotion?: boolean; appearance?: KioAppearance; preview?: boolean }): Face {
   const ctx = canvas.getContext("2d")!;
+  const design = KIO_DESIGNS[isKioAppearance(o.appearance) ? o.appearance : DEFAULT_KIO_APPEARANCE];
   let state: FaceState = "idle";
   let gesture: string | null = null;
   let gaze: [number, number] | null = null;
@@ -84,6 +89,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
   let raf = 0;
   let nextBlink = 2 + Math.random() * 2;
   let blinkAt = -1;
+  let spread = 1;
   const now = () => performance.now() / 1000;
 
   function roundRect(x: number, y: number, w: number, h: number, r: number): void {
@@ -95,6 +101,54 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     ctx.arc(x + rr, y + h - rr, rr, Math.PI / 2, Math.PI);
     ctx.arc(x + rr, y + rr, rr, Math.PI, Math.PI * 1.5);
     ctx.closePath();
+  }
+
+  function decal({ kind, color, shade, stroke, p }: KioDecal, size: number, bodyColor?: string): void {
+    const [x, y, w, h, extra] = p.map((n) => n * size);
+    const fill = bodyColor ?? color;
+    ctx.beginPath();
+    switch (kind) {
+      case "ellipse": case "ring":
+        ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, 2 * Math.PI);
+        if (kind === "ring") {
+          ctx.strokeStyle = fill;
+          ctx.lineWidth = extra;
+          ctx.stroke();
+          return;
+        }
+        break;
+      case "roundRect": roundRect(x, y, w, h, extra); break;
+      case "polygon":
+        ctx.moveTo(x, y);
+        for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i] * size, p[i + 1] * size);
+        ctx.closePath();
+        break;
+      case "curve":
+        ctx.moveTo(x, y);
+        for (let i = 2; i + 5 < p.length; i += 6) {
+          ctx.bezierCurveTo(p[i] * size, p[i + 1] * size, p[i + 2] * size, p[i + 3] * size, p[i + 4] * size, p[i + 5] * size);
+        }
+        if (stroke) {
+          ctx.strokeStyle = fill;
+          ctx.lineWidth = stroke * size;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke();
+          return;
+        }
+        ctx.closePath();
+        break;
+    }
+    if (shade) {
+      const vertical = kind === "ellipse" || kind === "roundRect" ? [y, y + h] : p.filter((_, i) => i % 2).map((n) => n * size);
+      const gradient = ctx.createLinearGradient(0, Math.min(...vertical), 0, Math.max(...vertical));
+      gradient.addColorStop(0, fill);
+      gradient.addColorStop(1, shade);
+      ctx.fillStyle = gradient;
+    } else {
+      ctx.fillStyle = fill;
+    }
+    ctx.fill();
   }
 
   function badge(kind: string, S: number, t: number, tone: string, ink: string): void {
@@ -167,6 +221,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     const pal = o.palette();
     const sp = current();
     const target = poseOf(sp, pal);
+    if (sp.body === "accent" && design.accent) target.mix = hex(design.accent);
     // Solo mira a su alrededor cuando no está ocupado en otra cosa.
     if (!gesture && !o.reducedMotion && (state === "idle" || state === "listening" || state === "awaiting_confirmation")) {
       if (gaze) [target.lookX, target.lookY] = gaze;
@@ -174,6 +229,8 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     }
     const dt = last ? Math.min(0.1, Math.max(0, t - last)) : 0;
     last = t;
+    const targetSpread = design.expand ? EXPANSION[state] ?? 0.9 : 1;
+    spread = !pose || o.reducedMotion ? targetSpread : spread + (targetSpread - spread) * (1 - Math.exp(-spec.ease * dt));
     if (!pose || o.reducedMotion) pose = target;
     else {
       const k = 1 - Math.exp(-spec.ease * dt);
@@ -208,18 +265,41 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     ctx.clearRect(0, 0, S, S);
     ctx.save();
     // Cuerpo: el sello (cuadrado redondeado), apoyado en su base al respirar.
-    const inset = S * spec.body.inset;
+    const inset = S * (design.inset ?? spec.body.inset);
     const side = S - inset * 2;
     ctx.translate(S / 2 + dx * S, S - inset + dy * S);
     ctx.scale(sx, sy);
     ctx.translate(-S / 2, -(S - inset));
-    ctx.fillStyle = rgb(pose.mix);
-    roundRect(inset, inset, side, side, side * spec.body.radius);
-    ctx.fill();
+    ctx.save();
+    ctx.translate(S / 2, S / 2);
+    ctx.scale(spread, spread);
+    ctx.translate(-S / 2, -S / 2);
+    ctx.globalAlpha = state === "quiet" ? 0.45 : 1;
+    for (const shape of design.behind ?? []) decal(shape, S);
+    ctx.restore();
+    const bodyColor = rgb(pose.mix);
+    if (design.shell) {
+      const shell = sp.body === "accent" ? design.shell : { ...design.shell, shade: undefined };
+      decal(shell, S, bodyColor);
+    } else if (!design.hideBody) {
+      ctx.fillStyle = bodyColor;
+      roundRect(inset, inset, side, side, side * (design.radius ?? spec.body.radius));
+      ctx.fill();
+    }
+    ctx.globalAlpha = state === "quiet" ? 0.45 : 1;
+    for (const shape of design.details ?? []) decal(shape, S);
+    const speed = SIGNAL_SPEED[state];
+    if (speed) {
+      (design.signals ?? []).forEach((shape, i) => {
+        ctx.globalAlpha = o.reducedMotion ? 0.75 : 0.28 + 0.72 * Math.max(0, Math.sin(t * speed - i * 1.35));
+        decal(shape, S);
+      });
+    }
+    ctx.globalAlpha = 1;
 
     // Ojos.
-    const e = spec.eyes;
-    const ink = pal.ink;
+    const e = { ...spec.eyes, ...design.eyes };
+    const ink = design.ink ?? pal.ink;
     const ew = S * e.w;
     const eh = Math.max(S * 0.03, S * e.h * open * lid);
     const cy = S * e.y + lookY * S * e.travel;
@@ -229,6 +309,16 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
       ctx.save();
       ctx.translate(cx, ey);
       ctx.rotate(side2 * pose.tilt);
+      if (e.brow) {
+        ctx.strokeStyle = e.brow;
+        ctx.lineWidth = S * 0.024;
+        ctx.lineCap = "round";
+        const by = -eh / 2 - S * 0.046;
+        ctx.beginPath();
+        ctx.moveTo(-ew * 0.56, by + S * 0.013);
+        ctx.quadraticCurveTo(0, by - S * 0.031, ew * 0.56, by + S * 0.013);
+        ctx.stroke();
+      }
       if (pose.arc > 0.5) {
         // Ojos sonrientes: un arco hacia arriba.
         ctx.strokeStyle = ink;
@@ -237,6 +327,12 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
         ctx.beginPath();
         ctx.arc(0, S * 0.045, ew * 0.62, Math.PI * 1.12, Math.PI * 1.88);
         ctx.stroke();
+      } else if (e.art?.length) {
+        ctx.translate(-ew / 2, -eh / 2);
+        ctx.scale(ew, eh);
+        for (const shape of e.art) decal(shape, 1);
+        ctx.translate(lookX * 0.1, lookY * 0.08);
+        for (const shape of e.iris ?? []) decal(shape, 1);
       } else {
         ctx.fillStyle = ink;
         roundRect(-ew / 2, -eh / 2, ew, eh, ew / 2);
@@ -255,7 +351,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
   const idleGap = () => (state === "quiet" ? 400 : !settled || blinkAt >= 0 ? 0 : gesture === "doze" ? 250 : state === "idle" ? 100 : 0);
   const schedule = () => {
     if (!running) return;
-    const gap = idleGap();
+    const gap = Math.max(idleGap(), o.preview ? 42 : 0);
     if (gap) wait = window.setTimeout(() => { raf = requestAnimationFrame(loop); }, gap);
     else raf = requestAnimationFrame(loop);
   };

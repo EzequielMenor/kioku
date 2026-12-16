@@ -172,6 +172,8 @@ struct MiniFace: NSViewRepresentable {
     let state: String
     let activity: String?
     let theme: String
+    let appearance: String
+    let animation: Bool
     func makeNSView(context: Context) -> KioView {
         let v = KioView(face: Face(spec: spec, theme: theme, reducedMotion: Appearance.reduceMotion))
         v.charSize = 24
@@ -180,6 +182,7 @@ struct MiniFace: NSViewRepresentable {
     }
     func updateNSView(_ v: KioView, context: Context) {
         v.face.theme = theme
+        v.setAppearance(appearance, animation: animation)
         v.setState(state, activity: activity)
         v.wake()
     }

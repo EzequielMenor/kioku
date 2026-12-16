@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { Kioku } from "../src/core/kioku.ts";
+import { startServer } from "../src/server/server.ts";
+import { KIO_DESIGNS } from "../src/assistant/kio-appearance.ts";
+import { browserSkip, launch, sleep, until, WEB } from "./cdp.ts";
+import { tmpVault } from "./helpers.ts";
+
+test("Ajustes de Kio: galería animada, estados de muestra y elección persistente", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const { root, cleanup } = tmpVault();
+  const j = await Kioku.open({ root });
+  const key = "a".repeat(64);
+  const server = await startServer(j, { port: 0, webDir: WEB, key });
+  const profile = mkdtempSync(path.join(tmpdir(), "kioku-appearance-"));
+  let page: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    page = await launch(profile);
+    const browser = page;
+    await browser.send("Page.navigate", { url: `${server.url}/?k=${key}#/ajustes/kio` });
+    await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design input[value="star"]')`), "galería de Kio");
+    const names = await browser.ev<string[]>(`[...document.querySelectorAll(".kio-design span")].map((span) => span.textContent)`);
+    assert.deepEqual(names, Object.values(KIO_DESIGNS).map((design) => design.label));
+    assert.equal(await browser.ev<string>(`document.querySelector(".kio-design input:checked").value`), "classic");
+    await browser.ev(`(() => {
+      const state = document.querySelector(".kio-preview-state select");
+      state.value = "thinking";
+      state.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design canvas[data-appearance="star"][data-state="thinking"]')`), "vista previa al pensar");
+    const pixels = () => browser.ev<string>(`document.querySelector('.kio-design canvas[data-appearance="star"]').toDataURL()`);
+    const first = await pixels();
+    await until(async () => (await pixels()) !== first, "estrellas y ojos animados");
+    await browser.ev(`document.querySelector('.kio-design input[value="star"]').click()`);
+    await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-button canvas[data-appearance="star"]')`), "Kio usa el diseño elegido");
+    await browser.ev(`document.querySelector(".kio-animate input").click()`);
+    await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design canvas[data-animation="false"]')`), "animaciones desactivadas");
+    await sleep(100);
+    const still = await pixels();
+    await sleep(200);
+    assert.equal(await pixels(), still);
+    await browser.send("Page.reload");
+    await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design input[value="star"]:checked') && !document.querySelector(".kio-animate input").checked`), "elección guardada al recargar");
+  } finally {
+    await page?.close();
+    await server.close();
+    j.close();
+    cleanup();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});

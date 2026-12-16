@@ -156,6 +156,27 @@ test("presencia: con Kioku en primer plano el personaje integrado tiene priorida
   } finally { await s.done(); }
 });
 
+test("apariencia de Kio: código válido, animación y modo se guardan juntos y llegan al compañero", async () => {
+  const s = await setup();
+  try {
+    const route = "/api/assistant/companion";
+    const original = (await s.call("GET", route)).json;
+    assert.deepEqual([original.appearance, original.animation], ["classic", true]);
+    const updates = await Promise.all([
+      s.call("POST", route, { appearance: "star" }),
+      s.call("POST", route, { animation: false }),
+      s.call("POST", route, { mode: "focus" }),
+    ]);
+    assert.ok(updates.every((response) => response.status === 200));
+    for (const patch of [{ appearance: "constructor" }, { animation: "false" }]) {
+      assert.equal((await s.call("POST", route, patch)).status, 400);
+    }
+    const saved = JSON.parse((await s.j.vault.readInternal("companion.json"))!);
+    assert.deepEqual([saved.appearance, saved.animation, saved.mode], ["star", false, "focus"]);
+    assert.deepEqual(s.events.filter((event) => event.kind === "assistant.companion").at(-1)?.companion, (await s.call("GET", route)).json);
+  } finally { await s.done(); }
+});
+
 test("contexto de la vista: viaja solo la ruta validada; lo excluido del asistente no se menciona", async () => {
   let seen: AskInput | null = null;
   const engine: AssistantEngine = { available: async () => ({ ok: true }), ask: async (i) => { seen = i; return { answer: "ok" }; } };

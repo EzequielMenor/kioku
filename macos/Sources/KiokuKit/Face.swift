@@ -13,6 +13,30 @@ public struct RGB: Equatable {
     }
 }
 
+public struct KioDecal: Decodable {
+    public enum Kind: String, Decodable { case ellipse, ring, roundRect, polygon, curve }
+    public let kind: Kind
+    public let color: String
+    public let shade: String?
+    public let stroke: Double?
+    public let p: [Double]
+}
+
+public struct KioDesign: Decodable {
+    struct Eyes: Decodable {
+        let w, h, y, gap: Double?
+        let brow: String?
+        let art, iris: [KioDecal]?
+    }
+    let accent, ink: String?
+    let inset, radius: Double?
+    let expand: Bool?
+    let shell: KioDecal?
+    let hideBody: Bool?
+    let eyes: Eyes?
+    let behind, details, signals: [KioDecal]?
+}
+
 public struct CharacterSpec {
     public struct State {
         public let open, arc, tilt, raise: Double
@@ -31,8 +55,9 @@ public struct CharacterSpec {
     public let states: [String: State]
     /// Variantes de «pensando» según la actividad, y «doze» (dormido).
     public let gestures: [String: State]
+    let designs: [String: KioDesign]
 
-    public init(json j: JSON) throws {
+    public init(json j: JSON, designs: [String: KioDesign] = [:]) throws {
         guard let states = j["states"].object, !states.isEmpty else { throw KiokuError("character.json sin estados") }
         inset = j["body"]["inset"].double ?? 0.07
         radius = j["body"]["radius"].double ?? 0.26
@@ -53,11 +78,13 @@ public struct CharacterSpec {
         }
         self.states = states.mapValues(read)
         gestures = (j["gestures"].object ?? [:]).mapValues(read)
+        self.designs = designs
     }
 
-    public init(contentsOf url: URL) throws {
+    public init(contentsOf url: URL, designsAt: URL? = nil) throws {
         guard let j = JSON.parse(try Data(contentsOf: url)) else { throw KiokuError("character.json no es JSON") }
-        try self.init(json: j)
+        let designs = designsAt.flatMap { try? JSONDecoder().decode([String: KioDesign].self, from: Data(contentsOf: $0)) } ?? [:]
+        try self.init(json: j, designs: designs)
     }
 
     public func color(_ name: String, theme: String) -> RGB {
@@ -101,6 +128,7 @@ public func kioEyes(_ name: String, t: Double, look: (Double, Double)) -> (Doubl
 /// Lo que hay que pintar en un fotograma, en píxeles de un lienzo de lado `size` con el eje y hacia abajo.
 public struct FaceFrame {
     public struct Eye { public let cx, cy, w, h, rotation: Double; public let arc: Bool }
+    public struct Signal { public let decal: KioDecal; public let alpha: Double }
     public let size: Double
     public let body: RGB
     public let ink: RGB
@@ -109,8 +137,17 @@ public struct FaceFrame {
     public let inset, side, cornerRadius: Double
     public let eyes: [Eye]
     public let eyeLineWidth: Double
+    public let behind, details: [KioDecal]
+    public let signals: [Signal]
+    public let spread, decorationAlpha: Double
+    public let shell: KioDecal?
+    public let hideBody, shadeShell: Bool
+    public let eyeArt, iris: [KioDecal]
+    public let brow: RGB?
+    public let lookX, lookY: Double
     public let badge: String?
     public let badgeTone: RGB
+    public let badgeInk: RGB
     public let badgeTime: Double
 }
 
@@ -118,11 +155,19 @@ public final class Face {
     public let spec: CharacterSpec
     public var theme: String
     public var reducedMotion: Bool
+    public var appearance = "classic" {
+        didSet { if oldValue != appearance { pose = nil } }
+    }
     public private(set) var state = "idle"
     private var since = 0.0
     private var pose: [String: Double]? = nil
     private var mix: RGB? = nil
     private var last = 0.0
+    private var design: KioDesign? { spec.designs[appearance] }
+    public var bodyInset: Double { design?.inset ?? spec.inset }
+    public var bodyRadius: Double { design?.radius ?? spec.radius }
+    private static let expansion = ["listening": 1.03, "thinking": 1.12, "responding": 1.06, "quiet": 0.79]
+    private static let signalSpeed = ["listening": 4.0, "thinking": 7.0, "responding": 13.0]
     private var nextBlink: Double
     private var blinkAt = -1.0
     private let random: () -> Double
@@ -175,8 +220,12 @@ public final class Face {
         let free = gesture == nil && ["idle", "listening", "awaiting_confirmation"].contains(state) && !reducedMotion
         let look = free ? gaze ?? sp.look : sp.look
         let keen = free ? interest : 0
-        let target: [String: Double] = ["open": sp.open + 0.16 * keen, "arc": sp.arc, "tilt": sp.tilt, "raise": sp.raise, "lookX": look.0, "lookY": look.1, "stretch": held && !reducedMotion ? 1 : 0]
-        let targetMix = spec.color(sp.body, theme: theme)
+        let design = self.design
+        let spread = design?.expand == true ? Self.expansion[state] ?? 0.9 : 1
+        let target: [String: Double] = ["open": sp.open + 0.16 * keen, "arc": sp.arc, "tilt": sp.tilt, "raise": sp.raise,
+                                        "lookX": look.0, "lookY": look.1, "stretch": held && !reducedMotion ? 1 : 0, "spread": spread]
+        let accent = sp.body == "accent" ? design?.accent : nil
+        let targetMix = accent.map { RGB(hex: $0) } ?? spec.color(sp.body, theme: theme)
         let dt = last > 0 ? min(0.1, max(0, t - last)) : 0
         last = t
         if pose == nil || reducedMotion {
@@ -220,18 +269,31 @@ public final class Face {
         let since = t - landedAt
         let squash = reducedMotion || since > 1 ? 0 : 0.12 * exp(-since * 6) * cos(since * 18)
 
-        let inset = S * spec.inset
+        let inset = S * bodyInset
         let side = S - inset * 2
-        let ew = S * spec.eyeW
-        let eh = max(S * 0.03, S * spec.eyeH * open * lid)
-        let cy = S * spec.eyeY + lookY * S * spec.travel
+        let eyeSpec = design?.eyes
+        let ew = S * (eyeSpec?.w ?? spec.eyeW)
+        let eh = max(S * 0.03, S * (eyeSpec?.h ?? spec.eyeH) * open * lid)
+        let cy = S * (eyeSpec?.y ?? spec.eyeY) + lookY * S * spec.travel
         let eyes = [-1.0, 1.0].map { s -> FaceFrame.Eye in
-            let cx = S / 2 + s * (S * spec.eyeGap) / 2 + lookX * S * spec.travel
+            let cx = S / 2 + s * (S * (eyeSpec?.gap ?? spec.eyeGap)) / 2 + lookX * S * spec.travel
             let ey = cy - (s == 1 ? p["raise"]! * S : 0)
             return FaceFrame.Eye(cx: cx, cy: ey, w: ew, h: eh, rotation: s * p["tilt"]!, arc: p["arc"]! > 0.5)
         }
-        return FaceFrame(size: S, body: mix!, ink: spec.color("ink", theme: theme), dx: mo.dx, dy: mo.dy, sx: mo.sx * (1 - 0.07 * hold + squash), sy: mo.sy * (1 + 0.1 * hold - squash),
-                         inset: inset, side: side, cornerRadius: side * spec.radius, eyes: eyes, eyeLineWidth: S * 0.055,
-                         badge: sp.badge, badgeTone: spec.color(sp.tone, theme: theme), badgeTime: reducedMotion ? 0.3 : t)
+        let badgeInk = spec.color("ink", theme: theme)
+        let ink = design?.ink.map { RGB(hex: $0) } ?? badgeInk
+        let signals = Self.signalSpeed[state].map { speed in
+            (design?.signals ?? []).enumerated().map { i, decal in
+                FaceFrame.Signal(decal: decal, alpha: reducedMotion ? 0.75 : 0.28 + 0.72 * max(0, sin(t * speed - Double(i) * 1.35)))
+            }
+        } ?? []
+        return FaceFrame(size: S, body: mix!, ink: ink, dx: mo.dx, dy: mo.dy, sx: mo.sx * (1 - 0.07 * hold + squash), sy: mo.sy * (1 + 0.1 * hold - squash),
+                         inset: inset, side: side, cornerRadius: side * bodyRadius, eyes: eyes, eyeLineWidth: S * 0.055,
+                         behind: design?.behind ?? [], details: design?.details ?? [], signals: signals,
+                         spread: p["spread"]!, decorationAlpha: state == "quiet" ? 0.45 : 1,
+                         shell: design?.shell, hideBody: design?.hideBody == true, shadeShell: sp.body == "accent",
+                         eyeArt: eyeSpec?.art ?? [], iris: eyeSpec?.iris ?? [], brow: eyeSpec?.brow.map { RGB(hex: $0) },
+                         lookX: lookX, lookY: lookY,
+                         badge: sp.badge, badgeTone: spec.color(sp.tone, theme: theme), badgeInk: badgeInk, badgeTime: reducedMotion ? 0.3 : t)
     }
 }

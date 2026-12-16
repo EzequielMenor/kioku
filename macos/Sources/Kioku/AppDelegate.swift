@@ -98,7 +98,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let r = Bundle.main.url(forResource: "character", withExtension: "json") { candidates.append(r) }
         if let e = ProcessInfo.processInfo.environment["KIOKU_CHARACTER"] { candidates.append(URL(fileURLWithPath: e)) }
         if let main = cli?.main { candidates.append(main.deletingLastPathComponent().appendingPathComponent("../../companion/character.json").standardizedFileURL) }
-        for c in candidates { if let s = try? CharacterSpec(contentsOf: c) { return s } }
+        let bundledDesigns = Bundle.main.resourceURL?.appendingPathComponent("app/src/assistant/kio-appearances.json")
+        let sourceDesigns = cli?.main.deletingLastPathComponent().appendingPathComponent("../assistant/kio-appearances.json").standardizedFileURL
+        let designs = [bundledDesigns, sourceDesigns].compactMap { $0 }.first { FileManager.default.fileExists(atPath: $0.path) }
+        for c in candidates { if let s = try? CharacterSpec(contentsOf: c, designsAt: designs) { return s } }
         // Último recurso (no debería pasar en Kioku.app): la especificación mínima embebida.
         return try! CharacterSpec(json: JSON.parse(Self.fallbackSpec)!)
     }

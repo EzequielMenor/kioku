@@ -11,6 +11,7 @@ import { MOBILE_PROPOSAL_PREFIX, type AssistantSession } from "../assistant/sess
 import type { UndoRecord, UndoStore } from "../assistant/undo.ts";
 import type { Kioku } from "../core/kioku.ts";
 import type { Proposal } from "../core/proposals.ts";
+import { DEFAULT_KIO_APPEARANCE, isKioAppearance, type KioAppearance } from "../assistant/kio-appearance.ts";
 
 /** `active`: presente · `focus`: modo concentración (mínimo, sin animación ni avisos) · `hidden`: oculto. */
 export type CompanionMode = "active" | "focus" | "hidden";
@@ -18,6 +19,8 @@ const MODES: readonly CompanionMode[] = ["active", "focus", "hidden"];
 
 export interface CompanionSettings {
   mode: CompanionMode;
+  appearance: KioAppearance;
+  animation: boolean;
   /** Conversación activa, compartida por todas las interfaces. */
   conversation: string;
   /** Posición del personaje de escritorio: márgenes en píxeles desde la esquina inferior derecha. */
@@ -92,6 +95,8 @@ export class CompanionHub {
   private j: Kioku;
   private undo: UndoStore;
   private cached: CompanionSettings | null = null;
+  private loadingSettings: Promise<CompanionSettings> | null = null;
+  private settingsWrites = Promise.resolve();
   private presence = new Map<string, { focused: boolean; at: number }>();
   private presenceTimer: ReturnType<typeof setTimeout> | null = null;
   private lastForeground = false;
@@ -147,28 +152,48 @@ export class CompanionHub {
 
   async settings(): Promise<CompanionSettings> {
     if (this.cached) return this.cached;
+    return this.loadingSettings ??= this.loadSettings().finally(() => { this.loadingSettings = null; });
+  }
+
+  private async loadSettings(): Promise<CompanionSettings> {
     let raw: Partial<CompanionSettings> = {};
     try { raw = JSON.parse((await this.j.vault.readInternal(FILE)) ?? "{}") as Partial<CompanionSettings>; } catch { /* ilegible: valores por defecto */ }
     const o = raw.overlay;
     const s: CompanionSettings = {
       mode: MODES.includes(raw.mode as CompanionMode) ? (raw.mode as CompanionMode) : "active",
+      appearance: isKioAppearance(raw.appearance) ? raw.appearance : DEFAULT_KIO_APPEARANCE,
+      animation: raw.animation !== false,
       conversation: isConversationId(raw.conversation) ? raw.conversation : newConversationId(),
       overlay: o && Number.isFinite(o.x) && Number.isFinite(o.y) ? { x: clampPx(o.x), y: clampPx(o.y) } : null,
     };
+    if (s.conversation !== raw.conversation) await this.save(s);
     this.cached = s;
-    if (s.conversation !== raw.conversation) await this.save();
     return s;
   }
 
-  private async save(): Promise<void> {
-    await this.j.vault.writeInternal(FILE, JSON.stringify(this.cached, null, 2) + "\n");
+  private async save(settings: CompanionSettings): Promise<void> {
+    await this.j.vault.writeInternal(FILE, JSON.stringify(settings, null, 2) + "\n");
   }
 
-  async update(patch: Record<string, unknown>): Promise<CompanionView> {
+  update(patch: Record<string, unknown>): Promise<CompanionView> {
+    const updated = this.settingsWrites.then(() => this.applySettings(patch));
+    this.settingsWrites = updated.then(() => undefined, () => undefined);
+    return updated;
+  }
+
+  private async applySettings(patch: Record<string, unknown>): Promise<CompanionView> {
     const s = { ...(await this.settings()) };
     if (patch.mode !== undefined) {
       if (!MODES.includes(patch.mode as CompanionMode)) throw new AssistantError("invalid", "«mode» debe ser active, focus o hidden");
       s.mode = patch.mode as CompanionMode;
+    }
+    if (patch.appearance !== undefined) {
+      if (!isKioAppearance(patch.appearance)) throw new AssistantError("invalid", "Apariencia de Kio no válida");
+      s.appearance = patch.appearance;
+    }
+    if (patch.animation !== undefined) {
+      if (typeof patch.animation !== "boolean") throw new AssistantError("invalid", "La animación debe estar activada o desactivada");
+      s.animation = patch.animation;
     }
     if (patch.conversation !== undefined) {
       if (!isConversationId(patch.conversation)) throw new AssistantError("invalid", "Conversación no válida");
@@ -180,8 +205,8 @@ export class CompanionHub {
       else if (o && typeof o.x === "number" && typeof o.y === "number" && Number.isFinite(o.x) && Number.isFinite(o.y)) s.overlay = { x: clampPx(o.x), y: clampPx(o.y) };
       else throw new AssistantError("invalid", "«overlay» debe ser { x, y } en píxeles");
     }
+    await this.save(s);
     this.cached = s;
-    await this.save();
     return this.emitCompanion();
   }
 

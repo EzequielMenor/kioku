@@ -7,6 +7,7 @@ import { AssistantActivity, AssistantMemory, AssistantView, MANAGE_KIO_EVENT } f
 import { AssistantRoutines } from "./assistant-routines.tsx";
 import { AssistantManagement } from "./assistant-management.tsx";
 import { Companion, CompanionModeButton, KioFace } from "./companion.tsx";
+import { KioAppearanceSettings, useLocalKioAppearance } from "./kio-appearance-settings.tsx";
 import { ConnectionsView } from "./connections.tsx";
 import { UpdateBanner, UpdateSection } from "./update-panel.tsx";
 import { MOD } from "./keys.ts";
@@ -267,7 +268,7 @@ function App() {
     case "notas": view = <NotesView rev={rev} go={setRoute} guard={guard} say={say} onNew={(tp, folder) => newNote(tp, folder)} onJournal={() => void openJournal()} />; break;
     case "bases": view = arg ? <DatabaseView key={arg} path={arg} rev={rev} go={setRoute} guard={guard} say={say} /> : <DatabasesList rev={rev} go={setRoute} guard={guard} />; break;
     case "grafo": view = <GraphView key={arg} rev={rev} go={setRoute} focus={arg || undefined} />; break;
-    case "asistente": view = arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} />; break;
+    case "asistente": view = arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} />; break;
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
     case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route}><ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView></SettingsView>; break;
     case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} />; break;
@@ -908,12 +909,13 @@ function LockedScreen() {
 const MORE_ROUTES = ["/proyectos", "/calendario", "/bases", "/ajustes"];
 
 function BottomNav({ active, pending, proposals, onMore }: { active: string; pending: number; proposals: number; onMore(): void }) {
+  const appearance = useLocalKioAppearance();
   const items: [string, string, string][] = [["/hoy", "Hoy", "hoy"], ["/notas", "Notas", "notas"], ["/tareas", "Tareas", "tareas"]];
   const link = ([route, label, icon]: [string, string, string]) => <a key={route} href={`#${route}`} class={active === route ? "active" : ""}><Icon name={icon} /><span>{label}</span></a>;
   return (
     <nav class="bottomnav" aria-label="Navegación">
       {items.slice(0, 2).map(link)}
-      <a href="#/asistente" class={`nav-kio ${active === "/asistente" ? "active" : ""}`} aria-label="Kio"><KioFace state="idle" size={34} />{proposals > 0 && <b class="nav-badge" aria-label={`${proposals} propuestas`}>{proposals}</b>}</a>
+      <a href="#/asistente" class={`nav-kio ${active === "/asistente" ? "active" : ""}`} aria-label="Kio"><KioFace state="idle" size={34} {...appearance} />{proposals > 0 && <b class="nav-badge" aria-label={`${proposals} propuestas`}>{proposals}</b>}</a>
       {items.slice(2).map(link)}
       <button class={MORE_ROUTES.includes(active) ? "active" : ""} onClick={onMore}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></svg><span>Más</span>{pending > 0 && <b class="nav-badge" aria-label={`${pending} cambios pendientes`}>{pending}</b>}</button>
     </nav>
@@ -949,9 +951,9 @@ function SettingsView({ route, mobile, demo, theme, setTheme, onManageKio, child
       </div>
     </section>,
   }];
-  if (!demo) tabs.push({
+  tabs.push({
     route: "/ajustes/kio", label: "Kio",
-    content: <><KioSettings mobile={mobile} onManage={onManageKio} />{!mobile && <div class="row"><CompanionModeButton /></div>}</>,
+    content: <><KioAppearanceSettings local={mobile || demo} />{!demo && <KioSettings mobile={mobile} onManage={onManageKio} />}{!demo && !mobile && <div class="row"><CompanionModeButton /></div>}</>,
   });
   tabs.push({ route: "/ajustes/conexiones", label: "Conexiones y sincronización", content: children });
   if (!demo && !mobile && isAdmin()) tabs.push({ route: "/ajustes/actualizaciones", label: "Actualizaciones", content: <UpdateSection /> });

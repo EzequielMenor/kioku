@@ -11,6 +11,7 @@ import { OpView } from "./proposal-ops.tsx";
 import { UndoJobButton } from "./kio-job.tsx";
 import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
 import type { CompanionMode, MessageView, Proposal, UndoRecord } from "./types.ts";
+import { DEFAULT_KIO_APPEARANCE, type KioAppearance } from "../../src/assistant/kio-appearance.ts";
 import "./companion.css";
 
 export const companion = createCompanionStore({ api, upload: uploadAttachment, onEvent: (cb) => onChange((e) => cb(e as CompanionEvent)) });
@@ -36,22 +37,35 @@ const STATE_TEXT: Record<FaceState, string> = {
 const DOZE_MS = 600_000;
 
 /** `watches`: sigue el cursor y se duerme (el Kio flotante; los de las cabeceras, no). */
-export function KioFace({ state, size, activity = null, watches = false }: { state: FaceState; size: number; activity?: string | null; watches?: boolean }) {
+export function KioFace({ state, size, activity = null, watches = false, appearance = DEFAULT_KIO_APPEARANCE, animation = true, preview = false }: {
+  state: FaceState; size: number; activity?: string | null; watches?: boolean; appearance?: KioAppearance; animation?: boolean; preview?: boolean;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   const face = useRef<Face | null>(null);
-  useEffect(() => {
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const f = createFace(ref.current!, { palette: themePalette, reducedMotion: reduced });
-    face.current = f;
-    f.set(state, activity);
-    f.start();
-    const vis = () => (document.hidden ? f.stop() : f.start());
-    document.addEventListener("visibilitychange", vis);
-    return () => { document.removeEventListener("visibilitychange", vis); f.stop(); };
-  }, []);
-  // Dormido tras diez minutos sin que nadie le haga caso; cualquier cosa cerca o un cambio de estado lo despierta.
   const [asleep, setAsleep] = useState(false);
-  useEffect(() => { face.current?.set(state, asleep && state === "idle" ? "doze" : activity); }, [state, activity, asleep]);
+  const pose = useRef({ state, activity });
+  pose.current = { state, activity: asleep && state === "idle" ? "doze" : activity };
+  useEffect(() => {
+    const preference = matchMedia("(prefers-reduced-motion: reduce)");
+    const reset = () => {
+      face.current?.stop();
+      const f = createFace(ref.current!, { palette: themePalette, reducedMotion: !animation || preference.matches, appearance, preview });
+      face.current = f;
+      f.set(pose.current.state, pose.current.activity);
+      if (!document.hidden) f.start();
+    };
+    reset();
+    const vis = () => (document.hidden ? face.current?.stop() : face.current?.start());
+    document.addEventListener("visibilitychange", vis);
+    preference.addEventListener("change", reset);
+    return () => {
+      document.removeEventListener("visibilitychange", vis);
+      preference.removeEventListener("change", reset);
+      face.current?.stop();
+    };
+  }, [appearance, animation, preview]);
+  // Dormido tras diez minutos sin que nadie le haga caso; cualquier cosa cerca o un cambio de estado lo despierta.
+  useEffect(() => { face.current?.set(pose.current.state, pose.current.activity); }, [state, activity, asleep]);
   useEffect(() => {
     if (!watches) return;
     let timer = 0;
@@ -81,7 +95,13 @@ export function KioFace({ state, size, activity = null, watches = false }: { sta
     addEventListener("input", type, { passive: true });
     return () => { clearTimeout(timer); removeEventListener("pointermove", move); removeEventListener("input", type); };
   }, [watches, size, state]);
-  return <canvas ref={ref} class="kio-face" style={{ width: `${size}px`, height: `${size}px` }} data-state={state} aria-hidden="true" />;
+  return <canvas ref={ref} class="kio-face" style={{ width: `${size}px`, height: `${size}px` }} data-state={state}
+    data-appearance={appearance} data-animation={animation} aria-hidden="true"
+    onPointerMove={preview ? (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      face.current?.look([2 * (e.clientX - r.left) / r.width - 1, 2 * (e.clientY - r.top) / r.height - 1], 0.6);
+    } : undefined}
+    onPointerLeave={preview ? () => face.current?.look(null) : undefined} />;
 }
 
 /** Avisa al daemon de si Kioku está en primer plano: con Kioku delante manda este personaje y el de escritorio se retira. */
@@ -153,7 +173,8 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
       {open && <CompanionPanel s={s} route={route} go={go} say={say} onClose={() => setOpen(false)} />}
       {peek && <button class="kio-peek" onClick={() => setOpen(true)}>{label}</button>}
       <button class="kio-button" aria-label={`${CHARACTER_NAME}, tu compañero: ${label}. ${open ? "Cerrar" : "Abrir"} el panel`} aria-expanded={open} {...dropKio} title={`${CHARACTER_NAME} · ${label}  (.)`} onClick={() => setOpen(!open)}>
-        <KioFace state={fs} size={open ? 48 : quiet ? 32 : 40} activity={s.agent.activity} watches />
+        <KioFace state={fs} size={open ? 48 : quiet ? 32 : 40} activity={s.agent.activity}
+          appearance={s.companion.appearance} animation={s.companion.animation} watches />
       </button>
     </div>
   );
