@@ -9,7 +9,7 @@ import type { NoteType, SearchHit, TaskRow, TaskStatus } from "../../../src/core
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter } from "../../../src/core/markdown.ts";
 import type { Proposal } from "../../../src/core/proposals.ts";
 import { ApiError, lsGet, lsSet, type ChangeEvent } from "../api.ts";
-import type { AreaRow, CalendarEntry, CalendarProject, CalendarResponse, CalendarTask, CaptureResult, FocusState, NoteInfo, NoteListItem, ResumeCard, Suggestion, TodayView, UndoRecord } from "../types.ts";
+import type { AreaRow, CalendarEntry, CalendarProject, CalendarResponse, CalendarTask, CaptureResult, FocusState, NoteInfo, NoteListItem, ResumeCard, Suggestion, TodayView, UndoRecord, AgentSnapshot, CompanionView, MessageView } from "../types.ts";
 import { buildSeedState, simpleHash, type DemoState } from "./seed.ts";
 
 const STORAGE_KEY = "kioku.demo.state.v1";
@@ -362,6 +362,10 @@ function buildCalendarDto(e: ParsedEntry, entries: ParsedEntry[], nowStr: string
     return null;
   }
 }
+
+const DEMO_CONVERSATION = "demo";
+let demoThread: MessageView[] = [];
+let demoMessageId = 0;
 
 export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE", rawPath: string, body?: unknown): Promise<T> {
   const st = getState();
@@ -1449,6 +1453,27 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       apiModes: ["chat_completions", "responses"],
       readiness: { ok: true },
     } as T;
+  }
+  // Conversación compartida con el compañero: en la demo vive en memoria. Sin estas rutas la interfaz de escritorio se rompía al pintar a Kio.
+  const demoEngine = { engine: "fake" as const, provider: null, model: "Modo demo", origin: null, local: true };
+  if (route === "/api/assistant/engine" && method === "GET") return demoEngine as T;
+  if (route === "/api/assistant/state" && method === "GET") {
+    const agent: AgentSnapshot = { state: "idle", label: null, activity: null, conversation: null, since: "", busy: false, awaiting: [] };
+    const view: CompanionView = { mode: "active", conversation: DEMO_CONVERSATION, overlay: null, quiet: false, focusSession: false, webForeground: true };
+    return { agent, companion: view, engine: demoEngine, live: null } as T;
+  }
+  if (route === "/api/assistant/conversation" && method === "GET") return { id: DEMO_CONVERSATION, messages: demoThread } as T;
+  if (route === "/api/assistant/conversation/new" && method === "POST") { demoThread = []; return { id: DEMO_CONVERSATION } as T; }
+  if (route === "/api/assistant/ask" && method === "POST" && payload.surface === "web") {
+    const post = (role: "user" | "assistant", text: string, reads: string[] = []) => {
+      const message: MessageView = { id: `demo-${++demoMessageId}`, role, text, ts: new Date().toISOString(), actions: [], proposals: [], reads };
+      demoThread = [...demoThread, message];
+      emitChange("assistant.message", null, { conversation: DEMO_CONVERSATION, message } as Partial<ChangeEvent>);
+    };
+    post("user", String(payload.message ?? "").trim());
+    const r = await handleDemoApi<{ answer: string; reads: string[] }>("POST", "/api/assistant/ask", { message: payload.message });
+    post("assistant", r.answer, r.reads);
+    return r as T;
   }
   if (route === "/api/assistant/ask" && method === "POST") {
     const msg = String(payload.message ?? "").trim();
