@@ -64,9 +64,16 @@ final class ReadEndpointTests: XCTestCase {
         XCTAssertEqual(items?.first?.value, path)
     }
 
+    func testLegacyMemoryCannotBeOpenedWithAnOlderMac() throws {
+        XCTAssertThrowsError(try KiokuEndpoint.note(path: "Kio/MEMORIA.md").url(origin: origin)) {
+            XCTAssertEqual($0 as? KiokuError, .notFound)
+        }
+        XCTAssertNoThrow(try KiokuEndpoint.note(path: "Notas/Memoria.md").url(origin: origin))
+    }
+
     func testSearchEncodesQueryAndLimit() throws {
         let url = try KiokuEndpoint.search(query: "  café + té & más  ", limit: 30).url(origin: origin)
-        XCTAssertEqual(url.absoluteString, "https://mac.tail1234.ts.net/api/search?q=caf%C3%A9%20%2B%20t%C3%A9%20%26%20m%C3%A1s&limit=30")
+        XCTAssertEqual(url.absoluteString, "https://mac.tail1234.ts.net/api/search?q=caf%C3%A9%20%2B%20t%C3%A9%20%26%20m%C3%A1s&limit=30&collection=notes")
     }
 
     func testTaskStatusQuery() throws {
@@ -74,6 +81,230 @@ final class ReadEndpointTests: XCTestCase {
                        "https://mac.tail1234.ts.net/api/tasks?status=todo%2Cdoing")
         XCTAssertEqual(try KiokuEndpoint.tasks(statuses: []).url(origin: origin).absoluteString, "https://mac.tail1234.ts.net/api/tasks")
         XCTAssertEqual(try KiokuEndpoint.today.url(origin: origin).absoluteString, "https://mac.tail1234.ts.net/api/today")
+    }
+
+    func testCollectionQueriesAndAssistantStayOnThePairedMac() throws {
+        XCTAssertEqual(try KiokuEndpoint.notes.url(origin: origin).query, "collection=notes&limit=500")
+        XCTAssertEqual(try KiokuEndpoint.projects.url(origin: origin).query, "type=project")
+        let database = try KiokuEndpoint.database(path: "Bases/A+B.md", view: "Hoy & mañana").url(origin: origin)
+        XCTAssertEqual(database.absoluteString, "https://mac.tail1234.ts.net/api/database?path=Bases%2FA%2BB.md&view=Hoy%20%26%20ma%C3%B1ana")
+        let live: [KiokuEndpoint] = [.notes, .projects, .inbox, .databases, .calendar(from: "2026-02-28", to: "2026-03-01"),
+                                     .assistantEngine, .assistantStatus, .assistantActions]
+        for endpoint in live {
+            XCTAssertEqual(try endpoint.url(origin: origin).host, origin.host)
+            XCTAssertNil(endpoint.replicaKey)
+        }
+    }
+
+    @MainActor
+    func testLibraryLoadsOnlyTheChosenSectionAndKeepsKioArchivesOutOfCopies() async {
+        let session = ConnectionModel(store: InMemoryCredentialStore(connection), client: makeClient())
+        session.start()
+        let local = Fixture.tempStore()
+        defer { try? FileManager.default.removeItem(at: local.root) }
+        let replica = ReplicaStore(files: local.makeFiles())
+        for path in ["Ideas/Mapa.md", "Kio/Memoria.md"] {
+            await replica.store(key: "note:" + path, body: Data(#"{"path":"\#(path)","text":"Una idea"}"#.utf8))
+        }
+        let library = LibraryModel(reader: SyncedReader(connection: session, replica: replica))
+        reply(200, """
+        [
+          {"path":"Ideas/Mapa.md","type":"note"},
+          {"path":"Bases/Libros.md","type":"database"},
+          {"path":"Kio/Memoria.md","type":"note"},
+          {"path":"Kio/Diario/Hoy.md","type":"note"}
+        ]
+        """)
+
+        await library.refresh(.recent)
+        XCTAssertEqual(library.notes(in: .recent).map(\.path), ["Ideas/Mapa.md"])
+        await library.refresh(.onIPhone)
+        XCTAssertEqual(library.deviceNotes.map(\.path), ["Ideas/Mapa.md"])
+        XCTAssertEqual(StubURLProtocol.requests.compactMap { $0.url?.path }, ["/api/notes"])
+
+        reply(200, #"[{"path":"Bandeja/Idea.md"}]"#)
+        await library.refresh(.inbox)
+        XCTAssertEqual(library.notes(in: .inbox).map(\.path), ["Bandeja/Idea.md"])
+        XCTAssertEqual(StubURLProtocol.requests.last?.url?.path, "/api/inbox")
+    }
+
+    @MainActor
+    func testSwitchToExternalProviderWhileComposingRequiresConsentBeforePosting() async {
+        let session = ConnectionModel(store: InMemoryCredentialStore(connection), client: makeClient())
+        session.start()
+        let kio = KioModel(connection: session)
+        StubURLProtocol.handler = { request in
+            let body: String
+            switch request.url?.path {
+            case "/api/assistant/status": body = #"{"ok":true}"#
+            case "/api/assistant/engine": body = #"{"model":"local","local":true}"#
+            default: body = "[]"
+            }
+            return .response(status: 200, headers: [:], body: Data(body.utf8))
+        }
+        await kio.refresh()
+        kio.draft = "Pregunta en preparación"
+        reply(200, #"{"model":"externo","local":false}"#)
+        await kio.send()
+        XCTAssertTrue(kio.requiresExternalConsent)
+        XCTAssertTrue(kio.messages.isEmpty)
+        XCTAssertEqual(kio.draft, "Pregunta en preparación")
+        XCTAssertTrue(StubURLProtocol.requests.allSatisfy { $0.httpMethod == "GET" })
+    }
+
+    @MainActor
+    func testOpeningKioFromANoteKeepsDraftAndWaitsForExternalConsent() async throws {
+        let session = ConnectionModel(store: InMemoryCredentialStore(connection), client: makeClient())
+        session.start()
+        let kio = KioModel(connection: session)
+        let router = WorkspaceRouter(kio: kio)
+        kio.draft = "Resume esta nota"
+        router.ask(about: "Mapa.md")
+        XCTAssertEqual(router.selection, .kio)
+        XCTAssertEqual(kio.attachedPath, "Mapa.md")
+        XCTAssertTrue(StubURLProtocol.requests.isEmpty)
+        StubURLProtocol.handler = { request in
+            let body: String
+            switch request.url?.path {
+            case "/api/assistant/status": body = #"{"ok":true}"#
+            case "/api/assistant/engine": body = #"{"model":"externo","local":false,"origin":"https://provider.example"}"#
+            case "/api/assistant/actions": body = "[]"
+            case "/api/assistant/ask": body = #"{"answer":"Dos parques","reads":["Mapa.md","../Privada.md"],"actions":[{"id":"0123456789ABCDEFGHJKLMNPQR","ts":"2026-12-16T10:00:00Z","summary":"Anotado","tool":"edit_note"}]}"#
+            case "/api/assistant/undo": body = #"{"id":"0123456789ABCDEFGHJKLMNPQR","ts":"2026-12-16T10:00:00Z","summary":"Anotado","tool":"edit_note","undone":"2026-12-16T10:01:00Z"}"#
+            default: return .failure(URLError(.unsupportedURL))
+            }
+            return .response(status: 200, headers: [:], body: Data(body.utf8))
+        }
+        await kio.refresh()
+        await kio.send()
+        XCTAssertTrue(kio.requiresExternalConsent)
+        XCTAssertTrue(StubURLProtocol.requests.allSatisfy { $0.httpMethod == "GET" })
+        await kio.send(consent: .session)
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.httpMethod == "POST" }.count, 1)
+        let data = try XCTUnwrap(StubURLProtocol.bodies.last)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: String])
+        XCTAssertEqual(body["message"], "Resume esta nota\n\nNota de referencia: Mapa.md")
+        XCTAssertEqual(kio.messages.last?.sources, ["Mapa.md"])
+        XCTAssertNil(kio.attachedPath)
+        XCTAssertTrue(kio.draft.isEmpty)
+        XCTAssertEqual(kio.revision, 1)
+        let action = try XCTUnwrap(kio.actions.first)
+        await kio.undo(action)
+        await kio.undo(action)
+        XCTAssertNotNil(kio.actions.first?.undone)
+        XCTAssertEqual(kio.revision, 2)
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.url?.path == "/api/assistant/undo" }.count, 1)
+
+        kio.draft = "Una segunda pregunta"
+        await kio.send()
+        XCTAssertTrue(kio.hasRememberedConsent)
+        XCTAssertFalse(kio.requiresExternalConsent)
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.url?.path == "/api/assistant/ask" }.count, 2)
+
+        reply(200, #"{"model":"externo","local":false,"origin":"https://other.example"}"#)
+        kio.draft = "Este texto no se ha enviado"
+        await kio.send()
+        XCTAssertFalse(kio.hasRememberedConsent)
+        XCTAssertTrue(kio.requiresExternalConsent)
+        XCTAssertEqual(kio.draft, "Este texto no se ha enviado")
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.url?.path == "/api/assistant/ask" }.count, 2)
+    }
+
+    @MainActor
+    func testSendClearsComposerBeforeAnswerAndDoesNotEraseNextDraft() async {
+        let transport = InFlightTransport()
+        transport.reply = { request in
+            let body: String
+            switch request.url?.path {
+            case "/api/assistant/status": body = #"{"ok":true}"#
+            case "/api/assistant/engine": body = #"{"model":"local","local":true}"#
+            case "/api/assistant/ask": body = #"{"answer":"Listo"}"#
+            default: body = "[]"
+            }
+            return (200, Data(body.utf8))
+        }
+        let session = ConnectionModel(store: InMemoryCredentialStore(connection), client: KiokuClient(transport: transport))
+        session.start()
+        let kio = KioModel(connection: session)
+        await kio.refresh()
+        kio.draft = String(repeating: "Una memoria, sin datos reales.\n", count: 300)
+        kio.attach(path: "Mapa.md")
+        transport.duringRequest = { [weak transport] in
+            guard transport?.requests.last?.url?.path == "/api/assistant/ask" else { return }
+            XCTAssertTrue(kio.draft.isEmpty)
+            XCTAssertNil(kio.attachedPath)
+            kio.draft = "La siguiente pregunta"
+            kio.attach(path: "Otra.md")
+        }
+        await kio.send()
+        XCTAssertEqual(kio.messages.last?.text, "Listo")
+        XCTAssertEqual(kio.draft, "La siguiente pregunta")
+        XCTAssertEqual(kio.attachedPath, "Otra.md")
+    }
+
+    @MainActor
+    func testTimedOutTurnIsRecoverableAndDoesNotClaimMacIsOffline() async throws {
+        let session = ConnectionModel(store: InMemoryCredentialStore(connection), client: makeClient())
+        session.start()
+        let kio = KioModel(connection: session)
+        StubURLProtocol.handler = { request in
+            let body: String
+            switch request.url?.path {
+            case "/api/assistant/status": body = #"{"ok":true}"#
+            case "/api/assistant/engine": body = #"{"model":"local","local":true}"#
+            case "/api/assistant/ask": return .failure(URLError(.timedOut))
+            default: body = "[]"
+            }
+            return .response(status: 200, headers: [:], body: Data(body.utf8))
+        }
+        await kio.refresh()
+        kio.draft = "Mi pregunta larga"
+        kio.attach(path: "Mapa.md")
+        await kio.send()
+        XCTAssertTrue(kio.draft.isEmpty)
+        XCTAssertEqual(kio.available, true)
+        XCTAssertTrue(kio.messages.last?.text.contains("Se agotó la espera") == true)
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.httpMethod == "POST" }.count, 1)
+        let previous = try XCTUnwrap(kio.messages.last?.recoverableDraft)
+        kio.draft = "Otro texto"
+        kio.restore(previous)
+        XCTAssertEqual(kio.draft, "Otro texto")
+        kio.draft = ""
+        kio.restore(previous)
+        XCTAssertEqual(kio.draft, "Mi pregunta larga")
+        XCTAssertEqual(kio.attachedPath, "Mapa.md")
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.httpMethod == "POST" }.count, 1)
+    }
+
+    @MainActor
+    func testMacOfflineBeforeSendKeepsDraftAndCheckingConnectionDoesNotSendIt() async {
+        let session = ConnectionModel(store: InMemoryCredentialStore(connection), client: makeClient())
+        session.start()
+        let kio = KioModel(connection: session)
+        let reachable: (URLRequest) -> StubURLProtocol.Reply = { request in
+            let body: String
+            switch request.url?.path {
+            case "/api/assistant/status": body = #"{"ok":true}"#
+            case "/api/assistant/engine": body = #"{"model":"local","local":true}"#
+            default: body = "[]"
+            }
+            return .response(status: 200, headers: [:], body: Data(body.utf8))
+        }
+        StubURLProtocol.handler = reachable
+        await kio.refresh()
+        kio.draft = "Mensaje sin enviar"
+        StubURLProtocol.handler = { _ in .failure(URLError(.cannotConnectToHost)) }
+        await kio.send()
+        XCTAssertEqual(kio.available, false)
+        XCTAssertTrue(kio.availabilityReason?.contains("Tailscale") == true)
+        XCTAssertEqual(kio.draft, "Mensaje sin enviar")
+        XCTAssertTrue(kio.messages.isEmpty)
+
+        StubURLProtocol.handler = reachable
+        await kio.refresh()
+        XCTAssertEqual(kio.available, true)
+        XCTAssertEqual(kio.draft, "Mensaje sin enviar")
+        XCTAssertTrue(StubURLProtocol.requests.allSatisfy { $0.httpMethod == "GET" })
     }
 
     func testInvalidParametersNeverLeaveTheDevice() async {
@@ -85,6 +316,8 @@ final class ReadEndpointTests: XCTestCase {
             .search(query: "a\u{0}b", limit: 30), .search(query: "ok", limit: 0), .search(query: "ok", limit: 101),
             .resolve(name: ""), .resolve(name: "a\nb"),
             .tasks(statuses: [.unknown]),
+            .database(path: "../Base.md", view: nil), .database(path: "Base.md", view: "a\nb"),
+            .calendar(from: "2026-02-29", to: "2026-03-01"), .calendar(from: "2026-03-02", to: "2026-03-01"),
         ]
         for endpoint in endpoints {
             do {

@@ -204,6 +204,38 @@ final class ConnectionModel: ObservableObject {
         }
     }
 
+    /// Solicitudes del asistente: solo en línea y vinculadas al token de la sesión actual.
+    func askAssistant(body: Data, progress: (KioProgress) -> Void) async throws -> KioReply {
+        guard case .connected(let connection) = phase else { throw CancellationError() }
+        do {
+            let reply = try await client.askAssistant(body: body, connection: connection, token: sessionToken, progress: progress)
+            guard phase == .connected(connection) else { throw CancellationError() }
+            return reply
+        } catch let error as KiokuError where error == .revoked {
+            if phase == .connected(connection) { forget(after: .accessRevoked) }
+            throw error
+        }
+    }
+
+    func assistantRequest(path: String, body: Data, timeout: TimeInterval) async throws -> Data {
+        guard case .connected(let connection) = phase else { throw CancellationError() }
+        do {
+            let data = try await client.assistantRequest(path: path, body: body,
+                                                         connection: connection, token: sessionToken, timeout: timeout)
+            guard phase == .connected(connection) else { throw CancellationError() }
+            return data
+        } catch let error as KiokuError where error == .revoked {
+            if phase == .connected(connection) { forget(after: .accessRevoked) }
+            throw error
+        }
+    }
+
+    func makeCreator(for connection: StoredConnection) -> CreationClient {
+        CreationClient(client: client, connection: connection, token: sessionToken) { [weak self] in
+            self?.accessRevoked(for: connection)
+        }
+    }
+
     /// Transporte de la cola de cambios para esta conexión.
     func makeChangeTransport(for connection: StoredConnection) -> any ChangeTransport {
         KiokuChangeTransport(client: client, connection: connection, session: sessionToken)

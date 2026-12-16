@@ -29,6 +29,20 @@ final class ReplicaStoreTests: XCTestCase {
         XCTAssertEqual(keys, ["note:N2.md", "note:N3.md", "today"])
     }
 
+    func testLibraryUsesOnlyMatchingNotesInOrderAndStopsAtRevocation() async {
+        let replica = ReplicaStore(files: files)
+        for (index, path) in ["A.md", "B.md", "C.md"].enumerated() {
+            let body = Data(#"{"path":"\#(path)","text":"Una idea"}"#.utf8)
+            await replica.store(key: "note:" + (index == 2 ? "D.md" : path), body: body,
+                                at: Date(timeIntervalSince1970: Double(index)))
+        }
+        let recent = await replica.recentNotes()
+        XCTAssertEqual(recent.map(\.path), ["B.md", "A.md"])
+        store.wipeAll()
+        let retired = await replica.recentNotes()
+        XCTAssertTrue(retired.isEmpty)
+    }
+
     func testOversizedEntriesAreNotStored() async {
         let replica = ReplicaStore(files: files, maxEntryBytes: 10)
         await replica.store(key: "note:Grande.md", body: Data(repeating: 65, count: 11))

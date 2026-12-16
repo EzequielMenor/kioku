@@ -14,18 +14,25 @@ struct OfflineBanner: View {
     }
 }
 
-/// Botón «+» de la barra: abre la hoja de captura rápida desde cualquier pestaña.
+/// Acción de creación situada junto al borde inferior de la lista.
 struct CaptureButton: View {
-    @EnvironmentObject private var outbox: OutboxModel
+    @EnvironmentObject private var workspace: WorkspaceRouter
+    let kind: CaptureSheet.Kind
 
     var body: some View {
-        Button {
-            outbox.isCapturePresented = true
-        } label: {
-            Image(systemName: "plus.circle.fill")
+        HStack {
+            Spacer(minLength: 0)
+            Button {
+                workspace.capture = kind
+            } label: {
+                Label(kind.title, systemImage: "plus").fontWeight(.semibold)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
         }
-        .accessibilityLabel("Nueva captura")
-        .accessibilityHint("Guarda una idea o tarea en tu bandeja, incluso sin conexión")
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
     }
 }
 

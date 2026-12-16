@@ -44,8 +44,9 @@ struct WelcomeView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .padding()
+            .padding(24)
         }
+        .background(Color.kiokuPaper.ignoresSafeArea())
         .navigationTitle("Kioku")
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $showScanner) {
@@ -56,9 +57,9 @@ struct WelcomeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: "iphone.and.arrow.forward").font(.largeTitle).foregroundStyle(.tint).accessibilityHidden(true)
-            Text("Conecta tu iPhone con tu Mac").font(.title.bold())
-            Text("Kioku vive en tu Mac y este iPhone se conecta a él de forma privada. Solo hace falta hacerlo una vez.")
+            KioMark().frame(width: 68, height: 68)
+            Text("Tu Kioku, a mano").font(.system(.largeTitle, design: .serif, weight: .semibold))
+            Text("Apunta ideas, consulta tus notas y habla con Kio. Vincula tu Mac una vez para empezar.")
                 .foregroundStyle(.secondary)
         }
     }

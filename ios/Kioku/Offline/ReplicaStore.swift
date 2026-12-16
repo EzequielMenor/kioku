@@ -1,13 +1,14 @@
 import Foundation
 
 extension KiokuEndpoint {
-    /// Clave con la que se guarda la última copia de una lectura. `nil` si no se guarda (búsquedas y resolución de enlaces).
+    /// Solo se replican Hoy, Tareas y las notas abiertas individualmente.
     var replicaKey: String? {
         switch self {
         case .today: return "today"
         case .tasks(let statuses): return "tasks:" + statuses.map(\.rawValue).sorted().joined(separator: ",")
         case .note(let path): return ReplicaStore.notePrefix + path
-        case .search, .resolve: return nil
+        case .search, .resolve, .notes, .projects, .inbox, .databases, .database, .calendar,
+             .assistantStatus, .assistantEngine, .assistantActions, .assistantConversations, .assistantConversation: return nil
         }
     }
 }
@@ -60,6 +61,22 @@ actor ReplicaStore {
               let note = try? JSONDecoder().decode(NoteData.self, from: entry.body),
               let hash = note.hash, ChangeQueue.isHash(hash) else { return nil }
         return NoteBase(text: note.text, hash: hash, asOf: entry.fetchedAt)
+    }
+
+    /// La biblioteca sin red comparte las mismas garantías de retirada y tamaño que el lector.
+    func recentNotes() -> [NoteData] {
+        guard !retired, files.isCurrent else { return [] }
+        load()
+        guard !untrusted else { return [] }
+        let decoder = JSONDecoder()
+        return entries.values.filter { $0.key.hasPrefix(Self.notePrefix) }
+            .sorted { $0.fetchedAt > $1.fetchedAt }
+            .compactMap { entry in
+                guard let note = try? decoder.decode(NoteData.self, from: entry.body),
+                      Self.notePrefix + note.path == entry.key,
+                      KiokuEndpoint.isValidNotePath(note.path) else { return nil }
+                return note
+            }
     }
 
     var keys: [String] {

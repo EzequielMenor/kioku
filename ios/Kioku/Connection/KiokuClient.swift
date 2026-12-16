@@ -1,10 +1,21 @@
 import Foundation
 
+enum HTTPPart {
+    case response(HTTPURLResponse)
+    case body(Data)
+}
+
+struct HTTPStream {
+    let parts: AsyncThrowingStream<HTTPPart, Error>
+    let cancel: () -> Void
+}
+
 /// Transporte HTTP abstracto: en producción es `URLSessionTransport`; en pruebas, un doble.
 protocol HTTPTransport {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
     /// Como `send`, pero solo si `token` sigue vigente en el instante en que se crea la tarea de red.
     func send(_ request: URLRequest, token: SessionToken?) async throws -> (Data, HTTPURLResponse)
+    func stream(_ request: URLRequest, token: SessionToken) -> HTTPStream
 }
 
 extension HTTPTransport {
@@ -12,11 +23,32 @@ extension HTTPTransport {
         if let token { try token.perform {} } // lanza SessionToken.Ended si la sesión terminó
         return try await send(request)
     }
+
+    func stream(_ request: URLRequest, token: SessionToken) -> HTTPStream {
+        let (parts, continuation) = AsyncThrowingStream<HTTPPart, Error>.makeStream()
+        let task = Task {
+            do {
+                let (data, response) = try await send(request, token: token)
+                continuation.yield(.response(response))
+                continuation.yield(.body(data))
+                continuation.finish()
+            } catch { continuation.finish(throwing: error) }
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return HTTPStream(parts: parts, cancel: { task.cancel() })
+    }
 }
 
 /// `URLSession` efímera, sin cookies ni caché, que no sigue ninguna redirección.
-final class URLSessionTransport: NSObject, HTTPTransport, URLSessionTaskDelegate {
+final class URLSessionTransport: NSObject, HTTPTransport, URLSessionDataDelegate {
     private var session: URLSession!
+    private let streamLock = NSLock()
+    private var streams: [Int: LiveStream] = [:]
+
+    private struct LiveStream {
+        let continuation: AsyncThrowingStream<HTTPPart, Error>.Continuation
+        var bytes = 0
+    }
 
     /// `protocolClasses` solo se usa en pruebas para interceptar la red.
     init(protocolClasses: [AnyClass]? = nil) {
@@ -28,7 +60,8 @@ final class URLSessionTransport: NSObject, HTTPTransport, URLSessionTaskDelegate
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 30
+        // Una consulta de Kio puede encadenar muchos pasos. Las demás peticiones conservan sus 15 s sin respuesta.
+        configuration.timeoutIntervalForResource = KiokuClient.assistantResponseTimeout
         configuration.waitsForConnectivity = false
         configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
         if let protocolClasses { configuration.protocolClasses = protocolClasses }
@@ -68,6 +101,53 @@ final class URLSessionTransport: NSObject, HTTPTransport, URLSessionTaskDelegate
                 }
             }
         } onCancel: { box.cancel() }
+    }
+
+    func stream(_ request: URLRequest, token: SessionToken) -> HTTPStream {
+        let (parts, continuation) = AsyncThrowingStream<HTTPPart, Error>.makeStream()
+        let box = TaskBox()
+        continuation.onTermination = { _ in box.cancel() }
+        do {
+            try token.perform {
+                let task = session.dataTask(with: request)
+                streamLock.withLock { streams[task.taskIdentifier] = LiveStream(continuation: continuation) }
+                box.set(task)
+                task.resume()
+            }
+        } catch { continuation.finish(throwing: error) }
+        return HTTPStream(parts: parts, cancel: { box.cancel() })
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let continuation = streamLock.withLock({ streams[dataTask.taskIdentifier]?.continuation }),
+              let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            return
+        }
+        continuation.yield(.response(http))
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let id = dataTask.taskIdentifier
+        let stream = streamLock.withLock {
+            streams[id]?.bytes += data.count
+            return streams[id]
+        }
+        guard let stream else { return }
+        // El límite también se aplica si el consumidor aún no ha leído los fragmentos.
+        if stream.bytes > KiokuEndpoint.maxResponseBytes + 1_000_000 {
+            stream.continuation.finish(throwing: KiokuError.tooLarge)
+            dataTask.cancel()
+        } else {
+            stream.continuation.yield(.body(data))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let stream = streamLock.withLock { streams.removeValue(forKey: task.taskIdentifier) }
+        stream?.continuation.finish(throwing: error)
     }
 
     private final class TaskBox: @unchecked Sendable {
@@ -192,29 +272,31 @@ struct KiokuClient {
         return request
     }
 
-    func perform(_ request: URLRequest, token: SessionToken? = nil) async throws -> (Data, HTTPURLResponse) {
+    func perform(_ request: URLRequest, token: SessionToken? = nil,
+                 timeoutError: Error = KiokuError.unreachable) async throws -> (Data, HTTPURLResponse) {
         do {
             let (data, response) = try await transport.send(request, token: token)
             if (300..<400).contains(response.statusCode) { throw KiokuError.redirected }
             if let sent = request.url?.host, let got = response.url?.host, sent != got { throw KiokuError.redirected }
             return (data, response)
-        } catch let ended as SessionToken.Ended {
-            throw ended
-        } catch let error as KiokuError {
-            throw error
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as URLError {
+        } catch {
+            throw Self.transportError(error, timeoutError: timeoutError)
+        }
+    }
+
+    static func transportError(_ error: Error, timeoutError: Error) -> Error {
+        if error is SessionToken.Ended || error is KiokuError || error is CancellationError || error is KioClientError { return error }
+        if let error = error as? URLError {
             switch error.code {
-            case .cancelled: throw CancellationError()
+            case .cancelled: return CancellationError()
+            case .timedOut: return timeoutError
             case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
                  .serverCertificateNotYetValid, .clientCertificateRejected, .clientCertificateRequired, .appTransportSecurityRequiresSecureConnection:
-                throw KiokuError.secureConnection
-            case .httpTooManyRedirects: throw KiokuError.redirected
-            default: throw KiokuError.unreachable
+                return KiokuError.secureConnection
+            case .httpTooManyRedirects: return KiokuError.redirected
+            default: return KiokuError.unreachable
             }
-        } catch {
-            throw KiokuError.unreachable
         }
+        return KiokuError.unreachable
     }
 }

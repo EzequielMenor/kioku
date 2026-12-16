@@ -4,6 +4,7 @@ struct TasksView: View {
     @ObservedObject var model: TasksModel
     @EnvironmentObject private var outbox: OutboxModel
     @Environment(\.scenePhase) private var scenePhase
+    @State private var searchPresented = false
 
     var body: some View {
         Group {
@@ -16,8 +17,17 @@ struct TasksView: View {
             }
         }
         .navigationTitle("Tareas")
-        .searchable(text: $model.filter, prompt: "Filtrar tareas")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { CaptureButton() } }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !searchPresented { CaptureButton(kind: .task) }
+        }
+        .searchable(text: $model.filter, isPresented: $searchPresented, prompt: "Filtrar tareas")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("Opciones de tareas", systemImage: "ellipsis.circle") {
+                    Toggle("Mostrar completadas", isOn: $model.showCompleted)
+                }
+            }
+        }
         .task { if model.open == nil { await model.load() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, model.open != nil { Task { await model.load() } }
@@ -42,7 +52,7 @@ struct TasksView: View {
                     ForEach(group.tasks) { task in
                         HStack(alignment: .top, spacing: 4) {
                             TaskCheckbox(task: task)
-                            NavigationLink(value: NoteRoute(path: task.path)) {
+                            ItemRow(item: ItemRef(path: task.path, title: task.title, kind: .task, task: task)) {
                                 TaskRowView(task: task, today: today, unsent: unsent.contains(task.path))
                             }
                         }
@@ -53,10 +63,9 @@ struct TasksView: View {
                 }
             }
             if groups.isEmpty, model.error == nil { emptyState }
-            Section {
-                Toggle("Mostrar completadas", isOn: $model.showCompleted)
-            }
         }
+        .scrollContentBackground(.hidden)
+        .background(Color.kiokuPaper.ignoresSafeArea())
         .refreshable { await model.load() }
     }
 
@@ -73,7 +82,7 @@ struct TasksView: View {
             ContentUnavailableView {
                 Label("Sin tareas", systemImage: "checklist")
             } description: {
-                Text(model.showCompleted ? "No hay tareas pendientes ni completadas." : "No tienes tareas pendientes. Las que crees en el Mac aparecerán aquí.")
+                Text(model.showCompleted ? "No hay tareas pendientes ni completadas." : "Pulsa «Nueva tarea» para crear una.")
             }
             .listRowBackground(Color.clear)
         }

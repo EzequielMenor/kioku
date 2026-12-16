@@ -1,0 +1,339 @@
+import SwiftUI
+
+struct KioView: View {
+    @ObservedObject var model: KioModel
+    @EnvironmentObject private var navigator: NoteNavigator
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var pendingUndo: KioAction?
+    @State private var activityUndo: KioAction?
+    @State private var showActivity = false
+    @State private var showConversations = false
+
+    @FocusState private var composing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var suggestions: [String] {
+        model.attachedPath == nil
+            ? ["¿Qué hago hoy?", "Resume mis notas recientes", "Ayúdame a ordenar mis ideas"]
+            : ["Resume lo esencial de esta nota", "¿Qué pasos me quedan por dar?", "Busca otras notas relacionadas"]
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.shouldWarnAboutExternalData {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Modelo externo\(model.modelName.map { " · \($0)" } ?? " (proveedor no identificado)")", systemImage: "network")
+                        .foregroundStyle(.secondary)
+                    if model.hasRememberedConsent {
+                        Button("Retirar permiso de esta sesión") { model.forgetConsent() }
+                    }
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal).padding(.vertical, 8)
+            }
+            if model.available == nil {
+                ProgressView("Comprobando conexión con el Mac…")
+                    .font(.footnote).padding(.vertical, 8)
+            } else if model.available == false {
+                Label(model.availabilityReason ?? "Kio no está disponible. Comprueba que el Mac esté encendido y conectado.", systemImage: "wifi.slash")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding()
+                if !model.draft.isEmpty {
+                    Text("Tu borrador sigue aquí. Envíalo cuando vuelva la conexión.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+                }
+                Button("Comprobar conexión") { Task { await model.refresh() } }
+                    .padding(.horizontal)
+            }
+            if let error = model.error {
+                Text(error).font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    if model.messages.isEmpty {
+                        VStack(spacing: 20) {
+                            KioMark().frame(width: 76, height: 76).padding(.top, 40)
+                            Text(model.attachedPath == nil ? "¿En qué te ayudo?" : "¿Qué quieres saber de esta nota?")
+                                .font(.system(.title, design: .serif, weight: .semibold))
+                                .multilineTextAlignment(.center)
+                            if model.draft.isEmpty && model.available == true {
+                                VStack(spacing: 10) {
+                                    ForEach(suggestions, id: \.self) { phrase in
+                                        Button {
+                                            model.draft = phrase
+                                            composing = true
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                Text(phrase).multilineTextAlignment(.leading)
+                                                Spacer()
+                                                Image(systemName: "arrow.up.left").accessibilityHidden(true)
+                                            }
+                                            .padding(.horizontal, 16).padding(.vertical, 14)
+                                            .background(Color.kiokuInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                                        }
+                                        .accessibilityHint("Prepara la pregunta para que puedas editarla antes de enviarla")
+                                    }
+                                }
+                                .padding(.horizontal, 4)
+                                Text("Puedes darle contexto aquí. La memoria permanente de Kioku se gestiona en el Mac.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                        }.frame(maxWidth: .infinity).padding()
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 18) {
+                            ForEach(model.messages) { message in
+                                messageView(message).id(message.id)
+                            }
+                            if !model.liveText.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Kio · respuesta en curso")
+                                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    Text(model.liveText)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .textSelection(.enabled)
+                                }
+                                .padding(14)
+                                .background(Color.kiokuPage, in: RoundedRectangle(cornerRadius: 16))
+                                .id("liveReply")
+                            }
+                        }.padding()
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: model.messages.count) { _, _ in
+                    if let id = model.messages.last?.id {
+                        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .bottom) }
+                    }
+                }
+                .onChange(of: model.liveText.isEmpty) { _, empty in
+                    if !empty { proxy.scrollTo("liveReply", anchor: .top) }
+                }
+            }
+            if model.busy {
+                ProgressView(progressLabel)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal).padding(.vertical, 6)
+            }
+            composer
+        }
+        .background(Color.kiokuPaper.ignoresSafeArea())
+        .navigationTitle("Kio").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarLeading) {
+                Button("Conversaciones", systemImage: "bubble.left.and.bubble.right") { showConversations = true }
+                    .labelStyle(.iconOnly)
+                Button("Actividad", systemImage: "clock.arrow.circlepath") { showActivity = true }
+                    .labelStyle(.iconOnly)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Nueva conversación", systemImage: "square.and.pencil") { model.newConversation() }
+                    .labelStyle(.iconOnly).disabled(model.busy)
+            }
+        }
+        .sheet(isPresented: $showConversations) {
+            NavigationStack {
+                List(model.conversations) { conversation in
+                    Button {
+                        Task { await model.open(conversation.id); showConversations = false }
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(conversation.title).font(.body)
+                                Text(conversation.displayLine).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            if conversation.id == model.conversationID {
+                                Image(systemName: "checkmark").foregroundStyle(Color.kiokuInk).accessibilityLabel("Conversación abierta")
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.busy || conversation.id == model.conversationID)
+                }
+                .navigationTitle("Conversaciones")
+                .navigationBarTitleDisplayMode(.inline)
+                .overlay {
+                    if model.conversations.isEmpty {
+                        ContentUnavailableView("Sin conversaciones", systemImage: "bubble.left.and.bubble.right",
+                                               description: Text("Las que mantengas con Kio desde este iPhone se guardan en el Mac y aparecerán aquí."))
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { showConversations = false } }
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Actualizar") { Task { await model.loadConversations() } }.disabled(model.busy)
+                    }
+                }
+            }
+            .privacyShield()
+            .task { await model.loadConversations() }
+        }
+        .sheet(isPresented: $showActivity) {
+            NavigationStack {
+                List(model.actions) { action in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(action.summary).font(.body)
+                        Text(action.displayTime).font(.caption).foregroundStyle(.secondary)
+                        if action.undone == nil {
+                            Button("Deshacer") { activityUndo = action }
+                                .font(.subheadline)
+                        } else { Label("Deshecho", systemImage: "arrow.uturn.backward").font(.caption) }
+                    }.padding(.vertical, 4)
+                }
+                .navigationTitle("Actividad reciente")
+                .overlay {
+                    if model.actions.isEmpty {
+                        ContentUnavailableView("Sin actividad", systemImage: "clock",
+                                               description: Text("Aquí verás los cambios que haga Kio desde el móvil."))
+                    }
+                }
+                .safeAreaInset(edge: .bottom) {
+                    if let error = model.error { Text(error).font(.footnote).padding().background(.bar) }
+                }
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { showActivity = false } } }
+                .confirmationDialog("¿Deshacer esta acción?", isPresented: Binding(
+                    get: { activityUndo != nil }, set: { if !$0 { activityUndo = nil } }
+                ), titleVisibility: .visible) {
+                    Button("Deshacer", role: .destructive) {
+                        if let action = activityUndo { Task { await model.undo(action) } }
+                        activityUndo = nil
+                    }
+                    Button("Cancelar", role: .cancel) { activityUndo = nil }
+                } message: { Text(activityUndo?.summary ?? "") }
+            }
+            .privacyShield()
+        }
+        .confirmationDialog("¿Deshacer esta acción?", isPresented: Binding(
+            get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }
+        ), titleVisibility: .visible) {
+            Button("Deshacer", role: .destructive) {
+                if let action = pendingUndo { Task { await model.undo(action) } }
+                pendingUndo = nil
+            }
+            Button("Cancelar", role: .cancel) { pendingUndo = nil }
+        } message: { Text(pendingUndo?.summary ?? "") }
+        .confirmationDialog("Compartir datos con el proveedor externo", isPresented: $model.requiresExternalConsent, titleVisibility: .visible) {
+            Button("Enviar solo esta vez") { Task { await model.send(consent: .once) } }
+            if model.canRememberConsent {
+                Button("Permitir en esta sesión y enviar") { Task { await model.send(consent: .session) } }
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("El proveedor recibirá tu mensaje, la ruta de referencia y el contenido de las notas que Kio consulte para responder.")
+        }
+        .task { await model.refresh() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await model.refresh() } } }
+    }
+
+    private var progressLabel: String {
+        if !model.awaitingReply { return "Comprobando conexión…" }
+        if !model.liveText.isEmpty { return "Kio está respondiendo…" }
+        return model.liveStatus.isEmpty ? "Kio está trabajando…" : model.liveStatus
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let path = model.attachedPath {
+                HStack {
+                    Label(NoteName.title(fromPath: path), systemImage: "doc.text").lineLimit(2)
+                        .accessibilityLabel("Nota en el Mac: \(path)")
+                    Spacer()
+                    Button("Quitar referencia", systemImage: "xmark.circle.fill") { model.clearAttachment() }
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                        .disabled(model.busy)
+                }.font(.subheadline).foregroundStyle(Color.kiokuInk)
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                if composing {
+                    Button {
+                        composing = false
+                    } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Ocultar teclado")
+                }
+                TextField("Pregunta a Kio…", text: $model.draft, axis: .vertical)
+                    .lineLimit(1...5).focused($composing)
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .background(Color.kiokuPage, in: RoundedRectangle(cornerRadius: 20))
+                    .disabled(model.busy && !model.awaitingReply)
+                Button("Enviar", systemImage: "arrow.up.circle.fill") {
+                    composing = false
+                    Task { await model.send() }
+                }
+                .labelStyle(.iconOnly).font(.largeTitle).frame(minWidth: 44, minHeight: 44)
+                    .disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || !model.metadataLoaded || model.available != true)
+            }
+        }
+        .padding(.horizontal).padding(.vertical, 10)
+        .background(Color.kiokuPaper)
+    }
+
+    @ViewBuilder private func messageView(_ message: KioModel.Message) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(message.recoverableDraft != nil ? "Sin respuesta" : (message.fromAssistant ? "Kio" : "Tú"))
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if message.fromAssistant && message.recoverableDraft == nil {
+                MarkdownView(blocks: message.blocks)
+                    .textSelection(.enabled)
+                    .environment(\.openURL, OpenURLAction { url in
+                        if case .system = LinkPolicy.route(for: url) { return .systemAction }
+                        return .discarded
+                    })
+            } else {
+                Text(message.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let previous = message.recoverableDraft {
+                Button("Recuperar texto", systemImage: "arrow.uturn.backward") {
+                    model.restore(previous)
+                    composing = true
+                }
+                .font(.footnote)
+                .disabled(!model.canRestoreDraft)
+            }
+            ForEach(message.sources, id: \.self) { path in
+                Button { navigator.open(path) } label: {
+                    Label(NoteName.title(fromPath: path), systemImage: "doc.text")
+                        .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                }.buttonStyle(.plain)
+            }
+            ForEach(message.actions) { action in
+                if model.actions.contains(where: { $0.id == action.id && $0.undone == nil }) {
+                    Button("Deshacer · \(action.summary)") { pendingUndo = action }
+                        .font(.footnote)
+                } else {
+                    Text(action.summary).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(message.fromAssistant ? Color.kiokuPage : Color.kiokuInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private extension KioAction {
+    var displayTime: String {
+        let date = (try? Date(ts, strategy: .iso8601.time(includingFractionalSeconds: true)))
+            ?? (try? Date(ts, strategy: .iso8601))
+        return date?.formatted(date: .abbreviated, time: .shortened) ?? ts
+    }
+}
+
+private extension KioConversationSummary {
+    var displayLine: String {
+        let date = (try? Date(updatedAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
+            ?? (try? Date(updatedAt, strategy: .iso8601))
+        let when = date?.formatted(date: .abbreviated, time: .shortened) ?? updatedAt
+        return "\(when) · \(count == 1 ? "1 mensaje" : "\(count) mensajes")"
+    }
+}

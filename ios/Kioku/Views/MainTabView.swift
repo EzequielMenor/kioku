@@ -1,13 +1,51 @@
 import SwiftUI
 
-/// Las cuatro pestañas de la app conectada. Cada una tiene su propia pila de navegación para abrir notas.
+/// Cambiar de pestaña conserva la nota y el borrador de Kio. Adjuntar una ruta nunca envía una pregunta.
+@MainActor
+final class WorkspaceRouter: ObservableObject {
+    enum Tab: Hashable { case today, notes, kio, tasks, agenda }
+    enum Panel: String, Identifiable {
+        case settings, databases
+        var id: String { rawValue }
+    }
+
+    @Published var selection: Tab = .today
+    @Published var panel: Panel?
+    @Published var capture: CaptureSheet.Kind?
+    @Published var librarySection: LibraryModel.Section = .recent
+    @Published var searchText = ""
+    let kioNav = NoteNavigator()
+    let notesNav = NoteNavigator()
+    private let kio: KioModel
+
+    init(kio: KioModel) { self.kio = kio }
+
+    func openInbox() {
+        searchText = ""
+        librarySection = .inbox
+        notesNav.path = []
+        selection = .notes
+    }
+
+    func ask(about path: String? = nil) {
+        if let path {
+            guard KiokuEndpoint.isValidNotePath(path) else { return }
+            kio.attach(path: path)
+        }
+        panel = nil
+        kioNav.path = []
+        selection = .kio
+    }
+}
+
 struct MainTabView: View {
     @ObservedObject var model: ConnectionModel
     let connection: StoredConnection
 
-    private enum Tab: Hashable { case today, tasks, search, settings }
-
-    @State private var selection: Tab = .today
+    private typealias Tab = WorkspaceRouter.Tab
+    @StateObject private var workspace: WorkspaceRouter
+    @StateObject private var kio: KioModel
+    @StateObject private var library: LibraryModel
     @StateObject private var synced: SyncedReader
     @StateObject private var outbox: OutboxModel
     @StateObject private var today: TodayModel
@@ -15,7 +53,8 @@ struct MainTabView: View {
     @StateObject private var search: SearchModel
     @StateObject private var todayNav = NoteNavigator()
     @StateObject private var tasksNav = NoteNavigator()
-    @StateObject private var searchNav = NoteNavigator()
+    @StateObject private var agendaNav = NoteNavigator()
+    @StateObject private var basesNav = NoteNavigator()
     @Environment(\.scenePhase) private var scenePhase
 
     init(model: ConnectionModel, connection: StoredConnection, localData: LocalDataStore) {
@@ -25,6 +64,10 @@ struct MainTabView: View {
         let files = localData.makeFiles(storageID: connection.storageID)
         let replica = ReplicaStore(files: files)
         let reader = SyncedReader(connection: model, replica: replica)
+        let assistant = KioModel(connection: model)
+        _workspace = StateObject(wrappedValue: WorkspaceRouter(kio: assistant))
+        _kio = StateObject(wrappedValue: assistant)
+        _library = StateObject(wrappedValue: LibraryModel(reader: reader))
         let session = model.sessionToken
         let queue = ChangeQueue(files: files, transport: model.makeChangeTransport(for: connection), session: session)
         _synced = StateObject(wrappedValue: reader)
@@ -38,22 +81,29 @@ struct MainTabView: View {
     }
 
     var body: some View {
-        TabView(selection: $selection) {
+        TabView(selection: $workspace.selection) {
             stack(todayNav) { TodayView(model: today) }
                 .tabItem { Label("Hoy", systemImage: "sun.max") }
+                .badge(outbox.attentionCount)
                 .tag(Tab.today)
+            stack(workspace.notesNav) {
+                SearchView(model: search, library: library) {
+                    basesNav.path = []
+                    workspace.panel = .databases
+                }
+            }
+            .tabItem { Label("Notas", systemImage: "book.closed") }
+            .tag(Tab.notes)
+            stack(workspace.kioNav) { KioView(model: kio) }
+                .tabItem { Label("Kio", systemImage: "bubble.left.and.bubble.right") }
+                .tag(Tab.kio)
             stack(tasksNav) { TasksView(model: tasks) }
                 .tabItem { Label("Tareas", systemImage: "checklist") }
                 .tag(Tab.tasks)
-            stack(searchNav) { SearchView(model: search) }
-                .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
-                .tag(Tab.search)
-            NavigationStack { ConnectedView(model: model, connection: connection) }
-                .tabItem { Label("Ajustes", systemImage: "gearshape") }
-                .badge(outbox.attentionCount)
-                .tag(Tab.settings)
+            stack(agendaNav) { AgendaView(reader: synced) }
+                .tabItem { Label("Agenda", systemImage: "calendar") }
+                .tag(Tab.agenda)
         }
-        .environmentObject(outbox)
         .overlay(alignment: .bottom) {
             if let toast = outbox.toast {
                 ToastView(toast: toast)
@@ -63,14 +113,49 @@ struct MainTabView: View {
             }
         }
         .animation(.default, value: outbox.toast)
-        .sheet(isPresented: $outbox.isCapturePresented) {
-            CaptureSheet().environmentObject(outbox)
+        .fullScreenCover(item: $workspace.capture) { kind in
+            CaptureSheet(initialKind: kind, creator: model.makeCreator(for: connection)) { path in
+                if kind == .task {
+                    tasksNav.path = [NoteRoute(path: path)]
+                } else {
+                    workspace.searchText = ""
+                    workspace.librarySection = .recent
+                    workspace.notesNav.path = [NoteRoute(path: path)]
+                    workspace.selection = .notes
+                }
+                reload()
+            }
+            .privacyShield()
         }
+        .sheet(item: $workspace.panel) { panel in
+            Group {
+                switch panel {
+                case .settings:
+                    NavigationStack {
+                        ConnectedView(model: model, connection: connection)
+                            .toolbar { Button("Listo") { workspace.panel = nil } }
+                    }
+                case .databases:
+                    stack(basesNav) {
+                        DatabasesView(reader: synced)
+                            .toolbar { Button("Listo") { workspace.panel = nil } }
+                    }
+                }
+            }
+            .privacyShield()
+        }
+        .environmentObject(outbox)
+        .environmentObject(workspace)
         // La comprobación de la conexión vive aquí, no en Ajustes: así un acceso retirado se detecta aunque no abras esa pestaña.
         .task { await model.checkConnection() }
         .task { await outbox.start() }
         // Al retirar el acceso (desconexión o 401) lo primero es parar los envíos y cancelar lo que esté en vuelo.
-        .onAppear { model.setSessionStop { [weak outbox] in outbox?.stop() } }
+        .onAppear {
+            model.setSessionStop { [weak queueModel = outbox, weak assistant = kio] in
+                queueModel?.stop()
+                assistant?.stop()
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await model.checkConnection() }
@@ -79,13 +164,17 @@ struct MainTabView: View {
         }
         // Cuando el Mac confirma un cambio, o vuelve la red tras enseñar una copia, se recarga lo que se ve.
         .onChange(of: outbox.appliedCount) { _, _ in reload() }
+        .onChange(of: kio.revision) { _, _ in reload() }
         .onChange(of: outbox.rowRefresh) { _, _ in reload() }
         .onChange(of: outbox.isOnline) { _, online in
-            if online, today.cachedAt != nil || tasks.cachedAt != nil { reload() }
+            if online, today.cachedAt != nil || tasks.cachedAt != nil || library.isOffline { reload() }
         }
     }
 
     private func reload() {
+        if workspace.selection == .notes, workspace.notesNav.path.isEmpty {
+            Task { await library.refresh(workspace.librarySection) }
+        }
         Task {
             if today.output != nil { await today.load() }
             if tasks.open != nil { await tasks.load() }
@@ -94,10 +183,20 @@ struct MainTabView: View {
     }
 
     private func stack<Root: View>(_ navigator: NoteNavigator, @ViewBuilder root: () -> Root) -> some View {
-        NavigationStack(path: Binding(get: { navigator.path }, set: { navigator.path = $0 })) {
-            root()
+        NoteStack(navigator: navigator, reader: synced, root: root())
+    }
+}
+
+private struct NoteStack<Root: View>: View {
+    @ObservedObject var navigator: NoteNavigator
+    let reader: SyncedReader
+    let root: Root
+
+    var body: some View {
+        NavigationStack(path: $navigator.path) {
+            root
                 .navigationDestination(for: NoteRoute.self) { route in
-                    NoteView(route: route, reader: synced)
+                    NoteView(route: route, reader: reader)
                 }
         }
         .environmentObject(navigator)

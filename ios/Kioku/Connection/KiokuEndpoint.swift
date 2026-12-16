@@ -4,6 +4,11 @@ import Foundation
 /// ninguna ruta ni texto del usuario se concatena a mano, y la credencial nunca forma parte de la URL.
 enum KiokuEndpoint: Equatable {
     case today
+    case notes, projects, inbox, databases
+    case calendar(from: String, to: String)
+    case database(path: String, view: String?)
+    case assistantStatus, assistantEngine, assistantActions, assistantConversations
+    case assistantConversation(id: String)
     case tasks(statuses: [TaskStatus])
     case search(query: String, limit: Int)
     case note(path: String)
@@ -24,6 +29,38 @@ enum KiokuEndpoint: Equatable {
         switch self {
         case .today:
             components.path = "/api/today"
+        case .notes:
+            components.path = "/api/notes"
+            items = [("collection", "notes"), ("limit", "500")]
+        case .projects:
+            components.path = "/api/notes"
+            items = [("type", "project")]
+        case .inbox: components.path = "/api/inbox"
+        case .databases: components.path = "/api/databases"
+        case .calendar(let from, let to):
+            guard let start = ISODay.number(from), let end = ISODay.number(to), (0...366).contains(end - start) else {
+                throw KiokuError.invalidRequest
+            }
+            components.path = "/api/calendar"
+            items = [("from", from), ("to", to)]
+        case .database(let path, let view):
+            guard Self.isValidNotePath(path) else { throw KiokuError.invalidRequest }
+            components.path = "/api/database"
+            items = [("path", path)]
+            if let view {
+                guard !view.isEmpty, view.count <= Self.maxQueryLength, !Self.hasControlCharacters(view) else {
+                    throw KiokuError.invalidRequest
+                }
+                items.append(("view", view))
+            }
+        case .assistantStatus: components.path = "/api/assistant/status"
+        case .assistantEngine: components.path = "/api/assistant/engine"
+        case .assistantActions: components.path = "/api/assistant/actions"
+        case .assistantConversations: components.path = "/api/assistant/conversations"
+        case .assistantConversation(let id):
+            components.path = "/api/assistant/conversation"
+            guard !id.isEmpty, id.count <= 120, !Self.hasControlCharacters(id) else { throw KiokuError.invalidRequest }
+            items.append(("id", id))
         case .tasks(let statuses):
             components.path = "/api/tasks"
             guard !statuses.contains(.unknown) else { throw KiokuError.invalidRequest }
@@ -34,9 +71,11 @@ enum KiokuEndpoint: Equatable {
             guard !text.isEmpty, text.count <= Self.maxQueryLength, !Self.hasControlCharacters(text), (1...100).contains(limit) else { throw KiokuError.invalidRequest }
             items.append(("q", text))
             items.append(("limit", String(limit)))
+            items.append(("collection", "notes"))
         case .note(let path):
             components.path = "/api/note"
             guard Self.isValidNotePath(path) else { throw KiokuError.invalidRequest }
+            guard !Self.isLegacyMemory(path) else { throw KiokuError.notFound }
             items.append(("path", path))
         case .resolve(let name):
             components.path = "/api/resolve"
@@ -54,6 +93,10 @@ enum KiokuEndpoint: Equatable {
     }
 
     // MARK: validación
+
+    static func isLegacyMemory(_ path: String) -> Bool {
+        path.lowercased() == "kio/memoria.md"
+    }
 
     /// Ruta relativa de una nota: termina en `.md`, sin segmentos `..` ni ocultos, sin barra inicial ni caracteres de control.
     static func isValidNotePath(_ path: String) -> Bool {

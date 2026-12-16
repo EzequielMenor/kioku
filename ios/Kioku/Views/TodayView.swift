@@ -3,28 +3,81 @@ import SwiftUI
 struct TodayView: View {
     @ObservedObject var model: TodayModel
     @EnvironmentObject private var outbox: OutboxModel
+    @EnvironmentObject private var workspace: WorkspaceRouter
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        Group {
+        List {
+            entry
+            queued
             if let today = model.output {
                 content(today)
             } else if let error = model.error {
-                FullScreenFailure(error: error) { await model.load() }
+                Section { LoadFailureView(error: error) { Task { await model.load() } } }
             } else {
-                LoadingView()
+                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Color.kiokuPaper.ignoresSafeArea())
+        .refreshable { await model.load() }
         .navigationTitle("Hoy")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { CaptureButton() } }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("記  Kioku").font(.system(.headline, design: .serif)).foregroundStyle(Color.kiokuInk)
+                    .accessibilityLabel("Kioku")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { workspace.panel = .settings } label: {
+                    Image(systemName: outbox.attentionCount > 0 ? "exclamationmark.icloud" : "gearshape")
+                }
+                .accessibilityLabel("Ajustes y sincronización")
+            }
+        }
         .task { if model.output == nil { await model.load() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, model.output != nil { Task { await model.load() } }
         }
     }
 
+    private var entry: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(ISODay.human(model.output?.date ?? ISODay.today()).capitalizedFirst)
+                .font(.system(.title, design: .serif, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            let layout = typeSize > .large ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                Button { workspace.capture = .idea } label: {
+                    Label("Anotar", systemImage: "square.and.pencil")
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .foregroundStyle(Color.kiokuOnInk)
+                        .background(Color.kiokuInk, in: RoundedRectangle(cornerRadius: 16))
+                }
+                Button { workspace.ask() } label: {
+                    HStack(spacing: 6) {
+                        KioMark().frame(width: 30, height: 30)
+                        Text("Hablar con Kio")
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(Color.kiokuInk)
+                    .background(Color.kiokuInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.plain)
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
+        .listRowSeparator(.hidden)
+    }
+
+    @ViewBuilder
     private func content(_ today: TodayData) -> some View {
-        List {
+        Group {
             if let cachedAt = model.cachedAt {
                 Section { OfflineBanner(cachedAt: cachedAt) }
                     .listRowBackground(Color.clear)
@@ -33,19 +86,13 @@ struct TodayView: View {
             if let error = model.error {
                 Section { LoadFailureView(error: error) { Task { await model.load() } } }
             }
-            queued
-            if let date = today.date, ISODay.number(date) != nil {
-                Section { Text(ISODay.human(date).capitalizedFirst).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader) }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-            }
             if let focus = today.focus, focus.active { focusSection(focus) }
             nextStep(today)
             pending(today)
             inbox(today.inbox)
             resume(today.resume)
         }
-        .refreshable { await model.load() }
+        .listRowBackground(Color.kiokuPage)
     }
 
     // MARK: secciones
@@ -53,7 +100,9 @@ struct TodayView: View {
     private func focusSection(_ focus: TodayData.Focus) -> some View {
         Section("Foco en marcha") {
             if let path = focus.taskPath, let title = focus.taskTitle {
-                NavigationLink(value: NoteRoute(path: path)) { Label(title, systemImage: "scope") }
+                ItemRow(item: ItemRef(path: path, title: title, kind: .task)) {
+                    Label(title, systemImage: "scope")
+                }
             } else {
                 Label(focus.taskTitle ?? "Estás en foco en el Mac", systemImage: "scope")
             }
@@ -67,7 +116,7 @@ struct TodayView: View {
             Section("Siguiente paso") {
                 HStack(alignment: .top, spacing: 4) {
                     TaskCheckbox(task: task)
-                    NavigationLink(value: NoteRoute(path: suggestion.task.path)) {
+                    ItemRow(item: ItemRef(path: suggestion.task.path, title: task.title, kind: .task, task: task)) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(task.title).font(.headline).strikethrough(isClosed(task))
                         if let project = suggestion.task.projectTitle, !project.isEmpty {
@@ -86,7 +135,7 @@ struct TodayView: View {
                             let option = shown(alternative.task)
                             HStack(alignment: .top, spacing: 4) {
                                 TaskCheckbox(task: option)
-                                NavigationLink(value: NoteRoute(path: alternative.task.path)) {
+                                ItemRow(item: ItemRef(path: alternative.task.path, title: option.title, kind: .task, task: option)) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(option.title).strikethrough(isClosed(option))
                                         if !alternative.reasons.isEmpty {
@@ -104,7 +153,7 @@ struct TodayView: View {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Tu próxima tarea").font(.headline)
-                    Text("No tienes tareas pendientes. Cuando crees alguna en el Mac, la próxima aparecerá aquí.")
+                    Text("No hay una tarea sugerida. Puedes anotar una idea o pedirle a Kio que te ayude a planificar el día.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
@@ -124,6 +173,11 @@ struct TodayView: View {
     @ViewBuilder
     private var queued: some View {
         let captures = outbox.pendingCaptures
+        if outbox.attentionCount > 0 {
+            Button { workspace.panel = .settings } label: {
+                Label("Revisar cambios sin enviar", systemImage: "exclamationmark.icloud")
+            }
+        }
         if !captures.isEmpty {
             Section {
                 ForEach(captures) { capture in
@@ -145,8 +199,10 @@ struct TodayView: View {
         if today.overdue > 0 || today.proposals > 0 {
             Section("Pendiente") {
                 if today.overdue > 0 {
-                    Label(plural(today.overdue, "tarea vencida", "tareas vencidas"), systemImage: "exclamationmark.circle.fill")
-                        .foregroundStyle(.red)
+                    Button { workspace.selection = .tasks } label: {
+                        Label(plural(today.overdue, "tarea vencida", "tareas vencidas"), systemImage: "exclamationmark.circle.fill")
+                            .foregroundStyle(.red)
+                    }
                 }
                 if today.proposals > 0 {
                     Label(plural(today.proposals, "propuesta por revisar en el Mac", "propuestas por revisar en el Mac"), systemImage: "sparkles")
@@ -160,10 +216,12 @@ struct TodayView: View {
         if inbox.count > 0 {
             Section {
                 ForEach(inbox.items) { item in
-                    NavigationLink(value: NoteRoute(path: item.path)) { Label(item.title, systemImage: "tray") }
+                    ItemRow(item: ItemRef(path: item.path, title: item.title, kind: .unknown)) {
+                        Label(item.title, systemImage: "tray")
+                    }
                 }
                 if inbox.count > inbox.items.count {
-                    Text("y \(inbox.count - inbox.items.count) más en el Mac").font(.footnote).foregroundStyle(.secondary)
+                    Button("Ver toda la bandeja") { workspace.openInbox() }
                 }
             } header: {
                 Text(plural(inbox.count, "cosa sin organizar", "cosas sin organizar"))
@@ -176,7 +234,8 @@ struct TodayView: View {
         if !cards.isEmpty {
             Section("Retomar") {
                 ForEach(cards) { card in
-                    NavigationLink(value: NoteRoute(path: card.project.path)) {
+                    ItemRow(item: ItemRef(path: card.project.path, title: card.project.title, kind: .project,
+                                          detail: resumeSubtitle(card))) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(card.project.title).font(.headline)
                             Text(resumeSubtitle(card)).font(.subheadline).foregroundStyle(.secondary)
@@ -196,7 +255,8 @@ struct TodayView: View {
         switch card.idleDays {
         case nil: idle = "sin actividad registrada"
         case 0?: idle = "activo hoy"
-        case let days?: idle = "parado hace \(days) d"
+        case 1?: idle = "ayer"
+        case let days?: idle = "hace \(days) días"
         }
         return "\(idle) · \(plural(card.openTasks, "tarea abierta", "tareas abiertas"))"
     }

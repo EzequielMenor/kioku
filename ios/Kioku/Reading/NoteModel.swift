@@ -24,6 +24,8 @@ struct NoteProperty: Equatable {
 /// Una nota lista para pintar.
 struct NoteContent: Equatable {
     let path: String
+    let text: String
+    let hash: String?
     let title: String
     let blocks: [MarkdownBlock]
     let properties: [NoteProperty]
@@ -32,6 +34,8 @@ struct NoteContent: Equatable {
 
     init(_ data: NoteData) {
         path = data.path
+        text = data.text
+        hash = data.hash
         blocks = Markdown.parse(data.text)
         let heading = blocks.compactMap { block -> String? in
             if case .heading(1, let text) = block { return InlineParser.plain(text) }

@@ -121,13 +121,32 @@ actor ChangeQueue {
                                         state: .pending, receipt: nil, failure: nil, updatedAt: now()))
     }
 
-    /// Prepara el motor para editar texto (fase 3b): `text` es la instantánea completa y `baseHash` el hash del que partió.
+    /// La edición debe partir de la misma versión que estaba visible al abrir el editor.
     @discardableResult
-    func enqueueEdit(path: String, title: String, text: String, baseHash: String) throws -> PendingChange {
+    func enqueueEdit(path: String, title: String, text: String, baseHash: String,
+                     expectedPendingID: String? = nil) throws -> PendingChange {
         guard KiokuEndpoint.isValidNotePath(path), Self.isHash(baseHash) else { throw QueueError.invalid }
         try requireWritable()
+        let predecessor = chainablePredecessor(at: path)
+        var hash = baseHash
+        if predecessor?.opId != expectedPendingID {
+            // Si volvió la red mientras escribías, solo vale el recibo de aquella misma edición.
+            guard let expectedPendingID, let last = changes.last(where: { $0.path == path }),
+                  last.opId == expectedPendingID, last.kind == .edit, last.state == .applied,
+                  let receipt = last.receipt, receipt.path == path, Self.isHash(receipt.hash) else {
+                throw QueueError.refused("La nota tiene cambios pendientes distintos de los que abriste. Vuelve a abrirla antes de guardar.")
+            }
+            hash = receipt.hash
+        } else if let predecessor {
+            guard predecessor.kind != .task else {
+                throw QueueError.refused("Esta nota tiene un cambio pendiente en una tarea. Espera a que se envíe antes de editarla.")
+            }
+            guard predecessor.baseHash == baseHash else {
+                throw QueueError.refused("La nota cambió desde que abriste el editor. Recárgala antes de guardar.")
+            }
+        }
         return try append(PendingChange(opId: newID(), kind: .edit, createdAt: now(), path: path, title: title, status: nil,
-                                        text: text, baseHash: baseHash, predecessor: chainablePredecessor(at: path)?.opId, attempted: false,
+                                        text: text, baseHash: hash, predecessor: predecessor?.opId, attempted: false,
                                         state: .pending, receipt: nil, failure: nil, updatedAt: now()))
     }
 

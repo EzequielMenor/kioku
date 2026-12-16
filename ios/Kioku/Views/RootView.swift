@@ -27,10 +27,12 @@ struct RootView: View {
                 NavigationStack { NameDeviceView(model: model, link: link) }
             case .connected(let connection):
                 MainTabView(model: model, connection: connection, localData: localData)
+                    .id(connection.storageID)
             case .retiring:
                 RetiringView(model: model)
             }
         }
+        .tint(.kiokuInk)
         .privacyShield()
         .task { model.start() }
     }

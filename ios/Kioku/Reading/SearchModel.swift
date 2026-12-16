@@ -59,7 +59,7 @@ final class SearchModel: ObservableObject {
         do {
             let hits = try await reader.read(.search(query: text, limit: Self.limit), as: LossyList<SearchHit>.self).items
             guard mine == generation else { return }
-            results = hits
+            results = hits.filter { LibraryModel.isLibraryNote(path: $0.path, type: $0.type) }
             answeredQuery = text
         } catch {
             guard mine == generation else { return }

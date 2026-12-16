@@ -14,6 +14,8 @@ final class SyncedReader: ObservableObject, KiokuReader {
         self.now = now
     }
 
+    func recentNotes() async -> [NoteData] { await replica.recentNotes() }
+
     func read<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> T {
         try await readSnapshot(endpoint, as: type).value
     }

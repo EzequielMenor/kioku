@@ -30,7 +30,7 @@ struct ConnectedView: View {
             } header: {
                 Text("Conexión")
             } footer: {
-                Text("Lo que capturas o marcas como hecho en el iPhone se guarda aquí y se envía al Mac cuando hay conexión. Para editar el texto de las notas, usa el Mac.")
+                Text("Las ideas, ediciones y casillas de tareas se sincronizan al recuperar la conexión. Para crear una nota o tarea, consultar la agenda o hablar con Kio necesitas el Mac disponible.")
             }
 
             pendingSection

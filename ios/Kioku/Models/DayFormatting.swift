@@ -91,6 +91,7 @@ enum NoteTypeLabel {
         case "database": return "Base"
         case "block": return "Bloque"
         case "area": return "Área"
+        case "event": return "Evento"
         default: return nil
         }
     }

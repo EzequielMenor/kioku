@@ -25,7 +25,6 @@ final class OutboxModel: ObservableObject {
     @Published private(set) var rowRefresh = 0
     /// Sube cuando termina la recarga pedida por `rowRefresh`: las filas vuelven a registrar la copia con la que se pintan.
     @Published private(set) var repaintGeneration = 0
-    @Published var isCapturePresented = false
 
     private let queue: ChangeQueue
     private let replica: ReplicaStore?
@@ -196,6 +195,16 @@ final class OutboxModel: ObservableObject {
     func setTask(path: String, title: String, to status: TaskState) async -> Bool {
         // La base del cambio es la copia de la nota que el usuario tenía; sin copia, la cola la pide al Mac (como la web).
         await enqueueTask(path: path, title: title, status: status, base: await noteBase(path))
+    }
+
+    /// Encola la nota completa contra la copia exacta y el hash que se mostraron en el editor.
+    func enqueueEdit(path: String, title: String, text: String, baseHash: String,
+                     expectedPendingID: String?) async throws {
+        guard !stopped else { throw CancellationError() }
+        try await queue.enqueueEdit(path: path, title: title, text: text, baseHash: baseHash,
+                                    expectedPendingID: expectedPendingID)
+        await refresh(announce: false)
+        Task { await flush() }
     }
 
     private func enqueueTask(path: String, title: String, status: TaskState, base: NoteBase?) async -> Bool {

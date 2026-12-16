@@ -108,6 +108,155 @@ struct TaskRowView: View {
     }
 }
 
+// MARK: - ficha de un elemento
+
+/// Lo que se sabe de un elemento de una lista antes de abrirlo: qué es, cómo se llama y qué se puede hacer con él.
+struct ItemRef: Identifiable, Hashable {
+    enum Kind: String {
+        case note, task, project, event, journal, resource, capture, database, block, area, unknown
+
+        init(type: String?) { self = Kind(rawValue: type ?? "") ?? .unknown }
+
+        var label: String { NoteTypeLabel.text(rawValue) ?? "Sin clasificar" }
+
+        var symbol: String {
+            switch self {
+            case .note: "doc.text"
+            case .task: "checklist"
+            case .project: "folder"
+            case .event: "calendar"
+            case .journal: "book"
+            case .resource: "bookmark"
+            case .capture: "tray"
+            case .database: "tablecells"
+            case .block: "clock"
+            case .area: "square.grid.2x2"
+            case .unknown: "doc"
+            }
+        }
+    }
+
+    let path: String
+    let title: String
+    let kind: Kind
+    var detail: String?
+    /// La tarea, cuando la fila la trae: la ficha puede marcarla sin abrir la nota.
+    var task: TaskItem?
+
+    var id: String { path }
+
+    init(path: String, title: String, kind: Kind, detail: String? = nil, task: TaskItem? = nil) {
+        self.path = path
+        self.title = title
+        self.kind = kind
+        self.detail = detail
+        self.task = task
+    }
+}
+
+/// Ficha de un elemento: qué es y qué se puede hacer con él. Abrir la nota es una opción más, no la única.
+struct ItemSheet: View {
+    let item: ItemRef
+    @EnvironmentObject private var navigator: NoteNavigator
+    @EnvironmentObject private var workspace: WorkspaceRouter
+    @EnvironmentObject private var outbox: OutboxModel
+    @Environment(\.dismiss) private var dismiss
+
+    /// La tarea con el estado que ya pidió el usuario, aunque el cambio aún no haya llegado al Mac.
+    private var shownTask: TaskItem? {
+        guard let task = item.task else { return nil }
+        guard let status = outbox.statusOverrides()[task.path], status != task.status else { return task }
+        return task.with(status: status, doneAt: task.doneAt)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Chip(text: item.kind.label, systemImage: item.kind.symbol, tint: Color.kiokuInk)
+                        if let task = shownTask {
+                            TaskRowView(task: task, today: ISODay.today())
+                        } else {
+                            Text(item.title).font(.headline)
+                            if let detail = item.detail, !detail.isEmpty {
+                                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                }
+                Section("Opciones") {
+                    Button { openNote() } label: { Label("Abrir nota", systemImage: "doc.text") }
+                    if let task = shownTask {
+                        Button { toggle(task) } label: {
+                            Label(closed(task) ? "Marcar como por hacer" : "Marcar como hecha",
+                                  systemImage: closed(task) ? "circle" : "checkmark.circle")
+                        }
+                    }
+                    Button { askKio() } label: { Label("Preguntar a Kio", systemImage: "sparkles") }
+                }
+            }
+            .navigationTitle(item.kind.label)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { dismiss() } } }
+        }
+        .privacyShield()
+        .task(id: "\(shownTask?.path ?? "")|\(shownTask?.status.rawValue ?? "")|\(outbox.repaintGeneration)") {
+            if let task = shownTask { await outbox.rowAppeared(task) }
+        }
+    }
+
+    private func closed(_ task: TaskItem) -> Bool { task.status == .done || task.status == .dropped }
+
+    private func openNote() {
+        navigator.open(item.path)
+        dismiss()
+    }
+
+    private func askKio() {
+        workspace.ask(about: item.path)
+        dismiss()
+    }
+
+    private func toggle(_ task: TaskItem) {
+        Task {
+            if await outbox.toggle(task) != nil { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        }
+    }
+}
+
+/// Fila de lista que abre la ficha de su elemento en vez de saltar a la nota.
+struct ItemRow<Content: View>: View {
+    let item: ItemRef
+    let content: Content
+    @State private var isPresented = false
+
+    init(item: ItemRef, @ViewBuilder content: () -> Content) {
+        self.item = item
+        self.content = content()
+    }
+
+    var body: some View {
+        Button { isPresented = true } label: {
+            HStack(spacing: 8) {
+                content
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Abre las opciones de \(item.kind.label.lowercased())")
+        .sheet(isPresented: $isPresented) { ItemSheet(item: item) }
+    }
+}
+
 /// Reparte sus hijos en líneas y baja a la siguiente cuando no caben (con textos grandes no se recorta nada).
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6

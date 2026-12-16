@@ -5,6 +5,7 @@ import Foundation
 final class StubURLProtocol: URLProtocol {
     enum Reply {
         case response(status: Int, headers: [String: String], body: Data)
+        case chunks(headers: [String: String], [Data])
         case redirect(to: URL)
         case failure(URLError)
     }
@@ -34,6 +35,11 @@ final class StubURLProtocol: URLProtocol {
             let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+        case .chunks(let headers, let chunks):
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            for chunk in chunks { client?.urlProtocol(self, didLoad: chunk) }
             client?.urlProtocolDidFinishLoading(self)
         case .redirect(let target):
             let response = HTTPURLResponse(url: url, statusCode: 302, httpVersion: "HTTP/1.1", headerFields: ["Location": target.absoluteString])!
