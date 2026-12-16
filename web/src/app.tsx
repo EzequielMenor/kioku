@@ -910,7 +910,7 @@ function AiPanel({ rev, say, guard }: { rev: number; say: Say; guard: Guard }) {
   const { data: st } = useApi<AiStatus>("/api/ai", rev);
   const [prev, setPrev] = useState<AiPayload | null>(null);
   if (!st) return null;
-  if (!st.configured) return <p class="muted small">IA de un modelo real: opcional y desactivada. Para usar tu modelo local o una API: <code>kioku ai config &lt;url&gt; &lt;modelo&gt;</code>.</p>;
+  if (!st.configured) return <p class="muted small">Clasificar la Bandeja con un modelo es otra función, aparte de Kio, y está desactivada. Para activarla desde la terminal: <code>kioku ai config &lt;url&gt; &lt;modelo&gt;</code>.</p>;
   const look = () => guard(async () => {
     const r = await api<AiPayload | null>("GET", "/api/ai/preview");
     if (!r) say("Nada que enviar: la Bandeja está vacía o ya tiene propuestas del modelo.");
@@ -923,8 +923,9 @@ function AiPanel({ rev, say, guard }: { rev: number; say: Say; guard: Guard }) {
   });
   return (
     <>
-      <div class="row"><button onClick={() => void look()}>Clasificar la Bandeja con IA ({st.model})…</button>
+      <div class="row"><button onClick={() => void look()}>Clasificar la Bandeja con un modelo ({st.model})…</button>
         <span class={`chip ${st.local ? "" : "bad"}`}>{st.local ? "modelo local" : "API remota"}</span></div>
+      <p class="muted small">Es una función independiente de Kio: clasifica la Bandeja con el modelo configurado con <code>kioku ai config</code>.</p>
       {prev && (
         <Modal title="Esto es lo que se enviaría" onClose={() => setPrev(null)} wide>
           <p class="small">Destino: <code>{prev.endpoint}</code> · modelo <code>{prev.model}</code> · {plural(prev.captures, "captura", "capturas")}.</p>

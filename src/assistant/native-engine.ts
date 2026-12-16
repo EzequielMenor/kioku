@@ -290,28 +290,57 @@ function toOllamaMessages(messages: ChatMessage[]): object[] {
 }
 
 /** Participios de «hacer algo» en el espacio (masculino/femenino, singular/plural). */
-const DONE_VERBS = "(?:cread|guardad|apuntad|añadid|anotad|marcad|registrad|actualizad|convertid|borrad|eliminad|movid|enviad|cambiad|programad|organizad|completad|archivad|renombrad)[oa]s?";
-/** Formas de afirmar un cambio: «he creado», «creada la tarea», «ya está apuntado», «ha sido actualizada», «Listo:», «Hecho,». */
+const DONE_VERBS = "(?:cread|guardad|apuntad|añadid|anotad|marcad|registrad|actualizad|convertid|borrad|eliminad|movid|enviad|cambiad|programad|organizad|completad|archivad|renombrad|editad|reescrit|reemplazad|sustituid|quitad|pausad|reanudad|recordad|olvidad|memorizad|solicitad|propuest)[oa]s?";
+const DONE_PHRASES = `(?:${DONE_VERBS}|tomad[oa]s?\\s+(?:nota|notas))`;
+/** Verbos en infinitivo de acciones reales de Kioku, para detectar anuncios en futuro. */
+const ACTION_VERBS = "(?:crear|guardar|apuntar|añadir|anotar|marcar|registrar|actualizar|convertir|borrar|eliminar|mover|enviar|cambiar|programar|organizar|completar|archivar|renombrar|editar|reescribir|reemplazar|sustituir|quitar|pausar|reanudar|recordar|olvidar|memorizar|solicitar|tomar\\s+nota)";
+const FUTURE_VERBS = "(?:crearé|guardaré|apuntaré|añadiré|anotaré|marcaré|registraré|actualizaré|convertiré|borraré|eliminaré|moveré|enviaré|cambiaré|programaré|organizaré|completaré|archivaré|renombraré|editaré|reescribiré|reemplazaré|sustituiré|quitaré|pausaré|reanudaré|recordaré|olvidaré|memorizaré|solicitaré|tomaré\\s+nota)";
+const STORAGE_CUE = /memoria|recuerdos?|lo que sé de ti|como dato|dato esencial/iu;
+/** Formas de afirmar un cambio o un guardado en memoria: «he creado», «creada la tarea», «ya está apuntado», «ha sido actualizada», «Listo:», «Hecho,». */
 const CLAIM_RES = [
-  new RegExp(`\\b(?:he|hemos)\\s+(?:\\p{L}+\\s+)?${DONE_VERBS}\\b`, "giu"),
-  new RegExp(`(?:^|[.!:;\\n]\\s*)${DONE_VERBS}\\b`, "giu"),
-  new RegExp(`\\b(?:está|están|queda|quedan|quedó|quedaron|ha sido|han sido)\\s+(?:ya\\s+)?${DONE_VERBS}\\b`, "giu"),
+  new RegExp(`\\b(?:he|hemos)\\s+(?:\\p{L}+\\s+)?${DONE_PHRASES}\\b`, "giu"),
+  new RegExp(`(?:^|[.!:;\\n]\\s*)${DONE_PHRASES}\\b`, "giu"),
+  new RegExp(`\\b(?:está|están|queda|quedan|quedó|quedaron|ha sido|han sido)\\s+(?:ya\\s+)?${DONE_PHRASES}\\b`, "giu"),
   /(?:^|[.!\n]\s*)(?:listo|hecho)\s*[:,.!]/giu,
   // Pretérito en primera persona: «ya guardé tus preferencias», «creé la tarea», «programé la rutina».
-  /(?<!\p{L})(?:guardé|creé|apunté|añadí|anoté|marqué|registré|actualicé|convertí|borré|eliminé|moví|envié|cambié|programé|organicé|completé|archivé|renombré|reescribí|edité|recordé)(?!\p{L})/giu,
+  /(?<!\p{L})(?:guardé|creé|apunté|añadí|anoté|marqué|registré|actualicé|convertí|borré|eliminé|moví|envié|cambié|programé|organicé|completé|archivé|renombré|reescribí|edité|recordé|olvidé|memoricé|reemplacé|sustituí|quité|pausé|reanudé|solicité|propuse|tomé\s+nota)(?!\p{L})/giu,
+  // Futuro: «voy a solicitarlo ahora mismo», «crearé la tarea», «lo tendré en cuenta en mi memoria».
+  new RegExp(`(?<!\\p{L})(?:voy|vamos|vas)\\s+(?:ahora(?:\\s+mismo)?\\s+)?a\\s+${ACTION_VERBS}(?:(?:lo|la|los|las|le|les|me|te|nos|se))?(?!\\p{L})`, "giu"),
+  new RegExp(`(?<!\\p{L})(?:${FUTURE_VERBS})(?!\\p{L})`, "giu"),
+  /(?<!\p{L})(?:voy|vamos|vas)\s+(?:ahora(?:\s+mismo)?\s+)?a\s+(?:usar|llamar\s+a)\s+[`'"“]?(?:[a-z]+(?:_[a-z]+)+|remember|forget|recall|search|propose)(?!\p{L})/giu,
+  /(?<!\p{L})(?:lo\s+)?(?:tendré|tengo|tendremos|tenemos)\s+en\s+cuenta[^.!?\n]{0,80}\b(?:memoria|recuerdos?|lo que sé de ti|como dato)(?!\p{L})/giu,
+  /(?<!\p{L})(?:guardo|apunto|anoto|registro|memorizo|recuerdo)[^.!?\n]{0,100}\b(?:memoria|recuerdos?|lo que sé de ti|como dato(?: esencial)?)(?!\p{L})/giu,
+  /(?<!\p{L})(?:tomo|tomamos)\s+nota(?!\p{L})/giu,
 ];
+/** Mensaje de una respuesta cancelada: conserva lo que ya se había mostrado y lo marca como cancelada. */
+const cancelledText = (partial = ""): string => {
+  const p = partial.trim();
+  return p ? `${p}\n\n(Consulta cancelada.)` : "Consulta cancelada.";
+};
+
 /**
- * Lo que el modelo dice haber hecho. No cuentan las negaciones de la misma cláusula («no he creado…», «ninguno ha sido
- * marcado») ni las descripciones («los que están registrados son…»).
+ * Lo que el modelo dice haber hecho (o que hará) en Kioku. No cuentan las negaciones de la misma cláusula («no he creado…»,
+ * «ninguno ha sido marcado»), las preguntas («¿lo he recordado bien?») ni las descripciones («los que están registrados son…»).
+ * «He recordado que…» puede ser un recuerdo normal al contestar sobre datos: solo cuenta como guardado si habla de la memoria
+ * o si quien preguntó pidió guardar algo (`expectingStorage`).
  */
-export function claimsAction(text: string): boolean {
+export function claimsAction(text: string, o: { expectingStorage?: boolean } = {}): boolean {
   for (const re of CLAIM_RES) {
     for (const m of text.matchAll(re)) {
       const start = m.index + (m[0].length - m[0].replace(/^[.!:;\n\s]+/, "").length);
+      const end = m.index + m[0].length;
+      let from = 0;
+      for (let k = start - 1; k >= 0; k--) if (".!?\n".includes(text[k])) { from = k + 1; break; }
+      let to = text.length;
+      for (let k = end; k < text.length; k++) if (".!?\n".includes(text[k])) { to = k + 1; break; }
+      const sentence = text.slice(from, to);
+      if (/[?¿]/.test(sentence)) continue;
       const before = text.slice(0, start);
       const clause = before.slice(Math.max(...[".", ",", ";", ":", "!", "?", "\n"].map((c) => before.lastIndexOf(c))) + 1).toLowerCase();
-      if (/(?<!\p{L})(?:no|nunca|ningún|ninguno|ninguna|nada)(?!\p{L})/u.test(clause)) continue;
+      if (/(?<!\p{L})(?:no|nunca|ningún|ninguno|ninguna|nada|tampoco)(?!\p{L})/u.test(clause)) continue;
       if (/(?<!\p{L})que\s+$/u.test(clause)) continue;
+      // «He recordado que tienes una tarea» = lo recuerda de tus datos, no que lo haya guardado en memoria.
+      if ((/\b(?:he|hemos)\s+(?:\p{L}+\s+)?recordad|\brecordé\b/iu.test(m[0])) && /^\s+que\b/iu.test(text.slice(end)) && !STORAGE_CUE.test(sentence) && !o.expectingStorage) continue;
       return true;
     }
   }
@@ -560,6 +589,9 @@ export class NativeEngine implements AssistantEngine {
 
     const deadline = Date.now() + (this.o.totalMs ?? 1_200_000);
     const maxTurns = this.o.maxTurns ?? 60;
+    const asking = /[?¿]/.test(i.message) || /^\s*(?:qu[eé]|cu[aá]l|c[oó]mo|cu[aá]nt[oa]s?|d[oó]nde|cu[aá]ndo|qui[eé]n|qui[eé]nes)\b/iu.test(i.message);
+    const storageRequest = /(?<!\p{L})(?:recuerda|recuerdes|recuerden|recordar|olvida|olvides|olviden|olvidar|memoriza|memorices|memorizar|guarda(?:lo|la|los|las|esto)?|apunta(?:lo|la|los|las)?|anota(?:lo|la|los|las)?|toma(?:r)?\s+nota|remember|forget)(?!\p{L})/iu.test(i.message);
+    const expectingStorage = storageRequest || !asking;
     let answer = "";
     /** Cambios que de verdad se aplicaron en esta consulta (o propuestas creadas): la base para no aceptar afirmaciones vacías. */
     const done: string[] = [];
@@ -590,6 +622,8 @@ export class NativeEngine implements AssistantEngine {
       const afterNudge = prev?.role === "user" && typeof prev.content === "string" && prev.content.startsWith("[Aviso automático de Kioku]");
       compactToolResults(messages);
       const res = await this.complete(cfg, messages, last ? undefined : tools, deadline, i, plainNext ? false : undefined);
+      // Si se detuvo mientras el modelo cerraba la respuesta, no se da por buena una respuesta a medias.
+      if (i.signal?.aborted) throw new Error(cancelledText(stripThinking(res.content)));
       if (res.usage) {
         usage.input += res.usage.input;
         usage.output += res.usage.output;
@@ -617,7 +651,7 @@ export class NativeEngine implements AssistantEngine {
         if (announced && !acted && !cut && !last && !retriedPlain) {
           retriedPlain = true;
           plainNext = true;
-          if (answer && !claimsAction(answer)) keepIfNoCall = answer;
+          if (answer && !claimsAction(answer, { expectingStorage })) keepIfNoCall = answer;
           messages.push({ role: "assistant", content: answer || null }, { role: "user", content: `[Aviso automático de Kioku] Has pensado en usar ${announced}, pero no lo has llamado, así que no se ha hecho nada. Si el usuario te lo pidió o te cuenta algo que se guarda (un hábito hecho, una lectura, algo por hacer, un dato), llámalo ahora sin preguntar. Si solo preguntaba, responde sin afirmar que está hecho.` });
           continue;
         }
@@ -630,15 +664,15 @@ export class NativeEngine implements AssistantEngine {
           messages.push({ role: "user", content: onlyMemory ? MEMORY_EMPTY_NUDGE : EMPTY_NUDGE });
           continue;
         }
-        if (!nudged && !last && !cut && ((!done.length && claimsAction(answer)) || (!answer && (!acted || onlyMemory)))) {
+        if (!nudged && !last && !cut && ((!done.length && claimsAction(answer, { expectingStorage })) || (!answer && (!acted || onlyMemory)))) {
           nudged = true;
           if (!answer && (toolsRan || onlyMemory) && cfg.settings.provider === "ollama") plainNext = true;
           messages.push({ role: "assistant", content: answer || null }, { role: "user", content: answer ? NO_ACTION_NUDGE : onlyMemory ? MEMORY_EMPTY_NUDGE : EMPTY_NUDGE });
           continue;
         }
-        if (!done.length && claimsAction(answer) && !proposed.length) {
-          answer = "No se ha hecho ningún cambio: el asistente dijo haberlo hecho, pero no llegó a usar ninguna herramienta (o no hay una para eso). Revisa la petición o hazlo tú desde Kioku.";
-        } else if (!done.length && proposed.length && (!answer || claimsAction(answer))) {
+        if (!done.length && claimsAction(answer, { expectingStorage }) && !proposed.length) {
+          answer = "No se ha hecho ningún cambio ni se ha guardado nada: el asistente dijo haberlo hecho, pero no llegó a usar ninguna herramienta (o no hay una para eso). Revisa la petición o hazlo tú desde Kioku.";
+        } else if (!done.length && proposed.length && (!answer || claimsAction(answer, { expectingStorage }))) {
           answer = summary();
         } else if (!answer && acted) {
           answer = summary();
@@ -672,6 +706,7 @@ export class NativeEngine implements AssistantEngine {
       throw new Error(`${(e as Error).message}\n\nAntes de cortarse (lo hecho se puede deshacer en «Lo que ha hecho Kio»):\n${summary()}`);
     }
 
+    if (i.signal?.aborted) throw new Error(cancelledText(answer));
     const keep = [...history, { role: "user" as const, content: i.message.slice(0, HISTORY_CHARS) + attachmentNote(files) }, { role: "assistant" as const, content: answer.slice(0, HISTORY_CHARS) }].slice(-HISTORY_MESSAGES);
     await fs.mkdir(path.dirname(sessionFile), { recursive: true });
     await fs.writeFile(sessionFile, JSON.stringify({ conversation: i.conversation, messages: keep }, null, 2) + "\n", { mode: 0o600 });
@@ -799,6 +834,7 @@ export class NativeEngine implements AssistantEngine {
     let timer = setTimeout(() => abort("first"), Math.min(left, this.o.firstByteMs ?? 120_000));
     const beat = () => { clearTimeout(timer); timer = setTimeout(() => abort("idle"), this.o.idleMs ?? 60_000); };
     let produced = false;
+    let shown = "";
     try {
       // Ollama por su API nativa: es la única que respeta `num_ctx` (por «chat completions» se queda en 4096 tokens y corta).
       const ollama = cfg.settings.provider === "ollama";
@@ -840,7 +876,7 @@ export class NativeEngine implements AssistantEngine {
         if (!r.body) throw new Transient("El modelo cerró la conexión sin responder.");
         return await readOllamaStream(r.body as unknown as AsyncIterable<Uint8Array>, {
           activity: beat,
-          text: (t) => { produced = true; i.onEvent?.({ type: "delta", text: t } satisfies EngineEvent); },
+          text: (t) => { produced = true; shown += t; i.onEvent?.({ type: "delta", text: t } satisfies EngineEvent); },
           reasoning: (t) => i.onEvent?.({ type: "reasoning", text: t }),
         });
       }
@@ -850,18 +886,18 @@ export class NativeEngine implements AssistantEngine {
         const spent = turnUsage(j.usage);
         const m = j.choices?.[0]?.message ?? {};
         const content = m.content ?? "";
-        if (stripThinking(content)) i.onEvent?.({ type: "delta", text: stripThinking(content) });
+        if (stripThinking(content)) { shown += stripThinking(content); i.onEvent?.({ type: "delta", text: stripThinking(content) }); }
         return { content, toolCalls: (m.tool_calls ?? []).map((c, n) => ({ id: c.id || `call-${n}`, type: "function" as const, function: { name: c.function?.name ?? "", arguments: typeof c.function?.arguments === "string" ? c.function.arguments : JSON.stringify(c.function?.arguments ?? {}) } })).filter((c) => c.function.name), finish: null, ...(spent ? { usage: spent } : {}) };
       }
       if (!r.body) throw new Transient("El modelo cerró la conexión sin responder.");
       return await readCompletionStream(r.body as unknown as AsyncIterable<Uint8Array>, {
         activity: beat,
-        text: (t) => { produced = true; i.onEvent?.({ type: "delta", text: t } satisfies EngineEvent); },
+        text: (t) => { produced = true; shown += t; i.onEvent?.({ type: "delta", text: t } satisfies EngineEvent); },
         reasoning: (t) => i.onEvent?.({ type: "reasoning", text: t }),
       });
     } catch (e) {
       if (e instanceof Transient || e instanceof Fatal) throw e;
-      if (why === "user") throw new Fatal("Consulta cancelada.");
+      if (why === "user") throw new Fatal(cancelledText(shown));
       if (why === "total") throw new Fatal("El asistente tardó demasiado y se canceló.");
       if (why === "first") throw new Fatal(`${this.where(cfg)} no empezó a responder a tiempo. Si el modelo se estaba cargando, vuelve a intentarlo en unos segundos.`);
       if (why === "idle") throw new Transient(`${this.where(cfg)} dejó de responder a mitad de la respuesta.`);

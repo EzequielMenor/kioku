@@ -14,19 +14,28 @@ export class FakeEngine implements AssistantEngine {
   }
 
   async ask(i: AskInput): Promise<{ answer: string }> {
+    if (i.signal?.aborted) throw new Error("Consulta cancelada.");
     const tool = async (name: string, args: unknown = {}) => {
       const r = await fetch(`${i.daemonUrl}/api/assistant/tools/call`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${i.session.token}` }, body: JSON.stringify({ name, args }),
       });
       return (await r.json()) as { text: string; isError?: boolean; undoId?: string };
     };
+    let shown = "";
+    const cancelled = () => new Error(shown.trim() ? `${shown.trim()}\n\n(Consulta cancelada.)` : "Consulta cancelada.");
     const pause = (ms = 700) => new Promise<void>((resolve, reject) => {
+      if (i.signal?.aborted) return reject(cancelled());
       const t = setTimeout(resolve, ms);
-      i.signal?.addEventListener("abort", () => { clearTimeout(t); reject(new Error("Consulta cancelada.")); }, { once: true });
+      i.signal?.addEventListener("abort", () => { clearTimeout(t); reject(cancelled()); }, { once: true });
     });
     /** Entrega la respuesta por fragmentos, como un modelo en streaming. */
     const say = async (answer: string) => {
-      for (const word of answer.split(/(?<=\s)/)) { i.onEvent?.({ type: "delta", text: word }); await pause(35); }
+      for (const word of answer.split(/(?<=\s)/)) {
+        if (i.signal?.aborted) throw cancelled();
+        shown += word;
+        i.onEvent?.({ type: "delta", text: word });
+        await pause(35);
+      }
       return { answer };
     };
     i.onEvent?.({ type: "thinking" });

@@ -529,6 +529,174 @@ test("detector de afirmaciones: reconoce «Creada la tarea…», «ya está apun
   assert.ok(claimsAction("Como no existía, he creado la nota."), "la negación de otra frase no cuenta");
 });
 
+test("detector de afirmaciones: reconoce memoria (recordar, olvidar, memorizar, tomar nota), otros verbos de herramientas y anuncios en futuro", async () => {
+  const { claimsAction } = await import("../src/assistant/native-engine.ts");
+  for (const yes of [
+    "He recordado tu alergia a los frutos secos en mi memoria como dato esencial.",
+    "He recordado tu preferencia sobre el café en mi memoria: «Me gusta el café sin azúcar».",
+    "He olvidado que soy celíaco.",
+    "Olvidé tu preferencia del café.",
+    "He memorizado que me gusta el té.",
+    "Memoricé tu horario.",
+    "He tomado nota de tu alergia.",
+    "Tomé nota de que prefieres respuestas breves.",
+    "Queda recordado que eres alérgico.",
+    "Lo tendré en cuenta en mi memoria.",
+    "He editado la nota.",
+    "He reescrito la nota.",
+    "He sustituido el texto.",
+    "He quitado la rutina.",
+    "Pausé la rutina.",
+    "He solicitado el borrado de la nota.",
+    "Voy a solicitarlo ahora mismo.",
+    "Crearé la tarea «Llamar al fontanero».",
+    "Tomaré nota de tu alergia.",
+    "Guardo tu alergia a los frutos secos en mi memoria como dato esencial.",
+    "Tomo nota de tu alergia.",
+  ]) assert.ok(claimsAction(yes), yes);
+  for (const no of [
+    "¿lo he recordado bien?",
+    "He recordado que tienes una tarea.",
+    "No he recordado tu alergia.",
+    "No he olvidado tu preferencia.",
+    "¿Voy a crear una tarea?",
+    "No voy a crear ninguna tarea.",
+    "Esto es lo que he guardado en memoria.",
+    "Lo tendré en cuenta para la próxima.",
+    "Voy a explicarte cómo se crea una tarea.",
+  ]) assert.ok(!claimsAction(no), no);
+  assert.ok(claimsAction("He recordado que eres alérgico.", { expectingStorage: true }), "si pidió guardar, «he recordado que…» es una confirmación");
+});
+
+test("honestidad: «he recordado» sin llamar a remember se avisa y, si insiste, dice que no se ha guardado nada", async () => {
+  const s = await setupOllama([
+    { content: "He recordado tu alergia a los frutos secos en mi memoria como dato esencial." },
+    { content: "He recordado tu alergia a los frutos secos en mi memoria como dato esencial." },
+  ]);
+  try {
+    const r = await s.ask("Recuerda que soy alérgico a los frutos secos.");
+    assert.equal(r.status, 200);
+    assert.equal(s.model.requests.length, 2);
+    assert.match(JSON.stringify(s.model.requests[1].body.messages.at(-1)), /no has ejecutado ninguna herramienta/i);
+    assert.equal(s.j.memory.list().total, 0);
+    assert.match(r.json.answer, /no se ha hecho ningún cambio/i);
+    assert.match(r.json.answer, /guardado nada/i);
+  } finally { await s.done(); }
+});
+
+test("honestidad: «Guardo… en mi memoria» sin llamar a remember también se avisa y no se da por guardado", async () => {
+  const s = await setupOllama([
+    { content: "Guardo tu alergia a los frutos secos en mi memoria como dato esencial." },
+    { content: "Guardo tu alergia a los frutos secos en mi memoria como dato esencial." },
+  ]);
+  try {
+    const r = await s.ask("Recuerda que soy alérgico a los frutos secos.");
+    assert.equal(r.status, 200);
+    assert.equal(s.model.requests.length, 2);
+    assert.match(JSON.stringify(s.model.requests[1].body.messages.at(-1)), /no has ejecutado ninguna herramienta/i);
+    assert.equal(s.j.memory.list().total, 0);
+    assert.match(r.json.answer, /no se ha hecho ningún cambio/i);
+  } finally { await s.done(); }
+});
+
+test("honestidad: tras el aviso, si el modelo llama a remember no hay falso aviso y el recuerdo queda guardado", async () => {
+  const s = await setupOllama([
+    { content: "He recordado que soy alérgico a los frutos secos." },
+    { tool_calls: [{ name: "remember", args: { section: "Sobre ti", text: "Es alérgico a los frutos secos", essential: true } }] },
+    { content: "Hecho: lo he guardado en tu memoria." },
+  ]);
+  try {
+    const r = await s.ask("Recuerda que soy alérgico a los frutos secos.");
+    assert.equal(r.status, 200);
+    assert.equal(s.model.requests.length, 3);
+    assert.match(JSON.stringify(s.model.requests[1].body.messages.at(-1)), /no has ejecutado ninguna herramienta/i);
+    assert.equal(s.j.memory.list().total, 1);
+    assert.doesNotMatch(r.json.answer, /no se ha hecho ningún cambio/i);
+    assert.match(r.json.answer, /memoria/i);
+  } finally { await s.done(); }
+});
+
+test("«He recordado que tienes una tarea» al contestar sobre datos no dispara el aviso", async () => {
+  const s = await setupOllama([
+    { tool_calls: [{ name: "list_tasks", args: {} }] },
+    { content: "He recordado que tienes una tarea pendiente." },
+  ]);
+  try {
+    await s.j.createTask({ title: "Pagar el agua" });
+    const r = await s.ask("¿Qué tareas tengo?");
+    assert.equal(r.status, 200);
+    assert.equal(s.model.requests.length, 2);
+    assert.equal(r.json.answer, "He recordado que tienes una tarea pendiente.");
+  } finally { await s.done(); }
+});
+
+test("si el modelo anuncia en futuro una acción y no llama a ninguna herramienta, se reintenta y luego la hace", async () => {
+  const s = await setupOllama([
+    { content: "Voy a solicitarlo ahora mismo." },
+    { tool_calls: [{ name: "create_task", args: { title: "Llamar al fontanero" } }] },
+    { content: "Hecho: tarea «Llamar al fontanero» creada." },
+  ]);
+  try {
+    const r = await s.ask("Crea una tarea llamada Llamar al fontanero.");
+    assert.equal(r.status, 200);
+    assert.equal(s.model.requests.length, 3);
+    assert.match(JSON.stringify(s.model.requests[1].body.messages.at(-1)), /no has ejecutado ninguna herramienta/i);
+    assert.ok(s.j.index.tasks({}).some((t) => t.title === "Llamar al fontanero"));
+    assert.equal(r.json.actions.length, 1);
+    assert.equal(r.json.answer, "Hecho: tarea «Llamar al fontanero» creada.");
+  } finally { await s.done(); }
+});
+
+test("si insiste en anunciar en futuro sin herramientas, la respuesta avisa de que no se ha hecho nada", async () => {
+  const s = await setupOllama([
+    { content: "Voy a solicitarlo ahora mismo." },
+    { content: "Voy a solicitarlo ahora mismo." },
+  ]);
+  try {
+    const r = await s.ask("Borra la tarea Prueba.");
+    assert.equal(r.status, 200);
+    assert.equal(s.model.requests.length, 2);
+    assert.match(r.json.answer, /no se ha hecho ningún cambio/i);
+  } finally { await s.done(); }
+});
+
+test("detener con texto parcial deja la respuesta marcada como cancelada", async () => {
+  let cancel = () => undefined;
+  const enc = new TextEncoder();
+  const fetchFn: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/models")) return Response.json({ data: [{ id: "qwen-test" }] });
+    if (url.endsWith("/chat/completions")) {
+      const body = new ReadableStream<Uint8Array>({
+        async start(c) {
+          c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "Revisando tu espacio:" } }] })}\n\n`));
+          await new Promise((r) => setTimeout(r, 20));
+          cancel();
+          await new Promise((r) => setTimeout(r, 20));
+          c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`));
+          c.enqueue(enc.encode("data: [DONE]\n\n"));
+          c.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+    return fetch(input, init);
+  };
+  const s = await setup([], { engineOpts: { fetchFn } });
+  cancel = () => { s.srv.companion.cancel(); };
+  try {
+    const r = await s.ask("Revisa mi espacio");
+    assert.equal(r.status, 502);
+    assert.match(r.json.error, /cancelada/i);
+    const conv = await s.srv.companion.conversation();
+    const last = conv.messages.at(-1)!;
+    assert.equal(last.role, "assistant");
+    assert.equal(last.error, true);
+    assert.match(last.text, /Revisando tu espacio:/);
+    assert.match(last.text, /cancelada/i);
+  } finally { await s.done(); }
+});
+
 test("si se acaba el tiempo después de hacer cambios, el error dice lo que sí se hizo", async () => {
   const s = await setupOllama([
     { tool_calls: [{ name: "create_task", args: { title: "Llamar al electricista" } }] },
