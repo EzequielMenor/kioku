@@ -235,9 +235,16 @@ function App() {
 
   const toggleFocus = async () => {
     if (focus?.active) { setOverlay("endfocus"); return; }
+    const today = counts ?? await guard(() => api<TodayView>("GET", "/api/today"));
+    if (!today) return;
+    const next = today.suggestion?.task;
+    if (!next) {
+      say("No hay una tarea sugerida ahora mismo. Abre una tarea o un proyecto y pulsa «Empezar foco» para iniciar una sesión.");
+      return;
+    }
     await guard(async () => {
-      await api("POST", "/api/focus/start", {});
-      say("Foco iniciado. Lo que captures quedará aparcado hasta terminar.");
+      await api("POST", "/api/focus/start", { taskPath: next.path });
+      say(`Foco iniciado en «${next.title}». Lo que captures quedará aparcado hasta terminar.`);
     });
   };
 
@@ -386,13 +393,17 @@ function EndFocus({ focus, onClose, say, guard }: { focus: FocusState; onClose()
   const [cp, setCp] = useState("");
   const [done, setDone] = useState(false);
   const submit = async () => {
-    const r = await guard(() => api<{ minutes: number }>("POST", "/api/focus/end", { checkpoint: cp.trim() || undefined, done }));
-    if (r) { say(`Foco terminado (${r.minutes} min).${cp.trim() ? " Checkpoint guardado." : ""}`); onClose(); }
+    const cpText = cp.trim();
+    const r = await guard(() => api<{ minutes: number }>("POST", "/api/focus/end", { checkpoint: cpText || undefined, done }));
+    if (!r) return;
+    const note = !cpText ? "" : focus.projectPath ? " Checkpoint guardado." : " Checkpoint no guardado: la tarea no tiene proyecto.";
+    say(`Foco terminado (${r.minutes} min).${note}`);
+    onClose();
   };
   return (
     <Modal title="Terminar foco" onClose={onClose}>
       <p class="muted">Deja una nota para tu yo futuro: ¿dónde lo dejas y cuál es el siguiente paso?</p>
-      <textarea autofocus rows={3} placeholder="Checkpoint (opcional)…" value={cp} onInput={(e) => setCp(e.currentTarget.value)}
+      <textarea autofocus rows={3} aria-label="Checkpoint" placeholder="Checkpoint (opcional)…" value={cp} onInput={(e) => setCp(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void submit(); }} />
       {focus.taskPath && <label class="check"><input type="checkbox" checked={done} onChange={(e) => setDone(e.currentTarget.checked)} /> Marcar «{focus.taskTitle}» como hecha</label>}
       {!focus.projectPath && cp.trim() && <p class="muted">Sin proyecto asociado: el checkpoint no se guardará.</p>}
@@ -677,8 +688,10 @@ function ProjectView({ path, rev, go, say, guard, focus, onContext, openItem, it
   };
   const addTask = async () => {
     if (!task.trim()) return;
-    const title = r.project.title.includes(" ") ? `@[${r.project.title}]` : `@${r.project.title}`;
-    if (await guard(() => api<CaptureResult>("POST", "/api/capture", { text: `t ${task.trim()} ${title}` }))) setTask("");
+    const r = await guard(() => api<CaptureResult>("POST", "/api/capture", { text: `t ${task.trim()}`, projectPath: path }));
+    if (!r) return;
+    say(`${r.message}${r.warnings.length ? ` · ${r.warnings.join("; ")}` : ""}`);
+    setTask("");
   };
   return (
     <div class="page">

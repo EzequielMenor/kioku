@@ -777,28 +777,34 @@ export class Kioku {
 
   /* ---------------- captura (Quick) ---------------- */
 
-  async capture(input: string): Promise<CaptureResult> {
-    const text = input.trim();
-    if (!text) throw new VaultError("invalid", "Nada que capturar");
+  async capture(input: string, opts: { projectPath?: string | null } = {}): Promise<CaptureResult> {
+    if (!input.trim()) throw new VaultError("invalid", "Nada que capturar");
+    let explicitProject: NoteRow | null = null;
+    if (opts.projectPath !== undefined && opts.projectPath !== null) {
+      const ref = opts.projectPath;
+      const project = typeof ref === "string" && !/[\[\]#|\n\r]/.test(ref) ? this.index.getNote(ref) : null;
+      if (project?.type !== "project") throw new VaultError("invalid", "El proyecto no existe o no es válido");
+      explicitProject = project;
+    }
     const today = this.today_();
-    const p = parseCapture(text, today);
+    const p = parseCapture(input, today);
     if (!p.title) throw new VaultError("invalid", "Nada que capturar");
     const focus = this.focusState();
     const parkedId = focus.active ? focus.id! : null;
     const warnings = p.unparsed.map((u) => `No entendí la fecha «${u}»`);
 
     if (p.kind === "decision") {
-      const proj = this.pickProject(p.projectQuery, focus);
+      const proj = explicitProject ?? this.pickProject(p.projectQuery, focus);
       if (!proj) throw new VaultError("invalid", "¿De qué proyecto? Usa @proyecto o inicia un foco");
       await this.addDecision(proj.path, p.text);
       return { kind: "decision", path: proj.path, message: `Decisión añadida a «${proj.title}»`, parked: false, warnings };
     }
 
     if (p.kind === "task") {
-      const proj = p.projectQuery ? this.findProject(p.projectQuery) : focus.active && focus.projectPath ? this.index.getNote(focus.projectPath) : null;
-      if (p.projectQuery && !proj) warnings.push(`No encontré el proyecto «${p.projectQuery}»`);
+      const proj = explicitProject ?? (p.projectQuery ? this.findProject(p.projectQuery) : focus.active && focus.projectPath ? this.index.getNote(focus.projectPath) : null);
+      if (!explicitProject && p.projectQuery && !proj) warnings.push(`No encontré el proyecto «${p.projectQuery}»`);
       const fm: Record<string, unknown> = { status: "todo" };
-      if (proj) fm.project = `[[${proj.title}]]`;
+      if (proj) fm.project = `[[${proj.path.replace(/\.md$/i, "")}]]`;
       if (p.due) fm.due = p.due;
       if (p.priority) fm.priority = p.priority;
       const note = await this.createNote({ title: p.title, type: "task", fm, parked: parkedId });

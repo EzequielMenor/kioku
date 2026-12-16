@@ -112,7 +112,7 @@ function saveState(): void {
 
 function cleanFileName(title: string): string {
   const s = title
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, " ")
+    .replace(/[<>:"/\\|?*\x00-\x1f#^\[\]]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .replace(/^\.+|\.+$/g, "")
@@ -485,16 +485,24 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
   }
 
   if (route === "/api/capture" && method === "POST") {
-    const input = String(payload.text ?? "").trim();
-    if (!input) throw new ApiError(400, "Nada que capturar");
+    const input = String(payload.text ?? "");
+    if (!input.trim()) throw new ApiError(400, "Nada que capturar");
+    let explicitProject: ParsedEntry | null = null;
+    if (payload.projectPath !== undefined && payload.projectPath !== null) {
+      const ref = payload.projectPath;
+      if (typeof ref !== "string" || /[\[\]#|\n\r]/.test(ref)) throw new ApiError(400, "El proyecto no existe o no es válido");
+      explicitProject = entries.find((e) => e.path === ref && e.type === "project") ?? null;
+      if (!explicitProject) throw new ApiError(400, "El proyecto no existe o no es válido");
+    }
     const parsed = parseCapture(input, today);
+    if (!parsed.title) throw new ApiError(400, "Nada que capturar");
     const warnings = parsed.unparsed.map((u) => `No entendí la fecha «${u}»`);
     if (parsed.kind === "decision") {
-      const proj = parsed.projectQuery
+      const proj = explicitProject ?? (parsed.projectQuery
         ? resolveTarget(entries.filter((e) => e.type === "project"), parsed.projectQuery)
         : st.focus.projectPath
           ? entries.find((e) => e.path === st.focus.projectPath) ?? null
-          : entries.find((e) => e.type === "project") ?? null;
+          : entries.find((e) => e.type === "project") ?? null);
       if (!proj) throw new ApiError(400, "¿De qué proyecto? Usa @proyecto");
       const { fmText, body: noteBody } = splitFrontmatter(proj.text);
       const next = (fmText === null ? "" : `---\n${fmText}\n---\n`) + appendToSection(noteBody, "Decisiones", `${today} — ${parsed.text}`);
@@ -503,10 +511,10 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       return res as T;
     }
     if (parsed.kind === "task") {
-      const proj = parsed.projectQuery ? resolveTarget(entries.filter((e) => e.type === "project"), parsed.projectQuery) : null;
-      if (parsed.projectQuery && !proj) warnings.push(`No encontré el proyecto «${parsed.projectQuery}»`);
+      const proj = explicitProject ?? (parsed.projectQuery ? resolveTarget(entries.filter((e) => e.type === "project"), parsed.projectQuery) : null);
+      if (!explicitProject && parsed.projectQuery && !proj) warnings.push(`No encontré el proyecto «${parsed.projectQuery}»`);
       const fm: Record<string, unknown> = { status: "todo" };
-      if (proj) fm.project = `[[${proj.title}]]`;
+      if (proj) fm.project = `[[${proj.path.replace(/\.md$/i, "")}]]`;
       if (parsed.due) fm.due = parsed.due;
       if (parsed.priority) fm.priority = parsed.priority;
       const created = createDemoNote(st, { title: parsed.title, type: "task", fm });

@@ -730,11 +730,13 @@ export async function startServer(
         }
         case "/api/capture": {
           const text = str(body.text, "text");
+          const projectPath = body.projectPath === undefined || body.projectPath === null ? undefined : userPath(body.projectPath);
+          const run = () => j.capture(text, { projectPath });
           const op = req.headers["x-kioku-op"];
-          if (op === undefined) return send(res, 200, await j.capture(text));
+          if (op === undefined) return send(res, 200, await run());
           let id: string;
           try { id = validOp(Array.isArray(op) ? op[0] : op); } catch (e) { throw new HttpError(400, (e as Error).message); }
-          return send(res, 200, await ops.run(id, () => j.capture(text)));
+          return send(res, 200, await ops.run(id, run));
         }
         case "/api/note/create": {
           let folder: string | undefined;

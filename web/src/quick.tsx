@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import "./typography.css";
 import "./quick.css";
 import { api } from "./api.ts";
+import { hasCaptureContent } from "../../src/core/capture.ts";
 import type { CaptureResult, SearchHit } from "./types.ts";
 
 const HINTS: [string, string][] = [
@@ -74,7 +75,7 @@ function Quick() {
     const q = /^a:\s*(.+)$/s.exec(text.trim());
     if (q) { await ask(q[1]); return; }
     if (searching) { if (hits[sel]) await openHit(hits[sel]); return; }
-    if (!text.trim()) return;
+    if (!hasCaptureContent(text)) return;
     try {
       const r = await api<CaptureResult>("POST", "/api/capture", { text });
       setText("");

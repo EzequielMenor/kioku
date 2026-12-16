@@ -35,8 +35,13 @@ export function splitCapturePrefix(input: string): { kind: CaptureKind; text: st
   return { kind: "capture", text };
 }
 
+/** Hay algo que guardar después del prefijo: Quick no debe crear una captura con solo «t ». */
+export function hasCaptureContent(input: string): boolean {
+  return splitCapturePrefix(input).text.trim().length > 0;
+}
+
 export function parseCapture(input: string, today: string): ParsedCapture {
-  const parsed = splitCapturePrefix(input.trim());
+  const parsed = splitCapturePrefix(input);
   const kind = parsed.kind;
   let text = parsed.text.trim();
 
@@ -53,7 +58,7 @@ export function parseCapture(input: string, today: string): ParsedCapture {
       return before;
     });
     if (kind === "task") {
-      text = text.replace(/(?:^|\s)!(pasado\s+mañana|\S+?)([.,;:)]*)(?=\s|$)/giu, (m, tok: string, after: string) => {
+      text = text.replace(/(?:^|\s)!(pasado\s+\S+?|\S+?)([.,;:)]*)(?=\s|$)/giu, (m, tok: string, after: string) => {
         const d = parseWhen(tok, today);
         if (d) due = d;
         else unparsed.push(`!${tok}`);
@@ -68,6 +73,6 @@ export function parseCapture(input: string, today: string): ParsedCapture {
   }
 
   const firstLine = text.split("\n")[0].trim();
-  const title = firstLine.length > 80 ? firstLine.slice(0, 77).trimEnd() + "…" : firstLine;
-  return { kind, title, text, due, priority, projectQuery, unparsed };
+  // El título completo se guarda en el frontmatter; solo el nombre del fichero se recorta al escribirlo.
+  return { kind, title: firstLine, text, due, priority, projectQuery, unparsed };
 }
