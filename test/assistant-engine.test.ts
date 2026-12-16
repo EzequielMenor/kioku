@@ -333,6 +333,10 @@ test("móvil: estado de Hermes separado (.kioku/hermes-mobile): carpeta montada,
     assert.ok(!seen[1].args.includes(d), "el móvil no ve la carpeta del escritorio");
     assert.ok(!seen[0].args.includes(m), "el escritorio no monta la del móvil");
     assert.ok(existsSync(path.join(m, "SOUL.md")) && existsSync(path.join(m, "config.yaml")));
+    assert.match(readFileSync(path.join(d, "SOUL.md"), "utf8"), /usa `remember`.*un recuerdo por dato/);
+    const mobileSoul = readFileSync(path.join(m, "SOUL.md"), "utf8");
+    assert.match(mobileSoul, /no crees ni modifiques notas, bases o filas como sustituto/i);
+    assert.doesNotMatch(mobileSoul, /\b(?:remember|recall|forget)\b/);
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(path.join(d, "kioku-sessions.json"), "utf8"))), ["c1"]);
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(path.join(m, "kioku-sessions.json"), "utf8"))), ["mobile:c1"]);
     assert.ok(!readFileSync(path.join(m, "config.yaml"), "utf8").includes(mobile.token), "token del móvil limpiado");

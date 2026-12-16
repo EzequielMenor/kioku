@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Kioku } from "../src/core/kioku.ts";
 import { startServer } from "../src/server/server.ts";
+import { loadOrCreateMobileKey } from "../src/server/key.ts";
 import { NativeEngine, inlineToolCalls, readCompletionStream, stripThinking } from "../src/assistant/native-engine.ts";
 import { RouterEngine, readEngineChoice } from "../src/assistant/router-engine.ts";
 import { isTailnetHost } from "../src/assistant/model-config.ts";
@@ -61,6 +62,52 @@ async function setup(script: Reply[], o: { engineOpts?: object; models?: string[
   };
   return { j, srv, root, model, engine, ask, done: async () => { await srv.close(); await model.close(); j.close(); cleanup(); } };
 }
+
+test("NativeEngine: el móvil conserva los últimos turnos dentro del presupuesto sin recortar el mensaje actual", async () => {
+  const s = await setup(Array.from({ length: 5 }, () => ({ content: "Respuesta de ejemplo." })));
+  try {
+    const key = loadOrCreateMobileKey(s.root);
+    async function askMobile(message: string) {
+      const r = await fetch(`${s.srv.url}/api/assistant/ask`, {
+        method: "POST", headers: { "x-kioku-key": key, "content-type": "application/json" },
+        body: JSON.stringify({ message, conversation: "historial" }),
+      });
+      assert.equal(r.status, 200);
+      await r.json();
+    }
+    const old = Array.from({ length: 4 }, (_, n) => `Turno ${n} ${"a".repeat(3990)}`);
+    for (const message of old) await askMobile(message);
+    const current = "Pregunta actual " + "b".repeat(6000);
+    await askMobile(current);
+    const messages = s.model.requests.at(-1).messages;
+    const history = messages.slice(1, -1);
+    assert.ok(history.reduce((total: number, entry: { content: string }) => total + entry.content.length, 0) <= 12000);
+    assert.deepEqual(history.map((entry: { role: string }) => entry.role), ["user", "assistant", "user", "assistant"]);
+    assert.equal(history.at(-2).content, old[3]);
+    assert.equal(messages.at(-1).content, current);
+  } finally { await s.done(); }
+});
+
+test("NativeEngine: el móvil no recibe instrucciones de guardar el perfil en la memoria del escritorio ni de crear una base alternativa", async () => {
+  const s = await setup([{ content: "Puedes importar tu perfil desde el Mac." }]);
+  try {
+    const key = loadOrCreateMobileKey(s.root);
+    const r = await fetch(`${s.srv.url}/api/assistant/ask`, {
+      method: "POST", headers: { "x-kioku-key": key, "content-type": "application/json" },
+      body: JSON.stringify({ message: "Importa a tu memoria persistente: prefiero las respuestas breves." }),
+    });
+    assert.equal(r.status, 200);
+    await r.json();
+    const request = s.model.requests[0];
+    const system = request.messages[0].content as string;
+    assert.match(system, /no está disponible desde el móvil/);
+    assert.match(system, /no crees ni modifiques notas, bases o filas como sustituto/i);
+    assert.doesNotMatch(system, /\b(?:remember|recall|forget)\b|## Lo que sabes del usuario/);
+    const names = request.tools.map((tool: { function: { name: string } }) => tool.function.name);
+    assert.ok(!names.some((name: string) => ["remember", "recall", "forget"].includes(name)));
+    assert.ok(names.includes("create_database"), "el móvil sigue pudiendo crear bases si se piden como tales");
+  } finally { await s.done(); }
+});
 
 test("Command Code usa su API de proveedor, su clave y solo ofrece modelos con chat completions", async () => {
   const requests: { url: string; headers: Headers }[] = [];

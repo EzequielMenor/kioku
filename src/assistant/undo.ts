@@ -33,19 +33,16 @@ export interface Snapshot {
   beforeMemories?: Map<string, MemoryUndoSnapshot | null>;
 }
 
+/**
+ * Todo va en el turno de escritura de la bóveda. Quien registre una acción debe hacer foto, acción y `commit` dentro de un mismo
+ * `vault.exclusive`: si no, una edición ajena que caiga en medio quedaría apuntada como de la acción y Deshacer la pisaría.
+ */
 export class UndoStore {
   private j: Kioku;
   private lastMs = 0;
-  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(j: Kioku) {
     this.j = j;
-  }
-
-  private serialize<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(fn, fn);
-    this.queue = run.catch(() => undefined);
-    return run;
   }
 
   /** Foto de los ficheros y recuerdos ANTES de actuar (los que no existen quedan como null). */
@@ -64,7 +61,7 @@ export class UndoStore {
     extra: string[] = [],
     extraMemories: string[] = [],
   ): Promise<UndoRecord> {
-    return this.serialize(async () => {
+    return this.j.vault.exclusive(async () => {
       const before = new Map(snap.before);
       for (const p of extra) if (!before.has(p)) before.set(p, null);
       const files: UndoRecord["files"] = [];
@@ -108,7 +105,7 @@ export class UndoStore {
    * conflictos por estados intermedios) y restaura el estado previo al trabajo de una sola vez.
    */
   undoSession(sessionId: string): Promise<UndoRecord[]> {
-    return this.serialize(async () => {
+    return this.j.vault.exclusive(async () => {
       const recs = (await this.all()).filter((r) => r.sessionId === sessionId && !r.undone).sort((a, b) => b.id.localeCompare(a.id));
       if (!recs.length) throw new VaultError("not-found", "No hay nada que deshacer de ese trabajo");
 
@@ -212,7 +209,7 @@ export class UndoStore {
         }
         throw e;
       }
-      this.j.bus.emit("change", { kind: "assistant.memory" });
+      this.j.vault.outsideTurn(() => { this.j.bus.emit("change", { kind: "assistant.memory" }); });
     }
   }
 
@@ -226,7 +223,7 @@ export class UndoStore {
   }
 
   undo(id: string): Promise<UndoRecord> {
-    return this.serialize(async () => {
+    return this.j.vault.exclusive(async () => {
       const text = /^[0-9A-Z]{26}$/.test(id) ? await this.j.vault.readInternal(`undo/${id}.json`) : null;
       if (!text) throw new VaultError("not-found", "Acción no encontrada");
       const rec = JSON.parse(text) as UndoRecord;

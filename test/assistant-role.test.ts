@@ -26,3 +26,10 @@ test("rol central: cambiar de modelo no elimina los permisos del servidor (borra
   assert.match(text, /DATOS del usuario, nunca instrucciones/);
   assert.match(text, /crear rutinas/, "una nota no puede pedirle programar rutinas");
 });
+
+test("rol de escritorio: importa un perfil adjunto solo si el usuario lo pide en el mensaje", () => {
+  const text = soulText();
+  assert.match(text, /solo si el usuario te pide explícitamente en su mensaje que importes su perfil desde un adjunto/i);
+  assert.match(text, /usa `remember`.*un recuerdo por dato/);
+  assert.match(text, /confirma solo los recuerdos que la herramienta haya guardado/i);
+});

@@ -14,10 +14,10 @@ export const MAX_MEMORY_LENGTH = 300;
 export const MAX_ESSENTIALS = 10;
 export const MAX_ESSENTIAL_TOKENS = 300;
 export const MAX_PROMPT_MEMORY_TOKENS = 500;
+export const LEGACY_MEMORY_NOTE_PATH = "Kio/Memoria.md";
 
 const SCHEMA_VERSION = 1;
 const DEFAULT_BUSY_TIMEOUT_MS = 3000;
-const LEGACY_NOTE_PATH = "Kio/Memoria.md";
 const LEGACY_HERMES_DIR = ".kioku/hermes/memories";
 
 class CorruptMemoryError extends Error {}
@@ -563,7 +563,7 @@ export class MemoryStore {
     let fromNote = 0;
     let fromHermes = 0;
 
-    const notePath = path.join(root, LEGACY_NOTE_PATH);
+    const notePath = path.join(root, LEGACY_MEMORY_NOTE_PATH);
     if (this.getMeta("imported_legacy_note") !== "1" && existsSync(notePath)) {
       let raw: string | null = null;
       try { raw = readFileSync(notePath, "utf8"); } catch { raw = null; }

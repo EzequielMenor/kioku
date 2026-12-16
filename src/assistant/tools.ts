@@ -246,7 +246,7 @@ interface WritePlan {
   memories?: string[];
   /** El mismo cambio expresado como operaciones de propuesta. */
   ops(): Promise<Op[]>;
-  apply(): Promise<{ out: unknown; created?: string[]; createdMemories?: string[] }>;
+  apply(): Promise<{ out: unknown; createdMemories?: string[] }>;
 }
 
 /** Comparación tolerante de nombres: sin mayúsculas ni tildes. */
@@ -287,22 +287,26 @@ function writeDef(spec: Omit<ToolSpec, "level">, plan: (c: ToolCtx, a: Record<st
         return { escalated: true, proposalId: prop.id, reason, message: "No se ha cambiado nada: queda una propuesta pendiente para que el usuario la apruebe." };
       }
       for (const x of all) c.s.touched.add(x);
-      const snap = await c.undo.capture(p.touches, p.memories ?? []);
-      let res: Awaited<ReturnType<WritePlan["apply"]>> | undefined;
-      let failure: unknown;
-      try {
-        res = await p.apply();
-      } catch (e) {
-        failure = e;
-      }
-      const created = res?.created ?? [];
-      const createdMemories = res?.createdMemories ?? [];
-      const rec = await c.undo.commit(
-        snap,
-        { sessionId: c.s.id, tool: spec.name, summary: failure ? `${p.summary} (incompleta)` : p.summary },
-        [...(p.creates ?? []), ...created],
-        createdMemories,
-      );
+      // Foto, acción y registro en un solo turno: ninguna edición tuya puede colarse y quedar apuntada como de Kio.
+      const { res, failure, created, rec } = await c.j.vault.exclusive(async () => {
+        const snap = await c.undo.capture(p.touches, p.memories ?? []);
+        let res: Awaited<ReturnType<WritePlan["apply"]>> | undefined;
+        let failure: unknown;
+        try {
+          res = await p.apply();
+        } catch (e) {
+          failure = e;
+        }
+        // Lo creado de verdad, también si falló a medias: el nombre previsto puede haberlo ocupado entretanto una nota ajena.
+        const created = c.j.vault.createdThisTurn();
+        const rec = await c.undo.commit(
+          snap,
+          { sessionId: c.s.id, tool: spec.name, summary: failure ? `${p.summary} (incompleta)` : p.summary },
+          created,
+          res?.createdMemories ?? [],
+        );
+        return { res, failure, created, rec };
+      });
       c.undoId = rec.id;
       for (const x of created) c.s.touched.add(x);
       await c.ledger.written(created.filter((x) => !all.includes(x)), {}, c.s.urls);
@@ -349,7 +353,7 @@ const CALENDAR_WRITE_DEFS: Def[] = [
       return {
         summary: `Crear ${kind === "event" ? "evento" : "bloque"} «${title.trim()}» (${start} – ${end})`, touches: [], creates: [`Calendario/${id}.md`],
         ops: async () => { const b = c.j.buildNote(opts); return [{ op: "create", path: b.rel, text: b.text }]; },
-        apply: async () => { const item = await c.j.calendar.create({ id, title, kind, start, end }); return { out: { path: item.path }, created: [item.path] }; },
+        apply: async () => { const item = await c.j.calendar.create({ id, title, kind, start, end }); return { out: { path: item.path } }; },
       };
     },
   ),
@@ -377,7 +381,7 @@ const WRITE_DEFS: Def[] = [
       return {
         summary: `Crear tarea «${title}»`, touches: [], creates: [rel],
         ops: async () => { const b = c.j.buildNote(opts); return [{ op: "create", path: b.rel, text: b.text }]; },
-        apply: async () => { const n = await c.j.createNote(opts); return { out: { path: n.path }, created: [n.path] }; },
+        apply: async () => { const n = await c.j.createNote(opts); return { out: { path: n.path } }; },
       };
     },
   ),
@@ -392,7 +396,7 @@ const WRITE_DEFS: Def[] = [
       return {
         summary: `Crear nota «${opts.title}»`, touches: [], creates: [rel],
         ops: async () => { const b = c.j.buildNote(opts); return [{ op: "create", path: b.rel, text: b.text }]; },
-        apply: async () => { const n = await c.j.createNote(opts); return { out: { path: n.path }, created: [n.path] }; },
+        apply: async () => { const n = await c.j.createNote(opts); return { out: { path: n.path } }; },
       };
     },
   ),
@@ -474,7 +478,7 @@ const WRITE_DEFS: Def[] = [
       return {
         summary: `Añadir la fila «${title}» a «${db}»`, touches: [], creates: [rel],
         ops: async () => { const b = c.j.buildRow(db, opts); return [{ op: "create", path: b.rel, text: b.text }]; },
-        apply: async () => { const n = await c.j.createRow(db, opts); return { out: { path: n.path }, created: [n.path] }; },
+        apply: async () => { const n = await c.j.createRow(db, opts); return { out: { path: n.path } }; },
       };
     },
   ),
@@ -537,7 +541,7 @@ const WRITE_DEFS: Def[] = [
         apply: async () => {
           const n = await c.j.convertCapture(path, kind, opts);
           if (projectLink) await c.j.setProps(n.path, projectLink);
-          return { out: { path: n.path, ...(projectLink ?? {}) }, created: [n.path] };
+          return { out: { path: n.path, ...(projectLink ?? {}) } };
         },
       };
     },
@@ -668,10 +672,7 @@ const BULK_DEFS: Def[] = [
         summary: `Crear la base «${name}»${rows.length ? ` con ${rows.length} filas` : ""}`, touches: [], creates: [dbRel, `${rowFolder}/x.md`],
         ops: async () => { throw new AssistantError("invalid", "Una base nueva no se puede proponer: quita imágenes o HTML del contenido"); },
         apply: async () => {
-          const created: string[] = [];
-          const before = new Set(c.j.index.noteRows().map((r) => r.path));
           const db = await c.j.createDatabase({ name, template });
-          created.push(db.path);
           if (custom || folder) {
             const fm: Record<string, unknown> = {};
             if (folder) fm.source = { folder: `${folder}/` };
@@ -683,11 +684,9 @@ const BULK_DEFS: Def[] = [
             }
             await c.j.setProps(db.path, fm);
           }
-          for (const r of rows) created.push((await c.j.createRow(db.path, r)).path);
-          // Filas que creó la plantilla (p. ej. los 66 libros): solo las de su carpeta, nunca notas ajenas que aparecieran a la vez.
-          for (const n of c.j.index.noteRows()) if (!before.has(n.path) && !created.includes(n.path) && n.path.startsWith(`${rowFolder}/`)) created.push(n.path);
+          for (const r of rows) await c.j.createRow(db.path, r);
           const q = c.j.queryDatabase(db.path);
-          return { out: { path: db.path, rows: q.rows.length, warnings: q.database.warnings }, created };
+          return { out: { path: db.path, rows: q.rows.length, warnings: q.database.warnings } };
         },
       };
     },
@@ -705,7 +704,7 @@ const BULK_DEFS: Def[] = [
         apply: async () => {
           const created: string[] = [];
           for (const r of rows) created.push((await c.j.createRow(db, r)).path);
-          return { out: { database: db, created: created.length, paths: created.slice(0, 20) }, created };
+          return { out: { database: db, created: created.length, paths: created.slice(0, 20) } };
         },
       };
     },
@@ -769,7 +768,7 @@ const BULK_DEFS: Def[] = [
       return {
         summary: `${m.title ? `Renombrar «${m.path}» a «${m.title}»` : `Mover «${m.path}»`}${m.folder ? ` a ${m.folder}/` : ""}`, touches: [...new Set([m.path, ...m.refs])],
         ops: noMoveProposal,
-        apply: async () => { const r = await applyMove(c, m); return { out: { from: m.path, path: r.path, title: r.title }, created: [r.path] }; },
+        apply: async () => { const r = await applyMove(c, m); return { out: { from: m.path, path: r.path, title: r.title } }; },
       };
     },
   ),
@@ -791,7 +790,7 @@ const BULK_DEFS: Def[] = [
             }
           }
           if (!paths.length) throw new AssistantError("invalid", `No se movió ninguna nota: ${failed[0].error}`);
-          return { out: { moved: paths.length, paths, ...(failed.length ? { failed } : {}) }, created: paths.map((p) => p.path) };
+          return { out: { moved: paths.length, paths, ...(failed.length ? { failed } : {}) } };
         },
       };
     },
@@ -855,7 +854,7 @@ const BULK_DEFS: Def[] = [
       return {
         summary: `Crear proyecto «${title}»`, touches: [], creates: [rel],
         ops: async () => { const b = c.j.buildNote(opts); return [{ op: "create", path: b.rel, text: b.text }]; },
-        apply: async () => { const n = await c.j.createNote(opts); return { out: { path: n.path }, created: [n.path] }; },
+        apply: async () => { const n = await c.j.createNote(opts); return { out: { path: n.path } }; },
       };
     },
   ),
@@ -930,7 +929,7 @@ const MEMORY_DEFS: Def[] = [
         ops: async () => { throw new AssistantError("invalid", "La memoria es texto plano: sin imágenes ni HTML"); },
         apply: async () => {
           const res = c.j.memory.remember({ text, section: argOpt(a, "section"), essential, replaces });
-          c.j.bus.emit("change", { kind: "assistant.memory" });
+          c.j.vault.outsideTurn(() => { c.j.bus.emit("change", { kind: "assistant.memory" }); });
           return {
             out: { id: res.record.id, text: res.record.text, section: res.record.section, essential: res.record.essential },
             ...(plan.replaces ? {} : { createdMemories: [res.record.id] }),
@@ -955,7 +954,7 @@ const MEMORY_DEFS: Def[] = [
         ops: async () => { throw new AssistantError("invalid", "La memoria es texto plano: sin imágenes ni HTML"); },
         apply: async () => {
           const { removed } = c.j.memory.forget(target.id);
-          c.j.bus.emit("change", { kind: "assistant.memory" });
+          c.j.vault.outsideTurn(() => { c.j.bus.emit("change", { kind: "assistant.memory" }); });
           return { out: { id: removed.id, forgotten: removed.text } };
         },
       };
