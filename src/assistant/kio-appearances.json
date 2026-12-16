@@ -1,9 +1,15 @@
 {
   "classic": {
-    "label": "Clásico"
+    "label": "Clásico",
+    "glow": "#6BA3FF",
+    "idleStyle": "bounce",
+    "effect": "wink"
   },
   "robot": {
     "label": "Robot",
+    "glow": "#6FFFE9",
+    "idleStyle": "glint",
+    "effect": "radar",
     "accent": "#F6FAFF",
     "ink": "#A7FAEE",
     "inset": 0.11,
@@ -44,6 +50,9 @@
   },
   "spy": {
     "label": "Agente",
+    "glow": "#5CE67A",
+    "idleStyle": "glint",
+    "effect": "mic",
     "accent": "#455A58",
     "ink": "#DEF7AE",
     "inset": 0.11,
@@ -80,6 +89,9 @@
   },
   "manga": {
     "label": "Manga",
+    "glow": "#C88BFF",
+    "idleStyle": "twinkle",
+    "effect": "anime",
     "accent": "#FFD9BB",
     "ink": "#33213E",
     "inset": 0.1,
@@ -120,6 +132,10 @@
   },
   "glyph": {
     "label": "Glifo",
+    "glow": "#E0A6FF",
+    "idleStyle": "float",
+    "effect": "runes",
+    "expand": true,
     "accent": "#7750A1",
     "ink": "#FFF0C1",
     "inset": 0.16,
@@ -156,6 +172,9 @@
   },
   "orbit": {
     "label": "Órbita",
+    "glow": "#7FD8FF",
+    "idleStyle": "float",
+    "effect": "satellite",
     "accent": "#E2EEFF",
     "ink": "#D2F5FF",
     "inset": 0.115,
@@ -197,6 +216,9 @@
   },
   "core": {
     "label": "Núcleo",
+    "glow": "#5CEEFF",
+    "idleStyle": "float",
+    "effect": "pulse_rings",
     "accent": "#23577D",
     "ink": "#C5FCFF",
     "inset": 0.16,
@@ -241,6 +263,9 @@
   },
   "graph": {
     "label": "Red",
+    "glow": "#62F0D6",
+    "idleStyle": "twinkle",
+    "effect": "network",
     "accent": "#184A51",
     "ink": "#B9FFDE",
     "inset": 0.21,
@@ -288,6 +313,9 @@
   },
   "star": {
     "label": "Estrella",
+    "glow": "#FFD966",
+    "idleStyle": "twinkle",
+    "effect": "rays",
     "accent": "#34275D",
     "ink": "#A6EFFF",
     "inset": 0.19,
@@ -324,6 +352,9 @@
   },
   "clip": {
     "label": "Clip retro",
+    "glow": "#A8D4FF",
+    "idleStyle": "wiggle",
+    "effect": "spring",
     "accent": "#CCDCE7",
     "ink": "#172E4B",
     "inset": 0.24,
@@ -362,6 +393,9 @@
   },
   "bulb": {
     "label": "Bombilla",
+    "glow": "#FFE066",
+    "idleStyle": "glow",
+    "effect": "rays",
     "accent": "#FFE887",
     "ink": "#5A382F",
     "inset": 0.13,
@@ -400,6 +434,9 @@
   },
   "cloud": {
     "label": "Nube",
+    "glow": "#9EE0FF",
+    "idleStyle": "float",
+    "effect": "rain",
     "accent": "#E3F8FF",
     "ink": "#345473",
     "inset": 0.16,
@@ -434,6 +471,9 @@
   },
   "owl": {
     "label": "Búho",
+    "glow": "#F4B860",
+    "idleStyle": "wiggle",
+    "effect": "feathers",
     "accent": "#BA7655",
     "ink": "#352938",
     "inset": 0.115,
@@ -473,5 +513,23 @@
         { "kind": "ellipse", "color": "#E8BA82", "p": [0.576, 0.582, 0.088, 0.083] }
       ]
     }
-  }
+  },
+  "astronaut": { "label": "Astronauta", "glow": "#7FD8FF", "idleStyle": "float",  "effect": "stars",    "accent": "#E8F2FF", "ink": "#1B2E46" },
+  "cat":       { "label": "Michi",      "glow": "#6EF3FF", "idleStyle": "wiggle", "effect": "heart",    "accent": "#E4EEFA", "ink": "#23364D" },
+  "ghost":     { "label": "Fantasma",   "glow": "#C9A8FF", "idleStyle": "float",  "effect": "wisps",    "accent": "#E8E2FF", "ink": "#2F264A" },
+  "sprout":    { "label": "Brote",      "glow": "#8BE66B", "idleStyle": "bounce", "effect": "leaves",   "accent": "#8FE05C", "ink": "#2B3D1F" },
+  "arcade":    { "label": "Arcade",     "glow": "#8EF59D", "idleStyle": "glint",  "effect": "pixels",   "accent": "#D5DDE6", "ink": "#28392D" },
+  "alien":     { "label": "Alien",      "glow": "#6BF5A8", "idleStyle": "float",  "effect": "beam",     "accent": "#86E595", "ink": "#1E3B2B" },
+  "dragon":    { "label": "Dragón",     "glow": "#FF9B4A", "idleStyle": "wiggle", "effect": "fire",     "accent": "#58B87E", "ink": "#263B2D" },
+  "fox":       { "label": "Zorro",      "glow": "#FF9B5A", "idleStyle": "wiggle", "effect": "leaves",   "accent": "#F08A42", "ink": "#3B2214" },
+  "axolotl":   { "label": "Ajolote",    "glow": "#FF9EC8", "idleStyle": "bounce", "effect": "bubbles",  "accent": "#F8A8C8", "ink": "#4A2338" },
+  "koala":     { "label": "Koala",      "glow": "#7FD8FF", "idleStyle": "bounce", "effect": "music",    "accent": "#A8B2BF", "ink": "#242C36" },
+  "toaster":   { "label": "Tostadora",  "glow": "#FFD26A", "idleStyle": "bounce", "effect": "toast",    "accent": "#DCE4EC", "ink": "#363E4A" },
+  "mushroom":  { "label": "Hongo",      "glow": "#FFCE6E", "idleStyle": "glow",   "effect": "spores",   "accent": "#C96B4B", "ink": "#3E261C" },
+  "panda":     { "label": "Panda",      "glow": "#7CEBFF", "idleStyle": "glint",  "effect": "visor",    "accent": "#F0F4F8", "ink": "#1E2530" },
+  "jellyfish": { "label": "Medusa",     "glow": "#9ED8FF", "idleStyle": "float",  "effect": "bubbles",  "accent": "#9AD2FF", "ink": "#253054", "expand": true },
+  "slime":     { "label": "Slime",      "glow": "#7CF5C8", "idleStyle": "bounce", "effect": "slime",    "accent": "#74E6B8", "ink": "#203D3C" },
+  "raccoon":   { "label": "Mapache",    "glow": "#F2B86B", "idleStyle": "glint",  "effect": "visor",    "accent": "#9C948C", "ink": "#2A2422" },
+  "puppy":     { "label": "Perrito",    "glow": "#FFC875", "idleStyle": "wiggle", "effect": "heart",    "accent": "#EEAD64", "ink": "#3A2616" },
+  "rocket":    { "label": "Cohete",     "glow": "#FF9A4D", "idleStyle": "float",  "effect": "thruster", "accent": "#EDF2F8", "ink": "#263244" }
 }

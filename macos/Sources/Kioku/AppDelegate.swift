@@ -43,6 +43,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         workspace.onVisibilityChange = { [weak self] visible in self?.dock(workspace: visible) }
         workspace.onProblem = { [weak self] text in self?.model.store.report(text); self?.showSetup() }
 
+        let bundledIcons = Bundle.main.resourceURL?.appendingPathComponent("app/dist/web/icons/kio")
+        let sourceIcons = cli?.main.deletingLastPathComponent().appendingPathComponent("../../web/icons/kio").standardizedFileURL
+        if let dir = [bundledIcons, sourceIcons].compactMap({ $0 }).first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+            KioPainter.iconsDirectory = dir
+        }
         let spec = loadSpec()
         kio = KioController(model: model, spec: spec)
         conversation = ConversationController(model: model, spec: spec, actions: PanelActions(

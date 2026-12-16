@@ -6,7 +6,8 @@ import type { FaceState } from "./companion-face.ts";
 
 type Options = { appearance: KioAppearance; animation: boolean };
 const LOCAL_CHANGE = "kioku:kio-appearance";
-const PREVIEW_STATES: [FaceState, string][] = [["idle", "En reposo"], ["listening", "Al escribir"], ["thinking", "Al pensar"], ["responding", "Al responder"]];
+type PreviewKey = FaceState | "doze";
+const PREVIEW_STATES: [PreviewKey, string][] = [["idle", "En reposo"], ["listening", "Al escribir"], ["thinking", "Al pensar"], ["responding", "Al responder"], ["doze", "Sin actividad"]];
 
 function localOptions(): Options {
   const saved = lsGet("kio.appearance");
@@ -29,7 +30,7 @@ export function KioAppearanceSettings({ local }: { local: boolean }) {
   const shared = useCompanion(!local);
   const own = useLocalKioAppearance();
   const options = local ? own : shared.companion;
-  const [preview, setPreview] = useState<FaceState>("idle");
+  const [preview, setPreview] = useState<PreviewKey>("idle");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -51,14 +52,14 @@ export function KioAppearanceSettings({ local }: { local: boolean }) {
     <h2 id={`${group}-title`}>Apariencia de Kio</h2>
     <div class="kio-customization-controls">
       <label class="kio-animate"><input type="checkbox" checked={options.animation ?? true} disabled={busy} onChange={(e) => void update({ animation: e.currentTarget.checked })} /> Animaciones de Kio</label>
-      <label class="kio-preview-state">Vista previa <select value={preview} onChange={(e) => setPreview(e.currentTarget.value as FaceState)}>
+      <label class="kio-preview-state">Vista previa <select value={preview} onChange={(e) => setPreview(e.currentTarget.value as PreviewKey)}>
         {PREVIEW_STATES.map(([state, name]) => <option key={state} value={state}>{name}</option>)}
       </select></label>
     </div>
     <fieldset class="kio-designs" aria-label="Diseño de Kio" disabled={busy}>
       {(Object.keys(KIO_DESIGNS) as KioAppearance[]).map((id) => <label class="kio-design" key={id}>
         <input type="radio" name={group} value={id} checked={id === (options.appearance ?? DEFAULT_KIO_APPEARANCE)} onChange={() => void update({ appearance: id })} />
-        <KioFace state={preview} size={76} appearance={id} animation={options.animation} preview />
+        <KioFace state={preview === "doze" ? "idle" : preview} activity={preview === "doze" ? "doze" : null} size={76} appearance={id} animation={options.animation} preview />
         <span>{KIO_DESIGNS[id].label}</span>
       </label>)}
     </fieldset>

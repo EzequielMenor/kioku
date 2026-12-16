@@ -153,7 +153,7 @@ export function AssistantView({ rev, say, go, demo = false }: { rev: number; say
     <div class="page narrow assistant-page" {...dropTarget(say, !local && ack)}>
       <header class="kio-head">
         <div class="assistant-kio"><KioFace state={state} size={mobile ? 34 : 40} activity={local ? null : shared.agent.activity}
-          appearance={appearance.appearance} animation={appearance.animation} /><h1>Kio</h1></div>
+          appearance={appearance.appearance} animation={appearance.animation} watches /><h1>Kio</h1></div>
         <button class="ghost" onClick={reset} disabled={busy || !msgs.length}>Nueva conversación</button>
       </header>
 

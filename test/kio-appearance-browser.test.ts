@@ -24,23 +24,56 @@ test("Ajustes de Kio: galería animada, estados de muestra y elección persisten
     const names = await browser.ev<string[]>(`[...document.querySelectorAll(".kio-design span")].map((span) => span.textContent)`);
     assert.deepEqual(names, Object.values(KIO_DESIGNS).map((design) => design.label));
     assert.equal(await browser.ev<string>(`document.querySelector(".kio-design input:checked").value`), "classic");
-    await browser.ev(`(() => {
-      const state = document.querySelector(".kio-preview-state select");
-      state.value = "thinking";
-      state.dispatchEvent(new Event("change", { bubbles: true }));
+
+    const failedIcons = await browser.ev<string[]>(`(async () => {
+      const ids = ${JSON.stringify(Object.keys(KIO_DESIGNS))};
+      const results = await Promise.all(ids.map(async (id) => {
+        const res = await fetch('/icons/kio/' + id + '.png');
+        return res.ok ? null : (res.status + ' ' + id);
+      }));
+      return results.filter(Boolean);
     })()`);
-    await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design canvas[data-appearance="star"][data-state="thinking"]')`), "vista previa al pensar");
-    const pixels = () => browser.ev<string>(`document.querySelector('.kio-design canvas[data-appearance="star"]').toDataURL()`);
-    const first = await pixels();
-    await until(async () => (await pixels()) !== first, "estrellas y ojos animados");
+    assert.deepEqual(failedIcons, [], "todos los iconos PNG deben cargar sin errores HTTP");
+
+    const selectPreview = async (value: string) => {
+      await browser.ev(`(() => {
+        const state = document.querySelector(".kio-preview-state select");
+        state.value = ${JSON.stringify(value)};
+        state.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+    };
+    const pixels = (id = "star") => browser.ev<string>(`document.querySelector('.kio-design canvas[data-appearance="${id}"]').toDataURL()`);
+
+    for (const id of ["star", "cloud", "spy", "dragon"] as const) {
+      await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design canvas[data-appearance="${id}"]')`), `icono ${id}`);
+    }
+
+    for (const [value, expectedState, expectedActivity] of [
+      ["listening", "listening", ""],
+      ["thinking", "thinking", ""],
+      ["responding", "responding", ""],
+      ["doze", "idle", "doze"],
+      ["idle", "idle", ""],
+    ] as const) {
+      await selectPreview(value);
+      await until(
+        () => browser.ev<boolean>(`!!document.querySelector('.kio-design canvas[data-appearance="star"][data-state="${expectedState}"][data-activity="${expectedActivity}"]')`),
+        `vista previa ${value}`,
+      );
+      for (const id of ["star", "cloud", "spy", "dragon"] as const) {
+        const first = await pixels(id);
+        await until(async () => (await pixels(id)) !== first, `animación activa en ${id}/${value}`);
+      }
+    }
+
     await browser.ev(`document.querySelector('.kio-design input[value="star"]').click()`);
     await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-button canvas[data-appearance="star"]')`), "Kio usa el diseño elegido");
     await browser.ev(`document.querySelector(".kio-animate input").click()`);
     await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design canvas[data-animation="false"]')`), "animaciones desactivadas");
     await sleep(100);
-    const still = await pixels();
+    const still = await pixels("star");
     await sleep(200);
-    assert.equal(await pixels(), still);
+    assert.equal(await pixels("star"), still);
     await browser.send("Page.reload");
     await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design input[value="star"]:checked') && !document.querySelector(".kio-animate input").checked`), "elección guardada al recargar");
   } finally {

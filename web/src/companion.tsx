@@ -34,7 +34,7 @@ const STATE_TEXT: Record<FaceState, string> = {
 };
 
 /** El personaje. Se anima solo mientras está a la vista y respeta «reducir movimiento». */
-const DOZE_MS = 600_000;
+const DOZE_MS = 45_000;
 
 /** `watches`: sigue el cursor y se duerme (el Kio flotante; los de las cabeceras, no). */
 export function KioFace({ state, size, activity = null, watches = false, appearance = DEFAULT_KIO_APPEARANCE, animation = true, preview = false }: {
@@ -96,7 +96,7 @@ export function KioFace({ state, size, activity = null, watches = false, appeara
     return () => { clearTimeout(timer); removeEventListener("pointermove", move); removeEventListener("input", type); };
   }, [watches, size, state]);
   return <canvas ref={ref} class="kio-face" style={{ width: `${size}px`, height: `${size}px` }} data-state={state}
-    data-appearance={appearance} data-animation={animation} aria-hidden="true"
+    data-activity={pose.current.activity ?? ""} data-appearance={appearance} data-animation={animation} aria-hidden="true"
     onPointerMove={preview ? (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       face.current?.look([2 * (e.clientX - r.left) / r.width - 1, 2 * (e.clientY - r.top) / r.height - 1], 0.6);

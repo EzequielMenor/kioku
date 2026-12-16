@@ -27,6 +27,18 @@ final class FloatingPanel: NSPanel {
 
 /// Pinta un fotograma de Kio con CoreGraphics (eje y hacia abajo, igual que el canvas y Cairo).
 enum KioPainter {
+    static var iconsDirectory: URL? = nil
+    private static var iconCache: [String: CGImage?] = [:]
+
+    static func iconImage(_ appearance: String) -> CGImage? {
+        if let cached = iconCache[appearance] { return cached }
+        guard let dir = iconsDirectory else { return nil }
+        let url = dir.appendingPathComponent("\(appearance).png")
+        let img = NSImage(contentsOf: url)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        iconCache[appearance] = img
+        return img
+    }
+
     static func cg(_ c: RGB, _ a: Double = 1) -> CGColor { CGColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: a) }
 
     static func roundRect(_ ctx: CGContext, _ x: Double, _ y: Double, _ w: Double, _ h: Double, _ r: Double) {
@@ -90,6 +102,10 @@ enum KioPainter {
     }
 
     static func draw(_ f: FaceFrame, in ctx: CGContext) {
+        if let img = iconImage(f.appearance) {
+            drawIllustrated(f, img: img, in: ctx)
+            return
+        }
         let S = f.size
         ctx.saveGState()
         ctx.translateBy(x: S / 2 + f.dx * S, y: S - f.inset + f.dy * S)
@@ -148,6 +164,430 @@ enum KioPainter {
                 ctx.fillPath()
             }
             ctx.restoreGState()
+        }
+        ctx.restoreGState()
+        if let badge = f.badge { drawBadge(badge, ctx, S, f.badgeTime, f.badgeTone, f.badgeInk) }
+    }
+
+    static func sparkle(_ ctx: CGContext, _ cx: Double, _ cy: Double, _ r: Double, _ color: RGB, _ alpha: Double) {
+        guard alpha > 0.02, r > 0.4 else { return }
+        ctx.saveGState()
+        ctx.setFillColor(cg(color, alpha))
+        ctx.beginPath()
+        ctx.move(to: CGPoint(x: cx, y: cy - r))
+        ctx.addQuadCurve(to: CGPoint(x: cx + r, y: cy), control: CGPoint(x: cx, y: cy))
+        ctx.addQuadCurve(to: CGPoint(x: cx, y: cy + r), control: CGPoint(x: cx, y: cy))
+        ctx.addQuadCurve(to: CGPoint(x: cx - r, y: cy), control: CGPoint(x: cx, y: cy))
+        ctx.addQuadCurve(to: CGPoint(x: cx, y: cy - r), control: CGPoint(x: cx, y: cy))
+        ctx.closePath()
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+
+    static func drawAura(_ ctx: CGContext, _ cx: Double, _ cy: Double, _ radius: Double, _ color: RGB, _ alpha: Double) {
+        guard alpha > 0.01,
+              let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                 colors: [cg(color, alpha), cg(color, alpha * 0.42), cg(color, 0)] as CFArray,
+                                 locations: [0, 0.55, 1]) else { return }
+        ctx.saveGState()
+        ctx.drawRadialGradient(g, startCenter: CGPoint(x: cx, y: cy), startRadius: radius * 0.12,
+                               endCenter: CGPoint(x: cx, y: cy), endRadius: radius, options: [])
+        ctx.restoreGState()
+    }
+
+    static func drawZzz(_ ctx: CGContext, _ S: Double, _ t: Double, _ ink: RGB, _ paper: RGB) {
+        let letters = ["z", "z", "Z"]
+        for i in 0..<3 {
+            let p = (t * 0.34 + Double(i) * 0.333).truncatingRemainder(dividingBy: 1)
+            let alpha = sin(p * .pi) * 0.92
+            guard alpha > 0.03 else { continue }
+            let x = S * (0.71 + 0.17 * p + 0.035 * sin(p * .pi * 2 + Double(i)))
+            let y = S * (0.31 - 0.25 * p)
+            let fontSize = max(8, S * (0.11 + 0.06 * p))
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: fontSize, weight: .bold),
+                .foregroundColor: NSColor(srgbRed: paper.r, green: paper.g, blue: paper.b, alpha: alpha),
+                .strokeColor: NSColor(srgbRed: ink.r, green: ink.g, blue: ink.b, alpha: alpha),
+                .strokeWidth: -2.5,
+            ]
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            let str = NSAttributedString(string: letters[i], attributes: attrs)
+            let sz = str.size()
+            str.draw(at: NSPoint(x: x - sz.width / 2, y: y - sz.height / 2))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
+    static func drawHeart(_ ctx: CGContext, _ cx: Double, _ cy: Double, _ r: Double, _ color: RGB, _ alpha: Double) {
+        guard alpha > 0.02, r > 0.5 else { return }
+        ctx.saveGState()
+        ctx.setFillColor(cg(color, alpha))
+        ctx.translateBy(x: cx, y: cy)
+        ctx.beginPath()
+        ctx.move(to: CGPoint(x: 0, y: r * 0.42))
+        ctx.addCurve(to: CGPoint(x: 0, y: -r * 0.35), control1: CGPoint(x: -r * 1.15, y: -r * 0.28), control2: CGPoint(x: -r * 0.65, y: -r * 1.1))
+        ctx.addCurve(to: CGPoint(x: 0, y: r * 0.42), control1: CGPoint(x: r * 0.65, y: -r * 1.1), control2: CGPoint(x: r * 1.15, y: -r * 0.28))
+        ctx.closePath()
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
+
+    static func drawCharacterEffect(_ effect: String?, layer: String, _ ctx: CGContext, _ S: Double, _ cx: Double, _ cy: Double, _ t: Double, _ fx: Double, _ glow: RGB, _ paper: RGB, _ ink: RGB) {
+        guard let effect, fx > 0.02 else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        switch effect {
+        case "rain":
+            guard layer == "front" else { return }
+            for i in 0..<5 {
+                let p = (t * 1.35 + Double(i) * 0.21).truncatingRemainder(dividingBy: 1)
+                let x = cx + Double(i - 2) * S * 0.11 + S * 0.015 * sin(t * 3 + Double(i))
+                let y = cy + S * (0.16 + 0.27 * p)
+                ctx.setFillColor(cg(i % 2 == 0 ? RGB(hex: "#8EE4FF") : glow, sin(p * .pi) * fx * 0.92))
+                ctx.beginPath()
+                ctx.move(to: CGPoint(x: x, y: y - S * 0.045))
+                ctx.addQuadCurve(to: CGPoint(x: x, y: y + S * 0.045), control: CGPoint(x: x + S * 0.028, y: y + S * 0.01))
+                ctx.addQuadCurve(to: CGPoint(x: x, y: y - S * 0.045), control: CGPoint(x: x - S * 0.028, y: y + S * 0.01))
+                ctx.fillPath()
+            }
+        case "mic":
+            guard layer == "front" else { return }
+            let pop = min(1, fx * 1.15)
+            ctx.translateBy(x: cx + S * (0.24 + 0.1 * pop), y: cy + S * (0.12 - 0.08 * pop))
+            ctx.rotate(by: -0.42 + 0.12 * sin(t * 5))
+            ctx.setStrokeColor(cg(RGB(hex: "#2A343E"), pop))
+            ctx.setLineWidth(max(2, S * 0.036))
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: 0, y: S * 0.12))
+            ctx.addLine(to: CGPoint(x: 0, y: -S * 0.04))
+            ctx.strokePath()
+            ctx.setFillColor(cg(RGB(hex: "#5C6B78"), pop))
+            circle(ctx, 0, -S * 0.065, S * 0.045); ctx.fillPath()
+            ctx.setFillColor(cg(RGB(hex: "#5CE67A"), pop))
+            circle(ctx, 0, -S * 0.065, S * 0.02); ctx.fillPath()
+            for i in 0..<2 {
+                let wp = (t * 2.1 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1)
+                ctx.setStrokeColor(cg(RGB(hex: "#5CE67A"), (1 - wp) * pop * 0.85))
+                ctx.setLineWidth(max(1.2, S * 0.022))
+                ctx.addArc(center: CGPoint(x: 0, y: -S * 0.065), radius: S * (0.065 + 0.075 * wp), startAngle: -1.2, endAngle: 0.2, clockwise: false)
+                ctx.strokePath()
+            }
+        case "pulse_rings":
+            guard layer == "behind" else { return }
+            let expand = 1 + 0.18 * sin(t * 3.1) * fx
+            for i in 0..<2 {
+                let r = S * (0.31 + Double(i) * 0.08) * expand
+                ctx.saveGState()
+                ctx.translateBy(x: cx, y: cy)
+                ctx.rotate(by: i == 0 ? -0.35 + t * 0.5 : 0.4 - t * 0.35)
+                ctx.setStrokeColor(cg(i == 0 ? glow : RGB(hex: "#9CF6FF"), (0.48 - Double(i) * 0.15) * fx))
+                ctx.setLineWidth(max(1.2, S * 0.022))
+                ctx.addEllipse(in: CGRect(x: -r, y: -r * (i == 0 ? 0.52 : 0.78), width: r * 2, height: r * 2 * (i == 0 ? 0.52 : 0.78)))
+                ctx.strokePath()
+                ctx.restoreGState()
+            }
+        case "network":
+            guard layer == "behind" else { return }
+            let r = S * (0.35 + 0.06 * sin(t * 3.2) * fx)
+            ctx.setStrokeColor(cg(glow, 0.36 * fx))
+            ctx.setLineWidth(max(1, S * 0.018))
+            circle(ctx, cx, cy, r); ctx.strokePath()
+            for i in 0..<4 {
+                let ang = t * 1.4 + Double(i) * (.pi / 2)
+                ctx.setFillColor(cg(i % 2 == 0 ? glow : RGB(hex: "#A8FFF0"), (0.55 + 0.4 * sin(t * 4 + Double(i))) * fx))
+                circle(ctx, cx + cos(ang) * r, cy + sin(ang) * r, S * 0.028); ctx.fillPath()
+            }
+        case "runes":
+            guard layer == "behind" else { return }
+            let r = S * (0.39 + 0.05 * sin(t * 2.8) * fx)
+            for i in 0..<4 {
+                let ang = t * 1.1 + Double(i) * (.pi / 2)
+                ctx.saveGState()
+                ctx.translateBy(x: cx + cos(ang) * r, y: cy + sin(ang) * r)
+                ctx.rotate(by: ang + .pi / 4)
+                ctx.setFillColor(cg(i % 2 == 0 ? RGB(hex: "#FFE28A") : glow, (0.55 + 0.35 * sin(t * 4 + Double(i))) * fx))
+                let d = S * 0.036
+                ctx.move(to: CGPoint(x: 0, y: -d)); ctx.addLine(to: CGPoint(x: d, y: 0)); ctx.addLine(to: CGPoint(x: 0, y: d)); ctx.addLine(to: CGPoint(x: -d, y: 0))
+                ctx.closePath(); ctx.fillPath()
+                ctx.restoreGState()
+            }
+        case "rays":
+            guard layer == "behind" else { return }
+            let pulse = 0.88 + 0.22 * sin(t * 3.4)
+            ctx.setLineCap(.round)
+            for i in 0..<8 {
+                let ang = t * 0.45 + Double(i) * (.pi * 2 / 8)
+                let r1 = S * 0.33, r2 = S * (0.43 + 0.04 * sin(t * 5 + Double(i))) * pulse
+                ctx.setStrokeColor(cg(glow, (0.35 + 0.35 * max(0, sin(t * 4 + Double(i)))) * fx))
+                ctx.setLineWidth(max(1.2, S * 0.024))
+                ctx.move(to: CGPoint(x: cx + cos(ang) * r1, y: cy + sin(ang) * r1))
+                ctx.addLine(to: CGPoint(x: cx + cos(ang) * r2, y: cy + sin(ang) * r2))
+                ctx.strokePath()
+            }
+        case "radar":
+            guard layer == "front" else { return }
+            ctx.setLineCap(.round)
+            for i in 0..<2 {
+                let p = (t * 1.9 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1)
+                ctx.setStrokeColor(cg(glow, (1 - p) * fx * 0.85))
+                ctx.setLineWidth(max(1.2, S * 0.024))
+                ctx.addArc(center: CGPoint(x: cx, y: cy - S * 0.38), radius: S * (0.06 + 0.12 * p), startAngle: -.pi * 0.82, endAngle: -.pi * 0.18, clockwise: false)
+                ctx.strokePath()
+            }
+        case "satellite":
+            let ang = t * 2.4
+            let front = sin(ang) >= 0
+            guard (layer == "front") == front else { return }
+            ctx.setFillColor(cg(RGB(hex: "#FF8B7B"), fx * (front ? 0.95 : 0.6)))
+            circle(ctx, cx + cos(ang) * S * 0.42, cy - S * 0.08 + sin(ang) * S * 0.16, S * (front ? 0.038 : 0.026)); ctx.fillPath()
+        case "anime":
+            guard layer == "front" else { return }
+            let p = (t * 1.2).truncatingRemainder(dividingBy: 1)
+            drawHeart(ctx, cx + S * 0.35, cy - S * (0.18 + 0.16 * p), S * 0.048, RGB(hex: "#FF7EB6"), sin(p * .pi) * fx)
+            sparkle(ctx, cx - S * 0.36, cy - S * 0.25, S * 0.055 * (0.6 + 0.4 * sin(t * 6)), RGB(hex: "#FFE680"), fx)
+        case "spring", "wink":
+            guard layer == "front" else { return }
+            sparkle(ctx, cx + S * 0.33, cy - S * 0.27, S * 0.054 * (0.65 + 0.35 * sin(t * 5)), RGB(hex: "#FFF2A6"), fx * 0.9)
+        case "feathers", "leaves":
+            guard layer == "front" else { return }
+            for i in 0..<3 {
+                let p = (t * 0.65 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1)
+                let lx = cx + Double(i - 1) * S * 0.26 + S * 0.05 * sin(p * .pi * 2 + Double(i))
+                let ly = cy - S * 0.2 + S * 0.42 * p
+                ctx.saveGState()
+                ctx.translateBy(x: lx, y: ly)
+                ctx.rotate(by: p * 3 + Double(i))
+                ctx.setFillColor(cg(glow, sin(p * .pi) * fx * 0.9))
+                ctx.addEllipse(in: CGRect(x: -S * 0.036, y: -S * 0.017, width: S * 0.072, height: S * 0.034))
+                ctx.fillPath()
+                ctx.restoreGState()
+            }
+        case "stars":
+            guard layer == "behind" else { return }
+            for i in 0..<4 {
+                let ang = Double(i) * 1.6 + 0.4, r = S * 0.41
+                let pulse = 0.5 + 0.5 * sin(t * 4.5 + Double(i) * 1.4)
+                sparkle(ctx, cx + cos(ang) * r, cy + sin(ang) * r, S * 0.045 * pulse, i % 2 == 0 ? RGB(hex: "#FFFFFF") : glow, pulse * fx)
+            }
+        case "heart":
+            guard layer == "front" else { return }
+            for i in 0..<2 {
+                let p = (t * 0.78 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1)
+                let hx = cx + S * (0.31 + 0.04 * sin(p * .pi * 2)) * (i == 0 ? 1 : -1)
+                let hy = cy - S * (0.14 + 0.24 * p)
+                drawHeart(ctx, hx, hy, S * 0.052, RGB(hex: "#FF7BA9"), sin(p * .pi) * fx * 0.92)
+            }
+        case "wisps":
+            guard layer == "behind" else { return }
+            for i in 0..<3 {
+                let p = (t * 0.7 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1)
+                let wx = cx + Double(i - 1) * S * 0.25 + S * 0.04 * sin(p * .pi * 2 + Double(i))
+                let wy = cy + S * (0.26 - 0.5 * p)
+                ctx.setFillColor(cg(i % 2 == 0 ? glow : RGB(hex: "#E6D8FF"), sin(p * .pi) * fx * 0.78))
+                circle(ctx, wx, wy, S * (0.04 * (1 - p * 0.4))); ctx.fillPath()
+            }
+        case "pixels":
+            guard layer == "front" else { return }
+            let colors = [RGB(hex: "#8EF59D"), RGB(hex: "#FF6B7B"), RGB(hex: "#6BB8FF"), RGB(hex: "#FFE26A")]
+            for i in 0..<4 {
+                let p = (t * 1.15 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1)
+                let px = cx + (Double(i) - 1.5) * S * 0.21
+                let py = cy - S * (0.25 + 0.2 * p)
+                let sz = max(2.5, S * 0.048 * (1 - 0.35 * p))
+                ctx.setFillColor(cg(colors[i], sin(p * .pi) * fx * 0.95))
+                ctx.fill(CGRect(x: px - sz / 2, y: py - sz / 2, width: sz, height: sz))
+            }
+        case "beam":
+            guard layer == "behind" else { return }
+            let pulse = 0.72 + 0.28 * sin(t * 5)
+            let topY = cy + S * 0.14, botY = cy + S * 0.48
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                  colors: [cg(RGB(hex: "#6BF5A8"), 0.52 * fx * pulse), cg(RGB(hex: "#6BF5A8"), 0)] as CFArray,
+                                  locations: [0, 1]) {
+                ctx.beginPath()
+                ctx.move(to: CGPoint(x: cx - S * 0.14, y: topY))
+                ctx.addLine(to: CGPoint(x: cx + S * 0.14, y: topY))
+                ctx.addLine(to: CGPoint(x: cx + S * 0.3, y: botY))
+                ctx.addLine(to: CGPoint(x: cx - S * 0.3, y: botY))
+                ctx.closePath(); ctx.clip()
+                ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: topY), end: CGPoint(x: 0, y: botY), options: [])
+            }
+        case "fire":
+            guard layer == "front" else { return }
+            for i in 0..<4 {
+                let p = (t * 2.2 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1)
+                let fx0 = cx - S * (0.14 + 0.26 * p)
+                let fy0 = cy + S * (0.04 + 0.05 * sin(t * 9 + Double(i)) - 0.06 * p)
+                let col = p < 0.35 ? RGB(hex: "#FFF18A") : p < 0.7 ? RGB(hex: "#FF9B3D") : RGB(hex: "#FF5A36")
+                ctx.setFillColor(cg(col, (1 - p) * fx * 0.95))
+                circle(ctx, fx0, fy0, S * (0.052 * (1 - p * 0.55))); ctx.fillPath()
+            }
+        case "bubbles":
+            guard layer == "front" else { return }
+            for i in 0..<4 {
+                let p = (t * 0.8 + Double(i) * 0.26).truncatingRemainder(dividingBy: 1)
+                let bx = cx + (i % 2 == 0 ? -1 : 1) * S * (0.28 + 0.05 * Double(i)) + S * 0.03 * sin(p * .pi * 2 + Double(i))
+                let by = cy + S * (0.24 - 0.54 * p)
+                let br = S * (0.028 + 0.012 * Double(i % 2))
+                ctx.setStrokeColor(cg(glow, sin(p * .pi) * fx * 0.88))
+                ctx.setLineWidth(max(1, S * 0.018))
+                circle(ctx, bx, by, br); ctx.strokePath()
+                ctx.setFillColor(cg(RGB(hex: "#FFFFFF"), sin(p * .pi) * fx * 0.88))
+                circle(ctx, bx - br * 0.32, by - br * 0.32, br * 0.26); ctx.fillPath()
+            }
+        case "music":
+            guard layer == "front" else { return }
+            let notes = ["♪", "♫"]
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+            for i in 0..<2 {
+                let p = (t * 0.85 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1)
+                let nx = cx + (i == 0 ? -1 : 1) * S * (0.31 + 0.05 * p)
+                let ny = cy - S * (0.14 + 0.26 * p)
+                let a = sin(p * .pi) * fx * 0.95
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: max(9, S * 0.14), weight: .bold),
+                    .foregroundColor: NSColor(srgbRed: glow.r, green: glow.g, blue: glow.b, alpha: a),
+                    .strokeColor: NSColor(srgbRed: ink.r, green: ink.g, blue: ink.b, alpha: a),
+                    .strokeWidth: -2.0,
+                ]
+                let str = NSAttributedString(string: notes[i], attributes: attrs)
+                let sz = str.size()
+                str.draw(at: NSPoint(x: nx - sz.width / 2, y: ny - sz.height / 2))
+            }
+            NSGraphicsContext.restoreGraphicsState()
+        case "toast":
+            guard layer == "front" else { return }
+            ctx.setLineCap(.round)
+            ctx.setLineWidth(max(1.2, S * 0.022))
+            for i in 0..<2 {
+                let p = (t * 0.95 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1)
+                let sx = cx + (i == 0 ? -0.1 : 0.1) * S, sy = cy - S * (0.28 + 0.16 * p)
+                ctx.setStrokeColor(cg(RGB(hex: "#FFF7DC"), sin(p * .pi) * fx * 0.82))
+                ctx.move(to: CGPoint(x: sx, y: sy))
+                ctx.addQuadCurve(to: CGPoint(x: sx, y: sy - S * 0.11), control: CGPoint(x: sx + S * 0.04 * sin(t * 5 + Double(i)), y: sy - S * 0.06))
+                ctx.strokePath()
+            }
+        case "spores":
+            guard layer == "front" else { return }
+            drawAura(ctx, cx - S * 0.23, cy + S * 0.09, S * 0.17, RGB(hex: "#FFD86B"), (0.45 + 0.35 * sin(t * 5)) * fx)
+            for i in 0..<4 {
+                let p = (t * 0.65 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1)
+                let x = cx + (Double(i) - 1.5) * S * 0.2 + S * 0.04 * sin(p * .pi * 2 + Double(i))
+                let y = cy + S * (0.22 - 0.48 * p)
+                ctx.setFillColor(cg(i % 2 == 0 ? RGB(hex: "#FFE27A") : RGB(hex: "#B8FF9E"), sin(p * .pi) * fx * 0.92))
+                circle(ctx, x, y, S * 0.024); ctx.fillPath()
+            }
+        case "visor":
+            guard layer == "front" else { return }
+            let p = (t * 0.9).truncatingRemainder(dividingBy: 1)
+            if p < 0.55 {
+                let u = p / 0.55
+                sparkle(ctx, cx + S * (-0.28 + 0.56 * u), cy - S * 0.08, S * 0.055 * sin(u * .pi), RGB(hex: "#FFFFFF"), sin(u * .pi) * fx)
+            }
+        case "slime":
+            guard layer == "front" else { return }
+            let colors = [RGB(hex: "#7CF5C8"), RGB(hex: "#A7B8FF"), RGB(hex: "#FFE09E")]
+            for i in 0..<3 {
+                let p = (t * 0.95 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1)
+                ctx.setFillColor(cg(colors[i], sin(p * .pi) * fx * 0.9))
+                circle(ctx, cx + Double(i - 1) * S * 0.26, cy + S * (0.2 - 0.46 * p), S * 0.032); ctx.fillPath()
+            }
+        case "thruster":
+            guard layer == "behind" else { return }
+            for i in 0..<4 {
+                let p = (t * 2.6 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1)
+                let tx = cx - S * (0.22 + 0.2 * p) + S * 0.025 * sin(t * 14 + Double(i))
+                let ty = cy + S * (0.22 + 0.2 * p) + S * 0.025 * cos(t * 14 + Double(i))
+                let col = p < 0.35 ? RGB(hex: "#FFF4A3") : p < 0.7 ? RGB(hex: "#FF9A3D") : RGB(hex: "#FF5533")
+                ctx.setFillColor(cg(col, (1 - p) * fx * 0.95))
+                circle(ctx, tx, ty, S * (0.068 * (1 - p * 0.65))); ctx.fillPath()
+            }
+        default: break
+        }
+    }
+
+    static func drawIllustrated(_ f: FaceFrame, img: CGImage, in ctx: CGContext) {
+        let S = f.size, t = f.time
+        let glowRgb = f.glow ?? f.accent
+        let reduced = f.reducedMotion
+        let fx: Double = (reduced || f.state == "quiet" || f.gesture == "doze") ? 0
+            : (f.state == "thinking" || f.state == "responding") ? 1
+            : f.state == "listening" ? 0.8
+            : f.state == "idle" ? f.idleBurst
+            : 0.4
+        var expandScale = 1.0
+        if !reduced && f.expand && f.state != "quiet" && f.gesture != "doze" {
+            expandScale = f.state == "idle" ? 1 + 0.05 * f.idleBurst : 1 + 0.055 * sin(t * 3.1)
+        }
+        let slimeWobble = (!reduced && f.effect == "slime" && f.state != "quiet" && f.gesture != "doze") ? 0.035 * sin(t * 5.2) : 0
+        let free = !reduced && f.gesture == nil && ["idle", "listening", "awaiting_confirmation"].contains(f.state)
+        let gazeDx = free ? f.lookX * 0.034 : 0
+        let gazeDy = free ? f.lookY * 0.024 : 0
+        let gazeRot = free ? f.lookX * 0.075 : 0
+        let perk = free && f.state == "idle" ? 1 + 0.04 * f.interest : 1
+
+        let cx = S / 2 + (f.iconDx + gazeDx) * S
+        let cy = S / 2 + (f.iconDy + gazeDy) * S
+        let iconBox = S * 0.86
+
+        ctx.saveGState()
+        if f.state == "quiet" { ctx.setAlpha(0.55) }
+
+        if !reduced && f.state != "quiet" {
+            if f.state == "thinking" {
+                drawAura(ctx, cx, cy, S * 0.48, glowRgb, 0.24 + 0.14 * sin(t * 3.6))
+            } else if f.state == "listening" {
+                drawAura(ctx, cx, cy, S * 0.46, glowRgb, 0.18 + 0.1 * sin(t * 4.2))
+            } else if f.state == "responding" {
+                let ringP = (t * 1.9).truncatingRemainder(dividingBy: 1)
+                drawAura(ctx, cx, cy, S * (0.42 + 0.08 * f.cadence), glowRgb, 0.2 + 0.16 * f.cadence)
+                ctx.saveGState()
+                ctx.setStrokeColor(cg(glowRgb, (1 - ringP) * (0.28 + 0.25 * f.cadence)))
+                ctx.setLineWidth(max(1.2, S * 0.024))
+                circle(ctx, cx, cy, S * (0.28 + 0.19 * ringP))
+                ctx.strokePath()
+                ctx.restoreGState()
+            } else if f.state == "awaiting_confirmation" {
+                drawAura(ctx, cx, cy, S * 0.45, f.badgeTone, 0.16 + 0.1 * sin(t * 3.5))
+            } else if f.state == "error" || f.state == "success" {
+                drawAura(ctx, cx, cy, S * 0.46, f.badgeTone, 0.2)
+            } else if f.gesture != "doze" && f.idleBurst > 0 {
+                let strength = f.idleStyle == "glow" ? 0.34 : 0.18
+                drawAura(ctx, cx, cy, S * 0.46, glowRgb, strength * f.idleBurst)
+            }
+        }
+
+        drawCharacterEffect(f.effect, layer: "behind", ctx, S, cx, cy, t, fx, glowRgb, f.paper, f.badgeInk)
+
+        let motes: [(x: Double, y: Double, r: Double, front: Bool, alpha: Double)] = (!reduced && f.state == "thinking") ? (0..<3).map { i in
+            let ang = t * 2.5 + Double(i) * ((Double.pi * 2) / 3)
+            return (cx + cos(ang) * S * 0.38, cy + sin(ang) * S * 0.15 - S * 0.04 * cos(ang * 0.5),
+                    S * (0.032 + 0.012 * sin(ang)), sin(ang) >= 0, 0.48 + 0.45 * (0.5 + 0.5 * sin(ang)))
+        } : []
+        for m in motes where !m.front { sparkle(ctx, m.x, m.y, m.r * 1.5, glowRgb, m.alpha * 0.75) }
+
+        ctx.saveGState()
+        ctx.translateBy(x: cx, y: cy)
+        ctx.rotate(by: f.iconRot + gazeRot)
+        ctx.scaleBy(x: (f.iconSx + slimeWobble) * perk * expandScale, y: -(f.iconSy - slimeWobble) * perk * expandScale)
+        ctx.draw(img, in: CGRect(x: -iconBox / 2, y: -iconBox / 2, width: iconBox, height: iconBox))
+        ctx.restoreGState()
+
+        drawCharacterEffect(f.effect, layer: "front", ctx, S, cx, cy, t, fx, glowRgb, f.paper, f.badgeInk)
+
+        for m in motes where m.front { sparkle(ctx, m.x, m.y, m.r * 1.7, glowRgb, m.alpha) }
+
+        if !reduced && f.state == "responding" {
+            sparkle(ctx, cx + S * 0.34, cy - S * 0.24 - S * 0.04 * f.cadence, S * (0.04 + 0.03 * f.cadence), glowRgb, 0.45 + 0.5 * f.cadence)
+            sparkle(ctx, cx - S * 0.33, cy - S * 0.18 + S * 0.03 * f.cadence, S * (0.03 + 0.02 * f.cadence), f.paper, 0.35 + 0.4 * f.cadence)
+        } else if !reduced && f.gesture == nil && (f.state == "idle" || f.state == "listening") && hypot(f.lookX, f.lookY) > 0.12 {
+            sparkle(ctx, cx + f.lookX * S * 0.28, cy + f.lookY * S * 0.22, S * 0.026, glowRgb, 0.55)
+        }
+
+        if !reduced && f.gesture == "doze" && f.state == "idle" {
+            drawZzz(ctx, S, t, f.badgeInk, f.paper)
         }
         ctx.restoreGState()
         if let badge = f.badge { drawBadge(badge, ctx, S, f.badgeTime, f.badgeTone, f.badgeInk) }
@@ -228,7 +668,7 @@ final class KioView: NSView {
     private var base = (state: "idle", activity: nil as String?)
     private var lastUse = KioView.now
     private var offering = false
-    static let dozeAfter = 600.0
+    static let dozeAfter = 45.0
 
     init(face: Face) {
         self.face = face
