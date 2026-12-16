@@ -307,3 +307,9 @@ Al integrar salieron y se corrigieron tres fallos:
 - launchd tarda un poco en retirar el servicio, y ahora se le espera.
 
 **Sin verificar:** el instalador en el Mac mini real, Kioku.app con ratón y teclado reales, el iPhone emparejado y Omarchy como cliente. La lista está en [version-candidata.md](version-candidata.md#comprobaciones-manuales-pendientes-las-haces-tú).
+
+## CRUD y papelera (2026-12-16)
+- Núcleo/servidor: `GET /api/trash` (solo escritorio), `POST /api/note/restore` (también móvil con privacidad), operación móvil `kind: "delete"` idempotente con comprobación de `baseHash`, rechazo 409 sin copia de conflicto y traspaso a `.kioku/trash` con metadatos sidecar. Pruebas añadidas en `test/vault.test.ts`, `test/mobile-operations.test.ts`, `test/mobile-role.test.ts` y `test/offline-mutations.test.ts`.
+- Web: botones de borrado en Notas, Tareas (lista/tabla/tablero/formulario), Proyecto, filas de Bases, ficha de nota móvil; Papelera con Restaurar; Deshacer en escritorio; demo actualizada con `/api/trash` y `/api/note/restore`.
+- iOS nativo: `ChangeQueue` soporta `enqueueDelete` (offline, encadenado tras cambios pendientes, sin encadenar ediciones después), ficha de elemento y nota con confirmación y acción destructiva. Pruebas de cola/transporte añadidas y `xcodebuild test` en simulador iOS.
+- Verificado: `npm test` y `npm run typecheck` en verde; `npm run build:web`; `xcodebuild test` en simulador iOS. E2E visual pendiente en entorno con Chromium.

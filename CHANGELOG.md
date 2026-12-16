@@ -4,6 +4,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### CRUD de notas, tareas, proyectos y filas de bases
+- **Borrar desde todas partes** (escritorio web/Mac): botones «Borrar» en Notas, Tareas (lista, tabla, tablero y formulario), Proyecto y filas de Bases; además del enlace visible en la nota. Todo va a `.kioku/trash` y ofrece **Deshacer** en escritorio.
+- **Papelera visible** (`#/papelera`, pestaña de Notas): lista lo borrado con título, tipo, ruta original y fecha, y permite **Restaurar** en su carpeta original. `GET /api/trash` y `POST /api/note/restore` (solo escritorio; el móvil no lista la papelera). Cada entrada guarda metadatos para no confundir rutas con `__`.
+- **Borrado en el iPhone/iPad** (PWA móvil y app nativa): botón de borrar en la ficha de elemento y en la nota, con confirmación. Usa la operación móvil `kind: "delete"` idempotente y encolable sin conexión: comprueba el `baseHash`, rechaza con 409 si la nota cambió (sin crear copia de conflicto) y mueve a la papelera de Kioku. Se puede restaurar con `POST /api/note/restore` (también desde el móvil). El borrado directo de escritorio (`POST /api/note/delete`) sigue vetado al móvil.
+- **Decisión D-19 actualizada**: el rol `mobile` ya puede borrar notas mediante `/api/mobile/operation` y restaurarlas; sigue sin poder listar la papelera, usar el asistente, las rutas de mantenimiento ni tocar carpetas privadas. `D-11` se conserva: nunca se borra definitivamente del disco.
+
 ### Kioku en el iPhone (app nativa) y Kio
 - **Barra de formato en el editor de notas**, pegada al teclado: título (cicla `#`, `##`, `###`), negrita, cursiva, código, lista, casilla, cita y enlace `[[…]]`. Actúan sobre la selección y, pulsadas otra vez, quitan la marca; sin selección dejan las dos marcas con el cursor en medio.
 - **Los avisos de captura ya no quedan en mitad de la pantalla:** «Se guarda en el Mac» y los errores del formulario van al pie, junto al teclado.
