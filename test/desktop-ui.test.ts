@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { groupOpenTasks } from "../web/src/task-groups.ts";
+import { groupOpenTasks, filterTasks } from "../web/src/task-groups.ts";
 import { previewText } from "../web/src/item-preview.ts";
 import { draftAbout, takeDraft } from "../web/src/kio-draft.ts";
 import { handleDemoApi, onDemoChange } from "../web/src/demo/engine.ts";
@@ -23,6 +23,19 @@ test("grupos de tareas: en curso, vencidas, hoy, próximas y sin fecha; sin vac�
   assert.deepEqual(groupOpenTasks([task("sin")], "2026-12-16").map((g) => g.id), ["undated"]);
   // Antes de saber qué día es, ninguna tarea abierta se pierde.
   assert.equal(groupOpenTasks(list).flatMap((g) => g.tasks).length, 7);
+});
+
+test("filtro de tareas: ignora acentos, mayúsculas y espacios alrededor en título y proyecto", () => {
+  const list = [
+    task("Redactar guía"),
+    task("Grabar vídeo", { projectTitle: "Lanzamiento Ñandú" }),
+    task("Otra cosa"),
+  ];
+  assert.deepEqual(filterTasks(list, "  GUIA  ").map((t) => t.title), ["Redactar guía"]);
+  assert.deepEqual(filterTasks(list, "video").map((t) => t.title), ["Grabar vídeo"]);
+  assert.deepEqual(filterTasks(list, "nandu").map((t) => t.title), ["Grabar vídeo"]);
+  assert.equal(filterTasks(list, "   ").length, 3, "un filtro de solo espacios no oculta nada");
+  assert.equal(filterTasks(list, "zzz").length, 0);
 });
 
 test("vista previa de la ficha: sin el título repetido, con casillas legibles y recortada", () => {

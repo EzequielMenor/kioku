@@ -13,7 +13,20 @@
   .task-form-fields input, .task-form-fields select { color: var(--fg); }
   .task-form-grid { gap: 0 10px; }
   .task-form-fields > .muted.small { display: none; }
-  .task-form-fields > .row.end { position: sticky; bottom: 0; margin: 8px -16px 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); flex-wrap: nowrap; justify-content: stretch; }
-  .task-form-fields > .row.end .primary { flex: 1 1 auto; }
-  .task-form-fields > .row.end a { margin-right: auto; align-self: center; white-space: nowrap; }
+  .task-form-fields > .row.end { position: sticky; bottom: 0; margin: 8px -16px 0; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); justify-content: stretch; }
+  .task-form-fields > .row.end a { white-space: nowrap; }
 }
+/* Móvil: filas de tarea con el título a todo su ancho y chips/menú en la línea siguiente; acciones del formulario en dos filas legibles. */
+.task .tmeta { display: contents; }
+@media (max-width: 720px) {
+  .task .ttitle { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .task .tmeta { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+  .task .tmeta .row-more { margin-left: auto; }
+  .task-form-fields > .row.end { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 10px; }
+  .task-form-fields > .row.end a, .task-form-fields > .row.end button { width: 100%; min-width: 0; min-height: 40px; margin-right: 0; align-self: stretch; display: inline-flex; align-items: center; justify-content: center; }
+  .task-form-fields > .row.end a { padding: 0 10px; border: 1px solid var(--line2); border-radius: 6px; background: var(--raised); color: var(--fg); text-align: center; }
+  .task-form-fields > .row.end .primary { flex: none; }
+}
+/* La confirmación es un <dialog> modal (top layer): velo propio y margen para que quepa en pantallas estrechas. */
+.modal.dialog { width: min(440px, calc(100% - 24px)); }
+.modal.dialog::backdrop { background: rgba(5,6,8,.6); backdrop-filter: blur(3px); }

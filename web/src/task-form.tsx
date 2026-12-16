@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import "./task-form.css";
 import { api } from "./api.ts";
 import { STATUS } from "./task-views.tsx";
-import { confirmTrash, deletePath } from "./trash.ts";
+import { trashNote, type TrashGuard, type TrashSay } from "./trash.ts";
 import type { AreaRow, CalendarProject, NoteInfo, TaskStatus } from "./types.ts";
 
 interface Values {
@@ -17,7 +17,7 @@ export const relation = (value: unknown, info: NoteInfo) => {
 };
 
 /** A single editor for task properties; the Markdown body stays untouched. */
-export function TaskForm({ path, onClose, onSaved }: { path: string | null; onClose(): void; onSaved(): void }) {
+export function TaskForm({ path, guard, say, onClose, onSaved }: { path: string | null; guard: TrashGuard; say: TrashSay; onClose(): void; onSaved(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLInputElement>(null);
   const saving = useRef(false);
@@ -80,13 +80,11 @@ export function TaskForm({ path, onClose, onSaved }: { path: string | null; onCl
   };
   const remove = async () => {
     if (!path || saving.current) return;
-    if (!(await confirmTrash(form.title || "esta tarea"))) return;
     saving.current = true; setBusy(true); setError("");
     try {
-      await deletePath(path);
-      onSaved();
-    } catch (e) { setError((e as Error).message); }
-    finally { saving.current = false; setBusy(false); }
+      // Mismo camino que lista y ficha: confirmación, aviso y «Deshacer» (en el móvil, solo el aviso que permite el rol).
+      if (await trashNote(path, form.title.trim() || "esta tarea", guard, say)) onSaved();
+    } finally { saving.current = false; setBusy(false); }
   };
   const options = (items: { path: string; title: string }[], value: string) => <>
     {value && !items.some((item) => item.path === value) && <option value={value}>{value}</option>}

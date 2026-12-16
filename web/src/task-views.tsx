@@ -90,6 +90,7 @@ export function TaskTable({ tasks, today, guard, fmt, onEdit, onDelete, selected
 
 export function TaskBoard({ tasks, today, guard, fmt, onEdit, onDelete, selected }: Props) {
   const [over, setOver] = useState<TaskStatus | null>(null);
+  const [shown, setShown] = useState<Partial<Record<TaskStatus, number>>>({});
   const drop = (status: TaskStatus, e: DragEvent) => {
     e.preventDefault();
     setOver(null);
@@ -102,12 +103,14 @@ export function TaskBoard({ tasks, today, guard, fmt, onEdit, onDelete, selected
       {STATUS.map((col) => {
         const items = tasks.filter((t) => t.status === col.id)
           .sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || (a.priority ?? 9) - (b.priority ?? 9));
+        const limit = shown[col.id] ?? 60;
+        const rest = items.length - limit;
         return (
           <section key={col.id} class={`col ${over === col.id ? "over" : ""}`}
             onDragOver={(e) => { e.preventDefault(); setOver(col.id); }} onDragLeave={() => setOver((o) => (o === col.id ? null : o))}
             onDrop={(e) => drop(col.id, e)}>
             <h2 class="sec">{col.label} <span class="muted">{items.length}</span></h2>
-            {items.slice(0, 60).map((t) => {
+            {items.slice(0, limit).map((t) => {
               const overdue = !!t.due && !!today && t.due < today && col.id !== "done" && col.id !== "dropped";
               return (
                 <article key={t.path} class={`kcard ${selected === t.path ? "is-open" : ""}`} draggable onDragStart={(e) => e.dataTransfer?.setData("text/plain", t.path)}>
@@ -125,6 +128,7 @@ export function TaskBoard({ tasks, today, guard, fmt, onEdit, onDelete, selected
                 </article>
               );
             })}
+            {rest > 0 && <button type="button" class="chip btn board-more" onClick={() => setShown((s) => ({ ...s, [col.id]: limit + 60 }))}>Ver {rest} más</button>}
             {items.length === 0 && <div class="kempty muted small">Arrastra tareas aquí</div>}
           </section>
         );

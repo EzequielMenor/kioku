@@ -39,7 +39,7 @@ import { OpView } from "./proposal-ops.tsx";
 import { currentState, disablePush, enablePush, type PushState } from "./push.ts";
 import { TaskForm } from "./task-form.tsx";
 import { TaskBoard, TaskTable } from "./task-views.tsx";
-import { groupOpenTasks } from "./task-groups.ts";
+import { groupOpenTasks, filterTasks } from "./task-groups.ts";
 import { ItemPanel } from "./item-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
 import { LineIcon, type IconName } from "./icons.tsx";
@@ -339,7 +339,7 @@ function App() {
         <main class={sectionClass}>{mobile && !off.online && <div class="offline-bar" role="status">{off.lastSync ? `Sin conexión · datos de ${formatAgo(off.lastSync, Date.now())}` : "Sin conexión · aún sin copia"}</div>}{tabs && <SectionTabs tabs={tabs} active={subRoute!} />}{view}</main>
       </div>
       {item && openItem && <ItemPanel key={item} path={item} rev={rev} today={counts?.date ?? localToday()} go={setRoute} guard={guard} say={say} onClose={() => setItem(null)}
-        onFocus={focus?.active ? undefined : startFocus} onToggle={(t) => void (t.status === "done" ? guard(() => setTaskStatus(t.path, "todo")) : completeTask(t, guard))} />}
+        onFocus={focus?.active ? undefined : startFocus} onToggle={(t) => void toggleTask(t, t.status !== "done", guard)} />}
 
       <BottomNav active={activeRoute} pending={off.pending + off.failed + off.mutations} proposals={counts?.proposals ?? 0} onMore={() => setOverlay("more")} />
       {overlay === "more" && <MoreSheet onCapture={() => setOverlay("capture")} onClose={() => setOverlay(null)} onSearch={() => setOverlay("palette")} onJournal={() => { setOverlay(null); void openJournal(); }} />}
@@ -414,11 +414,52 @@ function EndFocus({ focus, onClose, say, guard }: { focus: FocusState; onClose()
 
 // ───────────────────────────── Hoy ─────────────────────────────
 
+// Decisión: el estado que tenía la tarea antes de completarla se recuerda en este navegador (localStorage),
+// no en el frontmatter del usuario. Sobrevive a recargar sin ensuciar el Markdown; sin ese dato se reabre en Pendiente.
+const BEFORE_DONE_KEY = "kioku.tasks.beforeDone";
+function readBeforeDone(): Record<string, TaskStatus> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(BEFORE_DONE_KEY) ?? "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, TaskStatus> : {};
+  } catch { return {}; }
+}
+function writeBeforeDone(entries: Record<string, TaskStatus>): void {
+  try {
+    if (Object.keys(entries).length) localStorage.setItem(BEFORE_DONE_KEY, JSON.stringify(entries));
+    else localStorage.removeItem(BEFORE_DONE_KEY);
+  } catch { /* sin almacenamiento: se reabrirá en Pendiente */ }
+}
+function rememberBeforeDone(path: string, status: TaskStatus): void {
+  const entries = readBeforeDone();
+  if (status === "todo" || status === "doing") entries[path] = status;
+  else delete entries[path];
+  writeBeforeDone(entries);
+}
+function forgetBeforeDone(path: string): void {
+  const entries = readBeforeDone();
+  if (path in entries) { delete entries[path]; writeBeforeDone(entries); }
+}
+/** Estado al desmarcar una tarea completada: el que tenía antes, o Pendiente si no se recuerda. */
+function reopenStatus(path: string): TaskStatus {
+  const entries = readBeforeDone();
+  const before = entries[path];
+  if (path in entries) { delete entries[path]; writeBeforeDone(entries); }
+  return before === "doing" ? "doing" : "todo";
+}
+
 /** Marca la tarea como hecha y ofrece deshacerlo: al completarla sale de la lista y, sin aviso, no queda claro si se guardó. */
 async function completeTask(t: { path: string; title: string; status: TaskStatus }, guard: Guard) {
   const before = t.status;
   const ok = await guard(async () => { await setTaskStatus(t.path, "done"); return true; });
-  if (ok) toastApi?.({ text: `Hecha: ${t.title.length > 40 ? t.title.slice(0, 40) + "…" : t.title}`, action: { label: "Deshacer", run: () => void guard(() => setTaskStatus(t.path, before)) } });
+  if (ok) {
+    rememberBeforeDone(t.path, before);
+    toastApi?.({ text: `Hecha: ${t.title.length > 40 ? t.title.slice(0, 40) + "…" : t.title}`, action: { label: "Deshacer", run: () => { forgetBeforeDone(t.path); void guard(() => setTaskStatus(t.path, before)); } } });
+  }
+}
+
+function toggleTask(t: { path: string; title: string; status: TaskStatus }, done: boolean, guard: Guard) {
+  if (done) return completeTask(t, guard);
+  return guard(() => setTaskStatus(t.path, reopenStatus(t.path)));
 }
 
 /** Lo que una fila deja hacer sin abrirla, además de lo propio de cada lista. */
@@ -436,16 +477,18 @@ function TaskLine({ t, today, go, guard, onFocus, onEdit, onDelete, compact, sel
   return (
     <li class={`task ${done ? "is-done" : ""} ${selected ? "is-open" : ""}`} onClick={rowClick(onEdit && (() => onEdit(t.path)))}>
       <input type="checkbox" checked={t.status === "done"} aria-label={`Marcar «${t.title}» como hecha`}
-        onChange={(e) => void (e.currentTarget.checked ? completeTask(t, guard) : guard(() => setTaskStatus(t.path, "todo")))} />
+        onChange={(e) => void toggleTask(t, e.currentTarget.checked, guard)} />
       <a class="ttitle" href={`#/nota/${enc(t.path)}`} onClick={onEdit && ((e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onEdit(t.path); } })}>{t.title}</a>
-      {t.priority && (!isMobile() || t.priority === 1) && <span class={`chip prio prio-${t.priority}`}>{priorityLabel(t.priority)}</span>}
-      {t.due && !(compact && !overdue) && <span class={`chip ${overdue ? "bad" : ""}`}>{relDate(t.due, today)}</span>}
-      {t.projectPath && <a class="chip link" href={`#/proyecto/${enc(t.projectPath)}`}>{t.projectTitle}</a>}
-      <RowMenu label={`Opciones de «${t.title}»`} items={[
-        onFocus && !done && { label: "Empezar foco", icon: "focus", run: onFocus },
-        ...commonActions(t.path, go),
-        onDelete && { label: "Mover a la papelera", icon: "trash", danger: true, run: onDelete },
-      ]} />
+      <span class="tmeta">
+        {t.priority && (!isMobile() || t.priority === 1) && <span class={`chip prio prio-${t.priority}`}>{priorityLabel(t.priority)}</span>}
+        {t.due && !(compact && !overdue) && <span class={`chip ${overdue ? "bad" : ""}`}>{relDate(t.due, today)}</span>}
+        {t.projectPath && <a class="chip link" href={`#/proyecto/${enc(t.projectPath)}`}>{t.projectTitle}</a>}
+        <RowMenu label={`Opciones de «${t.title}»`} items={[
+          onFocus && !done && { label: "Empezar foco", icon: "focus", run: onFocus },
+          ...commonActions(t.path, go),
+          onDelete && { label: "Mover a la papelera", icon: "trash", danger: true, run: onDelete },
+        ]} />
+      </span>
     </li>
   );
 }
@@ -765,7 +808,7 @@ function TasksView({ rev, go, guard, say, today, openItem, item, onFocus }: { op
   const [storedMode, setModeRaw] = useState<"lista" | "tabla" | "tablero">(() => { const m = lsGet("tasks.mode"); return m === "tabla" || m === "tablero" ? m : "lista"; });
   const mode = mobile ? "lista" : storedMode;
   const setMode = (m: typeof mode) => { setModeRaw(m); lsSet("tasks.mode", m); };
-  const list = (data ?? []).filter((t) => !q || t.title.toLowerCase().includes(q.toLowerCase()) || (t.projectTitle ?? "").toLowerCase().includes(q.toLowerCase()));
+  const list = filterTasks(data ?? [], q);
   const closed = list.filter((t) => t.status === "done" || t.status === "dropped").sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? "")).slice(0, 50);
   // Función, no componente: un componente definido aquí se recrea en cada render y desmonta las filas (y el foco del título que abrió el formulario).
   const group = (title: string, items: TaskRow[], compact = false) => items.length ? (
@@ -789,7 +832,7 @@ function TasksView({ rev, go, guard, say, today, openItem, item, onFocus }: { op
         <div class="row"><button class={`chip btn ${showDone ? "on" : ""}`} onClick={() => setShowDone(!showDone)}>{showDone ? "Ocultar completadas" : "Mostrar completadas"}</button></div>
         {showDone && group("Completadas", closed)}
       </>}
-      {form && <TaskForm path={form.path} onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} />}
+      {form && <TaskForm path={form.path} onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} guard={guard} say={say} />}
     </div>
   );
 }

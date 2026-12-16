@@ -1,6 +1,7 @@
-// Diálogos propios: sustituyen a confirm()/prompt() del navegador. Esc cancela, Enter acepta, el foco queda atrapado.
+// Diálogos propios: sustituyen a confirm()/prompt() del navegador. Son <dialog> modales (top layer) para quedar por
+// encima de otros modales como «Editar tarea»; Esc cancela, Enter acepta y el foco queda atrapado.
 import { render, type ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 function mount<T>(view: (done: (v: T) => void) => ComponentChildren): Promise<T> {
   return new Promise((resolve) => {
@@ -13,7 +14,13 @@ function mount<T>(view: (done: (v: T) => void) => ComponentChildren): Promise<T>
 }
 
 function Shell({ title, onCancel, children }: { title: string; onCancel(): void; children: ComponentChildren }) {
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    if (!el.open) el.showModal();
+    return () => { if (el.open) el.close(); };
+  }, []);
   const onKey = (e: KeyboardEvent) => {
     e.stopPropagation(); // los atajos globales de la app no deben dispararse detrás del diálogo
     if (e.key === "Escape") { e.preventDefault(); onCancel(); return; }
@@ -25,13 +32,18 @@ function Shell({ title, onCancel, children }: { title: string; onCancel(): void;
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   };
+  const onMouseDown = (e: MouseEvent) => {
+    const el = box.current;
+    if (!el || e.target !== el) return; // solo el velo (fuera de la caja del diálogo) cancela
+    const r = el.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) onCancel();
+  };
   return (
-    <div class="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }} onKeyDown={onKey}>
-      <div class="modal dialog" role="alertdialog" aria-modal="true" aria-label={title} ref={box}>
-        <h2>{title}</h2>
-        {children}
-      </div>
-    </div>
+    <dialog ref={box} class="modal dialog" role="alertdialog" aria-modal="true" aria-label={title}
+      onCancel={(e) => { e.preventDefault(); e.stopPropagation(); onCancel(); }} onMouseDown={onMouseDown} onKeyDown={onKey}>
+      <h2>{title}</h2>
+      {children}
+    </dialog>
   );
 }
 

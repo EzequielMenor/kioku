@@ -100,20 +100,20 @@ test("menú de cabecera: renombrar con Deshacer, ocultar en la vista y borrar un
     await until(() => p.ev<boolean>(`!!${q("[role=alertdialog]")}`), "confirmación de reescritura");
     assert.match(await p.ev<string>(`${q("[role=alertdialog]")}.textContent`), /Se reescribirán 2 notas/);
     // El diálogo queda por encima del menú: se acierta el botón de confirmar y, donde el menú asoma por fuera del diálogo, lo que se toca es el velo.
-    const hit = await p.ev<{ button: boolean; scrim: boolean; point: boolean }>(`(() => {
+    const hit = await p.ev<{ button: boolean; menu: boolean; point: boolean }>(`(() => {
       const ok = [...document.querySelectorAll("[role=alertdialog] button")].find((b) => b.textContent.trim() === "Renombrar").getBoundingClientRect();
       const top = document.elementFromPoint(ok.left + ok.width / 2, ok.top + ok.height / 2);
       const pop = ${q("[role=dialog]")}.getBoundingClientRect(), dlg = ${q("[role=alertdialog]")}.getBoundingClientRect();
       for (let x = pop.left + 3; x < pop.right; x += 6) for (let y = pop.top + 3; y < pop.bottom; y += 6) {
         if (x >= dlg.left && x <= dlg.right && y >= dlg.top && y <= dlg.bottom) continue;
         const el = document.elementFromPoint(x, y);
-        return { button: !!top?.closest("[role=alertdialog] button"), scrim: !!el?.closest(".scrim") && !el.closest(".popover"), point: true };
+        return { button: !!top?.closest("[role=alertdialog] button"), menu: !!el?.closest("[role=dialog]"), point: true };
       }
-      return { button: !!top?.closest("[role=alertdialog] button"), scrim: false, point: false };
+      return { button: !!top?.closest("[role=alertdialog] button"), menu: false, point: false };
     })()`);
     assert.ok(hit.button, "el botón de confirmar recibe el clic");
     assert.ok(hit.point, "el menú asoma por fuera del diálogo");
-    assert.ok(hit.scrim, "fuera del diálogo se toca el velo, no el menú");
+    assert.equal(hit.menu, false, "fuera del diálogo no se toca el menú, que queda detrás");
 
     // Cancelar no escribe nada, deja la cabecera como estaba y el menú abierto con lo escrito.
     await clickText(p, "[role=alertdialog] button", "Cancelar");

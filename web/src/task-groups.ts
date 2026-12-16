@@ -1,9 +1,17 @@
 // Cómo se reparten las tareas en la lista: por cuándo tocan, igual en el móvil y en el escritorio.
+import { normKey } from "../../src/core/markdown.ts";
 import type { TaskRow } from "./types.ts";
 
 export interface TaskGroup { id: "doing" | "overdue" | "today" | "upcoming" | "undated"; title: string; tasks: TaskRow[]; /** El propio grupo ya dice la fecha: no hace falta repetirla en cada fila. */ compact: boolean }
 
 const order = (a: TaskRow, b: TaskRow) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || (a.priority ?? 9) - (b.priority ?? 9);
+
+/** Filtro de tareas por título o proyecto, con la normalización de enlaces: sin acentos, mayúsculas ni espacios de más. */
+export function filterTasks(tasks: readonly TaskRow[], query: string): TaskRow[] {
+  const q = normKey(query);
+  if (!q) return [...tasks];
+  return tasks.filter((t) => normKey(t.title).includes(q) || normKey(t.projectTitle ?? "").includes(q));
+}
 
 /** En curso · Vencidas · Hoy · Próximas · Sin fecha. Los grupos vacíos no aparecen. Sin `today` (aún cargando), toda fecha es «próxima». */
 export function groupOpenTasks(tasks: readonly TaskRow[], today?: string): TaskGroup[] {
