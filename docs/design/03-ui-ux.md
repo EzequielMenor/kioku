@@ -6,27 +6,33 @@
 - **Sistema visual «tinta y papel» (0.5.1, D-20):** tinta cálida (oscuro) y papel crema (claro), un solo acento índigo (藍), esquinas de 4–8 px, líneas finas y espacio generoso. Títulos en serif (Shippori Mincho, empaquetada), texto en sans, monoespaciada para código. Marca: sello 記 (hanko). Sin decoración «de postal»: lo japonés se nota en el vacío y el ritmo, no en adornos. Contraste mínimo 4.5:1 en texto.
 - Mouse opcional: todo es alcanzable por teclado y se anuncia en un pie de atajos contextual.
 
-## Estructura del Workspace
+## Estructura del escritorio
+Las mismas ideas que el iPhone (una acción clara, listas agrupadas, lo secundario guardado) con sitio para ver más a la vez.
 ```
-┌────────────┬───────────────────────────────────────────┬──────────────┐
-│ ◉ Hoy      │  (vista principal)                        │ Contexto     │
-│ ✉ Bandeja 3│                                           │  Backlinks   │
-│ ▣ Proyectos│                                           │  Enlaces     │
-│ ☐ Tareas   │                                           │  Propiedades │
-│ ✎ Notas    │                                           │              │
-│ ☼ Diario   │                                           │              │
-├────────────┴───────────────────────────────────────────┴──────────────┤
-│ ● Foco: «Cablear watcher» · Kioku · 23:41          [Terminar] ⌃K     │
-└───────────────────────────────────────────────────────────────────────┘
+┌────────────┬──────────────────────────────────┬──────────────┐
+│ 記 Kioku   │  (vista principal)               │ Ficha        │
+│ [ Anotar ] │                                  │  qué es      │
+│ [ Buscar ] │                                  │  campos      │
+│ Hoy        │                                  │  vista previa│
+│ Notas    2 │                                  │  acciones    │
+│ Kio      1 │                                  │              │
+│ Tareas     │                                  │              │
+│ Calendario │                                  │              │
+│ Organizar  │                                  │              │
+│  Proyectos │                                  │              │
+│  Bases     │                                  │              │
+│ Ajustes  ⛓ │                                  │              │
+└────────────┴──────────────────────────────────┴──────────────┘
 ```
-La barra inferior de foco solo existe durante una sesión. El panel derecho se oculta con `Ctrl+\`.
+- **Ficha lateral:** se abre al pulsar una tarea o algo sin organizar; no tapa la lista. Cada cambio se guarda solo. Esc la cierra. Por debajo de 1100 px se superpone; por debajo de 721 px no existe y se usa el formulario.
+- **Menú «⋯»:** toda acción secundaria de una fila, tarjeta o cabecera vive ahí. Ninguna fila lleva un botón destructivo a la vista.
+- **Estilo:** `web/src/desktop.css`, todo dentro de `min-width: 721px`; el móvil no depende de él.
+- La franja de foco solo existe durante una sesión.
 
 ## Pantalla "Hoy"
-1. **Empieza por** (tarjeta grande): título, razones en chips ("vence hoy", "en curso"), `Enter` = empezar foco.
-2. **Alternativas** (2 líneas, colapsables).
-3. **Retomar**: hasta 3 tarjetas de proyecto con *Lo dejaste en / Decidiste / Falta* y botón *Continuar*.
-4. **Bandeja** (contador + las 3 últimas) y **Propuestas** (si hay).
-Si no hay nada: estado vacío con un único botón "Capturar algo" (`c`).
+1. **Título:** la fecha de hoy.
+2. **Columna principal:** caja de Kio, siguiente paso (con sus razones en una línea y «Otras opciones»), Retomar y lo último de Kio.
+3. **Columna lateral:** agenda de hoy, pendiente (vencidas y propuestas), sin organizar y hábitos.
 
 ## Quick (ventana flotante)
 - 640×(auto) px, centrada, sin decoración, esquinas redondeadas, un `input` de 18 px y una lista de resultados/ayuda debajo. Fondo opaco (sin blur: rendimiento en WebKit/Chromium sobre Intel iGPU).

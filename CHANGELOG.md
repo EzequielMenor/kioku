@@ -4,6 +4,16 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### Escritorio más claro, con las ideas del iPhone
+- **Barra lateral:** «Anotar» y «Buscar» arriba, siempre a la vista. Debajo, lo de cada día en el mismo orden que las pestañas del iPhone (Hoy, Notas, Kio, Tareas, Calendario) y, aparte, Proyectos y Bases. Ajustes y Conexiones comparten una sola línea al pie.
+- **Hoy en dos columnas:** a la izquierda la caja de Kio, el siguiente paso y lo que retomar; a la derecha la agenda de hoy (antes solo en el móvil), lo pendiente, lo que está sin organizar y los hábitos. Si no hay ancho, una columna.
+- **Ficha lateral:** al pulsar una tarea (en Hoy, Tareas o un proyecto) o algo sin organizar, se abre al lado de la lista en vez de taparla. La fecha, la prioridad, el estado, el proyecto y el título se guardan al cambiarlos, y desde ella se empieza un foco, se abre la nota, se pregunta a Kio o se mueve a la papelera. Esc la cierra. En el móvil y en ventanas de menos de 721 px sigue el formulario.
+- **Tareas agrupadas por cuándo tocan** (En curso, Vencidas, Hoy, Próximas, Sin fecha), como en el móvil, en lugar de una sola lista de pendientes.
+- **Menú «⋯»** en filas, tarjetas y cabeceras: sustituye al botón «Borrar» repetido en cada línea y reúne abrir, preguntar a Kio, ver en el grafo, renombrar y papelera. En los tableros también mueve la tarjeta de columna sin arrastrar.
+- **Preguntar a Kio** desde una fila o la ficha deja la pregunta empezada con la ruta de la nota; nunca envía nada solo.
+- **Calendario:** a la vista quedan Día/Semana, moverse y crear; la vista de lista, el fin de semana, el primer día y las áreas pasan al «⋯».
+- **Demo:** Kio ya responde y sus pantallas no se rompen (faltaban su estado y su conversación, y al navegar después Ajustes salía en blanco).
+
 ### CRUD de notas, tareas, proyectos y filas de bases
 - **Borrar desde todas partes** (escritorio web/Mac): botones «Borrar» en Notas, Tareas (lista, tabla, tablero y formulario), Proyecto y filas de Bases; además del enlace visible en la nota. Todo va a `.kioku/trash` y ofrece **Deshacer** en escritorio.
 - **Papelera visible** (`#/papelera`, pestaña de Notas): lista lo borrado con título, tipo, ruta original y fecha, y permite **Restaurar** en su carpeta original. `GET /api/trash` y `POST /api/note/restore` (solo escritorio; el móvil no lista la papelera). Cada entrada guarda metadatos para no confundir rutas con `__`.
