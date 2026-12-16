@@ -776,6 +776,7 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
   .shell .content > main {
     --workspace-width: 1240px;
     --workspace-gutter: 44px;
+    --workspace-top: 24px;
     scrollbar-gutter: stable;
   }
   .shell main > :is(.page, .section-tabs, .graph-page, .note-layout) {
@@ -783,8 +784,16 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
     max-width: var(--workspace-width);
     margin-inline: auto;
     padding-inline: var(--workspace-gutter);
+    padding-block-start: var(--workspace-top);
   }
-  .shell main > .note-layout > .note-main { max-width: none; padding-inline: 0; }
+  .shell main > .section-tabs + :is(.page, .graph-page) {
+    padding-block-start: 16px;
+  }
+  .shell main > .note-layout > .note-main {
+    max-width: none;
+    padding-inline: 0;
+    padding-block-start: 0;
+  }
 }
 @media (720px < width <= 1000px) {
   .shell .content > main { --workspace-gutter: 20px; }
