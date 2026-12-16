@@ -20,19 +20,14 @@ await build({
   jsx: "automatic",
   jsxImportSource: "preact",
   legalComments: "none",
-  external: ["/fonts/*"], // las @font-face apuntan a /fonts/…, que se copia más abajo
   logLevel: "info",
 });
 for (const f of ["index.html", "quick.html", "manifest.webmanifest"]) copyFileSync(path.join(root, "web", f), path.join(out, f));
 cpSync(path.join(root, "web", "icons"), path.join(out, "icons"), { recursive: true });
-// Tipografía serif de los títulos: solo el subconjunto latino de los pesos que usa app.css, servida en local (sin Google Fonts).
-const fontsDir = path.join(root, "node_modules", "@fontsource", "shippori-mincho", "files");
-mkdirSync(path.join(out, "fonts"), { recursive: true });
-for (const w of [500, 600]) copyFileSync(path.join(fontsDir, `shippori-mincho-latin-${w}-normal.woff2`), path.join(out, "fonts", `shippori-mincho-latin-${w}-normal.woff2`));
 // Service worker: el id del build (hash de lo que cambia entre versiones) nombra su caché de shell,
 // de modo que cada despliegue estrena caché y borra la anterior al activarse.
 const listing = (dir, prefix) => readdirSync(path.join(out, dir)).sort().map((f) => `${prefix}${f}`);
-const precache = ["/", "/index.html", "/app.js", "/app.css", "/manifest.webmanifest", ...listing("icons", "/icons/"), ...listing("fonts", "/fonts/")];
+const precache = ["/", "/index.html", "/app.js", "/app.css", "/manifest.webmanifest", ...listing("icons", "/icons/")];
 const buildId = createHash("sha256")
   .update(["app.js", "app.css", "index.html"].map((f) => readFileSync(path.join(out, f))).join("\0"))
   .digest("hex").slice(0, 12);

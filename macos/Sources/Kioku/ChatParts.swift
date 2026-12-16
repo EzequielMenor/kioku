@@ -26,7 +26,7 @@ struct RichText: View {
         case .numbered(let items): list(items) { "\($0 + 1)." }
         case .code(let c):
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(c).font(.system(size: 12, design: .monospaced)).fixedSize().padding(8)
+                Text(c).font(.system(size: 12)).fixedSize().padding(8)
             }
             .background(RoundedRectangle(cornerRadius: 6).fill(pal.hover))
         }
@@ -69,7 +69,7 @@ struct RichText: View {
             case .em(let s): var a = AttributedString(s); a.inlinePresentationIntent = .emphasized; out += a
             case .code(let s):
                 if s.hasSuffix(".md"), !s.contains(" .") { out += note(((s as NSString).lastPathComponent as NSString).deletingPathExtension, s) }
-                else { var a = AttributedString(s); a.font = .system(size: 12.5, design: .monospaced); a.backgroundColor = pal.hover; out += a }
+                else { var a = AttributedString(s); a.font = .system(size: 12.5); a.backgroundColor = pal.hover; out += a }
             case .link(let t, let u): var a = AttributedString(t); a.link = URL(string: u); out += a
             case .wiki(let target, let t):
                 if let path = notePath(target) { out += note(t, path) } else { var a = AttributedString(t); a.inlinePresentationIntent = .stronglyEmphasized; out += a }

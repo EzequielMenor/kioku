@@ -13,15 +13,14 @@ test("la UI no carga recursos externos: ni @import, ni url() remotas, ni <script
   for (const f of ["index.html", "quick.html"]) for (const m of read(f).matchAll(/\b(?:src|href)="([^"]+)"/g)) assert.ok(!/^(https?:)?\/\//.test(m[1]), `${f}: recurso externo ${m[1]}`);
 });
 
-test("la tipografía serif de los títulos va empaquetada (Shippori Mincho, ruta local) y el build la copia", () => {
-  const faces = [...css.matchAll(/@font-face\s*{[^}]*}/g)].map((m) => m[0]).filter((b) => /Shippori Mincho/.test(b));
-  assert.ok(faces.length >= 2, "al menos dos pesos declarados");
-  for (const b of faces) {
-    assert.match(b, /url\(\s*["']?\/fonts\/shippori-mincho-latin-\d+-normal\.woff2/, "ruta local /fonts/…");
-    assert.match(b, /font-display:\s*swap/);
+test("los títulos, el editor y la ventana rápida usan la familia del menú lateral", () => {
+  assert.match(read("src/typography.css"), /--sans:\s*Inter, "SF Pro Text", system-ui,/);
+  for (const entry of ["app", "quick"]) {
+    assert.match(read(`src/${entry}.tsx`), /import "\.\/typography\.css";/);
+    assert.match(read(`src/${entry}.css`), /body\s*{[^}]*font:[^;]*var\(--sans\)/);
   }
-  assert.match(css, /--serif:[^;]*"Shippori Mincho"/);
-  assert.match(readFileSync(path.join(import.meta.dirname, "..", "scripts", "build-web.mjs"), "utf8"), /fonts/);
+  assert.match(css, /h1\s*{[^}]*font:[^;]*var\(--sans\)/);
+  assert.match(css, /\.cm-editor \.cm-scroller\s*{\s*font-family:\s*inherit/);
 });
 
 test("el sello (icono) lleva el kanji como trazos y no depende de ninguna fuente instalada", () => {

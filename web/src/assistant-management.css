@@ -14,7 +14,7 @@
 .am-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
 .am-facts dt { color: var(--muted); font-size: 12.5px; }
 .am-facts dd { margin: 0; overflow-wrap: anywhere; }
-.am code { font-family: var(--mono); font-size: 12.5px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; overflow-wrap: anywhere; }
+.am code { font-size: 12.5px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; overflow-wrap: anywhere; }
 
 .am-form { display: grid; gap: 12px; }
 .am-form label { display: grid; gap: 6px; color: var(--fg2); font-size: 12.5px; }
@@ -31,7 +31,7 @@
 .am-rows li p { flex-basis: 100%; margin: 0; }
 
 .am-steps { margin: 12px 0; padding-left: 22px; display: grid; gap: 10px; color: var(--fg2); }
-.am-steps li::marker { color: var(--accent); font-family: var(--mono); }
+.am-steps li::marker { color: var(--accent); }
 
 @media (max-width: 720px) {
   .am-facts { grid-template-columns: 1fr; gap: 0; }
