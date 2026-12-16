@@ -167,18 +167,42 @@ test("navegador · /grafo muestra solo notas de conocimiento y controles visuale
 test("navegador · la nota ofrece acciones de Kio y notas relacionadas sin enlazar", { skip: browserSkip, timeout: 60_000 }, async () => {
   const t = await openDesktop("/notas");
   try {
-    await t.j.createNote({ title: "Kombucha casera", body: "Fermentación con bacterias y levaduras del scoby.\n" });
+    await t.j.createNote({ title: "Kombucha casera", body: "Fermentación con bacterias y levaduras del scoby.\n\n".repeat(36) });
     await t.j.createNote({ title: "Kéfir de agua", body: "Otra fermentación con bacterias y levaduras.\n" });
     await t.p.ev(`location.hash = "#/nota/Notas/Kombucha casera.md"`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-actions button[aria-expanded=false]")`), "botón del panel");
+    const panelToggle = (attribute: string) => t.p.ev<string>(`document.querySelector(".note-panel-toggle").getAttribute(${JSON.stringify(attribute)})`);
+    const panelIcon = () => t.p.ev<string>(`document.querySelector(".note-panel-toggle svg path:last-child").getAttribute("d")`);
+    const closedIcon = await panelIcon();
+    assert.equal(await panelToggle("aria-label"), "Mostrar panel");
     await t.p.ev(`document.querySelector(".note-actions button[aria-expanded=false]").click()`);
     await until(() => t.p.ev<boolean>(`document.querySelectorAll(".note-side:not([hidden]) .kio-note-actions button").length === 4`), "panel de nota abierto");
+    assert.equal(await panelToggle("aria-label"), "Ocultar panel");
+    assert.notEqual(await panelIcon(), closedIcon);
+    for (const width of [1680, 900]) {
+      await t.p.send("Emulation.setDeviceMetricsOverride", { width, height: 840, deviceScaleFactor: 1, mobile: false });
+      assert.deepEqual(await t.p.ev<number[]>(`(() => {
+        const area = document.querySelector("main").getBoundingClientRect();
+        const panel = document.querySelector(".note-side").getBoundingClientRect();
+        return [panel.top - area.top, area.right - panel.right];
+      })()`), [0, 0], `panel pegado al borde a ${width} px`);
+    }
+    assert.equal(await t.p.ev<boolean>(`(() => {
+      const body = document.querySelector(".note-main");
+      const panel = document.querySelector(".note-side");
+      const top = panel.getBoundingClientRect().top;
+      body.scrollTop = 160;
+      const docked = body.scrollTop > 0 && panel.getBoundingClientRect().top === top;
+      body.scrollTop = 0;
+      return docked;
+    })()`), true, "el panel se mantiene arriba al desplazar la nota");
     const labels = await t.p.ev<string[]>(`[...document.querySelectorAll(".kio-note-actions .kio-act-label")].map((b) => b.textContent ?? "")`);
     assert.deepEqual(labels, ["Resumir", "Mejorar redacción", "Continuar escribiendo", "Sugerir conexiones"]);
     await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".note-side h3")].some((h) => h.textContent === "Relacionadas sin enlazar")`), "relacionadas");
     assert.ok(await t.p.ev<boolean>(`[...document.querySelectorAll(".note-side a")].some((a) => a.textContent === "Kéfir de agua")`));
     await t.p.ev(`document.querySelector(".note-actions button[aria-expanded=true]").click()`);
     assert.equal(await t.p.ev<boolean>(`document.querySelector(".note-side").hidden`), true);
+    assert.equal(await panelIcon(), closedIcon);
     await t.p.ev(`document.querySelector(".note-actions button[aria-expanded=false]").click()`);
     await t.p.ev(`document.querySelector(".kio-note-actions button").click()`);
     await until(() => t.p.ev<boolean>(`location.hash === "#/asistente"`), "abre la conversación con Kio");

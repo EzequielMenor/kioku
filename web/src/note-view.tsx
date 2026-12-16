@@ -256,9 +256,16 @@ export function NoteView(props: { path: string; rev: number; go(route: string): 
 function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId }: {
   editing: boolean; onEdit(): void; panelOpen: boolean; onPanel(): void; panelId: string;
 }) {
+  const panelLabel = panelOpen ? "Ocultar panel" : "Mostrar panel";
   return <div class="note-actions">
     <button type="button" class={editing ? "" : "primary"} onClick={onEdit}>{editing ? "Ver nota" : "Editar"}</button>
-    <button type="button" aria-expanded={panelOpen} aria-controls={panelId} onClick={onPanel}>{panelOpen ? "Ocultar panel" : "Mostrar panel"}</button>
+    <button type="button" class="note-panel-toggle" aria-label={panelLabel} title={panelLabel} aria-expanded={panelOpen} aria-controls={panelId} onClick={onPanel}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="5" width="18" height="14" rx="2" />
+        <path d="M15 5v14" />
+        <path d={panelOpen ? "m8 9 3 3-3 3" : "m11 9-3 3 3 3"} />
+      </svg>
+    </button>
   </div>;
 }
 

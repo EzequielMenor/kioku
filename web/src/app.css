@@ -258,6 +258,9 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .note-head .save { margin-inline-start: auto; }
 .note-actions { display: flex; gap: 6px; margin-inline-start: auto; }
 .note-actions button { padding: 4px 10px; white-space: nowrap; }
+.note-actions .note-panel-toggle { display: inline-grid; place-items: center; min-inline-size: 34px; padding: 4px 7px; }
+.note-panel-toggle svg { width: 18px; height: 18px; }
+.note-panel-toggle[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
 .note-head-icon { font-size: 16px; line-height: 1; }
 .crumbs { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rename-btn { color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 2px 8px; flex: none; }
@@ -796,7 +799,7 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
     --workspace-top: 24px;
     scrollbar-gutter: stable;
   }
-  .shell main > :is(.page, .section-tabs, .graph-page, .note-layout) {
+  .shell main > :is(.page, .section-tabs, .graph-page) {
     width: 100%;
     max-width: var(--workspace-width);
     margin-inline: auto;
@@ -807,9 +810,19 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
     padding-block-start: 16px;
   }
   .shell main > .note-layout > .note-main {
-    max-width: none;
-    padding-inline: 0;
-    padding-block-start: 0;
+    max-width: var(--workspace-width);
+    padding-inline: var(--workspace-gutter);
+    padding-block-start: var(--workspace-top);
+  }
+  .shell main:has(> .note-layout > .note-side:not([hidden])) {
+    scrollbar-gutter: auto;
+  }
+  .shell main > .note-layout:has(> .note-side:not([hidden])) {
+    height: 100%;
+    min-height: 0;
+  }
+  .shell main > .note-layout:has(> .note-side:not([hidden])) > .note-main {
+    overflow-y: auto;
   }
 }
 @media (720px < width <= 1000px) {
