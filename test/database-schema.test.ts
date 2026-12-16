@@ -390,25 +390,41 @@ test("reorder-options solo acepta una permutación exacta de los nombres actuale
   assert.throws(bad([]), SchemaError);
 });
 
-test("delete-option sin clear no toca las filas ni los filtros", () => {
+test("delete-option quita de todas las vistas los filtros que usaban la opción, sin tocar las filas si no hay clear", () => {
   const input = optRaw();
   const snapshot = structuredClone(input);
   const plan = planSchemaOp(input, optRows, { op: "delete-option", prop: "Estado", option: "Leyendo" });
   assert.deepEqual((plan.properties.Estado as { options: unknown[] }).options, ["Quiero leer", "Leído"]);
   assert.deepEqual(plan.rowEdits, []);
-  assert.equal(plan.views, undefined);
+  const views = plan.views as Record<string, unknown>[];
+  assert.deepEqual(views[0].filter, [
+    { prop: "Estado", op: "is", value: "Leído" },
+    { prop: "Estado", op: "empty" },
+    { prop: "Autor", op: "is", value: "Leyendo" },
+    { prop: "Genero", op: "contains", value: "Leyendo" },
+  ], "quita is, is_not y contains de esa opción (sin distinguir mayúsculas) y respeta las demás");
+  assert.equal(views[1].foo, 1, "conserva campos desconocidos de las vistas");
   assert.equal(plan.summary, "Eliminada la opción «Leyendo» de «Estado»");
   assert.deepEqual(input, snapshot);
 });
 
-test("delete-option con clear vacía las filas: null en escalares, array sin el elemento (null si queda vacío)", () => {
+test("delete-option con clear vacía las filas y también limpia los filtros de todas las vistas", () => {
   const sc = planSchemaOp(optRaw(), optRows, { op: "delete-option", prop: "Estado", option: "Leído", clear: true });
   assert.deepEqual(sc.rowEdits, [
     { path: "Libros/Ubik.md", kind: "set-value", key: "Estado", value: null },
     { path: "Libros/Solaris.md", kind: "set-value", key: "Estado", value: null },
   ]);
   assert.equal(sc.summary, "Eliminada la opción «Leído» de «Estado» (2 notas)");
-  assert.equal(sc.views, undefined);
+  const views = sc.views as Record<string, unknown>[];
+  assert.deepEqual(views[0].filter, [
+    { prop: "Estado", op: "is", value: "Leyendo" },
+    { prop: "Estado", op: "is_not", value: "leyendo" },
+    { prop: "Estado", op: "contains", value: "Leyendo" },
+    { prop: "Estado", op: "empty" },
+    { prop: "Autor", op: "is", value: "Leyendo" },
+    { prop: "Genero", op: "contains", value: "Leyendo" },
+  ]);
+  assert.deepEqual(views[1].filter, [], "la vista de tablero se queda sin el filtro de la opción borrada");
 
   const multi = planSchemaOp(optRaw(), optRows, { op: "delete-option", prop: "Genero", option: "scifi", clear: true });
   assert.deepEqual(multi.rowEdits, [

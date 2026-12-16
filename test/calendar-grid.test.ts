@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SNAP, createRange, gridWindow, layoutDay, minuteToY, resizeRange, moveRange, yToMinute, type GridItem } from "../web/src/calendar-grid.ts";
+import { SNAP, createRange, gridCaption, gridWindow, layoutDay, minuteToY, resizeRange, moveRange, yToMinute, type GridItem } from "../web/src/calendar-grid.ts";
 
 const DAY = "2026-10-28";
 const it = (path: string, from: string, to: string, over: Partial<GridItem> = {}): GridItem => ({ path, start: `${DAY}T${from}`, end: `${DAY}T${to}`, ...over });
@@ -28,6 +28,12 @@ test("disposición: recorta lo que cruza medianoche y marca la continuación", (
   const n = rows.find((r) => r.path === "n")!, m = rows.find((r) => r.path === "m")!;
   assert.deepEqual([n.top, n.height, n.continued, n.continues], [0, 480, true, false]);
   assert.deepEqual([m.top, m.height, m.continued, m.continues], [1380, 60, false, true]);
+});
+
+test("texto de la rejilla: muestra la duración real aunque la actividad cruce la medianoche", () => {
+  assert.equal(gridCaption({ start: "2028-02-29T23:59", end: "2028-03-01T00:58" }), "23:59–00:58 · 59 min");
+  assert.equal(gridCaption({ start: "2028-02-29T23:59", end: "2028-03-01T00:58" }, { start: "2028-02-29T23:00", end: "2028-03-01T00:00" }), "23:00–00:00 · 1 h");
+  assert.equal(gridCaption({ start: "2028-02-29T09:00", end: "2028-02-29T10:15" }), "09:00–10:15 · 1 h 15 min");
 });
 
 test("las pequeñas conservan una altura mínima visible", () => {

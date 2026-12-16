@@ -112,6 +112,22 @@ test("demo: editar el esquema de una base actualiza la definición real en memor
   assert.ok(dbs.some((d) => d.title === "Biblioteca técnica"));
 });
 
+test("demo: las áreas rechazan un nombre repetido y renombrar actualiza el encabezado #", async () => {
+  resetDemoState(new Date("2026-11-06T10:00:00"));
+  const areas = await handleDemoApi<{ path: string; title: string; color: string; hash: string }[]>("GET", "/api/calendar/areas");
+  const ingenieria = areas.find((a) => a.title === "Ingeniería")!;
+  await assert.rejects(
+    handleDemoApi("POST", "/api/calendar/areas/create", { id: "area-demo-dup", title: "ingeniería", color: "#000000" }),
+    (e: { status?: number; message?: string }) => e.status === 409 && /Ya existe un área llamada «Ingeniería»/.test(e.message ?? ""),
+  );
+  const updated = await handleDemoApi<{ title: string }>("POST", "/api/calendar/areas/update", { path: ingenieria.path, title: "Ingeniería y datos", color: ingenieria.color, hash: ingenieria.hash });
+  assert.equal(updated.title, "Ingeniería y datos");
+  const note = await handleDemoApi<{ text: string }>("GET", "/api/note?path=" + encodeURIComponent(ingenieria.path));
+  assert.match(note.text, /^# Ingeniería y datos$/m);
+  assert.match(note.text, /^title: Ingeniería y datos$/m);
+  resetDemoState(new Date("2026-11-06T10:00:00"));
+});
+
 test("paquete: Node >=24 y el comando de vista previa de la demo se conservan", () => {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.engines.node, ">=24");

@@ -1,8 +1,8 @@
 // Cuadrícula horaria del día y línea de creación rápida. La lógica (posiciones, ajuste a 15 min) vive en calendar-grid.ts.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { parseQuickAdd } from "../../src/core/quick-add.ts";
-import { areaLabel, formatDuration } from "./calendar-model.ts";
-import { createRange, gridWindow, layoutDay, minuteToY, moveRange, resizeRange, yToMinute } from "./calendar-grid.ts";
+import { areaLabel } from "./calendar-model.ts";
+import { createRange, gridCaption, gridWindow, layoutDay, minuteToY, moveRange, resizeRange, yToMinute } from "./calendar-grid.ts";
 import type { CalendarEntry } from "./types.ts";
 
 /** Píxeles por minuto: 15 min = 18 px, el mínimo cómodo para un bloque con una línea de texto. */
@@ -143,7 +143,7 @@ export function DayGrid({ day, items, now, today, onOpen, onCreate, onChange }: 
               onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } onOpen(p.path); }}>
               {editable && <span class="cal-rz top" data-edge="start" aria-hidden="true" />}
               <b>{item.kind === "event" ? "◆ " : ""}{item.title}</b>
-              <small>{live ? `${hm(live.start)}–${hm(live.end)}` : `${hm(item.start)}–${hm(item.end)}`} · {formatDuration(height)}</small>
+              <small>{gridCaption(item, live)}</small>
               {editable && <span class="cal-rz bottom" data-edge="end" aria-hidden="true" />}
             </button>
           );

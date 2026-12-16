@@ -292,6 +292,10 @@ function ordered(v: unknown, x: unknown): number | null {
   return String(v) < String(x) ? -1 : String(v) > String(x) ? 1 : 0;
 }
 
+/** Filtros que comparan contra un valor: hasta que se elige uno no se aplican (un «+ Filtro» recién añadido no vacía la tabla). */
+const NEEDS_VALUE: ReadonlySet<FilterOp> = new Set(["is", "is_not", "contains", "gt", "lt", "before", "after"]);
+const filterActive = (f: Filter): boolean => !NEEDS_VALUE.has(f.op) || !isEmptyValue(f.value);
+
 function passes(row: DbRow, f: Filter): boolean {
   const v = cellValue(row, f.prop);
   switch (f.op) {
@@ -337,7 +341,7 @@ export function availableColumns(def: DatabaseDef, rows: DbRow[]): Column[] {
 
 /** Aplica filtros, orden y agrupación de una vista a las filas (que ya cumplen el origen de la base). */
 export function queryRows(def: DatabaseDef, view: View, rows: DbRow[]): QueryResult {
-  const kept = rows.filter((r) => view.filter.every((f) => passes(r, f)));
+  const kept = rows.filter((r) => view.filter.every((f) => !filterActive(f) || passes(r, f)));
 
   // Orden estable multi-clave; los valores vacíos van siempre al final, sea cual sea la dirección.
   const sorted = view.sort.length

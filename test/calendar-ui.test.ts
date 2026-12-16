@@ -5,7 +5,7 @@ import path from "node:path";
 import {
   addMinutes, countdown, dayTimeline, defaultSlot, filterItems, fittingTasks, formatDuration, freeMinutes, freeSummary, gapBlock,
   moveToDay, nextUp, nowMarker, occupancy, openGaps, overlapping, progress, projectLabel, projectOptions, shiftDays, shiftView,
-  OFFLINE_MESSAGE, UNCONFIRMED_MESSAGE, rangeLabel, rowTimes, stateGlyph, stateLabel, stateOf, validateTimes, viewRange, viewTitle, weekdayName, weekDays, writeFailure, parseTime24, joinLocal, splitLocal, editChanges, duplicateRange,
+  OFFLINE_MESSAGE, UNCONFIRMED_MESSAGE, rangeLabel, rowTimes, stateGlyph, stateLabel, stateOf, validateTimes, viewRange, viewTitle, weekdayName, weekDays, writeFailure, parseTime24, joinLocal, splitLocal, editChanges, duplicateRange, DEFAULT_WEEK,
 } from "../web/src/calendar-model.ts";
 import type { CalendarEntry, CalendarTask } from "../web/src/types.ts";
 
@@ -64,11 +64,26 @@ test("vista: rango, título y desplazamiento de Día (±1 día) y Semana (±7 d�
   assert.equal(shiftView("semana", DAY, 1), "2026-11-04");
   assert.equal(shiftView("semana", "2026-10-26", -1), "2026-10-19");
   assert.equal(weekdayName(DAY), "miércoles");
-  assert.equal(viewTitle("dia", DAY), "miércoles 28 de octubre");
-  assert.equal(viewTitle("semana", DAY, WORK), "Semana del 26 al 30 de octubre");
-  assert.equal(viewTitle("semana", DAY), "Semana del 26 de octubre al 1 de noviembre");
-  assert.equal(viewTitle("semana", "2026-11-04", WORK), "Semana del 2 al 6 de noviembre");
-  assert.equal(viewTitle("semana", "2026-12-30", WORK), "Semana del 28 de diciembre al 1 de enero", "una semana que cruza de mes");
+  assert.equal(viewTitle("dia", DAY, DEFAULT_WEEK, DAY), "miércoles 28 de octubre");
+  assert.equal(viewTitle("semana", DAY, WORK, DAY), "Semana del 26 al 30 de octubre");
+  assert.equal(viewTitle("semana", DAY, DEFAULT_WEEK, DAY), "Semana del 26 de octubre al 1 de noviembre");
+  assert.equal(viewTitle("semana", "2026-11-04", WORK, DAY), "Semana del 2 al 6 de noviembre");
+  assert.equal(viewTitle("semana", "2026-12-30", WORK, DAY), "Semana del 28 de diciembre de 2026 al 1 de enero de 2027", "una semana que cruza de año muestra los dos años");
+});
+
+test("títulos con año: se añade cuando no es el actual o cuando la semana cruza dos años", () => {
+  const TODAY = "2026-12-16";
+  assert.equal(viewTitle("dia", DAY, DEFAULT_WEEK, TODAY), "miércoles 28 de octubre", "el año actual no se repite");
+  assert.equal(viewTitle("dia", "2028-02-29", DEFAULT_WEEK, TODAY), "martes 29 de febrero de 2028");
+  assert.equal(viewTitle("dia", "2025-06-03", DEFAULT_WEEK, TODAY), "martes 3 de junio de 2025");
+  assert.equal(viewTitle("semana", DAY, WORK, TODAY), "Semana del 26 al 30 de octubre");
+  assert.equal(viewTitle("semana", DAY, DEFAULT_WEEK, TODAY), "Semana del 26 de octubre al 1 de noviembre");
+  assert.equal(viewTitle("semana", "2025-10-15", WORK, TODAY), "Semana del 13 al 17 de octubre de 2025");
+  assert.equal(viewTitle("semana", "2025-10-28", DEFAULT_WEEK, TODAY), "Semana del 27 de octubre al 2 de noviembre de 2025");
+  assert.equal(viewTitle("semana", "2027-01-06", WORK, TODAY), "Semana del 4 al 8 de enero de 2027");
+  assert.equal(viewTitle("semana", "2026-12-30", WORK, TODAY), "Semana del 28 de diciembre de 2026 al 1 de enero de 2027");
+  assert.equal(viewTitle("semana", "2025-12-31", WORK, TODAY), "Semana del 29 de diciembre de 2025 al 2 de enero de 2026", "otro cruce de año también lleva años");
+  assert.equal(viewTitle("semana", "2027-12-29", WORK, TODAY), "Semana del 27 al 31 de diciembre de 2027");
 });
 
 test("hora en 24 h: se acepta H:mm o HH:mm y se normaliza; lo demás se rechaza", () => {

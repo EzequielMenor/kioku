@@ -67,6 +67,61 @@ test("áreas: crear, listar, renombrar y recolorear persisten en Markdown y sobr
   } finally { t.done(); }
 });
 
+test("áreas: rechaza nombres repetidos al crear y al renombrar, sin distinguir mayúsculas ni espacios", async () => {
+  const t = await open();
+  try {
+    const a = await t.j.areas.create(AREA);
+    const before = snapshot(t.root, t.j);
+    for (const title of ["JW", " jw ", "Jw"]) {
+      await assert.rejects(
+        t.j.areas.create({ ...AREA, id: "area-otra-0002", title }),
+        (e: { code?: string; message?: string }) => e.code === "conflict" && /Ya existe un área llamada «JW»/.test(e.message ?? ""),
+        title,
+      );
+    }
+    assert.equal(snapshot(t.root, t.j), before, "el rechazo no escribe ni cambia nada");
+
+    const b = await t.j.areas.create({ ...AREA, id: "area-otra-0002", title: "Ocio", color: "#aa0000" });
+    const beforeRename = snapshot(t.root, t.j);
+    await assert.rejects(
+      t.j.areas.update(b.path, " jw ", "#aa0000", b.hash),
+      (e: { code?: string; message?: string }) => e.code === "conflict" && /Ya existe un área llamada «JW»/.test(e.message ?? ""),
+    );
+    assert.equal(snapshot(t.root, t.j), beforeRename, "renombrar a un nombre repetido no toca el fichero");
+    assert.equal(t.j.areas.get(b.path)!.title, "Ocio");
+    // Cambiar solo las mayúsculas de sí misma, o su mismo nombre con otro color, sí vale.
+    assert.equal((await t.j.areas.update(b.path, "OCIO", "#aa0000", b.hash)).title, "OCIO");
+    const colorOnly = await t.j.areas.update(b.path, "OCIO", "#010203", (await t.j.readNote(b.path)).hash);
+    assert.equal(colorOnly.color, "#010203");
+    assert.equal(a.path, "Areas/area-jw-0001.md");
+  } finally { t.done(); }
+});
+
+test("áreas: al renombrar actualiza el encabezado # si coincidía con el nombre anterior", async () => {
+  const areaFile = (title: string, color: string, body: string) =>
+    `---\nid: 01J0000000000000000000026\ntype: area\ntitle: ${title}\ncolor: "${color}"\ncreated: 2026-10-27T00:00:00.000Z\n---\n${body}`;
+  const t = await open({
+    "Areas/Ingeniería.md": areaFile("Ingeniería", "#8fb573", "\n# Ingeniería\n\nArquitectura de sistemas.\n"),
+    "Areas/Personal.md": areaFile("Personal", "#d2c3a3", "\n# Otra cosa\n\nRutinas.\n"),
+  });
+  try {
+    const ing = await t.j.readNote("Areas/Ingeniería.md");
+    await t.j.areas.update("Areas/Ingeniería.md", "Ingeniería y datos", "#8fb573", ing.hash);
+    const afterIng = (await t.j.readNote("Areas/Ingeniería.md")).text;
+    assert.match(afterIng, /^title: Ingeniería y datos$/m);
+    assert.match(afterIng, /^# Ingeniería y datos$/m);
+    assert.doesNotMatch(afterIng, /^# Ingeniería$/m);
+    assert.match(afterIng, /Arquitectura de sistemas\./);
+
+    const per = await t.j.readNote("Areas/Personal.md");
+    await t.j.areas.update("Areas/Personal.md", "Personal y hogar", "#d2c3a3", per.hash);
+    const afterPer = (await t.j.readNote("Areas/Personal.md")).text;
+    assert.match(afterPer, /^title: Personal y hogar$/m);
+    assert.match(afterPer, /^# Otra cosa$/m, "un encabezado distinto del nombre anterior se deja como estaba");
+    assert.match(afterPer, /Rutinas\./);
+  } finally { t.done(); }
+});
+
 test("áreas: crear con el mismo identificador es idempotente; con otro contenido, conflicto sin cambios", async () => {
   const t = await open();
   try {

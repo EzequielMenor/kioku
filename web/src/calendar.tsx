@@ -208,6 +208,26 @@ function EditForm({ item, items, areas, now, onSave }: { item: CalendarEntry; it
   );
 }
 
+/** En el móvil solo se puede cambiar el área de la actividad; el resto de la edición es del ordenador. */
+function MobileAreaForm({ item, areas, onSave }: { item: CalendarEntry; areas: AreaRow[]; onSave(fields: Partial<EditFields>, areaPath: string | null | undefined): Promise<boolean> }) {
+  const [areaPath, setAreaPath] = useState(item.areaPath ?? "");
+  const [busy, setBusy] = useState(false);
+  const changed = areaPath !== (item.areaPath ?? "");
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    if (!changed || busy) return;
+    setBusy(true);
+    await onSave({}, areaPath || null);
+    setBusy(false);
+  };
+  return (
+    <form class="cal-area-mobile" onSubmit={(e) => void submit(e)}>
+      <AreaSelect areas={areas} value={areaPath} onChange={setAreaPath} />
+      <div class="cal-acts"><button class="primary" disabled={!changed || busy}>Guardar área</button></div>
+    </form>
+  );
+}
+
 function LiveControls({ item, now, onFinish, onEdit }: { item: CalendarEntry; now: Date; onFinish(): void; onEdit(): void }) {
   const pct = progress(item, now);
   return (
@@ -393,7 +413,7 @@ export function CalendarView({ rev, guard, say }: { rev: number; guard: Guard; s
       <header class="page-head">
         <div>
           <h1 tabIndex={-1}>Calendario</h1>
-          <div class="muted small" aria-live="polite">{viewTitle(scope, day, week)}</div>
+          <div class="muted small" aria-live="polite">{viewTitle(scope, day, week, today)}</div>
         </div>
         <div class="row cal-tools">
           <div class="seg" role="group" aria-label="Alcance">
@@ -424,6 +444,11 @@ export function CalendarView({ rev, guard, say }: { rev: number; guard: Guard; s
           ]} />}
         </div>
       </header>
+
+      <label class="cal-jump">
+        Ir a una fecha
+        <input type="date" value={day} aria-label="Ir a una fecha" onInput={(e) => { const value = e.currentTarget.value; if (/^\d{4}-\d{2}-\d{2}$/.test(value)) setDay(value); }} />
+      </label>
 
       {!online && <p class="cal-alert" role="status">Sin conexión: el calendario solo funciona en línea. Mover, terminar o crear no está disponible hasta que vuelva la red.</p>}
       {error && (
@@ -627,7 +652,14 @@ function Detail({ item, items, tasks, projects, areas, now, readOnly, onFinish, 
   return (
     <>
       <div class="cal-sub"><KindTag item={item} /><Pill item={item} /><AreaBadge area={areaLabel(item)} /><Badge p={projectLabel(item)} /></div>
-      <EditForm key={item.hash} item={item} items={items} areas={areas} now={now} onSave={onSave} />
+      {readOnly ? (
+        <>
+          <MobileAreaForm key={item.hash} item={item} areas={areas} onSave={onSave} />
+          <p class="cal-note">El título, el tipo, las horas y el borrado se editan en el ordenador.</p>
+        </>
+      ) : (
+        <EditForm key={item.hash} item={item} items={items} areas={areas} now={now} onSave={onSave} />
+      )}
       <p class="cal-when-line">{dayName(item.start.slice(0, 10))} · {rangeLabel(item)} · {formatDuration(durationOf(item))}{cd ? ` · ${cd.big} ${cd.unit}` : ""}</p>
       {item.projectPath && <p class="small"><a href={`#/proyecto/${enc(item.projectPath)}`}>Abrir proyecto</a></p>}
 
@@ -655,7 +687,7 @@ function Detail({ item, items, tasks, projects, areas, now, readOnly, onFinish, 
           <button onClick={() => onShift(-1)}>← Un día antes</button>
           <button onClick={() => onShift(1)}>Un día después →</button>
           <button onClick={onDuplicate}>Duplicar</button>
-          <button class="danger" onClick={onDelete}>Borrar</button>
+          {!readOnly && <button class="danger" onClick={onDelete}>Borrar</button>}
         </div>
       </section>
 

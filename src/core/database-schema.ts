@@ -241,6 +241,17 @@ function renameOptionInFilters(views: unknown[] | undefined, prop: string, from:
   });
 }
 
+/** Quita de los filtros de todas las vistas las condiciones que usaban la opción `option` de `prop`. */
+function removeOptionFromFilters(views: unknown[] | undefined, prop: string, option: string): boolean {
+  return mapViews(views, (view) => {
+    if (!Array.isArray(view.filter)) return false;
+    const kept = view.filter.filter((f) => !(isObj(f) && f.prop === prop && (f.op === "is" || f.op === "is_not" || f.op === "contains") && typeof f.value === "string" && fold(f.value) === fold(option)));
+    if (kept.length === view.filter.length) return false;
+    view.filter = kept;
+    return true;
+  });
+}
+
 /** Campos de texto de cada operación y cómo se llama cada uno en los mensajes. */
 const TEXT_FIELDS: Record<string, [field: string, what: string][]> = {
   "add-property": [["name", "el nombre de la propiedad"]],
@@ -433,10 +444,12 @@ export function planSchemaOp(raw: { properties?: unknown; views?: unknown }, row
       const t = optionTarget(raw, rows, op.prop);
       const i = optionIndex(t.options, op.prop, op.option);
       const { name } = t.options[i];
+      const views = schemaViews(raw);
+      const viewsChanged = removeOptionFromFilters(views, op.prop, name);
       const rowEdits = op.clear ? optionRowEdits(rows, op.prop, name, null) : [];
       return {
         properties: withOptions(t, op.prop, t.options.filter((_, j) => j !== i)),
-        views: undefined,
+        views: viewsChanged ? views : undefined,
         rowEdits,
         summary: `Eliminada la opción «${name}» de «${op.prop}»${afectadas(rowEdits.length)}`,
       };

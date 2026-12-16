@@ -463,6 +463,7 @@ button.subtle:hover { color: var(--fg); background: var(--hover); }
 .dbtable td .cell-input:hover, .dbtable td .cell-input:focus-visible { border-color: var(--line2); background: var(--raised); }
 .cell-text { display: flex; align-items: center; gap: 6px; }
 .dbtable tr.grouprow td { background: var(--raised); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--fg2); font-weight: 600; padding: 7px 14px; }
+.dblist li.grouprow { display: block; background: var(--raised); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--fg2); font-weight: 600; padding: 7px 14px; }
 .dblist { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .dblist li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 9px 16px; border-bottom: 1px solid var(--line); }
 .dblist li:last-child { border-bottom: 0; }

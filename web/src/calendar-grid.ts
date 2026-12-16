@@ -1,6 +1,7 @@
 // Cuadrícula horaria del día: disposición de actividades y conversión entre píxeles y minutos (sin DOM).
 // Una actividad se edita con minutos dentro de su día; lo que cruza medianoche se recorta en cada día y no se arrastra.
 import { addDays } from "../../src/core/dates.ts";
+import { durationOf, formatDuration } from "./calendar-model.ts";
 
 export const SNAP = 15;
 const MIN_CREATE = 30;
@@ -13,6 +14,12 @@ export interface PlacedItem { path: string; top: number; height: number; col: nu
 
 const dateOf = (m: string) => m.slice(0, 10);
 const minutesOf = (m: string) => Number(m.slice(11, 13)) * 60 + Number(m.slice(14, 16));
+
+/** Texto de la actividad en la rejilla: horas del tramo y duración real, no la recortada al día si cruza medianoche. */
+export function gridCaption(item: { start: string; end: string }, live: { start: string; end: string } | null = null): string {
+  const shown = live ?? item;
+  return `${shown.start.slice(11)}–${shown.end.slice(11)} · ${formatDuration(durationOf(shown))}`;
+}
 /** Inicio y fin de la actividad dentro de `day`, en minutos desde la medianoche (`null` si no toca ese día). */
 function clip(item: GridItem, day: string): { from: number; to: number; continued: boolean; continues: boolean } | null {
   const sd = dateOf(item.start), ed = dateOf(item.end);

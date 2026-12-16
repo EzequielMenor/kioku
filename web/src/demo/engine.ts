@@ -1247,14 +1247,20 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
   if ((route === "/api/calendar/areas/create" || route === "/api/calendar/areas/update") && method === "POST") {
     const title = String(payload.title ?? "").trim() || "Área";
     const color = typeof payload.color === "string" ? payload.color : "#7f9bd6";
+    const key = (s: string) => s.normalize("NFC").toLowerCase();
     if (route.endsWith("create")) {
+      const clash = entries.find((e) => e.type === "area" && key(e.title) === key(title));
+      if (clash) throw new ApiError(409, `Ya existe un área llamada «${clash.title}»`);
       const created = createDemoNote(st, { title, type: "area", folder: "Areas", fm: { title, color } });
       return { path: created.path, title, color, hash: created.hash } as T;
     }
     const path = String(payload.path ?? "");
     const file = st.files[path];
     if (!file) throw new ApiError(404, "Área no encontrada");
-    const next = setFrontmatter(file.text, { title, color });
+    const clash = entries.find((e) => e.type === "area" && e.path !== path && key(e.title) === key(title));
+    if (clash) throw new ApiError(409, `Ya existe un área llamada «${clash.title}»`);
+    const old = entries.find((e) => e.path === path);
+    const next = setFrontmatter(replaceLeadingHeading(file.text, old?.title ?? "", title), { title, color });
     const { hash } = writeNote(st, path, next);
     return { path, title, color, hash } as T;
   }

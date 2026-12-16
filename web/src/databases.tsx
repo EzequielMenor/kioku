@@ -113,9 +113,9 @@ export function DatabaseView({ path, rev, go, guard, say }: { path: string; rev:
   const addRow = async (customTitle?: string, extraProps?: Record<string, unknown>): Promise<boolean> => {
     const t = (customTitle ?? title).trim();
     if (!t) return false;
-    // Lo que el filtro exige se rellena solo: así la fila nueva no desaparece al crearla.
+    // Lo que el filtro exige se rellena solo: así la fila nueva no desaparece al crearla (los filtros sin valor no aplican).
     const props: Record<string, unknown> = {};
-    for (const f of view.filter) if (f.op === "is" && f.value !== undefined && !READONLY.has(f.prop)) props[f.prop] = f.value;
+    for (const f of view.filter) if (f.op === "is" && f.value !== undefined && f.value !== null && f.value !== "" && !READONLY.has(f.prop)) props[f.prop] = f.value;
     if (extraProps) Object.assign(props, extraProps);
     const r = await guard(() => api<{ path: string }>("POST", "/api/database/row", { path, title: t, props }));
     if (r && customTitle === undefined) setTitle("");

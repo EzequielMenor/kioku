@@ -90,11 +90,18 @@ export function viewRange(scope: Scope, day: string, prefs: WeekPrefs = DEFAULT_
 
 export const shiftView = (scope: Scope, day: string, dir: 1 | -1): string => addDays(day, dir * (scope === "dia" ? 1 : 7));
 
-export function viewTitle(scope: Scope, day: string, prefs: WeekPrefs = DEFAULT_WEEK): string {
-  if (scope === "dia") return `${weekdayName(day)} ${dayMonth(day)}`;
+export function viewTitle(scope: Scope, day: string, prefs: WeekPrefs = DEFAULT_WEEK, today: string = localDate(new Date())): string {
+  const currentYear = today.slice(0, 4);
+  if (scope === "dia") {
+    const year = day.slice(0, 4);
+    return `${weekdayName(day)} ${dayMonth(day)}${year === currentYear ? "" : ` de ${year}`}`;
+  }
   const { from, to } = viewRange("semana", day, prefs);
+  const fromYear = from.slice(0, 4), toYear = to.slice(0, 4);
+  if (fromYear !== toYear) return `Semana del ${dayMonth(from)} de ${fromYear} al ${dayMonth(to)} de ${toYear}`;
   const sameMonth = from.slice(5, 7) === to.slice(5, 7);
-  return `Semana del ${sameMonth ? Number(from.slice(8)) : dayMonth(from)} al ${dayMonth(to)}`;
+  const prefix = sameMonth ? String(Number(from.slice(8))) : dayMonth(from);
+  return `Semana del ${prefix} al ${dayMonth(to)}${fromYear === currentYear ? "" : ` de ${fromYear}`}`;
 }
 
 // Contraste WCAG: elegir el texto negro o blanco que tenga mayor contraste con el color del área.

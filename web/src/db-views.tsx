@@ -5,6 +5,7 @@ import { AddPropertyButton } from "./db-add-property.tsx";
 import { Cell } from "./db-cells.tsx";
 import { enc, label, READONLY } from "./db-common.ts";
 import { HeaderMenu } from "./db-header-menu.tsx";
+import { useMedia } from "./hooks.ts";
 import type { HeaderMenuCtx } from "./db-header-menu.tsx";
 import type { Result } from "./db-common.ts";
 import { editSchema } from "./db-schema.ts";
@@ -137,16 +138,22 @@ export function Table({ res, view, sortBy, setCell, menu, addRow, onDeleteRow }:
 
 export function List({ res, setCell, menu, addRow, onDeleteRow }: { res: Result; setCell: SetCell; menu: HeaderMenuCtx | null; addRow?: AddRowFn; onDeleteRow?: (path: string, title: string) => void }) {
   const rest = res.columns.filter((c) => c.key !== "title");
+  const rowsOf = res.groups ?? [{ key: "", rows: res.rows }];
   return (
     <ul class="dblist">
-      {res.rows.map((r) => (
-        <li key={r.path}>
-          <a href={`#/nota/${enc(r.path)}`}>{r.title}</a>
-          <div class="dblist-props">
-            {rest.map((c) => <CompactPropCell key={c.key} col={c} row={r} setCell={setCell} menu={menu} />)}
-            {onDeleteRow && <RowMenu label={`Opciones de «${r.title}»`} items={rowItems(r, onDeleteRow)} />}
-          </div>
-        </li>
+      {rowsOf.map((g) => (
+        <>
+          {res.groups && <li class="grouprow" key={`g:${g.key}`}>{g.key || "Sin valor"} <span class="muted">{g.rows.length}</span></li>}
+          {g.rows.map((r) => (
+            <li key={`${g.key}:${r.path}`}>
+              <a href={`#/nota/${enc(r.path)}`}>{r.title}</a>
+              <div class="dblist-props">
+                {rest.map((c) => <CompactPropCell key={c.key} col={c} row={r} setCell={setCell} menu={menu} />)}
+                {onDeleteRow && <RowMenu label={`Opciones de «${r.title}»`} items={rowItems(r, onDeleteRow)} />}
+              </div>
+            </li>
+          ))}
+        </>
       ))}
       {res.rows.length === 0 && <div class="empty">Nada que mostrar con esta vista.</div>}
       {menu && addRow && (
@@ -205,6 +212,7 @@ export function Board({ res, view, available, edit, setCell, menu, addRow, onDel
   res: Result; view: View; available: Column[]; edit(p: Partial<View>): void; setCell: SetCell; menu: HeaderMenuCtx | null; addRow?: AddRowFn; onDeleteRow?: (path: string, title: string) => void;
 }) {
   const [over, setOver] = useState<string | null>(null);
+  const stacked = useMedia("(max-width: 720px)");
   const group = view.group;
   if (!group) {
     const candidates = available.filter((c) => c.type === "select");
@@ -241,7 +249,7 @@ export function Board({ res, view, available, edit, setCell, menu, addRow, onDel
   const rest = res.columns.filter((c) => c.key !== "title" && c.key !== group);
   const gridCols = Math.max(1, visibleLanes.length + (canAddLane ? 1 : 0));
   return (
-    <div class="board" style={`grid-template-columns: repeat(${gridCols}, minmax(210px, 1fr))`}>
+    <div class="board" style={stacked ? "grid-template-columns: 1fr" : `grid-template-columns: repeat(${gridCols}, minmax(210px, 1fr))`}>
       {visibleLanes.map((lane) => {
         const items = byKey.get(lane) ?? [];
         const opt = lane ? optMap.get(lane) : undefined;

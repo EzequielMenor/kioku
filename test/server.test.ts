@@ -245,6 +245,33 @@ test("API bases: esquema — petición inválida 400, base inexistente 404", asy
   } finally { await s.done(); }
 });
 
+test("API bases: borrar una opción limpia los filtros que la usaban y Deshacer lo restaura", async () => {
+  const s = await setup();
+  try {
+    const created = await s.call("POST", "/api/database/create", { name: "Libros", template: "libros" });
+    const path_ = created.json.path;
+    await s.call("POST", "/api/database/row", { path: path_, title: "Dune", props: { Estado: "Leyendo" } });
+    await s.call("POST", "/api/database/row", { path: path_, title: "Ubik", props: { Estado: "Leído" } });
+    await s.call("POST", "/api/database/view", { path: path_, view: { name: "Tabla", kind: "table", columns: ["title", "Estado"], filter: [{ prop: "Estado", op: "is", value: "Leído" }], sort: [], group: null } });
+    const file = path.join(s.root, path_);
+    const before = readFileSync(file, "utf8");
+    const del = await s.call("POST", "/api/database/schema", { path: path_, op: { op: "delete-option", prop: "Estado", option: "Leído", clear: true } });
+    assert.equal(del.status, 200);
+    assert.ok(del.json.undoId);
+    assert.doesNotMatch(readFileSync(file, "utf8"), /value: Leído/, "la vista ya no filtra por la opción borrada");
+    const q = (await s.call("GET", "/api/database?path=" + encodeURIComponent(path_) + "&view=Tabla")).json;
+    assert.equal(q.total, 2, "la vista sigue mostrando las filas válidas");
+    assert.deepEqual(q.rows.map((r: { title: string }) => r.title).sort(), ["Dune", "Ubik"]);
+
+    const undone = await s.call("POST", "/api/assistant/undo", { id: del.json.undoId });
+    assert.equal(undone.status, 200);
+    assert.equal(readFileSync(file, "utf8"), before, "Deshacer restaura el filtro y la opción en la base");
+    const restored = (await s.call("GET", "/api/database?path=" + encodeURIComponent(path_) + "&view=Tabla")).json;
+    assert.equal(restored.total, 1, "y vuelve a aplicarse");
+    assert.equal(restored.rows[0].title, "Ubik");
+  } finally { await s.done(); }
+});
+
 test("API notas: POST /api/note/rename renombra título/archivo, detecta 409 y actualiza referencias", async () => {
   const s = await setup();
   try {

@@ -135,6 +135,15 @@ test("filtros: varios se combinan con Y", () => {
   assert.deepEqual(q([{ prop: "Estado", op: "is", value: "Leído" }, { prop: "Nota", op: "gt", value: 7 }]), ["Solaris"]);
 });
 
+test("filtros: una condición recién añadida sin valor no vacía la tabla", () => {
+  const all = ["Dune", "Ubik", "Neuromante", "Solaris"];
+  for (const op of ["is", "is_not", "contains", "gt", "lt", "before", "after"] as const) {
+    assert.deepEqual(q([{ prop: "Estado", op, value: "" }]), all, `${op} con valor vacío no filtra`);
+    assert.deepEqual(q([{ prop: "Estado", op }]), all, `${op} sin valor no filtra`);
+  }
+  assert.deepEqual(q([{ prop: "Estado", op: "is", value: "Leído" }, { prop: "Autor", op: "contains", value: "" }]), ["Ubik", "Solaris"], "las condiciones con valor siguen aplicándose");
+});
+
 test("orden: multi-clave, números como números, vacíos siempre al final y estable", () => {
   const sorted = (sort: object[]) => queryRows(def({}), { name: "v", kind: "table", columns: [], filter: [], sort: sort as never, group: null }, libros).rows.map((r) => r.title);
   assert.deepEqual(sorted([{ prop: "Nota", dir: "desc" }]), ["Dune", "Solaris", "Ubik", "Neuromante"]);

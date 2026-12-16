@@ -160,7 +160,27 @@ test("áreas no son tareas: /api/task/status las rechaza igual que a los bloques
   } finally { await t.done(); }
 });
 
-test("móvil áreas: lectura sin áreas privadas ni actividades con área privada o sin resolver", async () => {
+test("API áreas: un nombre repetido se rechaza con 409 y sin cambios en la bóveda", async () => {
+  const t = await setup();
+  try {
+    const before = snapshot(t);
+    const dup = await t.call("POST", "/api/calendar/areas/create", { id: "area-otra-0002", title: " publica ", color: "#000000" });
+    assert.equal(dup.status, 409, dup.text);
+    assert.match(dup.text, /Ya existe un área llamada «Publica»/);
+    assert.equal(snapshot(t), before);
+
+    const c = await t.call("POST", "/api/calendar/areas/create", NEW_AREA);
+    assert.equal(c.status, 200, c.text);
+    const beforeRename = snapshot(t);
+    const upd = await t.call("POST", "/api/calendar/areas/update", { path: c.json.path, title: "PUBLICA", color: "#aabbcc", hash: c.json.hash });
+    assert.equal(upd.status, 409, upd.text);
+    assert.match(upd.text, /Ya existe un área llamada «Publica»/);
+    assert.equal(snapshot(t), beforeRename);
+    assert.equal((await t.call("GET", "/api/calendar/areas")).json.find((a: { path: string }) => a.path === c.json.path).title, "Estudio");
+  } finally { await t.done(); }
+});
+
+test("móvil áreas: lecturas sin áreas privadas ni actividades con área privada o sin resolver", async () => {
   const t = await setup();
   try {
     const full = await t.call("GET", "/api/calendar?" + DAY);
