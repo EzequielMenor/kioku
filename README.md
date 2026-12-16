@@ -9,9 +9,9 @@ Notas en Markdown, tareas, proyectos y bases de datos al estilo Notion, con un a
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5%2024-339933)](https://nodejs.org)
 [![Local-first](https://img.shields.io/badge/local--first-sin%20nube-2f6f4f)](#privacidad-y-seguridad)
-[![Tests](https://img.shields.io/badge/tests-851%20OK-brightgreen)](#desarrollo)
+[![Tests](https://img.shields.io/badge/tests-1050%20OK-brightgreen)](#desarrollo)
 
-<img src="docs/img/hoy.png" alt="Pantalla Hoy: siguiente paso, capturas sin procesar y proyectos para retomar" width="860">
+<img src="docs/img/hoy.png" alt="Pantalla Hoy: captura rápida, siguiente paso con sus razones, lo último que ha hecho Kio y proyectos para retomar" width="860">
 
 </div>
 
@@ -37,15 +37,34 @@ Además trae **bases de datos** (tabla, tablero y lista sobre tus propias notas)
 
 ## Capturas
 
+### Novedades
+
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/bases-tabla.png" alt="Base de datos en vista Tabla"><br><sub><b>Bases · Tabla</b> con propiedades tipadas editables en la propia celda.</sub></td>
-    <td width="50%"><img src="docs/img/bases-tablero.png" alt="Base de datos en vista Tablero"><br><sub><b>Bases · Tablero</b>: arrastra tarjetas entre columnas y se reescribe la propiedad.</sub></td>
+    <td colspan="2"><img src="docs/img/nota-lectura.png" alt="Nota abierta en modo lectura con el panel lateral de propiedades, acciones de Kio y enlaces entrantes"><br><sub><b>Notas en modo lectura.</b> Se abren renderizadas y se editan con un clic. El panel lateral (propiedades, acciones de Kio y enlaces entrantes) se pliega y queda anclado al borde.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/img/grafo.png" alt="Grafo de notas, proyectos y tareas"><br><sub><b>Grafo</b> de enlaces entre proyectos, tareas y notas.</sub></td>
+    <td colspan="2"><img src="docs/img/kio-apariencias.png" alt="Ajustes de Kio con la galería de 13 apariencias animadas"><br><sub><b>Apariencias de Kio.</b> 13 diseños animados en <i>Ajustes → Kio</i>, con vista previa de cada estado (reposo, escribiendo, pensando, respondiendo). La elección se comparte entre la web, el Mac y Linux, y respeta «reducir movimiento».</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/papelera.png" alt="Papelera con una nota borrada y el botón Restaurar"><br><sub><b>Papelera.</b> Borrar desde notas, tareas, proyectos y bases manda todo a <code>.kioku/trash</code>; desde aquí se restaura a su carpeta original.</sub></td>
+    <td width="50%"><img src="docs/img/tarea-formulario.png" alt="Formulario de nueva tarea con campos y selectores de la misma altura"><br><sub><b>Formularios coherentes.</b> Selectores, fechas y campos de texto miden lo mismo en toda la app, también en macOS e iOS.</sub></td>
   </tr>
 </table>
+
+### Bases y grafo
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/bases-tabla.png" alt="Base de datos en vista Tabla con el panel de filtros, orden y columnas"><br><sub><b>Bases · Tabla</b> con propiedades tipadas editables en la celda, y filtros, orden y agrupación por vista.</sub></td>
+    <td width="50%"><img src="docs/img/bases-tablero.png" alt="Base de datos en vista Tablero agrupada por estado"><br><sub><b>Bases · Tablero</b>: arrastra tarjetas entre columnas y se reescribe la propiedad.</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/img/grafo.png" alt="Grafo de conocimiento de notas y libros"><br><sub><b>Grafo</b> de enlaces entre notas, recursos y proyectos.</sub></td>
+  </tr>
+</table>
+
+<sub>Capturas tomadas del <a href="docs/demo.md">modo demo</a>, con datos de ejemplo.</sub>
 
 ## Instalación
 

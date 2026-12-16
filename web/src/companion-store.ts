@@ -68,8 +68,9 @@ export function createCompanionStore(deps: CompanionDeps) {
         deps.api<{ agent: AgentSnapshot; companion: CompanionView; engine: EngineInfo | null; live?: LiveJob | null }>("GET", "/api/assistant/state"),
         loadConversation(),
       ]);
+      // La demo (y un daemon antiguo) pueden responder sin estos campos: se conservan los valores en reposo.
       const live = s.live?.conversation === state.conversation ? s.live : null;
-      set({ ready: true, agent: s.agent, companion: s.companion, engine: s.engine, ...(live ? { steps: live.steps, thinking: live.thinking, usage: live.usage, startedAt: Date.parse(live.startedAt) } : noLive()) });
+      set({ ready: true, agent: s.agent ?? IDLE, companion: s.companion ?? state.companion, engine: s.engine ?? null, ...(live ? { steps: live.steps, thinking: live.thinking, usage: live.usage, startedAt: Date.parse(live.startedAt) } : noLive()) });
     } catch { /* sin daemon o sin permiso: el compañero no aparece */ }
   };
 
