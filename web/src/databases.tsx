@@ -5,6 +5,7 @@ import { useEffect, useState } from "preact/hooks";
 import { isMobile } from "./role.ts";
 import { api, lsGet, lsSet } from "./api.ts";
 import { askConfirm, askText } from "./dialogs.tsx";
+import { trashNote } from "./trash.ts";
 import { useApi } from "./hooks.ts";
 import { AddPropertyButton } from "./db-add-property.tsx";
 import { enc, READONLY } from "./db-common.ts";
@@ -105,6 +106,7 @@ export function DatabaseView({ path, rev, go, guard, say }: { path: string; rev:
 
   const setCell = (row: ResultRow, key: string, value: unknown) =>
     guard(() => api("POST", "/api/note/props", { path: row.path, props: { [key]: value === "" || (Array.isArray(value) && !value.length) ? null : value } }));
+  const removeRow = (rowPath: string, rowTitle: string) => { void trashNote(rowPath, rowTitle, guard, say); };
 
   const addRow = async (customTitle?: string, extraProps?: Record<string, unknown>): Promise<boolean> => {
     const t = (customTitle ?? title).trim();
@@ -185,11 +187,11 @@ export function DatabaseView({ path, rev, go, guard, say }: { path: string; rev:
       {custom && menu && <CustomizePanel db={db} view={view} edit={edit} menu={menu} path={path} onClose={() => setCustom(false)} />}
       {panel && <ViewPanel view={view} available={db.available} edit={edit} />}
 
-      {kind === "table" && <Table res={res} view={view} sortBy={sortBy} setCell={setCell} menu={menu} addRow={addRow} />}
-      {kind === "list" && <List res={res} setCell={setCell} menu={menu} addRow={addRow} />}
+      {kind === "table" && <Table res={res} view={view} sortBy={sortBy} setCell={setCell} menu={menu} addRow={addRow} onDeleteRow={removeRow} />}
+      {kind === "list" && <List res={res} setCell={setCell} menu={menu} addRow={addRow} onDeleteRow={removeRow} />}
       {kind === "habits" && <Habits res={res} view={view} setCell={setCell} addRow={isMobile() ? null : (t) => addRow(t)} />}
       {kind === "progress" && <Progress res={res} view={view} setCell={setCell} />}
-      {kind === "board" && <Board res={res} view={view} available={db.available} edit={edit} setCell={setCell} menu={menu} addRow={addRow} />}
+      {kind === "board" && <Board res={res} view={view} available={db.available} edit={edit} setCell={setCell} menu={menu} addRow={addRow} onDeleteRow={removeRow} />}
       {boardNeedsAdd && <form class="inline addbar" onSubmit={(e) => { e.preventDefault(); void addRow(); }}>
         <input placeholder="Título de la nueva fila…" value={title} onInput={(e) => setTitle(e.currentTarget.value)} aria-label="Título de la nueva fila" />
         <button class="primary" disabled={!title.trim()}>Añadir</button>

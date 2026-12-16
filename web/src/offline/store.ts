@@ -1,8 +1,10 @@
 export interface StoredNote { path: string; mtime: number; hash: string; text: string }
 export interface QueuedCapture { opId: string; text: string; createdAt: number; state: "pending" | "failed"; error?: string }
 export type TaskStatus = "todo" | "doing" | "done" | "dropped";
-export type MutationBody = { opId: string; path: string; baseHash: string; text: string } &
-  ({ kind: "edit"; status?: never } | { kind: "task"; status: TaskStatus });
+export type MutationBody =
+  | { opId: string; kind: "edit"; path: string; baseHash: string; text: string; status?: never }
+  | { opId: string; kind: "task"; path: string; baseHash: string; text: string; status: TaskStatus }
+  | { opId: string; kind: "delete"; path: string; baseHash: string; text?: never; status?: never };
 export type MutationResult = { outcome: "applied" | "conflict"; path: string; hash: string; text?: string };
 export interface Draft { path: string; text: string; baseHash: string; updatedAt: number }
 export interface StoredMutation {
@@ -64,6 +66,7 @@ export class MemoryStore implements Store {
   async putMutationWithDraft(operation: StoredMutation, draft: Draft): Promise<void> { this.operations.set(operation.body.opId, structuredClone(operation)); this.localDrafts.set(draft.path, structuredClone(draft)); }
   async prepareMutation(operation: StoredMutation, previousText: string): Promise<void> {
     this.operations.set(operation.body.opId, structuredClone(operation));
+    if (operation.body.kind === "delete") return;
     const draft = this.localDrafts.get(operation.body.path);
     if (draft?.updatedAt === operation.createdAt && draft.text === previousText) this.localDrafts.set(draft.path, { ...draft, text: operation.body.text, baseHash: operation.body.baseHash });
   }
@@ -71,7 +74,8 @@ export class MemoryStore implements Store {
     this.operations.set(operation.body.opId, structuredClone(operation));
     const draft = this.localDrafts.get(operation.body.path);
     const newer = [...this.operations.values()].some(o => o.body.path === operation.body.path && o.body.opId !== operation.body.opId && o.state !== "applied");
-    if (operation.state === "applied" && !newer && draft?.updatedAt === operation.createdAt && draft.text === operation.body.text) this.localDrafts.delete(operation.body.path);
+    const matches = operation.body.kind === "delete" || draft?.updatedAt === operation.createdAt && draft.text === operation.body.text;
+    if (operation.state === "applied" && !newer && matches) this.localDrafts.delete(operation.body.path);
   }
   async deleteMutation(opId: string): Promise<void> { this.operations.delete(opId); }
   async clearLocalPath(path: string): Promise<void> { this.localDrafts.delete(path); for (const [id, op] of this.operations) if (op.body.path === path) this.operations.delete(id); }

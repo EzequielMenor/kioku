@@ -781,6 +781,25 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
     }
     return { ok: true } as T;
   }
+  if (route === "/api/note/restore" && method === "POST") {
+    const path = String(payload.path ?? "");
+    const trashed = st.trash[path];
+    if (!trashed) throw new ApiError(404, "No hay copia en la papelera");
+    if (st.files[path]) throw new ApiError(409, `Ya existe: ${path}`);
+    st.files[path] = trashed;
+    delete st.trash[path];
+    saveState();
+    emitChange("note", path);
+    const parsed = parseNote(trashed.text, path);
+    return { ok: true, path, title: parsed.title, hash: simpleHash(trashed.text) } as T;
+  }
+  if (route === "/api/trash" && method === "GET") {
+    const items = Object.entries(st.trash).map(([path, file]) => {
+      const parsed = parseNote(file.text, path);
+      return { id: path, path, title: parsed.title, type: String(parsed.frontmatter.type ?? "note"), trashedAt: new Date(file.mtime).toISOString() };
+    });
+    return { items } as T;
+  }
   if (route === "/api/note/open" && method === "POST") {
     return { ok: true } as T;
   }

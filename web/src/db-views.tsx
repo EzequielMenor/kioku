@@ -87,10 +87,11 @@ function CompactPropCell({ col, row, setCell, menu }: { col: Column; row: Result
 }
 
 /** `menu` es null en el rol móvil: allí la cabecera solo ordena y la estructura no se edita. */
-export function Table({ res, view, sortBy, setCell, menu, addRow }: { res: Result; view: View; sortBy(k: string): void; setCell: SetCell; menu: HeaderMenuCtx | null; addRow?: AddRowFn }) {
+export function Table({ res, view, sortBy, setCell, menu, addRow, onDeleteRow }: { res: Result; view: View; sortBy(k: string): void; setCell: SetCell; menu: HeaderMenuCtx | null; addRow?: AddRowFn; onDeleteRow?: (path: string, title: string) => void }) {
   const cur = view.sort[0];
   const keys = res.columns.map((c) => c.key);
   const rowsOf = res.groups ?? [{ key: "", rows: res.rows }];
+  const actions = !!(menu || onDeleteRow);
   return (
     <div class="dbtable">
       <table>
@@ -101,13 +102,13 @@ export function Table({ res, view, sortBy, setCell, menu, addRow }: { res: Resul
                 ? <HeaderMenu col={c} view={view} keys={keys} ctx={menu} />
                 : <button class="th" onClick={() => sortBy(c.key)}>{label(c.key)}{cur?.prop === c.key && <span class="muted">{cur.dir === "asc" ? " ↑" : " ↓"}</span>}</button>}
             </th>
-          ))}{menu && <th class="addcol"><AddPropertyButton ctx={menu} /></th>}</tr>
+          ))}{actions && <th class={menu ? "addcol" : undefined}>{menu && <AddPropertyButton ctx={menu} />}</th>}</tr>
         </thead>
         <tbody>
           {rowsOf.map((g) => (
             <>
-              {res.groups && <tr class="grouprow" key={`g:${g.key}`}><td colSpan={res.columns.length + (menu ? 1 : 0)}>{g.key || "Sin valor"} <span class="muted">{g.rows.length}</span></td></tr>}
-              {g.rows.map((r) => <tr key={`${g.key}:${r.path}`}>{res.columns.map((c) => <td key={c.key}><Cell col={c} row={r} setCell={setCell} menu={menu} /></td>)}{menu && <td />}</tr>)}
+              {res.groups && <tr class="grouprow" key={`g:${g.key}`}><td colSpan={res.columns.length + (actions ? 1 : 0)}>{g.key || "Sin valor"} <span class="muted">{g.rows.length}</span></td></tr>}
+              {g.rows.map((r) => <tr key={`${g.key}:${r.path}`}>{res.columns.map((c) => <td key={c.key}><Cell col={c} row={r} setCell={setCell} menu={menu} /></td>)}{actions && <td>{onDeleteRow && <button type="button" class="mini danger" title={`Mover «${r.title}» a la papelera`} onClick={() => onDeleteRow(r.path, r.title)}>Borrar</button>}</td>}</tr>)}
             </>
           ))}
         </tbody>
@@ -126,7 +127,7 @@ export function Table({ res, view, sortBy, setCell, menu, addRow }: { res: Resul
   );
 }
 
-export function List({ res, setCell, menu, addRow }: { res: Result; setCell: SetCell; menu: HeaderMenuCtx | null; addRow?: AddRowFn }) {
+export function List({ res, setCell, menu, addRow, onDeleteRow }: { res: Result; setCell: SetCell; menu: HeaderMenuCtx | null; addRow?: AddRowFn; onDeleteRow?: (path: string, title: string) => void }) {
   const rest = res.columns.filter((c) => c.key !== "title");
   return (
     <ul class="dblist">
@@ -135,6 +136,7 @@ export function List({ res, setCell, menu, addRow }: { res: Result; setCell: Set
           <a href={`#/nota/${enc(r.path)}`}>{r.title}</a>
           <div class="dblist-props">
             {rest.map((c) => <CompactPropCell key={c.key} col={c} row={r} setCell={setCell} menu={menu} />)}
+            {onDeleteRow && <button type="button" class="mini danger" title={`Mover «${r.title}» a la papelera`} onClick={() => onDeleteRow(r.path, r.title)}>Borrar</button>}
           </div>
         </li>
       ))}
@@ -191,8 +193,8 @@ function AddLaneColumn({ group, menu }: { group: string; menu: HeaderMenuCtx }) 
   );
 }
 
-export function Board({ res, view, available, edit, setCell, menu, addRow }: {
-  res: Result; view: View; available: Column[]; edit(p: Partial<View>): void; setCell: SetCell; menu: HeaderMenuCtx | null; addRow?: AddRowFn;
+export function Board({ res, view, available, edit, setCell, menu, addRow, onDeleteRow }: {
+  res: Result; view: View; available: Column[]; edit(p: Partial<View>): void; setCell: SetCell; menu: HeaderMenuCtx | null; addRow?: AddRowFn; onDeleteRow?: (path: string, title: string) => void;
 }) {
   const [over, setOver] = useState<string | null>(null);
   const group = view.group;
@@ -253,6 +255,7 @@ export function Board({ res, view, available, edit, setCell, menu, addRow }: {
                       {lanes.filter((l) => l !== "" || lane === "").map((l) => <option key={l} value={l}>{l || "Sin valor"}</option>)}
                     </select>
                   )}
+                  {onDeleteRow && <button type="button" class="mini danger" title={`Mover «${r.title}» a la papelera`} onClick={() => onDeleteRow(r.path, r.title)}>Borrar</button>}
                 </div>
               </article>
             ))}

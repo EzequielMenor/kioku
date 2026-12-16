@@ -94,6 +94,21 @@ export function persistDraft(path: string, text: string, baseHash: string): Prom
 export function submitMutation(input: MutationInput): Promise<void> {
   return serial(input.path, async () => { const r = await ensure(); requireDurable(r.durable); await r.mutations.add(input); await refresh(); void flushMutations(); });
 }
+/** Borra una nota desde el móvil: entra en la cola offline y se envía como operación idempotente. */
+export function deleteNote(path: string): Promise<void> {
+  return serial(path, async () => {
+    const r = await ensure(); requireDurable(r.durable);
+    const draft = await r.mutations.draft(path);
+    let baseHash = draft?.baseHash;
+    if (!baseHash) baseHash = (await r.store.getNote(path))?.hash;
+    if (!baseHash) {
+      const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
+      baseHash = fresh.hash;
+    }
+    await r.mutations.add({ kind: "delete", path, baseHash });
+    await refresh(); void flushMutations();
+  }).then(() => undefined);
+}
 export async function loadMutations(): Promise<StoredMutation[]> { return (await ensure()).mutations.list(); }
 export async function retryMutation(id: string): Promise<void> { await (await ensure()).mutations.retry(id); await refresh(); void flushMutations(); }
 export function resetMutationPath(path: string): Promise<void> {
@@ -114,7 +129,13 @@ async function flushMutations(): Promise<void> {
   const r = await ensure();
   clearTimeout(mutationTimer);
   const result = await r.mutations.flush(sendMobileOperation);
-  window.dispatchEvent(new CustomEvent("kioku:mutations", { detail: await r.mutations.list() }));
+  const operations = await r.mutations.list();
+  const deleted = [...new Set(operations.filter(o => o.state === "applied" && o.body.kind === "delete").map(o => o.body.path))];
+  if (deleted.length) {
+    await r.store.deleteNotes(deleted);
+    for (const path of deleted) await r.store.deleteDraft(path).catch(() => undefined);
+  }
+  window.dispatchEvent(new CustomEvent("kioku:mutations", { detail: operations }));
   await refresh();
   if (result.stopped) mutationTimer = window.setTimeout(() => void flushMutations(), backoffMs(mutationAttempt++));
   else mutationAttempt = 0;

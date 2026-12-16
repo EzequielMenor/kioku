@@ -19,10 +19,10 @@ test("captured successors added after acknowledgements retain chain and canonica
   for (const [expected, next] of [["acknowledged", "second"], ["second", "third"]]) {
     await q.add(successor);
     let outgoing: MutationBody | undefined;
-    await q.flush(async b => { outgoing = b; return { ...applied(b.path, next), text: b.text }; });
+    await q.flush(async b => { outgoing = b; return { ...applied(b.path, next), text: b.text! }; });
     assert.ok(outgoing);
     assert.equal(outgoing.baseHash, expected);
-    const note = parseNote(outgoing.text, "a");
+    const note = parseNote(outgoing.text!, "a");
     assert.equal(note.frontmatter.done_at, "2025-01-02T03:04:05.000Z");
     assert.equal(note.body, "new body");
   }
@@ -31,7 +31,7 @@ test("captured successors added after acknowledgements retain chain and canonica
   await q.flush(async b => { outgoing = b; return applied(b.path, "fourth"); });
   assert.ok(outgoing);
   assert.equal(outgoing.baseHash, "third");
-  assert.equal(parseNote(outgoing.text, "a").frontmatter.done_at, "2025-01-02T03:04:05.000Z");
+  assert.equal(parseNote(outgoing.text!, "a").frontmatter.done_at, "2025-01-02T03:04:05.000Z");
 });
 
 test("lost response replays frozen body after reopening and rebases dependent snapshot", async () => {
@@ -125,4 +125,23 @@ test("drafts and operations survive replica clearing and clear removes all", asy
   await s.clear();
   assert.equal(await q.draft("a"), undefined);
   assert.deepEqual(await q.list(), []);
+});
+
+test("delete is queued offline, follows pending edits, clears its draft and rebases on the acknowledged hash", async () => {
+  const { s, q } = make();
+  await s.putDraft({ path: "a", text: "draft", baseHash: "h0", updatedAt: 1 });
+  const edit = await q.add({ kind: "edit", path: "a", baseHash: "h0", text: "one" });
+  const del = await q.add({ kind: "delete", path: "a", baseHash: "h0" });
+  assert.equal(del.predecessor, edit.body.opId);
+  const sent: MutationBody[] = [];
+  await q.flush(async b => {
+    sent.push(b);
+    return applied(b.path, b.kind === "delete" ? "deleted" : "h1");
+  });
+  assert.deepEqual(sent.map(b => b.kind), ["edit", "delete"]);
+  assert.equal((sent[1] as { baseHash: string }).baseHash, "h1");
+  assert.equal(sent[1].kind, "delete");
+  assert.equal("text" in sent[1], false);
+  assert.deepEqual((await q.list()).map(o => o.state), ["applied", "applied"]);
+  assert.equal(await q.draft("a"), undefined);
 });

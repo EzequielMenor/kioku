@@ -57,6 +57,7 @@ export async function openIdbStore(name = "kioku-offline"): Promise<Store> {
     prepareMutation: (op, previousText) => tx(["mutations", "drafts"], "readwrite", async (t) => {
       const mutations = t.objectStore("mutations"), drafts = t.objectStore("drafts");
       mutations.put(op);
+      if (op.body.kind === "delete") return;
       const draft = await wrap<Draft | undefined>(drafts.get(op.body.path));
       if (draft?.updatedAt === op.createdAt && draft.text === previousText) drafts.put({ ...draft, text: op.body.text, baseHash: op.body.baseHash });
     }),
@@ -65,7 +66,8 @@ export async function openIdbStore(name = "kioku-offline"): Promise<Store> {
       mutations.put(op);
       const [all, draft] = await Promise.all([wrap<StoredMutation[]>(mutations.getAll()), wrap<Draft | undefined>(drafts.get(op.body.path))]);
       const newer = all.some(o => o.body.path === op.body.path && o.body.opId !== op.body.opId && o.state !== "applied");
-      if (op.state === "applied" && !newer && draft?.updatedAt === op.createdAt && draft.text === op.body.text) drafts.delete(op.body.path);
+      const matches = op.body.kind === "delete" || (draft?.updatedAt === op.createdAt && draft.text === op.body.text);
+      if (op.state === "applied" && !newer && matches) drafts.delete(op.body.path);
     }),
     deleteMutation: (id) => tx(["mutations"], "readwrite", (t) => { t.objectStore("mutations").delete(id); }),
     clearLocalPath: (path) => tx(["drafts", "mutations"], "readwrite", async (t) => {

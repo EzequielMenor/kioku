@@ -23,17 +23,18 @@ export class MutationQueue {
       const createdAt = Math.max(Date.now(), ...all.map(o => o.createdAt + 1));
       const body = { ...input, opId } as MutationBody;
       // A snapshot can have been captured before an acknowledgement but added afterwards.
-      // Only follow the current chain, never unrelated historical operations.
-      let linked = !!previous && previous.state !== "applied";
+      // Only follow the current chain, never unrelated historical operations; a deletion is terminal.
+      let linked = !!previous && previous.state !== "applied" && previous.body.kind !== "delete";
       let ancestor = previous;
       const seen = new Set<string>();
-      while (!linked && ancestor && !seen.has(ancestor.body.opId)) {
+      while (!linked && ancestor && !seen.has(ancestor.body.opId) && ancestor.body.kind !== "delete") {
         seen.add(ancestor.body.opId);
         linked = input.baseHash === ancestor.body.baseHash || input.baseHash === ancestor.result?.hash;
         ancestor = ancestor.predecessor ? all.find(o => o.body.opId === ancestor!.predecessor) : undefined;
       }
       const op: StoredMutation = { body, createdAt, predecessor: linked ? previous?.body.opId : undefined, attempted: false, state: "pending" };
-      await this.store.putMutationWithDraft(op, { path: input.path, text: input.text, baseHash: input.baseHash, updatedAt: createdAt });
+      if (body.kind === "delete") await this.store.putMutation(op);
+      else await this.store.putMutationWithDraft(op, { path: input.path, text: body.text, baseHash: input.baseHash, updatedAt: createdAt });
       return op;
     });
     this.adding = work.then(() => {}, () => {});
@@ -56,19 +57,23 @@ export class MutationQueue {
       const all = await this.store.mutations();
       let op = all.find(o => o.body.opId === id);
       if (!op || op.state !== "pending") continue;
-      const previousText = op.body.text;
+      const previousText = op.body.kind === "delete" ? "" : op.body.text;
       if (op.predecessor) {
         const prior = all.find(o => o.body.opId === op!.predecessor);
         if (!prior || prior.state !== "applied" || !prior.result) continue;
         if (!op.attempted) {
-          const status = prior.body.kind === "task" ? prior.body.status : prior.result.text && parseNote(prior.result.text, prior.body.path).frontmatter.status;
-          const text = status === "done" && prior.result.text ? reconcileTaskAcknowledgement(op.body.text, prior.result.text, "done") : op.body.text;
-          op = { ...op, body: { ...op.body, text, baseHash: prior.result.hash } };
+          if (op.body.kind === "delete") op = { ...op, body: { ...op.body, baseHash: prior.result.hash } };
+          else {
+            const status = prior.body.kind === "task" ? prior.body.status : prior.result.text && parseNote(prior.result.text, prior.body.path).frontmatter.status;
+            const text = status === "done" && prior.result.text ? reconcileTaskAcknowledgement(op.body.text, prior.result.text, "done") : op.body.text;
+            op = { ...op, body: { ...op.body, text, baseHash: prior.result.hash } };
+          }
         }
       }
       if (!op.attempted) {
         op = { ...op, attempted: true };
-        await this.store.prepareMutation(op, previousText);
+        if (op.body.kind === "delete") await this.store.putMutation(op);
+        else await this.store.prepareMutation(op, previousText);
       }
       let result: MutationResult;
       try { result = await send(structuredClone(op.body)); }

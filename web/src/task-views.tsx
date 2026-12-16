@@ -7,7 +7,7 @@ import { setTaskStatus } from "./offline/runtime.ts";
 import type { TaskRow, TaskStatus } from "./types.ts";
 
 type Guard = <T>(fn: () => Promise<T>) => Promise<T | undefined>;
-interface Props { tasks: TaskRow[]; today?: string; guard: Guard; fmt(d: string | null, today?: string): string; onEdit(path: string): void }
+interface Props { tasks: TaskRow[]; today?: string; guard: Guard; fmt(d: string | null, today?: string): string; onEdit(path: string): void; onDelete?: (path: string, title: string) => void }
 
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 export const STATUS: { id: TaskStatus; label: string }[] = [
@@ -36,7 +36,7 @@ const order = (t: TaskRow, k: SortKey): string | number => {
   }
 };
 
-export function TaskTable({ tasks, today, guard, fmt, onEdit }: Props) {
+export function TaskTable({ tasks, today, guard, fmt, onEdit, onDelete }: Props) {
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "due", dir: 1 });
   const rows = [...tasks].sort((a, b) => {
     const x = order(a, sort.k), y = order(b, sort.k);
@@ -49,10 +49,11 @@ export function TaskTable({ tasks, today, guard, fmt, onEdit }: Props) {
       </button>
     </th>
   );
+  const actions = !!onDelete;
   return (
     <div class="dbtable">
       <table>
-        <thead><tr>{COLS.map(th)}</tr></thead>
+        <thead><tr>{COLS.map(th)}{actions && <th>Acciones</th>}</tr></thead>
         <tbody>
           {rows.map((t) => {
             const closed = t.status === "done" || t.status === "dropped";
@@ -68,6 +69,7 @@ export function TaskTable({ tasks, today, guard, fmt, onEdit }: Props) {
                 </td>
                 <td class={!closed && t.due && today && t.due < today ? "bad-text" : ""}>{t.due ? fmt(t.due, today) : <span class="muted">—</span>}</td>
                 <td>{t.priority ? priorityLabel(t.priority) : <span class="muted">—</span>}</td>
+                {actions && <td>{onDelete && <button type="button" class="mini danger" onClick={() => onDelete(t.path, t.title)}>Borrar</button>}</td>}
               </tr>
             );
           })}
@@ -78,7 +80,7 @@ export function TaskTable({ tasks, today, guard, fmt, onEdit }: Props) {
   );
 }
 
-export function TaskBoard({ tasks, today, guard, fmt, onEdit }: Props) {
+export function TaskBoard({ tasks, today, guard, fmt, onEdit, onDelete }: Props) {
   const [over, setOver] = useState<TaskStatus | null>(null);
   const drop = (status: TaskStatus, e: DragEvent) => {
     e.preventDefault();
@@ -110,6 +112,7 @@ export function TaskBoard({ tasks, today, guard, fmt, onEdit }: Props) {
                       onChange={(e) => void setStatus(guard, t.path, e.currentTarget.value as TaskStatus)}>
                       {STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                     </select>
+                    {onDelete && <button type="button" class="mini danger" onClick={() => onDelete(t.path, t.title)}>Borrar</button>}
                   </div>
                 </article>
               );

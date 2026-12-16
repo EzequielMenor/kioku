@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import "./task-form.css";
 import { api } from "./api.ts";
 import { STATUS } from "./task-views.tsx";
+import { confirmTrash, deletePath } from "./trash.ts";
 import type { AreaRow, CalendarProject, NoteInfo, TaskStatus } from "./types.ts";
 
 interface Values {
@@ -77,6 +78,16 @@ export function TaskForm({ path, onClose, onSaved }: { path: string | null; onCl
     } catch (e) { setError((e as Error).message); }
     finally { saving.current = false; setBusy(false); }
   };
+  const remove = async () => {
+    if (!path || saving.current) return;
+    if (!(await confirmTrash(form.title || "esta tarea"))) return;
+    saving.current = true; setBusy(true); setError("");
+    try {
+      await deletePath(path);
+      onSaved();
+    } catch (e) { setError((e as Error).message); }
+    finally { saving.current = false; setBusy(false); }
+  };
   const options = (items: { path: string; title: string }[], value: string) => <>
     {value && !items.some((item) => item.path === value) && <option value={value}>{value}</option>}
     {items.map((item) => <option key={item.path} value={item.path}>{item.title}</option>)}
@@ -105,6 +116,7 @@ export function TaskForm({ path, onClose, onSaved }: { path: string | null; onCl
             <p class="muted small">Solo el título es obligatorio. El área es independiente del proyecto. El título se guarda tal cual.</p>
             <div class="row end">
               {path && <a href={"#/nota/" + path.split("/").map(encodeURIComponent).join("/")} onClick={(e) => { if (saving.current) e.preventDefault(); else onClose(); }}>Abrir nota</a>}
+              {path && <button type="button" class="danger" onClick={() => void remove()}>Mover a la papelera</button>}
               <button type="button" onClick={close}>Cancelar</button>
               <button class="primary" disabled={!form.title.trim()}>{busy ? "Guardando…" : path ? "Guardar cambios" : "Crear tarea"}</button>
             </div>

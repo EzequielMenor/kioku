@@ -10,7 +10,8 @@ import type { NoteInfo } from "./types.ts";
 import { parseValue } from "./cell-values.ts";
 import { PrioritySelector } from "./priority.tsx";
 
-import { loadMutations, persistDraft, readDraft, setTaskStatus, submitMutation } from "./offline/runtime.ts";
+import { loadMutations, persistDraft, readDraft, setTaskStatus, submitMutation, deleteNote as deleteOffline } from "./offline/runtime.ts";
+import { confirmTrash } from "./trash.ts";
 import { parseNote } from "../../src/core/markdown.ts";
 import { materializeTask, reconcileTaskAcknowledgement } from "./offline/mobile-editing.ts";
 import type { TaskStatus } from "./offline/store.ts";
@@ -325,13 +326,23 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
     window.addEventListener("kioku:mutations", onMutations);
     host.current?.addEventListener("kioku-task-status", onTask);
     const node = host.current;
-    return () => { enqueue(); dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); node?.removeEventListener("kioku-task-status", onTask); editor?.destroy(); };
+    return () => { if (!deletingRef.current) enqueue(); dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); node?.removeEventListener("kioku-task-status", onTask); editor?.destroy(); };
   }, [path]);
   const n = info?.note;
   const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
   const canRename = !!n && n.type !== "block" && n.type !== "area";
   const mobileIcon = typeof n?.fm.icon === "string" && n.fm.icon ? n.fm.icon : "";
   const back = () => { if (history.length > 1) history.back(); else go("/hoy"); };
+  const trashMobile = async () => {
+    if (deleting || !n) return;
+    if (!(await confirmTrash(n.title || path))) return;
+    deletingRef.current = true;
+    setDeleting(true);
+    try { await deleteOffline(path); go("/hoy"); }
+    catch (e) { deletingRef.current = false; setDeleting(false); setMessage(e instanceof Error ? e.message : String(e)); }
+  };
   const handleMobileRename = async (payload: { title?: string; fileName?: string; folder?: string }) => {
     if (!navigator.onLine) throw new Error("Renombrar requiere conexión con el portátil");
     const pending = await loadMutations();
@@ -344,7 +355,7 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
     const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     setInfo(fresh);
   };
-  return <div class="note-layout"><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}</div><div class="save" title={message}>{label}</div></header>
+  return <div class="note-layout"><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}{n && <button type="button" class="link small danger-link mobile-trash" disabled={deleting} onClick={() => void trashMobile()}>Borrar</button>}</div><div class="save" title={message}>{label}</div></header>
     {renaming && n && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleMobileRename} />}
     {message && <div class="banner warn" role="alert">{message}</div>}
     {label === "Conflicto" && <div class="banner warn">El original se conservó. Revisa la copia y resuelve el conflicto en Más.</div>}
@@ -577,6 +588,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
             )}
             <div class="crumbs" title={path}>{folderCrumb(path)}</div>
             {canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}
+            {n && <button type="button" class="mini danger" title="Mover a la papelera" onClick={() => void trash()}>Mover a la papelera</button>}
           </div>
           <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>
         </header>
