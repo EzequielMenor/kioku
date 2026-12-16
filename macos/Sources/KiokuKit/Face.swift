@@ -13,6 +13,30 @@ public struct RGB: Equatable {
     }
 }
 
+public struct KioDecal: Decodable {
+    public enum Kind: String, Decodable { case ellipse, ring, roundRect, polygon, curve }
+    public let kind: Kind
+    public let color: String
+    public let shade: String?
+    public let stroke: Double?
+    public let p: [Double]
+}
+
+public struct KioDesign: Decodable {
+    struct Eyes: Decodable {
+        let w, h, y, gap: Double?
+        let brow: String?
+        let art, iris: [KioDecal]?
+    }
+    let accent, ink, glow, idleStyle, effect: String?
+    let inset, radius: Double?
+    let expand: Bool?
+    let shell: KioDecal?
+    let hideBody: Bool?
+    let eyes: Eyes?
+    let behind, details, signals: [KioDecal]?
+}
+
 public struct CharacterSpec {
     public struct State {
         public let open, arc, tilt, raise: Double
@@ -31,8 +55,9 @@ public struct CharacterSpec {
     public let states: [String: State]
     /// Variantes de «pensando» según la actividad, y «doze» (dormido).
     public let gestures: [String: State]
+    let designs: [String: KioDesign]
 
-    public init(json j: JSON) throws {
+    public init(json j: JSON, designs: [String: KioDesign] = [:]) throws {
         guard let states = j["states"].object, !states.isEmpty else { throw KiokuError("character.json sin estados") }
         inset = j["body"]["inset"].double ?? 0.07
         radius = j["body"]["radius"].double ?? 0.26
@@ -53,11 +78,13 @@ public struct CharacterSpec {
         }
         self.states = states.mapValues(read)
         gestures = (j["gestures"].object ?? [:]).mapValues(read)
+        self.designs = designs
     }
 
-    public init(contentsOf url: URL) throws {
+    public init(contentsOf url: URL, designsAt: URL? = nil) throws {
         guard let j = JSON.parse(try Data(contentsOf: url)) else { throw KiokuError("character.json no es JSON") }
-        try self.init(json: j)
+        let designs = designsAt.flatMap { try? JSONDecoder().decode([String: KioDesign].self, from: Data(contentsOf: $0)) } ?? [:]
+        try self.init(json: j, designs: designs)
     }
 
     public func color(_ name: String, theme: String) -> RGB {
@@ -98,19 +125,155 @@ public func kioEyes(_ name: String, t: Double, look: (Double, Double)) -> (Doubl
     }
 }
 
+/// Envolvente suave (0…1) de la animación periódica de reposo cada ~5,6 s (activa ~2,2 s).
+public func kioIdleBurst(_ t: Double) -> (env: Double, phase: Double) {
+    let period = 5.6, start = 3.2, duration = 2.2
+    let rem = t.truncatingRemainder(dividingBy: period)
+    let local = rem < 0 ? rem + period : rem
+    if local < start || local > start + duration { return (0, 0) }
+    let phase = (local - start) / duration
+    return (sin(phase * .pi), phase)
+}
+
+/// Transformación viva para los iconos ilustrados según estado, movimiento y estilo de reposo.
+public func kioIconMotion(state: String, motionName: String, idleStyle: String, t: Double, since: Double) -> (dx: Double, dy: Double, sx: Double, sy: Double, rot: Double, idleBurst: Double, idlePhase: Double, cadence: Double) {
+    let tau = max(0, t - since)
+    var dx = 0.0, dy = 0.0, sx = 1.0, sy = 1.0, rot = 0.0, idleBurst = 0.0, idlePhase = 0.0, cadence = 0.0
+    if state == "quiet" || motionName == "none" { return (dx, dy, sx, sy, rot, idleBurst, idlePhase, cadence) }
+    switch motionName {
+    case "lean":
+        let pulse = abs(sin(t * 3.8))
+        dy = -0.028 - 0.015 * pulse
+        sx = 1.03 - 0.018 * sin(t * 3.8)
+        sy = 1.03 + 0.022 * sin(t * 3.8)
+        rot = -0.05 + 0.032 * sin(t * 3.8)
+    case "orbit":
+        dx = 0.024 * sin(t * 2.2)
+        dy = -0.035 + 0.028 * sin(t * 4.4)
+        sx = 1 + 0.02 * sin(t * 2.2)
+        sy = 1 + 0.02 * cos(t * 2.2)
+        rot = 0.075 * sin(t * 2.2)
+    case "scan":
+        dx = 0.038 * sin(t * 2.6)
+        dy = -0.022 + 0.01 * cos(t * 5.2)
+        sx = 1.01; sy = 1.01
+        rot = 0.09 * sin(t * 2.6)
+    case "lines":
+        let p = (t * 0.8).truncatingRemainder(dividingBy: 1)
+        let sweep = p < 0.82 ? -1 + (2 * p) / 0.82 : 1 - (2 * (p - 0.82)) / 0.18
+        dx = 0.026 * sweep
+        dy = 0.01 * sin(t * 4.2)
+        rot = 0.045 * sweep
+    case "scribble":
+        dx = 0.018 * sin(t * 12)
+        dy = 0.012 * cos(t * 9)
+        sx = 1.015; sy = 0.99
+        rot = -0.06 + 0.045 * sin(t * 12)
+    case "talk":
+        cadence = 0.55 * abs(sin(t * 7.2)) + 0.45 * abs(sin(t * 11.4 + 0.8))
+        dy = -0.045 * cadence
+        sx = 1.02 - 0.035 * cadence
+        sy = 0.985 + 0.055 * cadence
+        rot = 0.055 * sin(t * 4.6)
+    case "doze":
+        let s = sin(t * 1.1)
+        dy = 0.035 - 0.008 * s
+        sx = 1.04 - 0.02 * s
+        sy = 0.94 + 0.03 * s
+        rot = 0.08 + 0.055 * s
+    case "nudge":
+        let p = tau.truncatingRemainder(dividingBy: 2.4) / 0.42
+        let hop = p < 1 ? sin(p * .pi) : 0
+        dy = -0.065 * hop
+        sx = 1 - 0.03 * hop
+        sy = 1 + 0.045 * hop
+        rot = 0.07 * hop * sin(p * .pi * 2)
+    case "bounce":
+        let decay = exp(-tau * 2.5)
+        let hop = abs(sin(tau * 8.2)) * decay
+        dy = -0.11 * hop
+        sx = 1 - 0.04 * hop
+        sy = 1 + 0.07 * hop
+        rot = 0.08 * sin(tau * 9) * decay
+    case "shake":
+        let decay = exp(-tau * 4.2)
+        dx = 0.06 * sin(tau * 36) * decay
+        rot = 0.1 * sin(tau * 36) * decay
+    default:
+        let b = sin(t * 1.8)
+        dy = -0.012 * b
+        sx = 1 - 0.008 * b
+        sy = 1 + 0.014 * b
+        let burst = kioIdleBurst(t)
+        idleBurst = burst.env; idlePhase = burst.phase
+        if idleBurst > 0 {
+            let w = idleBurst
+            switch idleStyle {
+            case "bounce":
+                let hop = abs(sin(idlePhase * .pi * 2)) * w
+                dy -= 0.055 * hop
+                sx += 0.035 * (1 - hop) * w - 0.025 * hop
+                sy += 0.045 * hop - 0.02 * (1 - hop) * w
+                rot += 0.06 * sin(idlePhase * .pi * 2) * w
+            case "float":
+                dy -= 0.045 * w
+                dx += 0.022 * sin(idlePhase * .pi * 2) * w
+                rot += 0.065 * sin(idlePhase * .pi * 2) * w
+                sx += 0.02 * w; sy += 0.02 * w
+            case "glint":
+                rot += 0.11 * sin(idlePhase * .pi * 2) * w
+                dy -= 0.018 * w; sx += 0.02 * w; sy += 0.02 * w
+            case "twinkle":
+                rot += 0.095 * sin(idlePhase * .pi * 3) * w
+                dy -= 0.028 * abs(sin(idlePhase * .pi * 2)) * w
+                sx += 0.025 * w; sy += 0.025 * w
+            case "glow":
+                dy -= 0.032 * w; sx += 0.045 * w; sy += 0.045 * w
+                rot += 0.04 * sin(idlePhase * .pi * 2) * w
+            case "wiggle":
+                rot += 0.14 * sin(idlePhase * .pi * 4) * w
+                dy -= 0.025 * abs(sin(idlePhase * .pi * 2)) * w
+                sx += 0.02 * w; sy += 0.02 * w
+            default: break
+            }
+        }
+    }
+    return (dx, dy, sx, sy, rot, idleBurst, idlePhase, cadence)
+}
+
 /// Lo que hay que pintar en un fotograma, en píxeles de un lienzo de lado `size` con el eje y hacia abajo.
 public struct FaceFrame {
     public struct Eye { public let cx, cy, w, h, rotation: Double; public let arc: Bool }
+    public struct Signal { public let decal: KioDecal; public let alpha: Double }
     public let size: Double
+    public let appearance, state: String
+    public let gesture: String?
     public let body: RGB
     public let ink: RGB
+    public let paper, accent: RGB
+    public let glow: RGB?
+    public let idleStyle: String
+    public let effect: String?
+    public let expand: Bool
     /// Transformación del cuerpo alrededor de su base: traslación (dx, dy) y escala (sx, sy).
     public let dx, dy, sx, sy: Double
+    public let iconDx, iconDy, iconSx, iconSy, iconRot, idleBurst, idlePhase, cadence: Double
     public let inset, side, cornerRadius: Double
     public let eyes: [Eye]
     public let eyeLineWidth: Double
+    public let behind, details: [KioDecal]
+    public let signals: [Signal]
+    public let spread, decorationAlpha: Double
+    public let shell: KioDecal?
+    public let hideBody, shadeShell: Bool
+    public let eyeArt, iris: [KioDecal]
+    public let brow: RGB?
+    public let lookX, lookY, interest: Double
+    public let time: Double
+    public let reducedMotion: Bool
     public let badge: String?
     public let badgeTone: RGB
+    public let badgeInk: RGB
     public let badgeTime: Double
 }
 
@@ -118,11 +281,19 @@ public final class Face {
     public let spec: CharacterSpec
     public var theme: String
     public var reducedMotion: Bool
+    public var appearance = "classic" {
+        didSet { if oldValue != appearance { pose = nil } }
+    }
     public private(set) var state = "idle"
     private var since = 0.0
     private var pose: [String: Double]? = nil
     private var mix: RGB? = nil
     private var last = 0.0
+    private var design: KioDesign? { spec.designs[appearance] }
+    public var bodyInset: Double { design?.inset ?? spec.inset }
+    public var bodyRadius: Double { design?.radius ?? spec.radius }
+    private static let expansion = ["listening": 1.03, "thinking": 1.12, "responding": 1.06, "quiet": 0.79]
+    private static let signalSpeed = ["listening": 4.0, "thinking": 7.0, "responding": 13.0]
     private var nextBlink: Double
     private var blinkAt = -1.0
     private let random: () -> Double
@@ -175,8 +346,12 @@ public final class Face {
         let free = gesture == nil && ["idle", "listening", "awaiting_confirmation"].contains(state) && !reducedMotion
         let look = free ? gaze ?? sp.look : sp.look
         let keen = free ? interest : 0
-        let target: [String: Double] = ["open": sp.open + 0.16 * keen, "arc": sp.arc, "tilt": sp.tilt, "raise": sp.raise, "lookX": look.0, "lookY": look.1, "stretch": held && !reducedMotion ? 1 : 0]
-        let targetMix = spec.color(sp.body, theme: theme)
+        let design = self.design
+        let spread = design?.expand == true ? Self.expansion[state] ?? 0.9 : 1
+        let target: [String: Double] = ["open": sp.open + 0.16 * keen, "arc": sp.arc, "tilt": sp.tilt, "raise": sp.raise,
+                                        "lookX": look.0, "lookY": look.1, "stretch": held && !reducedMotion ? 1 : 0, "spread": spread]
+        let accent = sp.body == "accent" ? design?.accent : nil
+        let targetMix = accent.map { RGB(hex: $0) } ?? spec.color(sp.body, theme: theme)
         let dt = last > 0 ? min(0.1, max(0, t - last)) : 0
         last = t
         if pose == nil || reducedMotion {
@@ -220,18 +395,42 @@ public final class Face {
         let since = t - landedAt
         let squash = reducedMotion || since > 1 ? 0 : 0.12 * exp(-since * 6) * cos(since * 18)
 
-        let inset = S * spec.inset
+        let inset = S * bodyInset
         let side = S - inset * 2
-        let ew = S * spec.eyeW
-        let eh = max(S * 0.03, S * spec.eyeH * open * lid)
-        let cy = S * spec.eyeY + lookY * S * spec.travel
+        let eyeSpec = design?.eyes
+        let ew = S * (eyeSpec?.w ?? spec.eyeW)
+        let eh = max(S * 0.03, S * (eyeSpec?.h ?? spec.eyeH) * open * lid)
+        let cy = S * (eyeSpec?.y ?? spec.eyeY) + lookY * S * spec.travel
         let eyes = [-1.0, 1.0].map { s -> FaceFrame.Eye in
-            let cx = S / 2 + s * (S * spec.eyeGap) / 2 + lookX * S * spec.travel
+            let cx = S / 2 + s * (S * (eyeSpec?.gap ?? spec.eyeGap)) / 2 + lookX * S * spec.travel
             let ey = cy - (s == 1 ? p["raise"]! * S : 0)
             return FaceFrame.Eye(cx: cx, cy: ey, w: ew, h: eh, rotation: s * p["tilt"]!, arc: p["arc"]! > 0.5)
         }
-        return FaceFrame(size: S, body: mix!, ink: spec.color("ink", theme: theme), dx: mo.dx, dy: mo.dy, sx: mo.sx * (1 - 0.07 * hold + squash), sy: mo.sy * (1 + 0.1 * hold - squash),
-                         inset: inset, side: side, cornerRadius: side * spec.radius, eyes: eyes, eyeLineWidth: S * 0.055,
-                         badge: sp.badge, badgeTone: spec.color(sp.tone, theme: theme), badgeTime: reducedMotion ? 0.3 : t)
+        let badgeInk = spec.color("ink", theme: theme)
+        let ink = design?.ink.map { RGB(hex: $0) } ?? badgeInk
+        let signals = Self.signalSpeed[state].map { speed in
+            (design?.signals ?? []).enumerated().map { i, decal in
+                FaceFrame.Signal(decal: decal, alpha: reducedMotion ? 0.75 : 0.28 + 0.72 * max(0, sin(t * speed - Double(i) * 1.35)))
+            }
+        } ?? []
+        let idleStyle = design?.idleStyle ?? "bounce"
+        let im = reducedMotion ? (dx: 0.0, dy: 0.0, sx: 1.0, sy: 1.0, rot: 0.0, idleBurst: 0.0, idlePhase: 0.0, cadence: 0.0)
+            : kioIconMotion(state: state, motionName: sp.motion, idleStyle: idleStyle, t: t, since: since)
+        let holdFactorX = 1 - 0.07 * hold + squash
+        let holdFactorY = 1 + 0.1 * hold - squash
+        return FaceFrame(size: S, appearance: appearance, state: state, gesture: gesture, body: mix!, ink: ink,
+                         paper: spec.color("paper", theme: theme), accent: spec.color("accent", theme: theme),
+                         glow: (design?.glow ?? design?.accent).map { RGB(hex: $0) }, idleStyle: idleStyle,
+                         effect: design?.effect, expand: design?.expand == true,
+                         dx: mo.dx, dy: mo.dy, sx: mo.sx * holdFactorX, sy: mo.sy * holdFactorY,
+                         iconDx: im.dx, iconDy: im.dy, iconSx: im.sx * holdFactorX, iconSy: im.sy * holdFactorY,
+                         iconRot: im.rot, idleBurst: im.idleBurst, idlePhase: im.idlePhase, cadence: im.cadence,
+                         inset: inset, side: side, cornerRadius: side * bodyRadius, eyes: eyes, eyeLineWidth: S * 0.055,
+                         behind: design?.behind ?? [], details: design?.details ?? [], signals: signals,
+                         spread: p["spread"]!, decorationAlpha: state == "quiet" ? 0.45 : 1,
+                         shell: design?.shell, hideBody: design?.hideBody == true, shadeShell: sp.body == "accent",
+                         eyeArt: eyeSpec?.art ?? [], iris: eyeSpec?.iris ?? [], brow: eyeSpec?.brow.map { RGB(hex: $0) },
+                         lookX: lookX, lookY: lookY, interest: keen, time: t, reducedMotion: reducedMotion,
+                         badge: sp.badge, badgeTone: spec.color(sp.tone, theme: theme), badgeInk: badgeInk, badgeTime: reducedMotion ? 0.3 : t)
     }
 }

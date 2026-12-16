@@ -14,6 +14,9 @@ import { MEMORY_SECTIONS, groupBySection, type MemoriesResponse, type MemoryReco
 import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
 import type { MessageView } from "./types.ts";
 import { KioFace, companion, useCompanion } from "./companion.tsx";
+import { useLocalKioAppearance } from "./kio-appearance-settings.tsx";
+import { kioSizePx } from "../../src/assistant/kio-appearance.ts";
+import type { FaceState } from "./companion-face.ts";
 import { faceState } from "./companion-store.ts";
 import "./assistant-layered.css";
 
@@ -92,19 +95,35 @@ export function liveLabel(tool: string, path?: string | null): string {
   return `Consultando (${tool})…`;
 }
 
-export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: string): void }) {
+export function AssistantView({ rev, say, go, demo = false }: { rev: number; say: Say; go(r: string): void; demo?: boolean }) {
   const [legacy, setChat] = useState(chat.getState());
   useEffect(() => { setChat(chat.getState()); return chat.subscribe(setChat); }, []);
   const [text, setText] = useState("");
   const [acked, setAck] = useState(lsGet("assistant.privacy.v3") === "1");
   const mobile = isMobile();
+  const local = mobile || demo;
+  const ownAppearance = useLocalKioAppearance();
+  const [typing, setTyping] = useState(false);
+  const [answering, setAnswering] = useState(false);
+  const lastMessage = legacy.msgs.at(-1);
+  useEffect(() => {
+    if (!local || lastMessage?.role !== "assistant") { setAnswering(false); return; }
+    setAnswering(true);
+    const timer = window.setTimeout(() => setAnswering(false), 1200);
+    return () => clearTimeout(timer);
+  }, [local, lastMessage]);
   // Escritorio: la conversación vive en el daemon y es la misma que la del compañero (aquí y en el escritorio).
   // Móvil: sigue en memoria del cliente, con su privacidad propia.
-  const shared = useCompanion(!mobile);
-  const msgs: Msg[] = mobile ? legacy.msgs : shared.msgs;
-  const busy = mobile ? legacy.busy : shared.agent.busy || shared.sending;
-  const live = mobile ? legacy.live : shared.agent.label ?? "Pensando…";
-  const streaming = mobile ? "" : shared.streaming;
+  const shared = useCompanion(!local);
+  const msgs: Msg[] = local ? legacy.msgs : shared.msgs;
+  const busy = local ? legacy.busy : shared.agent.busy || shared.sending;
+  const live = local ? legacy.live : shared.agent.label ?? "Pensando…";
+  const streaming = local ? "" : shared.streaming;
+  const appearance = local ? ownAppearance : shared.companion;
+  const headerPx = kioSizePx(appearance.size);
+  const state: FaceState = local
+    ? busy ? "thinking" : answering ? "responding" : typing ? "listening" : "idle"
+    : faceState(shared.agent, false);
   const online = useOffline().online;
   const offline = mobile && !online; // el asistente es solo en línea: sin conexión no se pregunta ni se encola nada
   const statusRequest = useApi<{ ok: boolean; reason?: string }>("/api/assistant/status", rev);
@@ -120,20 +139,23 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
   useEffect(() => { input.current?.focus(); }, [ack]);
 
   const send = (message: string) => {
-    if ((!message.trim() && (mobile || !shared.pending.length)) || busy || offline) return Promise.resolve();
+    if ((!message.trim() && (local || !shared.pending.length)) || busy || offline) return Promise.resolve();
     setText("");
-    return mobile ? chat.send(message) : companion.send(message, { route: "/asistente" });
+    setTyping(false);
+    return local ? chat.send(message) : companion.send(message, { route: "/asistente" });
   };
   const reset = () => {
     if (busy) return;
-    if (mobile) chat.reset(); else void companion.newConversation();
+    if (local) chat.reset(); else void companion.newConversation();
     setText("");
+    setTyping(false);
   };
 
   return (
-    <div class="page narrow assistant-page" {...dropTarget(say, !mobile && ack)}>
+    <div class="page narrow assistant-page" {...dropTarget(say, !local && ack)}>
       <header class="kio-head">
-        {mobile ? <h1>Kio</h1> : <div class="assistant-kio"><KioFace state={faceState(shared.agent, false)} size={40} activity={shared.agent.activity} /><h1>Kio</h1></div>}
+        <div class="assistant-kio"><KioFace state={state} size={mobile ? headerPx.headerMobile : headerPx.header} activity={local ? null : shared.agent.activity}
+          appearance={appearance.appearance} animation={appearance.animation} watches /><h1>Kio</h1></div>
         <button class="ghost" onClick={reset} disabled={busy || !msgs.length}>Nueva conversación</button>
       </header>
 
@@ -160,20 +182,21 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
           </div>
         )}
         {msgs.map((m, i) => <Bubble key={i} m={m} say={say} />)}
-        {busy && !mobile && <div class="kio-live-job"><LiveSteps s={shared} />{streaming && <ChatText text={`${streaming} ▍`} markdown />}</div>}
-        {busy && mobile && (streaming
+        {busy && !local && <div class="kio-live-job"><LiveSteps s={shared} />{streaming && <ChatText text={`${streaming} ▍`} markdown />}</div>}
+        {busy && local && (streaming
           ? <div class="bubble assistant"><div class="btext">{streaming}</div></div>
           : <div class="bubble assistant live"><span class="dots" aria-hidden="true" /> {live}</div>)}
-        {!mobile && shared.problem && <div class="notice bad" role="alert">{shared.problem}</div>}
+        {!local && shared.problem && <div class="notice bad" role="alert">{shared.problem}</div>}
         <div ref={bottom} />
       </div>
 
       <div class="assistant-input-area">
       <AssistantProposals rev={rev} busy={busy} offline={offline} />
-      {!mobile ? <KioComposer s={shared} enabled={ack} say={say} onSend={(t) => void send(t)} value={text} onValue={setText} focusKey={shared.conversation} /> :
+      {!local ? <KioComposer s={shared} enabled={ack} say={say} onSend={(t) => void send(t)} value={text} onValue={setText} focusKey={shared.conversation} /> :
       <form class="composer" onSubmit={(e) => { e.preventDefault(); void send(text); }}>
         <textarea ref={input} rows={2} value={text} disabled={!ack || offline} aria-label="Mensaje para Kio" placeholder={!ack ? "Acepta el aviso para empezar" : offline ? "Sin conexión con tu ordenador" : "Escribe a Kio…"}
-          onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+          onInput={(e) => { setText(e.currentTarget.value); setTyping(!!e.currentTarget.value.trim()); }}
+          onBlur={() => setTyping(false)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(text); } }} />
         <button class="primary" type="submit" disabled={!ack || offline || busy || !text.trim()}>Enviar</button>
       </form>}

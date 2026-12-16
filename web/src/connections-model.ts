@@ -122,7 +122,7 @@ export function recoveryChecklist(mobile: boolean): { title: string; steps: stri
         "Comprueba que el Mac esté encendido, sin suspensión y con Kioku abierto.",
         "Abre Tailscale en este dispositivo y en el Mac: ambos deben estar conectados con la misma cuenta.",
         "Pulsa «Reintentar» arriba para volver a comprobar si Kioku responde.",
-        "Si este dispositivo se desconectó o perdió el acceso, abre «Conexiones y sincronización» en el Mac, pulsa «Añadir dispositivo» y escanea un QR nuevo (no afecta al resto de dispositivos).",
+        "Si este dispositivo se desconectó o perdió el acceso, abre «Ajustes → Conexiones y sincronización» en el Mac, pulsa «Añadir dispositivo» y escanea un QR nuevo (no afecta al resto de dispositivos).",
       ],
     };
   }

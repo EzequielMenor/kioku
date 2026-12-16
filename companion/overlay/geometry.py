@@ -6,6 +6,16 @@ sobrevive a cambios de resolución sin salirse de la pantalla.
 
 CHAR = 64          # lado del personaje
 CHAR_QUIET = 40    # en concentración
+CHAR_SIZES = {
+    "small": (60, 40),
+    "medium": (80, 48),
+    "large": (104, 58),
+    "xlarge": (128, 68),
+}
+
+
+def char_size(name="medium", quiet=False):
+    return CHAR_SIZES.get(name, CHAR_SIZES["medium"])[1 if quiet else 0]
 PAD_RATIO = 0.14   # aire alrededor del personaje para el rebote y la insignia
 DEFAULT_MARGIN = 24
 DRAG_THRESHOLD = 6

@@ -57,6 +57,16 @@ final class GeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(p.x, 0)
         XCTAssertLessThanOrEqual(p.y + ph, 400)
     }
+
+    func testConfigurableCharSizes() {
+        XCTAssertEqual(Geometry.charSize("small"), 60)
+        XCTAssertEqual(Geometry.charSize("medium"), 80)
+        XCTAssertEqual(Geometry.charSize("large"), 104)
+        XCTAssertEqual(Geometry.charSize("xlarge"), 128)
+        XCTAssertEqual(Geometry.charSize("xlarge", quiet: true), 68)
+        XCTAssertEqual(Geometry.charSize("unknown"), 80)
+        XCTAssertEqual(Geometry.charSize("unknown", quiet: true), 48)
+    }
 }
 
 final class FaceTests: XCTestCase {
@@ -84,6 +94,46 @@ final class FaceTests: XCTestCase {
         let face = Face(spec: s, reducedMotion: true)
         face.set("error", t: 0)
         XCTAssertEqual(face.frame(size: 64, t: 0).body, RGB(hex: "#e8786c"), "el cuerpo se tiñe al fallar")
+    }
+
+    func testReactiveDesignOpensAndClosesWithoutLosingItsEyes() throws {
+        let designs = repoRoot.appendingPathComponent("src/assistant/kio-appearances.json")
+        let face = Face(spec: try CharacterSpec(contentsOf: characterURL, designsAt: designs), random: { 0.5 })
+        face.appearance = "star"
+        let idle = face.frame(size: 64, t: 1)
+        XCTAssertFalse(idle.behind.isEmpty)
+        XCTAssertFalse(idle.eyeArt.isEmpty)
+        XCTAssertEqual(idle.ink, RGB(hex: "#A6EFFF"))
+        face.set("thinking", t: 1.1)
+        let thinking = face.frame(size: 64, t: 1.2)
+        XCTAssertGreaterThan(thinking.spread, idle.spread)
+        XCTAssertEqual(thinking.eyes.count, 2)
+        XCTAssertFalse(thinking.signals.isEmpty)
+        face.set("idle", t: 1.4)
+        XCTAssertLessThan(face.frame(size: 64, t: 1.5).spread, thinking.spread)
+        face.reducedMotion = true
+        face.set("responding", t: 1.6)
+        let staticFrame = face.frame(size: 64, t: 2)
+        XCTAssertTrue(staticFrame.signals.allSatisfy { $0.alpha == 0.75 })
+        XCTAssertEqual(face.frame(size: 64, t: 3).eyes.map(\.cx), staticFrame.eyes.map(\.cx))
+    }
+
+    func testDesignedEyesVaryAcrossSkinsAndKeepTheirGaze() throws {
+        let designs = repoRoot.appendingPathComponent("src/assistant/kio-appearances.json")
+        let face = Face(spec: try CharacterSpec(contentsOf: characterURL, designsAt: designs), random: { 0.5 })
+        let classic = face.frame(size: 64, t: 1)
+        face.appearance = "manga"
+        let manga = face.frame(size: 64, t: 1.1)
+        XCTAssertFalse(manga.iris.isEmpty)
+        XCTAssertGreaterThan(manga.eyes[0].w, classic.eyes[0].w)
+        face.gaze = (1, 0)
+        let looking = face.frame(size: 64, t: 1.2)
+        XCTAssertGreaterThan(looking.lookX, manga.lookX)
+        XCTAssertGreaterThan(looking.eyes[0].cx, manga.eyes[0].cx)
+        face.appearance = "spy"
+        let spy = face.frame(size: 64, t: 1.3)
+        XCTAssertLessThan(spy.eyes[0].h, manga.eyes[0].h)
+        XCTAssertNotNil(spy.brow)
     }
 
     func testPoseEasesTowardsTheNewState() throws {
@@ -219,6 +269,11 @@ final class StreamTests: XCTestCase {
         XCTAssertFalse(j["d"].bool)
         XCTAssertTrue(j["e"].isNull)
         XCTAssertTrue(j["nada"]["más"].isNull)
+    }
+
+    func testCompanionViewDecodesSizeWithMediumFallback() {
+        XCTAssertEqual(CompanionView(JSON.parse(#"{"size":"xlarge"}"#)!).size, "xlarge")
+        XCTAssertEqual(CompanionView(JSON.parse(#"{}"#)!).size, "medium")
     }
 
     func testOllamaModelMatching() {

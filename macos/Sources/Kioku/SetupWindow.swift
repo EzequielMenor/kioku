@@ -208,7 +208,7 @@ struct SetupView: View {
             }
             if let busy = setup.busy { HStack { ProgressView().controlSize(.small); Text(busy) } }
             if !setup.log.isEmpty {
-                ScrollView { Text(setup.log).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                ScrollView { Text(setup.log).font(.system(size: 11)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
                     .frame(maxHeight: 90)
                     .padding(8).background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
             }

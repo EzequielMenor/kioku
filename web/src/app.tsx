@@ -1,13 +1,15 @@
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import "./typography.css";
 import "./app.css";
 import { UNAUTHORIZED_EVENT, api, lsGet, lsSet, setDemoTransport } from "./api.ts";
 import { AssistantActivity, AssistantMemory, AssistantView, MANAGE_KIO_EVENT } from "./assistant.tsx";
 import { AssistantRoutines } from "./assistant-routines.tsx";
 import { AssistantManagement } from "./assistant-management.tsx";
 import { Companion, CompanionModeButton, KioFace } from "./companion.tsx";
+import { KioAppearanceSettings, useLocalKioAppearance } from "./kio-appearance-settings.tsx";
 import { ConnectionsView } from "./connections.tsx";
-import { UpdateBanner } from "./update-panel.tsx";
+import { UpdateBanner, UpdateSection } from "./update-panel.tsx";
 import { MOD } from "./keys.ts";
 import { DeviceEnrollment } from "./device-access.tsx";
 import { enrollmentToken } from "./device-access-model.ts";
@@ -266,9 +268,9 @@ function App() {
     case "notas": view = <NotesView rev={rev} go={setRoute} guard={guard} say={say} onNew={(tp, folder) => newNote(tp, folder)} onJournal={() => void openJournal()} />; break;
     case "bases": view = arg ? <DatabaseView key={arg} path={arg} rev={rev} go={setRoute} guard={guard} say={say} /> : <DatabasesList rev={rev} go={setRoute} guard={guard} />; break;
     case "grafo": view = <GraphView key={arg} rev={rev} go={setRoute} focus={arg || undefined} />; break;
-    case "asistente": view = arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} />; break;
+    case "asistente": view = arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} />; break;
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
-    case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} focusConnections={head === "conexiones"}><ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView></SettingsView>; break;
+    case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route}><ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView></SettingsView>; break;
     case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} />; break;
     default: view = <TodayScreen onCreateTask={() => setOverlay("capture-task")} rev={rev} go={setRoute} guard={guard} say={say} />;
   }
@@ -295,8 +297,7 @@ function App() {
         <div class="spacer" />
         <button class="side-btn" onClick={() => setOverlay("capture")}>Capturar <kbd>c</kbd></button>
         <button class="side-btn" onClick={() => setOverlay("palette")}>Buscar <kbd>{MOD} K</kbd></button>
-        <a href="#/conexiones" class={`side-link ${head === "conexiones" ? "active" : ""}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg><span>Conexiones y sincronización</span></a>
-        <a href="#/ajustes" class={`side-link ${activeRoute === "/ajustes" && head !== "conexiones" ? "active" : ""}`}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg><span>Ajustes</span></a>
+        <a href="#/ajustes" class={`side-link ${activeRoute === "/ajustes" ? "active" : ""}`}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg><span>Ajustes</span></a>
       </nav>
       <div class="content">
         {demo && <DemoBar onReset={() => { resetDemoState(); say("Datos de prueba restaurados."); }} onLanding={() => setRoute("/inicio")} />}
@@ -322,9 +323,9 @@ function App() {
 }
 
 /** Subpantallas de una sección (Notas · Sin organizar · Grafo…): una fila discreta encima de la página. */
-function SectionTabs({ tabs, active }: { tabs: [string, string][]; active: string }) {
+function SectionTabs({ tabs, active, label = "Secciones" }: { tabs: [string, string][]; active: string; label?: string }) {
   return (
-    <nav class="section-tabs" aria-label="Secciones">
+    <nav class="section-tabs" aria-label={label}>
       {tabs.map(([route, label]) => <a key={route} href={`#${route}`} class={route === active ? "on" : ""} aria-current={route === active ? "page" : undefined}>{label}</a>)}
     </nav>
   );
@@ -908,12 +909,13 @@ function LockedScreen() {
 const MORE_ROUTES = ["/proyectos", "/calendario", "/bases", "/ajustes"];
 
 function BottomNav({ active, pending, proposals, onMore }: { active: string; pending: number; proposals: number; onMore(): void }) {
+  const appearance = useLocalKioAppearance();
   const items: [string, string, string][] = [["/hoy", "Hoy", "hoy"], ["/notas", "Notas", "notas"], ["/tareas", "Tareas", "tareas"]];
   const link = ([route, label, icon]: [string, string, string]) => <a key={route} href={`#${route}`} class={active === route ? "active" : ""}><Icon name={icon} /><span>{label}</span></a>;
   return (
     <nav class="bottomnav" aria-label="Navegación">
       {items.slice(0, 2).map(link)}
-      <a href="#/asistente" class={`nav-kio ${active === "/asistente" ? "active" : ""}`} aria-label="Kio"><KioFace state="idle" size={34} />{proposals > 0 && <b class="nav-badge" aria-label={`${proposals} propuestas`}>{proposals}</b>}</a>
+      <a href="#/asistente" class={`nav-kio ${active === "/asistente" ? "active" : ""}`} aria-label="Kio"><KioFace state="idle" size={38} appearance={appearance.appearance} animation={appearance.animation} />{proposals > 0 && <b class="nav-badge" aria-label={`${proposals} propuestas`}>{proposals}</b>}</a>
       {items.slice(2).map(link)}
       <button class={MORE_ROUTES.includes(active) ? "active" : ""} onClick={onMore}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="19" cy="12" r="1.4" /></svg><span>Más</span>{pending > 0 && <b class="nav-badge" aria-label={`${pending} cambios pendientes`}>{pending}</b>}</button>
     </nav>
@@ -938,25 +940,30 @@ function MoreSheet({ onClose, onSearch, onJournal, onCapture }: { onCapture(): v
   );
 }
 
-/** Ajustes: Kio, conexión y dispositivos, apariencia y avisos, en una sola pantalla. */
-function SettingsView({ mobile, demo, theme, setTheme, onManageKio, focusConnections = false, children }: { mobile: boolean; demo: boolean; theme: string; setTheme(t: string): void; onManageKio(): void; focusConnections?: boolean; children: preact.ComponentChildren }) {
-  const general = (
-    <>
-      {!demo && <KioSettings mobile={mobile} onManage={onManageKio} />}
-      <section class="card">
-        <div class="eyebrow">Apariencia</div>
-        <div class="seg" role="radiogroup" aria-label="Tema">
-          {([["auto", "Sistema"], ["light", "Claro"], ["dark", "Oscuro"]] as const).map(([v, l]) => <button key={v} role="radio" aria-checked={theme === v} class={theme === v ? "on" : ""} onClick={() => setTheme(v)}>{l}</button>)}
-        </div>
-        {!mobile && !demo && <div class="row"><CompanionModeButton /></div>}
-      </section>
-      {mobile && !demo && <PushSetting />}
-    </>
-  );
+function SettingsView({ route, mobile, demo, theme, setTheme, onManageKio, children }: { route: string; mobile: boolean; demo: boolean; theme: string; setTheme(t: string): void; onManageKio(): void; children: preact.ComponentChildren }) {
+  const tabs: { route: string; label: string; content: preact.ComponentChildren }[] = [{
+    route: "/ajustes",
+    label: "Apariencia",
+    content: <section class="card">
+      <div class="eyebrow">Tema</div>
+      <div class="seg" role="radiogroup" aria-label="Tema">
+        {([["auto", "Sistema"], ["light", "Claro"], ["dark", "Oscuro"]] as const).map(([v, l]) => <button key={v} role="radio" aria-checked={theme === v} class={theme === v ? "on" : ""} onClick={() => setTheme(v)}>{l}</button>)}
+      </div>
+    </section>,
+  }];
+  tabs.push({
+    route: "/ajustes/kio", label: "Kio",
+    content: <><KioAppearanceSettings local={mobile || demo} />{!demo && <KioSettings mobile={mobile} onManage={onManageKio} />}{!demo && !mobile && <div class="row"><CompanionModeButton /></div>}</>,
+  });
+  tabs.push({ route: "/ajustes/conexiones", label: "Conexiones y sincronización", content: children });
+  if (!demo && !mobile && isAdmin()) tabs.push({ route: "/ajustes/actualizaciones", label: "Actualizaciones", content: <UpdateSection /> });
+  if (!demo && mobile) tabs.push({ route: "/ajustes/avisos", label: "Avisos", content: <PushSetting /> });
+  const active = tabs.find((tab) => tab.route === route) ?? tabs[0];
   return (
     <div class="page narrow settings">
-      <h1>{focusConnections ? "Conexiones y sincronización" : "Ajustes"}</h1>
-      {focusConnections ? <>{children}{general}</> : <>{general}{children}</>}
+      <h1>Ajustes</h1>
+      <SectionTabs tabs={tabs.map((tab) => [tab.route, tab.label])} active={active.route} label="Ajustes" />
+      {active.content}
     </div>
   );
 }

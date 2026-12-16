@@ -83,3 +83,15 @@ test("gestos: los ojos nunca se salen de la cara", () => {
   for (const m of ["orbit", "scan", "lines", "scribble"]) for (let t = 0; t < 12; t += 0.05) { const e = eyeMotion(m, t, [0.2, 0.75])!; assert.ok(Math.abs(e[0]) <= 1 && Math.abs(e[1]) <= 1, m); }
   assert.equal(eyeMotion("breathe", 1, [0, 0]), null);
 });
+
+test("un estado incompleto (p. ej. la demo sin daemon) no deja al agente sin definir", async () => {
+  const s = createCompanionStore({
+    api: (async (_m: string, p: string) => (p === "/api/assistant/conversation" ? { id: "c1", messages: [] } : {})) as never,
+    onEvent: () => () => undefined,
+    upload: (async () => { throw new Error("no"); }) as never,
+  });
+  s.start();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(s.getState().agent.busy, false);
+  assert.equal(typeof s.getState().companion.mode, "string");
+});

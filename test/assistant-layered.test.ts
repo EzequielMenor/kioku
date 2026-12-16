@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 test("estilos de conversación usan los tokens existentes y respetan movimiento reducido", () => {
   const css = readFileSync(new URL("../web/src/assistant-layered.css", import.meta.url), "utf8");
   assert.match(css, /var\(--line2\)/);
-  assert.match(css, /var\(--serif\)/);
+  assert.match(css, /var\(--sans\)/);
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /\.assistant-page \.bubble\.user/);
 });

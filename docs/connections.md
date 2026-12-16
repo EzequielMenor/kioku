@@ -10,7 +10,7 @@ Instala Kioku en macOS o Linux con el instalador único:
 curl -fsSL https://raw.githubusercontent.com/EzequielMenor/kioku/main/scripts/install.sh | bash
 ```
 
-Al terminar se abre **Conexiones y sincronización** (`/#/conexiones`). Desde ahí:
+Al terminar se abre **Ajustes → Conexiones y sincronización**. También puedes abrirlo con `kioku open /ajustes/conexiones`.
 
 1. Instala e inicia sesión en **Tailscale** en el ordenador y en tus otros dispositivos (misma cuenta, con MagicDNS y HTTPS activados en tu tailnet). En Linux, si Tailscale pide permiso para configurar `serve` sin `root`, ejecuta una vez `sudo tailscale set --operator=$USER`.
 2. Pulsa **Comprobar Tailscale** y luego **Activar acceso privado**. Kioku configura `tailscale serve` en HTTPS hacia su puerto local sin Funnel ni puertos del router.
@@ -31,7 +31,7 @@ El arranque automático de Linux (`kioku service install`) es un servicio de usu
 
 ## Ver y recuperar la conexión
 
-Abre **Conexiones y sincronización** en la barra lateral o en **Más** desde el móvil. La comprobación de conexión consulta el servidor, no una lectura guardada. Si falla, no puede distinguir entre equipo apagado, suspensión, Tailscale desconectado o red caída.
+Abre **Ajustes → Conexiones y sincronización**. En el móvil, encontrarás **Ajustes** en **Más**. La comprobación de conexión consulta el servidor, no una lectura guardada. Si falla, no puede distinguir entre equipo apagado, suspensión, Tailscale desconectado o red caída.
 
 En el móvil se ve la última copia y las capturas o ediciones pendientes. Puedes revisar errores y conflictos con los controles existentes; un conflicto conserva el original y una copia de conflicto. Mantén la app abierta con red para enviar los cambios. No hay garantía de sincronización en segundo plano, y calendario y asistente requieren conexión.
 
@@ -60,7 +60,7 @@ Estos pasos son instrucciones: el desarrollo no los ejecuta sobre tu máquina ni
 
 ## Desconectar móviles
 
-- **Un solo dispositivo:** abre **Conexiones y sincronización → Tus dispositivos → Desconectar** junto al dispositivo que emparejaste por QR. Para volver a conectarlo, genera un QR nuevo con **Añadir dispositivo**.
+- **Un solo dispositivo:** en **Ajustes → Conexiones y sincronización**, pulsa **Desconectar** junto al dispositivo que emparejaste por QR. Para volver a conectarlo, genera un QR nuevo con **Añadir dispositivo**.
 - **Emparejamiento manual por terminal:** `kioku pair --revoke` revoca la **clave móvil compartida** y afecta a todos los móviles conectados con esa clave. Para recuperar el acceso manual, vuelve a emparejarlos con `kioku pair`.
 
 Revocar el acceso al servidor no garantiza el borrado remoto de lo que ya se descargó. Si aún tienes el dispositivo y necesitas quitar la copia local, resuelve primero cualquier cambio pendiente; después elimina los datos del sitio.

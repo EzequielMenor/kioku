@@ -161,7 +161,7 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
       ctx.stroke();
     }
     ctx.lineWidth = 1 / s.k;
-    ctx.font = `${12 / s.k}px system-ui, sans-serif`;
+    ctx.font = `${12 / s.k}px ${cssVar("--sans", "system-ui")}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (let i = 0; i < s.nodes.length; i++) {

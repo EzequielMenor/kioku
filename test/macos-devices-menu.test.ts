@@ -6,5 +6,5 @@ const appDelegate = readFileSync(new URL("../macos/Sources/Kioku/AppDelegate.swi
 
 test("the Mac menu opens the existing connection and devices screen inside Kioku", () => {
   assert.match(appDelegate, /add\(menu, "Dispositivos y actualizaciones…", #selector\(menuConnections\), ""\)/);
-  assert.match(appDelegate, /@objc private func menuConnections\(\) \{ showWorkspace\(route: "\/conexiones"\) \}/);
+  assert.match(appDelegate, /@objc private func menuConnections\(\) \{ showWorkspace\(route: "\/ajustes\/conexiones"\) \}/);
 });

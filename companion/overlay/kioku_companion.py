@@ -771,10 +771,11 @@ class Companion(Gtk.Application):
         if not visible:
             return False
 
-        if self.face.set(fs, self.now()):
+        changed_appearance = self.face.set_appearance(comp.get("appearance"), comp.get("animation", True))
+        if self.face.set(fs, self.now()) or changed_appearance:
             self._settle_until = self.now() + 0.9
         if not (self.pressed or self.dragging):
-            size = G.CHAR_QUIET if quiet and online and not self.open else G.CHAR
+            size = G.char_size(comp.get("size", "medium"), quiet=quiet and online and not self.open)
             if size != self.size:
                 self.size = size
                 self.area.set_content_width(G.box(size))

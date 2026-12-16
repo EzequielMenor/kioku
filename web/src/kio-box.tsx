@@ -6,6 +6,7 @@ import { useApi } from "./hooks.ts";
 import { isMobile } from "./role.ts";
 import { submit, useOffline } from "./offline/runtime.ts";
 import { sendToKio, useKioThread } from "./assistant.tsx";
+import { companion } from "./companion.tsx";
 import { destination, recentKioActions, savedText } from "./kio-route.ts";
 import type { CaptureResult, UndoRecord } from "./types.ts";
 
@@ -30,6 +31,7 @@ export function KioBox({ rev, say }: { rev: number; say: Say }) {
   const send = async () => {
     const message = text.trim();
     if (!message || saving || thread.busy) return;
+    if (!mobile && kioReady !== false) companion.listening(false);
     setText("");
     setSaving(true);
     try {
@@ -55,7 +57,8 @@ export function KioBox({ rev, say }: { rev: number; say: Say }) {
       <form onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <textarea ref={input} rows={2} value={text} aria-label={kioReady === false ? "Capturar una idea" : "Escribe a Kio"}
           placeholder={kioReady === false ? "Escribe una idea para más tarde…" : "Escribe una idea, una tarea o pregúntale a Kio…"}
-          onInput={(e) => setText(e.currentTarget.value)}
+          onInput={(e) => { const v = e.currentTarget.value; setText(v); if (!mobile && kioReady !== false) companion.listening(v.trim() !== ""); }}
+          onBlur={() => { if (!mobile && kioReady !== false) companion.listening(false); }}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(); } }} />
         <button class="primary" type="submit" disabled={!text.trim() || saving || thread.busy}>{kioReady === false ? "Guardar" : "Enviar"}</button>
       </form>

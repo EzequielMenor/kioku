@@ -143,11 +143,12 @@ test("ConnectionsView: la demo no sondea la red y el panel de cola solo aparece 
   assert.match(view, /\{children\}/);
 });
 
-test("Conexiones y sincronización: acceso directo en la barra lateral, lista visual de Tailscale, sonda y recuperación sin terminal", () => {
+test("Conexiones y sincronización: pestaña de Ajustes, lista visual de Tailscale, sonda y recuperación sin terminal", () => {
   const app = src("app.tsx");
   const view = src("connections.tsx");
   const panel = src("device-access.tsx");
-  assert.match(app, /href="#\/conexiones"[^>]*>.*Conexiones y sincronización/);
+  assert.doesNotMatch(app, /href="#\/conexiones"/);
+  assert.match(app, /route: "\/ajustes\/conexiones", label: "Conexiones y sincronización"/);
   assert.match(view, /data-connection-recovery/);
   assert.match(panel, /data-tailscale-checklist/);
   assert.match(panel, /data-probe-private/);
