@@ -108,7 +108,7 @@ export function mobileView(route: string, v: unknown, exclude: string[]): unknow
 
 /** Eventos en vivo que le llegan al móvil: cambios de notas visibles; nada de escritorio, actualizaciones, asistente ni rutas privadas. */
 export function mobileEvent(ev: { kind?: string; path?: unknown }, exclude: string[]): boolean {
-  if (ev.kind === "navigate" || ev.kind === "update" || ev.kind?.startsWith("assistant")) return false;
+  if (ev.kind === "navigate" || ev.kind === "update" || ev.kind?.startsWith("assistant") || ev.kind === "ai.memory.delete") return false;
   return !(typeof ev.path === "string" && isPrivate(ev.path, exclude));
 }
 
@@ -149,9 +149,10 @@ export function mobileToolText(text: string, exclude: string[], patch?: (v: Obj)
   return JSON.stringify(out);
 }
 
-/** Acción automática tal como la ve el móvil: solo las de sesiones del móvil con todo visible hoy, y sin las instantáneas previas. */
+/** Acción automática tal como la ve el móvil: solo las de sesiones del móvil con todo visible hoy, sin recuerdos ni instantáneas previas. */
 export function mobileAction(rec: UndoRecord, exclude: string[]): UndoRecord | null {
   if (!isMobileSessionId(rec.sessionId)) return null;
+  if (rec.memories?.length) return null;
   if (rec.files.some((f) => isPrivate(f.path, exclude)) || mentionsHidden(rec.summary, exclude)) return null;
   return { ...rec, files: rec.files.map((f) => ({ path: f.path, beforeText: null, afterHash: null })) };
 }

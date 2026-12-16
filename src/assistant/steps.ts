@@ -31,7 +31,7 @@ export interface Usage {
   window?: number;
 }
 
-const SEARCH = new Set(["search", "list_notes", "list_tasks", "list_events", "list_databases", "query_database", "related_notes", "neighbors", "recent_activity", "find_broken_links", "find_duplicates", "stale_projects", "list_routines"]);
+const SEARCH = new Set(["search", "recall", "list_notes", "list_tasks", "list_events", "list_databases", "query_database", "related_notes", "neighbors", "recent_activity", "find_broken_links", "find_duplicates", "stale_projects", "list_routines"]);
 const READ = new Set(["read_note", "get_project", "inbox", "today", "read_attachment"]);
 
 export function toolActivity(tool: string): Activity {
@@ -61,6 +61,7 @@ export function stepLabel(tool: string, args: Record<string, unknown>, path?: st
     case "read_web_page": return `Leyó ${hostOf(args.url)}`;
     case "read_attachment": return "Leyó más de un archivo adjunto";
     case "search": return `Buscó «${short(args.query)}» en tus notas`;
+    case "recall": return args.query ? `Buscó «${short(args.query)}» en su memoria` : "Consultó su memoria";
     case "read_note": case "get_project": return `Leyó${on || " una nota"}`;
     case "inbox": return "Revisó la Bandeja";
     case "today": return "Miró tu día";

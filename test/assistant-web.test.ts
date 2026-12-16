@@ -132,9 +132,13 @@ test("lo que Kio escribe no se convierte en dirección abrible por ningún rodeo
     const p = JSON.parse((await t.call("propose", { title: "x", rationale: "y", ops: [{ op: "create", path: "Notas/Propuesta.md", text: evil("propuesta") }] })).text);
     await t.j.applyProposal(p.proposalId);
     await t.call("create_routine", { title: "R", prompt: evil("rutina"), schedule: { every: "day", time: "08:00" } });
-    for (const [p, n] of [["Kio/Memoria.md", "memoria"], ["Notas/Trampa.md", "nota"], ["Notas/Mia.md", "anadida"], ["Notas/Propuesta.md", "propuesta"]]) assert.ok((await t.j.readNote(p)).text.includes(evil(n)), `${p} lleva la trampa`);
+    assert.equal(t.j.vault.exists("Kio/Memoria.md"), false);
+    assert.ok(t.j.memory.list().items.some((m) => m.text.includes(evil("memoria"))), "la memoria lleva la trampa");
+    for (const [p, n] of [["Notas/Trampa.md", "nota"], ["Notas/Mia.md", "anadida"], ["Notas/Propuesta.md", "propuesta"]]) assert.ok((await t.j.readNote(p)).text.includes(evil(n)), `${p} lleva la trampa`);
     const s = t.reg.open();
-    for (const path of ["Kio/Memoria.md", "Notas/Trampa.md", "notas/trampa.md", "Notas/Mia.md", "Notas/Propuesta.md"]) await t.call("read_note", { path }, s);
+    for (const path of ["Notas/Trampa.md", "notas/trampa.md", "Notas/Mia.md", "Notas/Propuesta.md"]) await t.call("read_note", { path }, s);
+    await t.call("recall", { query: "malo" }, s);
+    await t.call("recall", {}, s);
     for (const q of ["malo", "secreto", "Trampa"]) await t.call("search", { query: q }, s);
     await t.call("list_routines", {}, s);
     for (const n of ["memoria", "nota", "anadida", "propuesta", "rutina"]) assert.equal(await opens(evil(n), s), false, n);

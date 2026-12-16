@@ -28,6 +28,7 @@ export function toolLabel(tool: string, path?: string | null, args: { query?: un
   const p = path ? ` ${path}` : "";
   if (tool === "read_note" || tool === "get_project") return `Leyendo${p}…`;
   if (tool === "search") return "Buscando en tus notas…";
+  if (tool === "recall") return "Consultando su memoria…";
   if (tool === "inbox") return "Revisando tu Bandeja…";
   if (tool === "today") return "Mirando tu día…";
   if (tool === "list_tasks") return "Revisando tus tareas…";

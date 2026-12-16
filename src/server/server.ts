@@ -16,7 +16,8 @@ import { ModelConfigError } from "../assistant/model-config.ts";
 import { ModelManagementError } from "../assistant/model-management.ts";
 import { isExcludedPath, parseAssistantConfig } from "../assistant/policy.ts";
 import { SessionRegistry, type AssistantSession } from "../assistant/session.ts";
-import { AssistantTools, WEB_TOOLS } from "../assistant/tools.ts";
+import { AssistantTools, MEMORY_TOOLS, WEB_TOOLS } from "../assistant/tools.ts";
+import { MAX_ESSENTIALS, MAX_ESSENTIAL_TOKENS, MemoryError } from "../assistant/memory.ts";
 import { AttachmentStore, MAX_ATTACHMENT_BYTES } from "../assistant/attachments.ts";
 import { WebAccess, urlsIn } from "../assistant/web.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
@@ -329,7 +330,7 @@ export async function startServer(
   let boundPort = 0;
   const key = opts.key ?? newKey();
   // Estas rutas se autentican con el token de sesión del asistente (la jaula comparte red y no conoce la clave).
-  const BEARER_ROUTES = new Set(["/api/assistant/tools/list", "/api/assistant/tools/call"]);
+  const BEARER_ROUTES = new Set(["/api/assistant/tools/list", "/api/assistant/tools/call", "/api/assistant/memory/context"]);
 
   const sendJson = (res: http.ServerResponse, status: number, body: unknown) => {
     const text = JSON.stringify(body);
@@ -548,6 +549,19 @@ export async function startServer(
           return send(res, 200, (await undo.list(200)).map((a) => mobileAction(a, ex)).filter((a) => a !== null).slice(0, 50));
         }
         case "/api/assistant/memory": return send(res, 200, await listMemory(j));
+        case "/api/assistant/memories": {
+          const query = q.get("q") ?? undefined;
+          const section = q.get("section") ?? undefined;
+          const limit = q.has("limit") ? Number(q.get("limit")) : 100;
+          const offset = q.has("offset") ? Number(q.get("offset")) : 0;
+          return send(res, 200, {
+            ...j.memory.list({ query, section, limit, offset }),
+            maxEssentials: MAX_ESSENTIALS,
+            maxEssentialTokens: MAX_ESSENTIAL_TOKENS,
+            unavailable: j.memory.unavailableReason,
+            legacyHermes: await j.memory.unconvertedHermes(j.vault.root),
+          });
+        }
         case "/api/assistant/routines": {
           if (role === "mobile") throw new HttpError(404, "No existe");
           return send(res, 200, (await routines.list()).map((r) => ({ ...r, when: describeSchedule(r.schedule) })));
@@ -555,7 +569,7 @@ export async function startServer(
         case "/api/assistant/tools/list": {
           const sess = bearer(req);
           const online = sess.role === "full" && sess.internet && await web.enabled();
-          return send(res, 200, assistantTools.specs().filter((t) => online || !WEB_TOOLS.has(t.name)));
+          return send(res, 200, assistantTools.specs().filter((t) => (online || !WEB_TOOLS.has(t.name)) && (sess.role === "full" || !MEMORY_TOOLS.has(t.name))));
         }
         case "/api/graph": {
           const focus = q.get("focus");
@@ -893,6 +907,34 @@ export async function startServer(
           await loadExclude();
           return send(res, 200, await assistantTools.call(sess, str(body.name, "name"), body.args, undefined, { quiet: body.quiet === true }));
         }
+        case "/api/assistant/memory/context": {
+          const sess = bearer(req);
+          if (sess.role !== "full") return send(res, 200, { text: "" });
+          const query = typeof body.query === "string" ? body.query : "";
+          return send(res, 200, { text: j.memory.contextFor(query).text });
+        }
+        case "/api/assistant/memories/update": {
+          const id = str(body.id, "id");
+          const text = body.text === undefined ? undefined : str(body.text, "text");
+          const section = body.section === undefined ? undefined : str(body.section, "section");
+          const essential = body.essential === undefined ? undefined : Boolean(body.essential);
+          const updated = j.memory.updateById(id, { text, section, essential });
+          j.bus.emit("change", { kind: "assistant.memory" });
+          return send(res, 200, updated);
+        }
+        case "/api/assistant/memories/delete": {
+          const id = str(body.id, "id");
+          const snap = await undo.capture([], [id]);
+          const removed = j.memory.deleteById(id);
+          const rec = await undo.commit(snap, {
+            sessionId: "ui",
+            tool: "memory.forget",
+            summary: `Olvidar: ${removed.text.slice(0, 120)}`,
+          });
+          await j.log.record("ai.memory.delete", null, { id: removed.id });
+          j.bus.emit("change", { kind: "assistant.memory" });
+          return send(res, 200, { ok: true, id: removed.id, undoId: rec.id });
+        }
         case "/api/assistant/memory/delete": {
           const rel = memoryRel(body.path);
           await j.vault.removeInternal(`${MEMORY_DIR}/${rel}`);
@@ -1106,6 +1148,10 @@ export async function startServer(
       if (e instanceof HttpError || e instanceof DeviceError || e instanceof ConnectionError || e instanceof UpdateError) return sendJson(res, e.status, { error: e.message });
       if (e instanceof VaultError) {
         const status = e.code === "not-found" ? 404 : e.code === "conflict" || e.code === "exists" ? 409 : 400;
+        return sendJson(res, status, { error: e.message, code: e.code });
+      }
+      if (e instanceof MemoryError) {
+        const status = e.code === "not-found" ? 404 : e.code === "conflict" ? 409 : e.code === "unavailable" ? 503 : 400;
         return sendJson(res, status, { error: e.message, code: e.code });
       }
       console.error(e);

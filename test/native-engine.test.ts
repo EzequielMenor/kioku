@@ -285,9 +285,9 @@ test("cancelar corta la generación en curso", async () => {
   } finally { await s.done(); }
 });
 
-test("la conversación se recuerda entre consultas y la memoria «remember» queda en la nota visible Kio/Memoria.md", async () => {
+test("la conversación se recuerda entre consultas y «remember» persiste en SQLite con inyección acotada", async () => {
   const s = await setup([
-    { tool_calls: [{ name: "remember", args: { text: "Prefiere respuestas breves" } }] }, { content: "Anotado." },
+    { tool_calls: [{ name: "remember", args: { text: "Prefiere respuestas breves", essential: true } }] }, { content: "Anotado." },
     { content: "Sí, lo recuerdo." },
   ]);
   try {
@@ -296,7 +296,8 @@ test("la conversación se recuerda entre consultas y la memoria «remember» que
     const third = s.model.requests[2].messages;
     assert.deepEqual(third.slice(1).map((m: any) => m.role), ["user", "assistant", "user"], "el historial viaja en la siguiente consulta");
     assert.match(third[0].content, /Prefiere respuestas breves/, "la memoria entra en las instrucciones");
-    assert.match(readFileSync(path.join(s.root, "Kio/Memoria.md"), "utf8"), /## Preferencias\n\n- Prefiere respuestas breves/);
+    assert.equal(s.j.vault.exists("Kio/Memoria.md"), false);
+    assert.deepEqual(s.j.memory.list().items.map((m) => [m.section, m.text, m.essential]), [["Preferencias", "Prefiere respuestas breves", true]]);
   } finally { await s.done(); }
 });
 
@@ -638,5 +639,44 @@ test("si el razonamiento anuncia una herramienta de escritura y no la llama, se 
     assert.equal(s.model.requests[1].body.think, false);
     assert.ok(s.j.index.listNotes({ limit: 50 }).some((n) => n.title === "Viaje a Asturias"));
     assert.equal(r.json.answer, "Nota «Viaje a Asturias» creada.");
+  } finally { await s.done(); }
+});
+
+test("NativeEngine: con 5.000 recuerdos solo inyecta esenciales y relacionados (<= 500 tokens), y «recall» sale en los pasos", async () => {
+  const s = await setup([
+    { tool_calls: [{ name: "recall", args: { query: "aceite" } }] },
+    { content: "Cocina con aceite de oliva." },
+  ]);
+  try {
+    s.j.memory.remember({ section: "Sobre ti", text: "Es celíaco", essential: true });
+    const bulk: { text: string; section: "Contexto" }[] = [];
+    for (let i = 0; i < 4999; i++) {
+      bulk.push({ section: "Contexto", text: i === 2500 ? "Prefiere cocinar con aceite de oliva virgen extra" : `Dato rutinario ${i} sin relación alguna` });
+    }
+    s.j.memory.seedBulk(bulk);
+    const r = await s.ask("¿Qué uso para la cena?");
+    assert.equal(r.status, 200);
+    const sys = s.model.requests[0].messages[0].content as string;
+    const memSection = sys.split("## Lo que sabes del usuario")[1] ?? "";
+    assert.match(memSection, /Es celíaco/);
+    assert.doesNotMatch(memSection, /Dato rutinario/);
+    assert.ok(memSection.length < 2200, `sección demasiado grande: ${memSection.length} chars`);
+    assert.ok(r.json.message.steps.some((st: any) => st.tool === "recall" && st.activity === "search" && /aceite/.test(st.label)), JSON.stringify(r.json.message.steps));
+  } finally { await s.done(); }
+});
+
+test("Ollama: si solo guarda en memoria y deja la respuesta visible en blanco, pide una respuesta sin razonamiento", async () => {
+  const s = await setupOllama([
+    { tool_calls: [{ name: "remember", args: { section: "Sobre ti", text: "Es celíaco", essential: true } }] },
+    { thinking: "Para cenar: salmón a la plancha sin gluten.", content: "" },
+    { content: "Puedes hacer salmón a la plancha con verduras." },
+  ]);
+  try {
+    const r = await s.ask("Soy celíaco, hazme una cena");
+    assert.equal(r.status, 200);
+    assert.match(r.json.answer, /salmón a la plancha/i);
+    assert.equal(s.model.requests.length, 3);
+    assert.equal(s.model.requests[2].body.think, false, "el aviso quita el razonamiento para que responda visiblemente");
+    assert.equal(s.j.memory.list().total, 1);
   } finally { await s.done(); }
 });

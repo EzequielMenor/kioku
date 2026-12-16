@@ -34,14 +34,24 @@ export class KioJournal {
   private async write(i: { sessionId: string; request: string; now?: Date; hidden?: (path: string) => boolean }): Promise<string | null> {
     const actions = (await this.undo.list(2000)).filter((a) => a.sessionId === i.sessionId).reverse();
     if (!actions.length) return null;
+    // El diario en Kio/Diario/ es legible desde el móvil: nunca exponer ahí recuerdos ni peticiones que los cambien.
+    const fileActions = actions.filter((a) => a.files.length > 0 || !a.memories?.length);
+    if (!fileActions.length) return null;
     const now = i.now ?? new Date();
     const day = localDate(now);
     const rel = `${JOURNAL_FOLDER}/${day}.md`;
     if (i.hidden?.(rel)) return null;
-    const secret = actions.some((a) => a.files.some((f) => i.hidden?.(f.path)));
-    const shown = secret ? [] : actions.slice(0, MAX_ITEMS).map((a) => `  - ${oneLine(a.summary, 140)}`);
-    if (!secret && actions.length > MAX_ITEMS) shown.push(`  - …y ${actions.length - MAX_ITEMS} cambios más`);
-    const head = secret ? `trabajo en carpetas privadas (${actions.length} ${actions.length === 1 ? "cambio" : "cambios"})` : oneLine(i.request, 160);
+    const secretFiles = fileActions.some((a) => a.files.some((f) => i.hidden?.(f.path)));
+    const touchesMemory = actions.some((a) => Boolean(a.memories?.length));
+    const shown = secretFiles
+      ? []
+      : fileActions.slice(0, MAX_ITEMS).map((a) => `  - ${oneLine(a.summary, 140)}`);
+    if (!secretFiles && fileActions.length > MAX_ITEMS) shown.push(`  - …y ${fileActions.length - MAX_ITEMS} cambios más`);
+    const head = secretFiles
+      ? `trabajo en carpetas privadas (${fileActions.length} ${fileActions.length === 1 ? "cambio" : "cambios"})`
+      : touchesMemory
+        ? `trabajo en tu espacio (${fileActions.length} ${fileActions.length === 1 ? "cambio" : "cambios"}; detalles privados omitidos)`
+        : oneLine(i.request, 160);
     const entry = `- ${localTime(now)} — ${head}\n${shown.length ? `${shown.join("\n")}\n` : ""}`;
     if (!this.j.vault.exists(rel)) {
       await this.j.createNote({ title: day, folder: JOURNAL_FOLDER, body: `# Diario de Kio — ${day}\n\nLo que Kio hizo hoy en tu espacio. Cada cambio se puede deshacer en «Lo que ha hecho Kio».\n\n${entry}` });

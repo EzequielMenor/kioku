@@ -197,6 +197,48 @@ test("asistente API: memoria lista lo que Hermes guardó y solo borra dentro de 
   } finally { await s.done(); }
 });
 
+test("asistente API: /api/assistant/memories lista, busca, actualiza, marca como esencial y olvida", async () => {
+  const s = await setup();
+  try {
+    const r1 = s.j.memory.remember({ section: "Sobre ti", text: "Es celíaco" }).record;
+    const r2 = s.j.memory.remember({ section: "Contexto", text: "Vive en Vigo" }).record;
+
+    const list = await s.call("GET", "/api/assistant/memories");
+    assert.equal(list.status, 200);
+    assert.equal(list.json.total, 2);
+    assert.equal(list.json.essentialsCount, 0);
+
+    const search = await s.call("GET", "/api/assistant/memories?q=celiaco");
+    assert.equal(search.status, 200);
+    assert.deepEqual(search.json.items.map((x: any) => x.id), [r1.id]);
+
+    const upd = await s.call("POST", "/api/assistant/memories/update", { id: r1.id, text: "Es celíaco estricto", essential: true });
+    assert.equal(upd.status, 200);
+    assert.equal(upd.json.essential, true);
+    assert.equal((await s.call("GET", "/api/assistant/memories")).json.essentialsCount, 1);
+
+    const del = await s.call("POST", "/api/assistant/memories/delete", { id: r2.id });
+    assert.equal(del.status, 200);
+    assert.equal((await s.call("GET", "/api/assistant/memories")).json.total, 1);
+
+    // El móvil no puede acceder a ninguna ruta de recuerdos ni a herramientas de memoria.
+    const { loadOrCreateMobileKey } = await import("../src/server/key.ts");
+    const mk = loadOrCreateMobileKey(s.j.vault.root);
+    for (const [m, p, b] of [
+      ["GET", "/api/assistant/memories", undefined],
+      ["POST", "/api/assistant/memories/update", { id: r1.id, essential: false }],
+      ["POST", "/api/assistant/memories/delete", { id: r1.id }],
+      ["POST", "/api/assistant/memory/context", { query: "celíaco" }],
+    ] as const) {
+      assert.equal((await s.call(m, p, b, { "x-kioku-key": mk })).status, 403, `${m} ${p}`);
+    }
+    const mobSess = s.srv.sessions.open("mobile", "scope");
+    const toolsList = await s.call("GET", "/api/assistant/tools/list", undefined, s.withToken(mobSess.token));
+    assert.equal(toolsList.status, 200);
+    assert.ok(!toolsList.json.some((t: any) => ["recall", "remember", "forget"].includes(t.name)));
+  } finally { await s.done(); }
+});
+
 test("asistente API: assistant.json roto → ask 503 y tools/call 503, sin ejecutar el motor", async () => {
   let asked = 0;
   const s = await setup(async () => { asked++; return "no debería llegar"; });
@@ -239,4 +281,73 @@ test("asistente API: una sesión del móvil sin exclusiones explícitas no ejecu
     assert.equal(s.j.vault.exists("Notas/Intruso.md"), false);
     assert.equal((await s.srv.assistantTools.call(sess, "search", { query: "lentejas" }, [])).isError, undefined, "con la lista (aunque vacía) sí");
   } finally { await s.done(); }
+});
+
+test("TDD punto 7 y 1: olvidar en la pantalla pasa por UndoStore sin filtrar texto al móvil ni al log", async () => {
+  const s = await setup();
+  try {
+    const r = s.j.memory.remember({ section: "Sobre ti", text: "Alergia severa al cacahuete", essential: true }).record;
+    const del = await s.call("POST", "/api/assistant/memories/delete", { id: r.id });
+    assert.equal(del.status, 200);
+    assert.ok(del.json.undoId, "devuelve undoId para poder deshacer desde la pantalla");
+    assert.equal(s.j.memory.list().total, 0);
+
+    // En log de actividad nunca aparece el texto del recuerdo olvidado.
+    const logEvents = s.j.index.events({ kinds: ["ai.memory.delete"] });
+    assert.equal(logEvents.length, 1);
+    assert.doesNotMatch(JSON.stringify(logEvents[0].data), /cacahuete/i);
+
+    // El móvil no ve esta acción ni en /api/assistant/actions ni en recent_activity.
+    const { loadOrCreateMobileKey } = await import("../src/server/key.ts");
+    const mk = loadOrCreateMobileKey(s.j.vault.root);
+    const mobActions = await s.call("GET", "/api/assistant/actions", undefined, { "x-kioku-key": mk });
+    assert.equal(mobActions.status, 200);
+    assert.equal(mobActions.json.length, 0);
+
+    const deskActions = await s.call("GET", "/api/assistant/actions");
+    assert.ok(deskActions.json.some((a: any) => a.id === del.json.undoId && a.tool === "memory.forget" && a.sessionId === "ui"));
+
+    // Deshacer restaura el recuerdo y tampoco filtra texto en ai.undo.
+    const u = await s.call("POST", "/api/assistant/undo", { id: del.json.undoId });
+    assert.equal(u.status, 200);
+    assert.equal(s.j.memory.getById(r.id)?.text, "Alergia severa al cacahuete");
+    const undoEvents = s.j.index.events({ kinds: ["ai.undo"] });
+    assert.equal(undoEvents.length, 1);
+    assert.doesNotMatch(JSON.stringify(undoEvents[0].data), /cacahuete/i);
+  } finally { await s.done(); }
+});
+
+test("asistente API: si memory.db no está disponible, /api/assistant/memories avisa y las mutaciones devuelven 503", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const pathMod = await import("node:path");
+  const { Kioku } = await import("../src/core/kioku.ts");
+  const { startServer } = await import("../src/server/server.ts");
+  const { FakeEngine } = await import("../src/assistant/fake-engine.ts");
+  const root = mkdtempSync(pathMod.join(tmpdir(), "kioku-badmem-srv-"));
+  const web = mkdtempSync(pathMod.join(tmpdir(), "kioku-badmem-web-"));
+  writeFileSync(pathMod.join(web, "index.html"), "<h1>ok</h1>");
+  mkdirSync(pathMod.join(root, ".kioku"), { recursive: true });
+  writeFileSync(pathMod.join(root, ".kioku", "memory.db"), Buffer.from("dañado"));
+  const j = await Kioku.open({ root });
+  const srv = await startServer(j, { port: 0, webDir: web, assistant: { engine: new FakeEngine() } });
+  try {
+    const res = await fetch(`${srv.url}/api/assistant/memories`, { headers: { "x-kioku-key": srv.key } });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { unavailable?: string | null; items: unknown[] };
+    assert.match(body.unavailable ?? "", /dañad|memory\.db/i);
+    assert.deepEqual(body.items, []);
+
+    const del = await fetch(`${srv.url}/api/assistant/memories/delete`, {
+      method: "POST",
+      headers: { "x-kioku-key": srv.key, "content-type": "application/json" },
+      body: JSON.stringify({ id: "01AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }),
+    });
+    assert.equal(del.status, 503);
+  } finally {
+    await srv.close();
+    j.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(web, { recursive: true, force: true });
+  }
 });
