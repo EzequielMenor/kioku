@@ -87,6 +87,16 @@ button.mini { padding: 1px 9px; font-size: 12px; border-radius: 6px; background:
 button.mini:hover { color: var(--fg); background: var(--hover); }
 button.link { border: 0; background: none; color: var(--accent); padding: 4px 0; }
 input, select, textarea { background: var(--surface); border: 1px solid var(--line2); border-radius: 6px; padding: 6px 10px; }
+/* Selectores sin apariencia nativa: en macOS e iOS la nativa ignora padding y altura y queda más baja que un input al lado. La flecha es propia; quien cambie el fondo de un select usa background-color para no borrarla. */
+select {
+  appearance: none; -webkit-appearance: none; padding-inline-end: 28px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--fg2) 50%), linear-gradient(135deg, var(--fg2) 50%, transparent 50%);
+  background-position: right 15px center, right 10px center; background-size: 5px 5px; background-repeat: no-repeat;
+}
+select:disabled { cursor: default; opacity: .6; }
+/* Fecha y hora: los subcampos de Chromium añaden relleno; sin él miden lo mismo que un input o un select al lado. */
+input::-webkit-datetime-edit, input::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+input::-webkit-calendar-picker-indicator { padding: 0; margin-block: 0; }
 input::placeholder, textarea::placeholder { color: var(--muted); }
 input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; }
 textarea { width: 100%; resize: vertical; }
@@ -287,7 +297,7 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .note-main:focus-within .hint { opacity: 1; }
 .hint kbd { font-size: 11px; }
 .props { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; margin: 0 0 10px; align-items: center; } .props dt { color: var(--muted); font-size: 12.5px; } .props dd { margin: 0; }
-.props select, .props input { width: 100%; padding: 3px 8px; } .tagrow { display: flex; gap: 4px; flex-wrap: wrap; }
+.props select, .props input { width: 100%; padding: 3px 8px; } .props select { padding-inline-end: 26px; } .tagrow { display: flex; gap: 4px; flex-wrap: wrap; }
 .note-title { font-size: 28px; margin: 14px 0 6px; font-weight: 650; letter-spacing: -.02em; }
 .broken { color: var(--bad); }
 @media (max-width: 1000px) { .sidebar { width: 160px; } .page { padding: 24px 20px 60px; } .note-main { padding: 20px; } }
@@ -372,8 +382,8 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .dbtable tbody tr:hover { background: var(--hover); }
 .dbtable tr.is-done td a:not(.chip) { color: var(--muted); text-decoration: line-through; }
 .bad-text { color: var(--bad); }
-.cell-select { background: transparent; color: var(--fg2); border: 1px solid transparent; border-radius: 6px; font: inherit; font-size: 12.5px; padding: 2px 4px; cursor: pointer; }
-.cell-select:hover, .cell-select:focus-visible { border-color: var(--line2); background: var(--raised); }
+.cell-select { background-color: transparent; color: var(--fg2); border: 1px solid transparent; border-radius: 6px; font: inherit; font-size: 12.5px; padding: 1px 20px 1px 4px; background-position: right 11px center, right 6px center; background-size: 4px 4px; cursor: pointer; }
+.cell-select:hover, .cell-select:focus-visible { border-color: var(--line2); background-color: var(--raised); }
 .board { display: grid; grid-template-columns: repeat(4, minmax(210px, 1fr)); gap: 12px; align-items: start; }
 .board .col { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 10px 12px; min-height: 140px; transition: border-color .12s, background .12s; }
 .board .col.over { border-color: var(--accent-line); background: var(--accent-soft); }
@@ -383,7 +393,7 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .kcard:active { cursor: grabbing; }
 .kcard > a { display: block; font-size: 13.5px; line-height: 1.35; margin-bottom: 6px; }
 .kcard .meta { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.kcard .kmove { position: absolute; right: 6px; top: 6px; opacity: 0; font-size: 11.5px; background: var(--raised); border-color: var(--line2); }
+.kcard .kmove { position: absolute; right: 6px; top: 6px; opacity: 0; font-size: 11.5px; background-color: var(--raised); border-color: var(--line2); }
 .kcard:hover .kmove, .kcard:focus-within .kmove { opacity: 1; }
 .kempty { text-align: center; padding: 18px 0; }
 @media (max-width: 1000px) { .board { grid-template-columns: repeat(2, 1fr); } }
@@ -582,6 +592,7 @@ button.subtle:hover { color: var(--fg); background: var(--hover); }
   input, select, textarea { font-size: 16px; }
   button, .chip.btn, .pill, select, input:not([type=checkbox]):not([type=radio]) { min-height: 40px; }
   .mini { min-height: 36px; padding: 4px 12px; }
+  .cell-select { min-height: 36px; }
   .task input[type=checkbox] { width: 22px; height: 22px; }
   .graph-page { padding: 14px 12px 12px; }
   .graph-hint { display: none; }
