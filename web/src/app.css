@@ -748,8 +748,6 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .section-tabs a:hover { color: var(--fg); background: var(--hover); }
 .section-tabs a.on { color: var(--fg); background: var(--sel); border-color: var(--line); font-weight: 550; }
 .section-tabs + .page { padding-top: 22px; }
-.section-tabs:has(+ .page.narrow) { max-width: 720px; box-sizing: content-box; }
-.section-tabs:has(+ .page.wide) { max-width: 1240px; }
 .notes-section, .tasks-section { scrollbar-gutter: stable; }
 .tasks-section .board { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
 .tasks-section .kcard > a { overflow-wrap: anywhere; }
@@ -760,6 +758,8 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .settings .seg { margin-top: 6px; }
 @media (max-width: 720px) {
   .section-tabs { padding: 10px 16px 0; }
+  .section-tabs:has(+ .page.narrow) { max-width: 720px; box-sizing: content-box; }
+  .section-tabs:has(+ .page.wide) { max-width: 1240px; }
   .section-tabs + .page { padding-top: 14px; }
   .notes-section > .graph-page { padding: 14px 16px 16px; }
   .bottomnav .nav-kio { flex: 0 0 64px; position: relative; }
@@ -770,6 +770,24 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
   .page-head:has(.search) { flex-wrap: wrap; }
   .page-head .row:has(.search) { width: 100%; margin-top: 4px; }
   .page-head .row .search { flex: 1 1 100%; }
+}
+
+@media (width > 720px) {
+  .shell .content > main {
+    --workspace-width: 1240px;
+    --workspace-gutter: 44px;
+    scrollbar-gutter: stable;
+  }
+  .shell main > :is(.page, .section-tabs, .graph-page, .note-layout) {
+    width: 100%;
+    max-width: var(--workspace-width);
+    margin-inline: auto;
+    padding-inline: var(--workspace-gutter);
+  }
+  .shell main > .note-layout > .note-main { max-width: none; padding-inline: 0; }
+}
+@media (720px < width <= 1000px) {
+  .shell .content > main { --workspace-gutter: 20px; }
 }
 
 /* ── Caja única de Kio (Hoy) ── */
