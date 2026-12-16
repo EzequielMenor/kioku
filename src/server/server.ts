@@ -3,6 +3,7 @@ import { Organizer, organizePrompt } from "./organizer.ts";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Kioku, type TaskInput } from "../core/kioku.ts";
 import { isLocalUrl } from "../core/llm.ts";
@@ -15,9 +16,11 @@ import { ModelConfigError } from "../assistant/model-config.ts";
 import { ModelManagementError } from "../assistant/model-management.ts";
 import { isExcludedPath, parseAssistantConfig } from "../assistant/policy.ts";
 import { SessionRegistry, type AssistantSession } from "../assistant/session.ts";
-import { AssistantTools } from "../assistant/tools.ts";
+import { AssistantTools, WEB_TOOLS } from "../assistant/tools.ts";
+import { AttachmentStore, MAX_ATTACHMENT_BYTES } from "../assistant/attachments.ts";
+import { WebAccess, urlsIn } from "../assistant/web.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
-import { RoutineRunner, RoutineStore, describeSchedule, routinePrompt } from "../assistant/routines.ts";
+import { RoutineRunner, RoutineStore, describeSchedule, routinePrompt, routineLinks } from "../assistant/routines.ts";
 import { KioJournal } from "../assistant/journal.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
 import type { PushStore } from "./webpush.ts";
@@ -114,19 +117,30 @@ function taskFields(b: Record<string, unknown>, extended = false): Partial<TaskI
   return out;
 }
 
-async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
-  const ct = req.headers["content-type"] ?? "";
-  if (!ct.toLowerCase().startsWith("application/json")) throw new HttpError(415, "Se requiere application/json");
+/** Un rechazo con explicación para el usuario, no un fallo del servidor. */
+function badRequest(e: unknown): never {
+  if (e instanceof AssistantError) throw new HttpError(400, e.message);
+  throw e;
+}
+
+async function readBody(req: http.IncomingMessage, type: string, max: number, tooBig: string): Promise<Buffer> {
+  if (!(req.headers["content-type"] ?? "").toLowerCase().startsWith(type)) throw new HttpError(415, `Se requiere ${type}`);
+  if (Number(req.headers["content-length"]) > max) throw new HttpError(413, tooBig);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > 5_000_000) throw new HttpError(413, "Cuerpo demasiado grande");
+    if (size > max) throw new HttpError(413, tooBig);
     chunks.push(c as Buffer);
   }
-  if (!chunks.length) return {};
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const raw = await readBody(req, "application/json", 5_000_000, "Cuerpo demasiado grande");
+  if (!raw.length) return {};
   try {
-    const v = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const v = JSON.parse(raw.toString("utf8"));
     return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
   } catch {
     throw new HttpError(400, "JSON inválido");
@@ -148,7 +162,7 @@ export interface ServerHandle {
 /** Administración del equipo principal: nunca desde otro ordenador emparejado. */
 export function adminRoute(p: string, q: URLSearchParams): boolean {
   const under = (base: string) => p === base || p.startsWith(base + "/");
-  return under("/api/devices") || under("/api/connections") || under("/api/update") || under("/api/assistant/model") || under("/api/desktop") || under("/api/assistant/routines")
+  return under("/api/devices") || under("/api/connections") || under("/api/update") || under("/api/assistant/model") || under("/api/assistant/web") || under("/api/desktop") || under("/api/assistant/routines")
     || (p === "/api/assistant/models" && q.has("provider"));
 }
 
@@ -168,6 +182,9 @@ export async function startServer(
     onQuickHide?: () => void | Promise<void>;
     onOpenWorkspace?: (route: string) => void | Promise<void>;
     assistant?: { engine: AssistantEngine };
+    /** Internet para Kio; inyectable en las pruebas. */
+    web?: WebAccess;
+    attachments?: AttachmentStore;
     /** Avisos push al móvil: claves VAPID y suscripciones. Sin esto las rutas /api/push responden 404. */
     push?: PushStore;
     /** Comprobación y descarga de actualizaciones desde la interfaz de escritorio. */
@@ -197,6 +214,7 @@ export async function startServer(
     organize: async (paths) => {
       await loadExclude();
       const sess = sessions.open("full", "", "routine"); // tarea automática sobre capturas no fiables: no puede programar rutinas
+      sess.internet = false; // ni sacar nada fuera: ordenar capturas no lo necesita
       try {
         await j.log.record("ai.organize", null, { sessionId: sess.id, count: paths.length });
         await opts.assistant!.engine.ask({ message: organizePrompt(paths, (await j.today()).date as string), conversation: "kio-ordena", session: sess, daemonUrl: `http://127.0.0.1:${boundPort}` });
@@ -209,7 +227,12 @@ export async function startServer(
   const exclude: string[] = []; // misma referencia que usa AssistantTools; se refresca desde .kioku/assistant.json
   const routines = new RoutineStore(j.vault);
   const journal = new KioJournal(j, undo);
-  const assistantTools = new AssistantTools(j, undo, { exclude, routines });
+  const web = opts.web ?? new WebAccess({ homeDir: j.vault.root, userHome: os.homedir() });
+  /** Direcciones que puede abrir una consulta: las ya vistas en su conversación y las que escribe ahora el usuario. */
+  const openUrls = (sess: AssistantSession, conversation: string, urls: string[]) => { sess.urls = web.urlsFor(conversation); WebAccess.allow(sess.urls, urls); };
+  const attachments = opts.attachments ?? new AttachmentStore(j.vault.root);
+  void attachments.sweep().catch(() => undefined);
+  const assistantTools = new AssistantTools(j, undo, { exclude, routines, web, attachments });
   /** Lo que el diario de Kio no debe mencionar: carpetas excluidas del asistente y privadas del móvil (el móvil sí lee el diario). */
   const journalHidden = async (): Promise<(path: string) => boolean> => {
     let mobile: string[] = [];
@@ -217,6 +240,7 @@ export async function startServer(
     const all = [...exclude, ...mobile];
     return (p) => isExcludedPath(p, all);
   };
+  const engineModel = async () => (await opts.assistant?.engine.describe?.().catch(() => null))?.model ?? null;
   /** Conversación donde Kio deja lo que hacen sus rutinas (la ves en el panel como cualquier otra). */
   const ROUTINE_CONVERSATION = "kio-rutinas";
   const routineRunner = opts.assistant ? new RoutineRunner({
@@ -228,7 +252,8 @@ export async function startServer(
       await loadExclude();
       const sess = sessions.open("full", "", "routine");
       const message = routinePrompt(r, new Date());
-      const turn = await hub.begin({ conversation: ROUTINE_CONVERSATION, message, surface: "routine", session: sess });
+      const turn = await hub.begin({ conversation: ROUTINE_CONVERSATION, message, surface: "routine", session: sess, model: await engineModel() });
+      openUrls(sess, ROUTINE_CONVERSATION, routineLinks(r));
       try {
         await j.log.record("ai.routine", null, { sessionId: sess.id, op: "run", id: r.id, title: r.title });
         const { answer } = await opts.assistant!.engine.ask({ message, conversation: ROUTINE_CONVERSATION, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: turn.onEvent, signal: turn.signal });
@@ -350,6 +375,7 @@ export async function startServer(
         : method === "GET" ? await management.state() : Object.keys(body).length === 1 && body.inherit === true ? await management.reset() : await management.save(body);
       // Solo lo detectado (binarios y credenciales presentes): no ejecuta Hermes ni Docker.
       const readiness = await engine.available().catch(() => ({ ok: false, reason: "No se pudieron comprobar los requisitos del asistente" }));
+      if (method !== "GET") hub.engineChanged(await engine.describe?.().catch(() => null) ?? null);
       return sendJson(res, 200, { ...state, readiness });
     } catch (e) {
       if (e instanceof ModelConfigError) throw new HttpError(400, e.message);
@@ -371,6 +397,14 @@ export async function startServer(
       try { mobileConfig = parseMobileConfig(await j.vault.readInternal("mobile.json")); }
       catch (e) { throw new HttpError(503, (e as Error).message); }
       mobileExclude = currentExclude();
+    }
+    if (p === "/api/assistant/attachments" && m === "POST") {
+      // Un archivo para Kio: va en crudo (no en JSON), con el nombre en una cabecera.
+      if (role !== "full") throw new HttpError(403, "Los archivos solo se pasan a Kio desde el ordenador");
+      const raw = await readBody(req, "application/octet-stream", MAX_ATTACHMENT_BYTES, "El archivo es demasiado grande (máximo 20 MB)");
+      let name = "";
+      try { name = decodeURIComponent(String(req.headers["x-file-name"] ?? "")); } catch { /* nombre ilegible */ }
+      return sendJson(res, 200, await attachments.add(raw, name, req.headers["x-kind"] === "selection").catch(badRequest));
     }
     const body = m === "GET" ? {} : await readJson(req);
     // Lo privado no existe para el móvil: al leerlo, 404; al escribirlo, 403. Y lo que sale de cualquier lectura va filtrado.
@@ -431,6 +465,36 @@ export async function startServer(
       throw new HttpError(405, "Método no permitido");
     }
 
+    if (p === "/api/assistant/model/options" || p === "/api/assistant/model/select") {
+      // Elegir entre lo ya configurado. Lo puede pedir también el compañero: su credencial sigue sin ver ni tocar claves ni direcciones.
+      if (role !== "full") throw new HttpError(403, "El modelo del asistente se gestiona solo desde el portátil");
+      const picker = opts.assistant?.engine.modelPicker;
+      if (!picker) throw new HttpError(503, "Este motor del asistente no permite cambiar de modelo desde el chat");
+      try {
+        if (p.endsWith("/options") && m === "GET") return sendJson(res, 200, await picker.options());
+        if (p.endsWith("/select") && m === "POST") {
+          const r = await picker.select(body);
+          const engine = await opts.assistant!.engine.describe?.().catch(() => null) ?? null;
+          if (!r.needsConfirm) hub.engineChanged(engine);
+          return sendJson(res, 200, { ...r, engine });
+        }
+        throw new HttpError(405, "Método no permitido");
+      } catch (e) {
+        if (e instanceof ModelConfigError) throw new HttpError(400, e.message);
+        if (e instanceof ModelManagementError) throw new HttpError(409, e.message);
+        throw e;
+      }
+    }
+    if (p === "/api/assistant/web") {
+      // Internet para Kio: encender o apagar y la clave opcional del buscador (solo entra; nunca se devuelve).
+      if (role !== "full") throw new HttpError(403, "Internet para Kio se gestiona solo desde el portátil");
+      if (m === "PUT" && typeof body.enabled === "boolean" && Object.keys(body).length === 1) await web.setEnabled(body.enabled);
+      else if ((m === "PUT" || m === "DELETE") && (body.provider === "tavily" || body.provider === "brave")) {
+        try { await (m === "PUT" ? web.saveKey(body.provider, body.value) : web.removeKey(body.provider)); }
+        catch (e) { if (e instanceof ModelConfigError) throw new HttpError(400, e.message); throw e; }
+      } else if (m !== "GET") throw new HttpError(400, "Petición no válida");
+      return sendJson(res, 200, await web.settings());
+    }
     if (p === "/api/assistant/model") return assistantModel(m, role, body, res);
     if (p === "/api/assistant/model/credential") return assistantModel(m, role, body, res, true);
 
@@ -489,8 +553,9 @@ export async function startServer(
           return send(res, 200, (await routines.list()).map((r) => ({ ...r, when: describeSchedule(r.schedule) })));
         }
         case "/api/assistant/tools/list": {
-          bearer(req);
-          return send(res, 200, assistantTools.specs());
+          const sess = bearer(req);
+          const online = sess.role === "full" && sess.internet && await web.enabled();
+          return send(res, 200, assistantTools.specs().filter((t) => online || !WEB_TOOLS.has(t.name)));
         }
         case "/api/graph": {
           const focus = q.get("focus");
@@ -826,7 +891,7 @@ export async function startServer(
           }
           if (askedWith.has(sess) && !computerCredential(askedWith.get(sess))) throw new HttpError(401, "Ese ordenador ya no está conectado");
           await loadExclude();
-          return send(res, 200, await assistantTools.call(sess, str(body.name, "name"), body.args));
+          return send(res, 200, await assistantTools.call(sess, str(body.name, "name"), body.args, undefined, { quiet: body.quiet === true }));
         }
         case "/api/assistant/memory/delete": {
           const rel = memoryRel(body.path);
@@ -888,25 +953,29 @@ export async function startServer(
           if (!organizer) throw new HttpError(503, "Kio no está ordenando en este daemon");
           return send(res, 200, { organized: (await organizer.tick({ now: true })).length });
         }
+        case "/api/assistant/attachments/discard": await attachments.discard(str(body.id, "id")); return send(res, 200, { ok: true });
         case "/api/assistant/ask": {
           if (!opts.assistant) throw new HttpError(503, "El asistente no está configurado");
           organizer?.noteUserActivity();
-          const message = str(body.message, "message").trim();
-          if (!message) throw new HttpError(400, "Escribe un mensaje");
           const mobile = role === "mobile";
+          const withFiles = !mobile && Array.isArray(body.attachments) && body.attachments.length > 0;
+          const message = withFiles && !String(body.message ?? "").trim() ? "Mira lo que te adjunto y dime lo importante." : str(body.message, "message").trim();
+          if (!message) throw new HttpError(400, "Escribe un mensaje");
           if (!mobile) {
             // Escritorio (Kioku o el compañero): la conversación y el estado viven en el daemon y los comparten todas las interfaces.
             const avail = await opts.assistant.engine.available();
             if (!avail.ok) throw new HttpError(503, avail.reason ?? "El asistente no está disponible");
             await loadExclude();
+            const files = await attachments.take(body.attachments).catch(badRequest);
             const sess = sessions.open("full", "", admin ? "user" : "computer");
             if (!admin) askedWith.set(sess, presentedKey(req.headers) ?? ""); // otro ordenador: al desconectarlo, su turno en curso deja de actuar
-            const turn = await hub.begin({ conversation: typeof body.conversation === "string" && body.conversation ? body.conversation.slice(0, 120) : undefined, message, surface: companion ? "desktop" : typeof body.surface === "string" ? body.surface : "web", session: sess });
+            const turn = await hub.begin({ conversation: typeof body.conversation === "string" && body.conversation ? body.conversation.slice(0, 120) : undefined, message, surface: companion ? "desktop" : typeof body.surface === "string" ? body.surface : "web", session: sess, model: await engineModel(), attachments: files.map(({ id, name, kind }) => ({ id, name, kind })) });
+            openUrls(sess, turn.conversation, urlsIn([message, ...files.map((f) => f.head)].join("\n")));
             try {
               await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length });
               const { answer } = await opts.assistant.engine.ask({
                 message, conversation: turn.conversation, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
-                context: hub.contextLine(body.context, exclude), onEvent: turn.onEvent, signal: turn.signal,
+                context: hub.contextLine(body.context, exclude), attachments: files, onEvent: turn.onEvent, signal: turn.signal,
               });
               const { message: stored } = await turn.done(answer);
               await journal.record({ sessionId: sess.id, request: message, hidden: await journalHidden() }).catch(() => undefined);

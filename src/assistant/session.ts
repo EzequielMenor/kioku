@@ -29,6 +29,16 @@ export interface AssistantSession {
   origin: SessionOrigin;
   /** Notas leídas en esta consulta (se muestran al usuario). */
   reads: Set<string>;
+  /** Direcciones web que esta consulta puede abrir: las que se han visto tal cual, nunca una que componga el modelo. */
+  urls: Set<string>;
+  /** Adjuntos de su conversación: los únicos que puede releer. */
+  attachments: Set<string>;
+  /** Puede usar internet (si el usuario lo tiene activado). El ordenado automático de capturas no lo necesita y no lo tiene. */
+  internet: boolean;
+  /** Ya ha leído algo de internet en esta consulta: desde ahí no puede crear ni cambiar rutinas. */
+  web: boolean;
+  /** Peticiones a internet hechas en esta consulta. */
+  webCalls: number;
   openedAt: number;
 }
 
@@ -38,7 +48,7 @@ export class SessionRegistry {
   open(role: AssistantRole = "full", scope = "", origin: SessionOrigin = "user"): AssistantSession {
     const s: AssistantSession = {
       id: (role === "mobile" ? MOBILE_SESSION_PREFIX : "") + randomBytes(8).toString("hex"), token: randomBytes(32).toString("hex"), role, scope, origin,
-      touched: new Set(), reads: new Set(), openedAt: Date.now(),
+      touched: new Set(), reads: new Set(), urls: new Set(), attachments: new Set(), internet: true, web: false, webCalls: 0, openedAt: Date.now(),
     };
     this.byId.set(s.id, s);
     return s;

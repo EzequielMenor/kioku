@@ -1,12 +1,16 @@
 // Estado del agente, único para todas las interfaces (panel de Kioku y compañero de escritorio).
 // Refleja actividad REAL: lo mueve el servidor al recibir una consulta, al ejecutar una herramienta, al llegar texto
 // del modelo, al terminar y al quedar propuestas por confirmar. Las interfaces solo lo pintan.
+import { hostOf, toolActivity, type Activity } from "./steps.ts";
+
 export type AgentPhase = "idle" | "listening" | "thinking" | "responding" | "awaiting_confirmation" | "success" | "error";
 
 export interface AgentSnapshot {
   state: AgentPhase;
   /** Qué está haciendo, en una frase («Leyendo Notas/X.md…»). */
   label: string | null;
+  /** A qué se dedica mientras trabaja (mueve el gesto del personaje); null si solo piensa o descansa. */
+  activity: Activity | null;
   /** Conversación a la que pertenece la actividad. */
   conversation: string | null;
   since: string;
@@ -17,7 +21,10 @@ export interface AgentSnapshot {
 }
 
 /** Texto del indicador en vivo a partir de la herramienta en curso. */
-export function toolLabel(tool: string, path?: string | null): string {
+export function toolLabel(tool: string, path?: string | null, args: { query?: unknown; url?: unknown } = {}): string {
+  if (tool === "web_search") return typeof args.query === "string" ? `Buscando «${args.query.slice(0, 200)}» en internet…` : "Buscando en internet…";
+  if (tool === "read_web_page") return `Leyendo ${hostOf(args.url)}…`;
+  if (tool === "read_attachment") return "Leyendo tu archivo…";
   const p = path ? ` ${path}` : "";
   if (tool === "read_note" || tool === "get_project") return `Leyendo${p}…`;
   if (tool === "search") return "Buscando en tus notas…";
@@ -39,7 +46,7 @@ export function toolLabel(tool: string, path?: string | null): string {
   if (tool === "move_notes") return "Renombrando y moviendo notas…";
   if (tool === "edit_database") return `Ajustando la base${p}…`;
   if (tool === "move_note") return `Moviendo${p}…`;
-  if (tool === "remember") return "Guardando en su memoria…";
+  if (tool === "remember" || tool === "forget") return "Actualizando lo que sabe de ti…";
   if (tool === "delete_notes") return "Preparando un borrado para que lo apruebes…";
   if (tool.endsWith("_routine") || tool === "list_routines") return "Gestionando rutinas…";
   if (tool.startsWith("create_") || tool.startsWith("add_") || tool === "append_to_note") return `Escribiendo${p}…`;
@@ -54,7 +61,7 @@ export interface AgentStateOptions {
 }
 
 export class AgentState {
-  private snap: AgentSnapshot = { state: "idle", label: null, conversation: null, since: new Date().toISOString(), busy: false, awaiting: [] };
+  private snap: AgentSnapshot = { state: "idle", label: null, activity: null, conversation: null, since: new Date().toISOString(), busy: false, awaiting: [] };
   private timer: ReturnType<typeof setTimeout> | null = null;
   private emit: (s: AgentSnapshot) => void;
   private o: Required<AgentStateOptions>;
@@ -72,8 +79,9 @@ export class AgentState {
 
   private set(patch: Partial<AgentSnapshot>, settleIn?: number): void {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-    const next = { ...this.snap, ...patch };
-    const same = next.state === this.snap.state && next.label === this.snap.label && next.conversation === this.snap.conversation && next.busy === this.snap.busy && next.awaiting.join() === this.snap.awaiting.join();
+    // La actividad es de la herramienta en curso: cualquier otro cambio de fase la termina.
+    const next = { ...this.snap, ...(patch.state ? { activity: null } : {}), ...patch };
+    const same = next.state === this.snap.state && next.label === this.snap.label && next.activity === this.snap.activity && next.conversation === this.snap.conversation && next.busy === this.snap.busy && next.awaiting.join() === this.snap.awaiting.join();
     if (!same) {
       this.snap = { ...next, since: next.state === this.snap.state ? this.snap.since : new Date().toISOString() };
       this.emit(this.snapshot());
@@ -106,6 +114,11 @@ export class AgentState {
 
   thinking(label = "Pensando…"): void {
     if (this.running > 0) this.set({ state: "thinking", label });
+  }
+
+  /** Empieza a usar una herramienta. */
+  using(tool: string, path?: string | null, args?: { query?: unknown; url?: unknown }): void {
+    if (this.running > 0) this.set({ state: "thinking", label: toolLabel(tool, path, args), activity: toolActivity(tool) });
   }
 
   responding(): void {

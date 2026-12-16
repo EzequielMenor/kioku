@@ -1,6 +1,7 @@
 // Rutinas de Kio: encargos que se repiten solos («cada mañana a las 8, resúmeme el día»). Viven en `.kioku/routines.json`
 // (texto plano, visible y editable) y las lanza el planificador del daemon cuando tocan, con los mismos permisos que una
 // petición del usuario. Una rutina en curso no puede crear ni cambiar rutinas: así no se multiplican ni las programa una nota.
+import { urlsIn } from "./web.ts";
 import { ulid } from "../core/ids.ts";
 import type { Vault } from "../core/vault.ts";
 import { AssistantError } from "./policy.ts";
@@ -18,6 +19,8 @@ export interface Routine {
   enabled: boolean;
   createdBy: "user" | "kio";
   created: string;
+  /** Solo en las de Kio: direcciones del encargo que ya eran legítimas al escribirlo. Las demás no se abren. */
+  links?: string[];
   lastRun: string | null;
   lastStatus?: "ok" | "error" | "skipped";
   lastError?: string;
@@ -112,10 +115,10 @@ export class RoutineStore {
     return run;
   }
 
-  create(input: { title: unknown; prompt: unknown; schedule: unknown; enabled?: unknown }, createdBy: "user" | "kio", now = new Date()): Promise<Routine> {
+  create(input: { title: unknown; prompt: unknown; schedule: unknown; enabled?: unknown; links?: string[] }, createdBy: "user" | "kio", now = new Date()): Promise<Routine> {
     const r: Routine = {
       id: ulid(now.getTime()), title: cleanText(input.title, "title", 120), prompt: cleanText(input.prompt, "prompt", 4000),
-      schedule: parseSchedule(input.schedule), enabled: input.enabled !== false, createdBy, created: now.toISOString(), lastRun: null,
+      schedule: parseSchedule(input.schedule), enabled: input.enabled !== false, createdBy, created: now.toISOString(), lastRun: null, ...(createdBy === "kio" ? { links: input.links ?? [] } : {}),
     };
     return this.mutate((all) => {
       if (all.length >= MAX_ROUTINES) throw new AssistantError("invalid", `Ya hay ${MAX_ROUTINES} rutinas: quita alguna antes de crear otra`);
@@ -124,12 +127,15 @@ export class RoutineStore {
     });
   }
 
-  update(id: string, patch: { title?: unknown; prompt?: unknown; schedule?: unknown; enabled?: unknown }): Promise<Routine> {
+  update(id: string, patch: { title?: unknown; prompt?: unknown; schedule?: unknown; enabled?: unknown; links?: string[] }): Promise<Routine> {
     return this.mutate((all) => {
       const r = all.find((x) => x.id === id);
       if (!r) throw new AssistantError("invalid", "Rutina no encontrada");
       if (patch.title !== undefined) r.title = cleanText(patch.title, "title", 120);
-      if (patch.prompt !== undefined) r.prompt = cleanText(patch.prompt, "prompt", 4000);
+      if (patch.prompt !== undefined && patch.prompt !== r.prompt) {
+        r.prompt = cleanText(patch.prompt, "prompt", 4000);
+        if (r.createdBy === "kio") r.links = patch.links ?? urlsIn(r.prompt); // sin `links`, lo ha escrito el usuario
+      }
       if (patch.schedule !== undefined) r.schedule = parseSchedule(patch.schedule);
       if (patch.enabled !== undefined) r.enabled = patch.enabled === true;
       return { ...r };
@@ -211,3 +217,6 @@ export class RoutineRunner {
 export function routinePrompt(r: Routine, now: Date): string {
   return `[Rutina programada «${r.title}» (${describeSchedule(r.schedule)}), lanzada el ${now.toLocaleString("sv")}. El usuario no está mirando: haz el encargo completo y deja el resultado claro y breve.]\n\n${r.prompt}`;
 }
+
+/** Direcciones que una rutina puede abrir al correr. */
+export const routineLinks = (r: Routine): string[] => (r.createdBy === "kio" ? r.links ?? [] : urlsIn(`${r.title}\n${r.prompt}`));

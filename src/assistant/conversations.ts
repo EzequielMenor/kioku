@@ -4,6 +4,8 @@
 import { createHash } from "node:crypto";
 import { ulid } from "../core/ids.ts";
 import type { Vault } from "../core/vault.ts";
+import type { Step, Usage } from "./steps.ts";
+import type { AttachmentRef } from "./attachments.ts";
 
 export interface StoredMessage {
   id: string;
@@ -19,6 +21,17 @@ export interface StoredMessage {
   proposals?: string[];
   /** Interfaz desde la que se escribió («web», «desktop», «cli»…). */
   surface?: string;
+  /** Lo que se adjuntó al mensaje. */
+  attachments?: AttachmentRef[];
+  /** Qué hizo para responder, paso a paso. */
+  steps?: Step[];
+  /** Razonamiento que envió el proveedor (recortado). */
+  thinking?: string;
+  usage?: Usage;
+  /** Modelo que respondió. */
+  model?: string;
+  /** Duración del trabajo. */
+  ms?: number;
 }
 
 export interface Conversation {

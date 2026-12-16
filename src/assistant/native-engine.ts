@@ -3,6 +3,7 @@
 // No hay terminal, ficheros ni red para el modelo: lo único que puede «hacer» es pedir una herramienta, y cada
 // llamada pasa por el daemon (`/api/assistant/tools/call`, token de sesión), que impone niveles, exclusiones,
 // Deshacer y propuestas igual que con Hermes. Por eso no necesita jaula: aquí no se ejecuta código del modelo.
+import { attachmentBlock, attachmentNote } from "./attachments.ts";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -10,6 +11,8 @@ import path from "node:path";
 import { soulText, type AskInput, type AssistantEngine, type EngineEvent, type EngineInfo } from "./engine.ts";
 import { FIXED_BASE, ModelConfigError, isTrustedHost, resolveModelSettings, resolveProviderSecrets, type ModelSettings } from "./model-config.ts";
 import type { AssistantSession } from "./session.ts";
+import type { Usage } from "./steps.ts";
+import { KIO_MEMORY_CHARS, KIO_MEMORY_PATH } from "./tools.ts";
 
 /** Proveedores que el motor nativo sabe atender (todos por «chat completions»). El resto sigue yendo por Hermes. */
 export const NATIVE_PROVIDERS: Record<string, { baseUrl?: string; label: string }> = {
@@ -21,7 +24,23 @@ export const NATIVE_PROVIDERS: Record<string, { baseUrl?: string; label: string 
   deepseek: { baseUrl: "https://api.deepseek.com/v1", label: "DeepSeek" },
 };
 
-type CatalogEntry = { id?: unknown; supported_endpoints?: unknown };
+type CatalogEntry = { id?: unknown; supported_endpoints?: unknown } & Record<string, unknown>;
+
+/** Lo que se sabe de un modelo por el catálogo de su endpoint. Si no lo dice, no se supone. */
+export interface ModelFacts { window?: number; vision?: boolean }
+
+const positive = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined);
+
+export function modelFacts(m: Record<string, unknown>): ModelFacts {
+  const sub = (k: string) => (m[k] && typeof m[k] === "object" ? (m[k] as Record<string, unknown>) : {});
+  const window = positive(sub("top_provider").context_length) ?? positive(m.context_length) ?? positive(m.context_window) ?? positive(m.max_context_length) ?? positive(m.max_model_len);
+  const inputs = sub("architecture").input_modalities ?? m.input_modalities ?? sub("modalities").input;
+  const vision = Array.isArray(inputs) ? inputs.includes("image") : typeof sub("capabilities").vision === "boolean" ? (sub("capabilities").vision as boolean) : undefined;
+  return { ...(window ? { window } : {}), ...(vision === undefined ? {} : { vision }) };
+}
+
+/** Tokens de una vuelta. */
+export interface TurnUsage { input: number; output: number }
 
 /** IDs del catálogo que este motor puede usar: si el endpoint declara `supported_endpoints` (Command Code), solo los de chat completions. */
 function chatModelIds(j: { data?: CatalogEntry[] }): string[] {
@@ -70,9 +89,14 @@ interface ChatMessage {
   tool_call_id?: string;
   /** Nombre de la herramienta en un mensaje `tool` (lo usa la API nativa de Ollama; no se envía por «chat completions»). */
   name?: string;
+  /** Imágenes adjuntas (JPEG en base64), solo para modelos que las ven. */
+  images?: string[];
 }
 interface ToolCall { id: string; type: "function"; function: { name: string; arguments: string } }
 interface ToolSpecDto { name: string; description: string; inputSchema: object; level?: string }
+
+interface EngineConfig { settings: ModelSettings; base: string; headers: Record<string, string> }
+interface Completion { content: string; toolCalls: ToolCall[]; finish: string | null; reasoning?: string; usage?: TurnUsage }
 
 /** Fallo que merece reintento: el modelo no llegó a hacer nada (una llamada al modelo no tiene efectos en Kioku). */
 class Transient extends Error {}
@@ -82,8 +106,6 @@ class Fatal extends Error {}
 const HISTORY_MESSAGES = 16;
 const HISTORY_CHARS = 4000;
 const MEMORY_CHARS = 4000;
-const KIO_MEMORY = "Kio/Memoria.md";
-const VAULT_MEMORY_CHARS = 6000;
 const TOOL_RESULT_CHARS = 24_000;
 /** Contexto por defecto para Ollama: el prompt de Kio con sus herramientas ronda los 4.000 tokens y cada resultado suma. */
 export const OLLAMA_NUM_CTX = 16_384;
@@ -108,16 +130,16 @@ export function inlineToolCalls(text: string): ToolCall[] {
 }
 
 /** Emite solo el texto visible, ocultando lo que va entre <think> y </think> aunque la etiqueta llegue partida. */
-function thinkFilter(emit?: (t: string) => void): (piece: string) => void {
+function thinkFilter(emit?: (t: string) => void, emitThinking?: (t: string) => void): (piece: string) => void {
   let inThink = false, pending = "";
   return (piece: string) => {
     pending += piece;
-    let out = "";
+    let out = "", thought = "";
     for (;;) {
       const tag = inThink ? "</think>" : "<think>";
       const at = pending.indexOf(tag);
       if (at >= 0) {
-        if (!inThink) out += pending.slice(0, at);
+        if (inThink) thought += pending.slice(0, at); else out += pending.slice(0, at);
         pending = pending.slice(at + tag.length);
         inThink = !inThink;
         continue;
@@ -125,25 +147,27 @@ function thinkFilter(emit?: (t: string) => void): (piece: string) => void {
       // Puede quedar el principio de una etiqueta al final: se retiene hasta saber.
       let keep = 0;
       for (let n = Math.min(tag.length - 1, pending.length); n > 0; n--) if (tag.startsWith(pending.slice(-n))) { keep = n; break; }
-      if (!inThink) out += pending.slice(0, pending.length - keep);
+      if (inThink) thought += pending.slice(0, pending.length - keep); else out += pending.slice(0, pending.length - keep);
       pending = pending.slice(pending.length - keep);
       break;
     }
+    if (thought) emitThinking?.(thought);
     if (out) emit?.(out);
   };
 }
 
 /**
  * Lee una respuesta en streaming (SSE de «chat completions») y la acumula. `onText` recibe solo texto visible
- * (el razonamiento no se enseña); `onActivity` avisa de cualquier fragmento, para el reloj de inactividad.
+ * (el razonamiento va aparte, por `reasoning`); `onActivity` avisa de cualquier fragmento, para el reloj de inactividad.
  */
 export async function readCompletionStream(
-  body: AsyncIterable<Uint8Array>, on: { text?: (t: string) => void; activity?: () => void } = {},
-): Promise<{ content: string; toolCalls: ToolCall[]; finish: string | null }> {
+  body: AsyncIterable<Uint8Array>, on: { text?: (t: string) => void; reasoning?: (t: string) => void; activity?: () => void } = {},
+): Promise<{ content: string; toolCalls: ToolCall[]; finish: string | null; usage?: TurnUsage }> {
   const dec = new TextDecoder();
   let buf = "", content = "", finish: string | null = null;
+  let usage: TurnUsage | undefined;
   const calls: ToolCall[] = [];
-  const visible = thinkFilter(on.text);
+  const visible = thinkFilter(on.text, on.reasoning);
   const handle = (line: string) => {
     if (!line.startsWith("data:")) return;
     const data = line.slice(5).trim();
@@ -151,9 +175,12 @@ export async function readCompletionStream(
     let j: any;
     try { j = JSON.parse(data); } catch { return; }
     if (j?.error) throw new Fatal(typeof j.error === "string" ? j.error : String(j.error?.message ?? "El modelo devolvió un error"));
+    usage = turnUsage(j?.usage) ?? usage; // llega en el último fragmento, a menudo sin `choices`
     const choice = j?.choices?.[0];
     if (!choice) return;
     const d = choice.delta ?? choice.message ?? {};
+    const thought = d.reasoning_content ?? d.reasoning;
+    if (typeof thought === "string" && thought) on.reasoning?.(thought);
     if (typeof d.content === "string" && d.content) { content += d.content; visible(d.content); }
     for (const tc of Array.isArray(d.tool_calls) ? d.tool_calls : []) {
       const i = typeof tc.index === "number" ? tc.index : calls.length;
@@ -176,7 +203,14 @@ export async function readCompletionStream(
     }
   }
   if (buf.trim()) handle(buf.trim());
-  return { content, toolCalls: calls.filter(Boolean).filter((c) => c.function.name).map((c, i) => ({ ...c, id: c.id || `call-${i}` })), finish };
+  return { content, toolCalls: calls.filter(Boolean).filter((c) => c.function.name).map((c, i) => ({ ...c, id: c.id || `call-${i}` })), finish, ...(usage ? { usage } : {}) };
+}
+
+/** `usage` de «chat completions»; sin cifras válidas, nada. */
+function turnUsage(u: unknown): TurnUsage | undefined {
+  const o = u && typeof u === "object" ? (u as Record<string, unknown>) : {};
+  const input = positive(o.prompt_tokens), output = positive(o.completion_tokens);
+  return input ? { input, output: output ?? 0 } : undefined;
 }
 
 /**
@@ -184,10 +218,11 @@ export async function readCompletionStream(
  * llega aparte (`thinking`) y no se enseña; las llamadas a herramientas llegan completas, con los argumentos como objeto.
  */
 export async function readOllamaStream(
-  body: AsyncIterable<Uint8Array>, on: { text?: (t: string) => void; activity?: () => void } = {},
-): Promise<{ content: string; toolCalls: ToolCall[]; finish: string | null; reasoning: string }> {
+  body: AsyncIterable<Uint8Array>, on: { text?: (t: string) => void; reasoning?: (t: string) => void; activity?: () => void } = {},
+): Promise<{ content: string; toolCalls: ToolCall[]; finish: string | null; reasoning: string; usage?: TurnUsage }> {
   const dec = new TextDecoder();
-  const visible = thinkFilter(on.text);
+  const visible = thinkFilter(on.text, on.reasoning);
+  let usage: TurnUsage | undefined;
   let buf = "", content = "", reasoning = "", finish: string | null = null;
   const calls: ToolCall[] = [];
   const handle = (line: string) => {
@@ -202,7 +237,7 @@ export async function readOllamaStream(
     }
     const m = j?.message ?? {};
     if (typeof m.content === "string" && m.content) { content += m.content; visible(m.content); }
-    if (typeof m.thinking === "string") reasoning += m.thinking;
+    if (typeof m.thinking === "string" && m.thinking) { reasoning += m.thinking; on.reasoning?.(m.thinking); }
     for (const tc of Array.isArray(m.tool_calls) ? m.tool_calls : []) {
       const name = tc?.function?.name;
       if (typeof name !== "string" || !name) continue;
@@ -210,6 +245,7 @@ export async function readOllamaStream(
       calls.push({ id: typeof tc.id === "string" && tc.id ? tc.id : `call-${calls.length}`, type: "function", function: { name, arguments: typeof a === "string" ? a : JSON.stringify(a ?? {}) } });
     }
     if (j?.done && typeof j.done_reason === "string") finish = j.done_reason;
+    if (j?.done && positive(j.prompt_eval_count)) usage = { input: positive(j.prompt_eval_count)!, output: positive(j.eval_count) ?? 0 };
   };
   for await (const chunk of body) {
     on.activity?.();
@@ -221,7 +257,7 @@ export async function readOllamaStream(
     }
   }
   handle(buf.trim());
-  return { content, toolCalls: calls, finish, reasoning };
+  return { content, toolCalls: calls, finish, reasoning, ...(usage ? { usage } : {}) };
 }
 
 /** Mensajes en el formato de `/api/chat` de Ollama: argumentos como objeto y el nombre de la herramienta en cada resultado. */
@@ -236,6 +272,7 @@ function toOllamaMessages(messages: ChatMessage[]): object[] {
       });
     }
     if (m.role === "tool" && m.name) out.tool_name = m.name;
+    if (m.images?.length) out.images = m.images;
     return out;
   });
 }
@@ -279,6 +316,11 @@ const KEEP_TOOL_RESULTS = 8;
 const OLD_TOOL_RESULT_CHARS = 600;
 
 /** En trabajos largos, recorta los resultados de herramientas antiguos (la decisión ya está tomada; queda el principio como pista). */
+/** Mensaje para «chat completions»: las imágenes van como partes del contenido. */
+function toCompletionMessage({ name: _n, images, ...m }: ChatMessage): object {
+  return images?.length ? { ...m, content: [{ type: "text", text: m.content ?? "" }, ...images.map((b) => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${b}` } }))] } : m;
+}
+
 export function compactToolResults(messages: { role: string; content: string | null }[]): void {
   let seen = 0;
   for (let k = messages.length - 1; k >= 0; k--) {
@@ -293,7 +335,7 @@ const DONE_LABEL: Record<string, string> = {
   create_note: "Nota creada", create_task: "Tarea creada", create_event: "Evento creado", create_row: "Fila añadida",
   log_habit: "Hábito marcado", log_progress: "Avance apuntado", set_props: "Propiedades cambiadas", set_task_status: "Estado de tarea cambiado",
   convert_capture: "Captura convertida", append_to_note: "Texto añadido",
-  remember: "Guardado en la memoria", create_database: "Base creada", create_rows: "Filas añadidas", update_notes: "Notas actualizadas",
+  remember: "Guardado en la memoria", forget: "Olvidado", create_database: "Base creada", create_rows: "Filas añadidas", update_notes: "Notas actualizadas",
   edit_note: "Nota reescrita", replace_in_note: "Nota editada", move_note: "Nota movida", move_notes: "Notas movidas", edit_database: "Base cambiada", create_project: "Proyecto creado",
   create_routine: "Rutina creada", update_routine: "Rutina cambiada", delete_routine: "Rutina quitada",
 };
@@ -314,6 +356,10 @@ export class NativeEngine implements AssistantEngine {
   readonly isolatesMobile = true;
   private o: NativeOptions;
   private queue: Promise<unknown> = Promise.resolve();
+  /** Lo aprendido de cada modelo (`base|modelo`) al consultar su catálogo. */
+  private facts = new Map<string, ModelFacts>();
+  /** Endpoints que rechazan `stream_options`: se les deja de pedir el uso. */
+  private noUsage = new Set<string>();
   private probe: { at: number; key: string; result: { ok: boolean; reason?: string } } | null = null;
 
   constructor(o: NativeOptions) {
@@ -381,7 +427,9 @@ export class NativeEngine implements AssistantEngine {
       const r = await this.fetch(modelsEndpoint(cfg.base), { headers: cfg.headers, signal: AbortSignal.timeout(4000) });
       if (!r.ok) result = { ok: false, reason: this.explainStatus(r.status, "", cfg) };
       else {
-        const ids = chatModelIds((await r.json().catch(() => ({}))) as { data?: CatalogEntry[] });
+        const catalog = (await r.json().catch(() => ({}))) as { data?: CatalogEntry[] };
+        const ids = chatModelIds(catalog);
+        for (const m of Array.isArray(catalog.data) ? catalog.data : []) if (typeof m?.id === "string") this.facts.set(`${cfg.base}|${m.id}`, modelFacts(m));
         const wanted = cfg.settings.model!;
         const has = ids.length === 0 || ids.some((id) => id === wanted || id === `${wanted}:latest` || id.split(":")[0] === wanted);
         result = has ? { ok: true } : { ok: false, reason: `El modelo «${wanted}» no está disponible en ${new URL(cfg.base).origin}. Disponibles: ${ids.slice(0, 8).join(", ") || "ninguno"}${cfg.settings.provider === "ollama" ? `. Descárgalo con: ollama pull ${wanted}` : ""}` };
@@ -392,6 +440,26 @@ export class NativeEngine implements AssistantEngine {
     this.probe = { at: Date.now(), key, result };
     return result;
   }
+
+  /** Ventana del modelo en uso, si consta. */
+  private windowOf(cfg: EngineConfig): number | undefined {
+    return cfg.settings.provider === "ollama" ? this.numCtx() : this.facts.get(`${cfg.base}|${cfg.settings.model}`)?.window;
+  }
+
+  /** ¿Consta que el modelo ve imágenes? Solo se pregunta cuando hay una que enseñarle; sin datos, no se supone. */
+  private async seesImages(cfg: EngineConfig): Promise<boolean> {
+    const key = `${cfg.base}|${cfg.settings.model}`;
+    if (cfg.settings.provider === "ollama" && this.facts.get(key)?.vision === undefined) {
+      try {
+        const r = await this.fetch(`${cfg.base.replace(/\/v1$/, "")}/api/show`, { method: "POST", headers: cfg.headers, body: JSON.stringify({ model: cfg.settings.model }), signal: AbortSignal.timeout(3000) });
+        const caps = r.ok ? ((await r.json()) as { capabilities?: unknown }).capabilities : undefined;
+        if (Array.isArray(caps)) this.facts.set(key, { ...this.facts.get(key), vision: caps.includes("vision") });
+      } catch { /* sin datos */ }
+    }
+    return this.facts.get(key)?.vision === true;
+  }
+
+  private numCtx(): number { return this.o.numCtx ?? (Number((this.o.env ?? process.env).KIOKU_OLLAMA_NUM_CTX) || OLLAMA_NUM_CTX); }
 
   private where(cfg: { base: string; settings: ModelSettings }): string {
     return `${NATIVE_PROVIDERS[cfg.settings.provider]?.label ?? cfg.settings.provider} (${new URL(cfg.base).origin})`;
@@ -445,10 +513,12 @@ export class NativeEngine implements AssistantEngine {
       `## Ahora\n- Fecha y hora local del usuario: ${now.toLocaleString("sv")} (${now.toLocaleDateString("es-ES", { weekday: "long" })}).\n- Próximos días (úsalos tal cual para «mañana», «el viernes», «la semana que viene»): ${nextDays(now)}.`,
       memory ? `## Lo que recordabas antes (memoria antigua)\n${memory}` : "",
     ].filter(Boolean).join("\n");
+    const files = i.attachments ?? [];
+    const sees = files.some((a) => a.image) && await this.seesImages(cfg);
     const messages: ChatMessage[] = [
       { role: "system", content: system },
       ...history.map((h) => ({ role: h.role, content: h.content })),
-      { role: "user", content: i.context ? `${i.context}\n\n${i.message}` : i.message },
+      { role: "user", content: [i.context, attachmentBlock(files, sees), i.message].filter(Boolean).join("\n\n"), ...(sees ? { images: files.flatMap((a) => a.image ?? []) } : {}) },
     ];
 
     const daemon = async (method: "GET" | "POST", p: string, body?: unknown) => {
@@ -483,6 +553,8 @@ export class NativeEngine implements AssistantEngine {
       done.length ? `Hecho:\n${done.map((d) => `- ${d}`).join("\n")}` : "",
       proposed.length ? `Pendiente de tu aprobación (no se ha cambiado nada todavía; revísalo en Propuestas):\n${proposed.map((d) => `- ${d}`).join("\n")}` : "",
     ].filter(Boolean).join("\n\n");
+    const window = this.windowOf(cfg);
+    const usage: Usage = { input: 0, output: 0, ...(window ? { window } : {}) };
     let nudged = false;
     /** Se usó alguna herramienta (también de lectura): el modelo ya tiene datos delante. */
     let toolsRan = false;
@@ -500,6 +572,12 @@ export class NativeEngine implements AssistantEngine {
       const afterNudge = prev?.role === "user" && typeof prev.content === "string" && prev.content.startsWith("[Aviso automático de Kioku]");
       compactToolResults(messages);
       const res = await this.complete(cfg, messages, last ? undefined : tools, deadline, i, plainNext ? false : undefined);
+      if (res.usage) {
+        usage.input += res.usage.input;
+        usage.output += res.usage.output;
+        usage.context = res.usage.input + res.usage.output;
+        i.onEvent?.({ type: "usage", usage: { ...usage } });
+      }
       plainNext = false;
       const before = keepIfNoCall;
       keepIfNoCall = undefined;
@@ -571,7 +649,7 @@ export class NativeEngine implements AssistantEngine {
       throw new Error(`${(e as Error).message}\n\nAntes de cortarse (lo hecho se puede deshacer en «Lo que ha hecho Kio»):\n${summary()}`);
     }
 
-    const keep = [...history, { role: "user" as const, content: i.message.slice(0, HISTORY_CHARS) }, { role: "assistant" as const, content: answer.slice(0, HISTORY_CHARS) }].slice(-HISTORY_MESSAGES);
+    const keep = [...history, { role: "user" as const, content: i.message.slice(0, HISTORY_CHARS) + attachmentNote(files) }, { role: "assistant" as const, content: answer.slice(0, HISTORY_CHARS) }].slice(-HISTORY_MESSAGES);
     await fs.mkdir(path.dirname(sessionFile), { recursive: true });
     await fs.writeFile(sessionFile, JSON.stringify({ conversation: i.conversation, messages: keep }, null, 2) + "\n", { mode: 0o600 });
     return { answer: answer || "(El modelo no devolvió texto.)" };
@@ -598,10 +676,10 @@ export class NativeEngine implements AssistantEngine {
   /** Kio/Memoria.md, leída por las herramientas (con sus exclusiones). Vacía si no existe o no se puede leer. */
   private async vaultMemory(daemon: (m: "GET" | "POST", p: string, b?: unknown) => Promise<unknown>): Promise<string> {
     try {
-      const r = (await daemon("POST", "/api/assistant/tools/call", { name: "read_note", args: { path: KIO_MEMORY } })) as { text: string; isError?: boolean };
+      const r = (await daemon("POST", "/api/assistant/tools/call", { name: "read_note", args: { path: KIO_MEMORY_PATH }, quiet: true })) as { text: string; isError?: boolean };
       if (r.isError) return "";
       const text = (JSON.parse(r.text) as { text?: unknown }).text;
-      return typeof text === "string" ? text.replace(/^---\n[\s\S]*?\n---\n/, "").trim().slice(0, VAULT_MEMORY_CHARS) : "";
+      return typeof text === "string" ? text.replace(/^---\n[\s\S]*?\n---\n/, "").trim().slice(0, KIO_MEMORY_CHARS) : "";
     } catch {
       return "";
     }
@@ -615,7 +693,7 @@ export class NativeEngine implements AssistantEngine {
   private async spaceSummary(daemon: (m: "GET" | "POST", p: string, b?: unknown) => Promise<unknown>): Promise<string> {
     type Db = { path: string; title: string; rows: number; views: { kind: string; track?: string; total?: string }[] };
     const call = async (name: string, args: object) => {
-      const r = (await daemon("POST", "/api/assistant/tools/call", { name, args })) as { text: string; isError?: boolean };
+      const r = (await daemon("POST", "/api/assistant/tools/call", { name, args, quiet: true })) as { text: string; isError?: boolean };
       return r.isError ? null : JSON.parse(r.text);
     };
     try {
@@ -705,7 +783,7 @@ export class NativeEngine implements AssistantEngine {
     }
   }
 
-  private async completeOnce(cfg: Awaited<ReturnType<NativeEngine["settings"]>>, messages: ChatMessage[], tools: unknown[] | undefined, deadline: number, i: AskInput, thinkOverride?: boolean) {
+  private async completeOnce(cfg: Awaited<ReturnType<NativeEngine["settings"]>>, messages: ChatMessage[], tools: unknown[] | undefined, deadline: number, i: AskInput, thinkOverride?: boolean): Promise<Completion> {
     const left = deadline - Date.now();
     if (left <= 0) throw new Fatal("El asistente tardó demasiado y se canceló.");
     const ac = new AbortController();
@@ -720,7 +798,8 @@ export class NativeEngine implements AssistantEngine {
     try {
       // Ollama por su API nativa: es la única que respeta `num_ctx` (por «chat completions» se queda en 4096 tokens y corta).
       const ollama = cfg.settings.provider === "ollama";
-      const numCtx = this.o.numCtx ?? (Number((this.o.env ?? process.env).KIOKU_OLLAMA_NUM_CTX) || OLLAMA_NUM_CTX);
+      const numCtx = this.numCtx();
+      const wantUsage = !this.noUsage.has(cfg.base);
       const thinkEnv = (this.o.env ?? process.env).KIOKU_OLLAMA_THINK;
       const think = thinkOverride ?? this.o.think ?? (thinkEnv === "0" ? false : thinkEnv === "1" ? true : undefined);
       const openCode = new URL(cfg.base).origin === "https://opencode.ai";
@@ -737,12 +816,17 @@ export class NativeEngine implements AssistantEngine {
         })
         : await this.fetch(`${cfg.base}/chat/completions`, {
           method: "POST", headers, signal: ac.signal, ...(openCode ? { redirect: "error" } : {}),
-          body: JSON.stringify({ model: cfg.settings.model, messages: messages.map(({ name: _n, ...m }) => m), stream: true, ...(tools ? { tools } : {}) }),
+          body: JSON.stringify({ model: cfg.settings.model, messages: messages.map(toCompletionMessage), stream: true, ...(wantUsage ? { stream_options: { include_usage: true } } : {}), ...(tools ? { tools } : {}) }),
         });
       if (!r.ok) {
         const detail = await r.text().catch(() => "");
         let msg = detail;
         try { const j = JSON.parse(detail) as { error?: unknown }; msg = typeof j.error === "string" ? j.error : String((j.error as { message?: unknown })?.message ?? detail); } catch { /* texto plano */ }
+        // Servidor que no entiende `stream_options`: se repite sin pedir el uso (y no se vuelve a pedir).
+        if (!ollama && wantUsage && (r.status === 400 || r.status === 422) && /stream_options|include_usage/i.test(detail)) {
+          this.noUsage.add(cfg.base);
+          return await this.completeOnce(cfg, messages, tools, deadline, i, thinkOverride);
+        }
         const text = this.explainStatus(r.status, msg, cfg);
         // 5xx y 429: el servidor del modelo se está reiniciando, cargando o saturado.
         throw r.status >= 500 || r.status === 429 ? new Transient(text) : new Fatal(text);
@@ -753,20 +837,23 @@ export class NativeEngine implements AssistantEngine {
         return await readOllamaStream(r.body as unknown as AsyncIterable<Uint8Array>, {
           activity: beat,
           text: (t) => { produced = true; i.onEvent?.({ type: "delta", text: t } satisfies EngineEvent); },
+          reasoning: (t) => i.onEvent?.({ type: "reasoning", text: t }),
         });
       }
       if (!(r.headers.get("content-type") ?? "").includes("text/event-stream")) {
         // Servidor que ignora `stream`: respuesta JSON completa.
-        const j = (await r.json()) as { choices?: { message?: { content?: string | null; tool_calls?: ToolCall[] } }[] };
+        const j = (await r.json()) as { choices?: { message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; usage?: unknown };
+        const spent = turnUsage(j.usage);
         const m = j.choices?.[0]?.message ?? {};
         const content = m.content ?? "";
         if (stripThinking(content)) i.onEvent?.({ type: "delta", text: stripThinking(content) });
-        return { content, toolCalls: (m.tool_calls ?? []).map((c, n) => ({ id: c.id || `call-${n}`, type: "function" as const, function: { name: c.function?.name ?? "", arguments: typeof c.function?.arguments === "string" ? c.function.arguments : JSON.stringify(c.function?.arguments ?? {}) } })).filter((c) => c.function.name), finish: null };
+        return { content, toolCalls: (m.tool_calls ?? []).map((c, n) => ({ id: c.id || `call-${n}`, type: "function" as const, function: { name: c.function?.name ?? "", arguments: typeof c.function?.arguments === "string" ? c.function.arguments : JSON.stringify(c.function?.arguments ?? {}) } })).filter((c) => c.function.name), finish: null, ...(spent ? { usage: spent } : {}) };
       }
       if (!r.body) throw new Transient("El modelo cerró la conexión sin responder.");
       return await readCompletionStream(r.body as unknown as AsyncIterable<Uint8Array>, {
         activity: beat,
         text: (t) => { produced = true; i.onEvent?.({ type: "delta", text: t } satisfies EngineEvent); },
+        reasoning: (t) => i.onEvent?.({ type: "reasoning", text: t }),
       });
     } catch (e) {
       if (e instanceof Transient || e instanceof Fatal) throw e;

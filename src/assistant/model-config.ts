@@ -436,6 +436,21 @@ async function findSecret(spec: ProviderSpec, o: { userHome: string; env?: NodeJ
 
 const badSecret = (value: string) => value.length === 0 || value.length > MAX_SECRET || /[\r\n\0\u2028\u2029]/.test(value);
 
+/* Claves de los buscadores de internet: mismo almacén, pero no son proveedores de modelo (no aparecen en esa lista). */
+export type SearchProvider = "tavily" | "brave";
+const SEARCH_PROVIDERS: Record<SearchProvider, ProviderSpec> = { tavily: { keys: ["TAVILY_API_KEY"] }, brave: { keys: ["BRAVE_SEARCH_API_KEY"] } };
+
+/** Clave de un buscador, o null: solo la que pegaste en Kioku (no se toman prestadas las de otros programas). */
+export async function findSearchKey(p: SearchProvider, o: { userHome: string; env?: NodeJS.ProcessEnv }): Promise<string | null> {
+  const value = (await readKiokuEnv(o))?.get(SEARCH_PROVIDERS[p].keys[0]);
+  return value && !badSecret(value) ? value : null;
+}
+export async function listSearchKeys(o: { userHome: string; env?: NodeJS.ProcessEnv }): Promise<SearchProvider[]> {
+  const out: SearchProvider[] = [];
+  for (const p of Object.keys(SEARCH_PROVIDERS) as SearchProvider[]) if (await findSearchKey(p, o)) out.push(p);
+  return out;
+}
+
 const SECRETS_HINT = "pégala en Gestión del asistente → Modelo, o defínela en ~/.hermes/.env (o en el entorno con el que arranca Kioku)";
 
 /**
@@ -460,7 +475,8 @@ export async function resolveProviderSecrets(s: ModelSettings, o: { userHome: st
 
 /** Variable que Kioku escribe para un proveedor: la fija el servidor (`keys[0]`); el cliente solo elige el proveedor. */
 function credentialName(provider: unknown): string {
-  const spec = typeof provider === "string" && Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider] : undefined;
+  const all: Record<string, ProviderSpec> = { ...PROVIDERS, ...SEARCH_PROVIDERS };
+  const spec = typeof provider === "string" && Object.hasOwn(all, provider) ? all[provider] : undefined;
   if (!spec || spec.keys.length === 0) throw new ModelConfigError("Ese proveedor no usa clave de API: elige uno que la necesite");
   return spec.keys[0];
 }

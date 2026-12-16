@@ -1,6 +1,6 @@
 {
   "name": "Kio",
-  "about": "El sello de Kioku con ojos. Esta especificación es la única fuente del personaje: la pintan igual la web (canvas, web/src/companion-face.ts) y el escritorio (Cairo, companion/overlay/face.py). Las medidas son fracciones del lado del personaje.",
+  "about": "El sello de Kioku con ojos. Esta especificación es la única fuente del personaje: la pintan igual la web (canvas, web/src/companion-face.ts) y el escritorio (Cairo, companion/overlay/face.py). Las medidas son fracciones del lado del personaje. `gestures` son variantes de «pensando» según a qué se dedica (y «doze», dormido): las usan la web y el Mac; Linux conserva los estados.",
   "body": { "inset": 0.07, "radius": 0.26 },
   "eyes": { "gap": 0.34, "y": 0.47, "w": 0.15, "h": 0.25, "travel": 0.07 },
   "blink": { "every": 4.2, "jitter": 2.6, "duration": 0.14 },
@@ -18,5 +18,12 @@
     "success":               { "open": 1.0,  "arc": 1, "tilt": 0,     "raise": 0,    "look": [0, 0],       "motion": "bounce",  "badge": "check",    "tone": "good",   "body": "accent", "blink": false },
     "error":                 { "open": 0.82, "arc": 0, "tilt": -0.3,  "raise": 0,    "look": [0, 0.35],    "motion": "shake",   "badge": "alert",    "tone": "bad",    "body": "bad",    "blink": false },
     "quiet":                 { "open": 0.14, "arc": 0, "tilt": 0,     "raise": 0,    "look": [0, 0.2],     "motion": "none",    "badge": null,       "tone": "muted",  "body": "muted",  "blink": false }
+  },
+  "gestures": {
+    "search":                { "open": 1.02, "arc": 0, "tilt": 0,     "raise": 0,    "look": [0, -0.1],    "motion": "scan",    "badge": "dots",     "tone": "paper",  "body": "accent", "blink": true },
+    "web":                   { "open": 1.14, "arc": 0, "tilt": 0,     "raise": 0.04, "look": [0, -0.6],    "motion": "scan",    "badge": "dots",     "tone": "paper",  "body": "accent", "blink": true },
+    "read":                  { "open": 0.72, "arc": 0, "tilt": 0,     "raise": 0,    "look": [0, 0.45],    "motion": "lines",   "badge": "dots",     "tone": "paper",  "body": "accent", "blink": true },
+    "write":                 { "open": 0.8,  "arc": 0, "tilt": 0.08,  "raise": 0,    "look": [0.2, 0.75],  "motion": "scribble","badge": "dots",     "tone": "paper",  "body": "accent", "blink": true },
+    "doze":                  { "open": 0.1,  "arc": 0, "tilt": 0,     "raise": 0,    "look": [0, 0.3],     "motion": "doze",    "badge": null,       "tone": "accent", "body": "accent", "blink": false }
   }
 }

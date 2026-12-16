@@ -1,9 +1,11 @@
 // Kioku Companion en el daemon: lo que comparten el personaje integrado en Kioku y el del escritorio.
 // Un solo agente: misma conversación, mismo estado, mismos ajustes. Las interfaces no guardan nada propio;
 // leen de aquí y se enteran de los cambios por el flujo de eventos (`assistant.state|message|delta|companion`).
-import type { EngineEvent } from "../assistant/engine.ts";
-import { AgentState, toolLabel, type AgentSnapshot, type AgentStateOptions } from "../assistant/agent-state.ts";
+import type { AttachmentRef } from "../assistant/attachments.ts";
+import type { EngineEvent, EngineInfo } from "../assistant/engine.ts";
+import { AgentState, type AgentSnapshot, type AgentStateOptions } from "../assistant/agent-state.ts";
 import { ConversationStore, newConversationId, type StoredMessage } from "../assistant/conversations.ts";
+import { toolActivity, type Step, type Usage } from "../assistant/steps.ts";
 import { AssistantError, checkAssistantPath } from "../assistant/policy.ts";
 import { MOBILE_PROPOSAL_PREFIX, type AssistantSession } from "../assistant/session.ts";
 import type { UndoRecord, UndoStore } from "../assistant/undo.ts";
@@ -46,12 +48,16 @@ const TYPE_LABEL: Record<string, string> = { project: "el proyecto", task: "la t
 const COMPANION_GET = new Set([
   "/api/health", "/api/session", "/api/events", "/api/proposals",
   "/api/assistant/status", "/api/assistant/state", "/api/assistant/conversation", "/api/assistant/conversations",
-  "/api/assistant/actions", "/api/assistant/companion",
+  "/api/assistant/actions", "/api/assistant/companion", "/api/assistant/model/options",
 ]);
 const COMPANION_POST = new Set([
   "/api/assistant/ask", "/api/assistant/cancel", "/api/assistant/undo", "/api/assistant/undo-job", "/api/assistant/listening",
   "/api/assistant/conversation/new", "/api/assistant/conversation/select",
   "/api/assistant/companion", "/api/assistant/companion/presence", "/api/desktop/open",
+  // Elegir entre los modelos de proveedores YA configurados; las claves y las direcciones siguen cerradas para esta credencial.
+  "/api/assistant/model/select",
+  // Lo que el usuario le pasa a Kio (y quitarlo antes de enviarlo).
+  "/api/assistant/attachments", "/api/assistant/attachments/discard",
 ]);
 
 export function companionAllowed(method: string, p: string): boolean {
@@ -68,6 +74,15 @@ export interface Turn {
   fail(error: string): Promise<{ message: MessageView }>;
 }
 
+/** Lo que se ve de un trabajo en curso (también al abrir el panel a mitad). */
+export interface LiveJob { conversation: string; startedAt: string; steps: Step[]; thinking: string; usage: Usage | null }
+
+/** Razonamiento que se guarda con el mensaje: el final es lo que explica la respuesta. */
+const MAX_THINKING = 6000;
+const MAX_STEPS = 200;
+
+interface ToolBusEvent { kind?: string; sessionId?: string; callId?: string; tool?: string; path?: string | null; url?: string; label?: string; ms?: number; error?: string; args?: { query?: unknown; url?: unknown } }
+
 export class CompanionHub {
   readonly agent: AgentState;
   readonly conversations: ConversationStore;
@@ -79,8 +94,8 @@ export class CompanionHub {
   private lastForeground = false;
   private turns = new Set<AbortController>();
   /** Sesiones de las consultas en curso: sus eventos de herramienta mueven el estado. */
-  private sessions = new Set<string>();
-  private onChange: (ev: { kind?: string; sessionId?: string; tool?: string; path?: string | null }) => void;
+  private jobs = new Map<string, LiveJob>();
+  private onChange: (ev: ToolBusEvent) => void;
 
   constructor(j: Kioku, undo: UndoStore, o: AgentStateOptions = {}) {
     this.j = j;
@@ -88,11 +103,30 @@ export class CompanionHub {
     this.conversations = new ConversationStore(j.vault);
     this.agent = new AgentState((s) => this.emit({ kind: "assistant.state", agent: s }), o);
     this.onChange = (ev) => {
-      if (ev.kind === "assistant.tool" && ev.sessionId && ev.tool && this.sessions.has(ev.sessionId)) this.agent.thinking(toolLabel(ev.tool, ev.path));
+      if (ev.kind === "assistant.tool.start" || ev.kind === "assistant.tool.end") this.onTool(ev);
       else if (ev.kind === "proposals") void this.refreshAwaiting();
       else if (ev.kind === "focus") void this.emitCompanion();
     };
     j.bus.on("change", this.onChange);
+  }
+
+  /** Una herramienta empieza o acaba dentro de un trabajo en curso. */
+  private onTool(ev: ToolBusEvent): void {
+    const job = ev.sessionId ? this.jobs.get(ev.sessionId) : undefined;
+    if (!job || !ev.callId || !ev.tool) return;
+    let step: Step;
+    if (ev.kind === "assistant.tool.start") {
+      this.agent.using(ev.tool, ev.path, ev.args);
+      step = { id: ev.callId, tool: ev.tool, activity: toolActivity(ev.tool), label: this.agent.snapshot().label ?? ev.tool, status: "running", ...(ev.path ? { path: ev.path } : {}) };
+      job.steps.push(step);
+      if (job.steps.length > MAX_STEPS) job.steps.shift();
+    } else {
+      const at = job.steps.findIndex((x) => x.id === ev.callId);
+      if (at < 0) return;
+      step = { ...job.steps[at], label: ev.label ?? job.steps[at].label, status: ev.error ? "error" : "done", ms: ev.ms, ...(ev.error ? { error: ev.error } : {}), ...(ev.path ? { path: ev.path } : {}), ...(ev.url ? { url: ev.url } : {}) };
+      job.steps[at] = step;
+    }
+    this.emit({ kind: "assistant.step", conversation: job.conversation, step });
   }
 
   private emit(ev: Record<string, unknown>): void {
@@ -240,27 +274,36 @@ export class CompanionHub {
   }
 
   /** Abre un turno: guarda el mensaje del usuario, arranca el estado y devuelve cómo ir contando el progreso. */
-  async begin(i: { conversation?: string; message: string; surface?: string; session: AssistantSession }): Promise<Turn> {
+  async begin(i: { conversation?: string; message: string; surface?: string; session: AssistantSession; model?: string | null; attachments?: AttachmentRef[] }): Promise<Turn> {
     // Un identificador explícito se respeta tal cual (su fichero se nombra por huella si no es simple); sin él, la conversación activa.
     const conversation = i.conversation ? i.conversation : (await this.settings()).conversation;
     const before = new Set((await this.pendingAssistant()).map((p) => p.id));
     const startedAt = new Date().toISOString();
     const surface = typeof i.surface === "string" ? i.surface.slice(0, 20) : undefined;
-    const user = await this.conversations.append(conversation, { role: "user", text: i.message, surface });
+    const user = await this.conversations.append(conversation, { role: "user", text: i.message, surface, ...(i.attachments?.length ? { attachments: i.attachments } : {}) });
+    for (const m of (await this.conversations.get(conversation))?.messages ?? []) for (const a of m.attachments ?? []) i.session.attachments.add(a.id);
     this.emit({ kind: "assistant.message", conversation, message: { ...user, actions: [], proposals: [] } });
     this.agent.start(conversation);
-    this.sessions.add(i.session.id);
+    const job: LiveJob = { conversation, startedAt, steps: [], thinking: "", usage: null };
+    this.jobs.set(i.session.id, job);
     const ac = new AbortController();
     this.turns.add(ac);
 
     // El texto del modelo llega a ráfagas: se agrupa para no inundar el flujo de eventos.
-    let buf = "";
+    let buf = "", thought = "";
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     const flush = () => {
       if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+      if (thought) { this.emit({ kind: "assistant.thinking", conversation, text: thought }); thought = ""; }
       if (buf) { this.emit({ kind: "assistant.delta", conversation, text: buf }); buf = ""; }
     };
-    const close = () => { flush(); this.sessions.delete(i.session.id); this.turns.delete(ac); };
+    const close = () => { flush(); this.jobs.delete(i.session.id); this.turns.delete(ac); };
+    /** Cómo se hizo: acompaña a la respuesta y se puede repasar después. */
+    const trace = () => ({
+      ...(job.steps.length ? { steps: job.steps.map((x) => (x.status === "running" ? { ...x, status: "error" as const, error: "Sin terminar" } : x)) } : {}),
+      ...(job.thinking.trim() ? { thinking: job.thinking.trim() } : {}), ...(job.usage ? { usage: job.usage } : {}), ...(i.model ? { model: i.model } : {}),
+      ms: Date.now() - Date.parse(startedAt),
+    });
     const record = async (m: Omit<StoredMessage, "id" | "ts">) => {
       const stored = await this.conversations.append(conversation, m);
       const [message] = await this.hydrate([stored]);
@@ -275,8 +318,16 @@ export class CompanionHub {
           this.agent.responding();
           buf += e.text;
           flushTimer ??= setTimeout(flush, 70);
+        } else if (e.type === "reasoning") {
+          thought += e.text;
+          job.thinking = (job.thinking + e.text).slice(-MAX_THINKING);
+          flushTimer ??= setTimeout(flush, 70);
+        } else if (e.type === "usage") {
+          job.usage = e.usage;
+          this.emit({ kind: "assistant.usage", conversation, usage: e.usage });
         } else if (e.type === "thinking") {
           flush();
+          if (job.thinking && !job.thinking.endsWith("\n\n")) { job.thinking += "\n\n"; thought = "\n\n"; }
           this.agent.thinking();
         } else {
           buf = "";
@@ -288,7 +339,7 @@ export class CompanionHub {
         close();
         const actions = (await this.undo.list(2000)).filter((a) => a.sessionId === i.session.id).reverse();
         const proposals = (await this.pendingAssistant()).filter((p) => !before.has(p.id));
-        const message = await record({ role: "assistant", text: answer, reads: [...i.session.reads], actions: actions.map((a) => a.id), proposals: proposals.map((p) => p.id) });
+        const message = await record({ role: "assistant", text: answer, ...trace(), reads: [...i.session.reads], actions: actions.map((a) => a.id), proposals: proposals.map((p) => p.id) });
         this.agent.finish({ ok: true, proposals: proposals.map((p) => p.id) });
         return { message };
       },
@@ -297,7 +348,7 @@ export class CompanionHub {
         // Si falló a medias, lo que ya cambió sigue siendo deshacible: se muestra igualmente.
         const actions = (await this.undo.list(2000)).filter((a) => a.sessionId === i.session.id && a.ts >= startedAt).reverse();
         const proposals = (await this.pendingAssistant()).filter((p) => !before.has(p.id));
-        const message = await record({ role: "assistant", text: error, error: true, actions: actions.map((a) => a.id), proposals: proposals.map((p) => p.id) });
+        const message = await record({ role: "assistant", text: error, error: true, ...trace(), actions: actions.map((a) => a.id), proposals: proposals.map((p) => p.id) });
         this.agent.finish({ ok: false, error: error.length > 140 ? `${error.slice(0, 137)}…` : error, proposals: proposals.map((p) => p.id) });
         return { message };
       },
@@ -311,8 +362,11 @@ export class CompanionHub {
     return n;
   }
 
-  async state(): Promise<{ agent: AgentSnapshot; companion: CompanionView }> {
-    return { agent: this.agent.snapshot(), companion: await this.view() };
+  /** El modelo ha cambiado: que todas las interfaces lo enseñen. */
+  engineChanged(engine: EngineInfo | null): void { this.emit({ kind: "assistant.engine", engine }); }
+
+  async state(): Promise<{ agent: AgentSnapshot; companion: CompanionView; live: LiveJob | null }> {
+    return { agent: this.agent.snapshot(), companion: await this.view(), live: [...this.jobs.values()].at(-1) ?? null };
   }
 }
 

@@ -8,6 +8,7 @@ import path from "node:path";
 import type { AskInput, AssistantEngine, EngineInfo } from "./engine.ts";
 import { ModelConfigError, resolveModelSettings } from "./model-config.ts";
 import type { ModelManagement } from "./model-management.ts";
+import { ModelPicker } from "./model-picker.ts";
 import { NATIVE_PROVIDERS, type NativeEngine } from "./native-engine.ts";
 
 export type EngineChoice = "auto" | "native" | "hermes";
@@ -29,12 +30,14 @@ export async function readEngineChoice(homeDir: string): Promise<EngineChoice> {
 export class RouterEngine implements AssistantEngine {
   readonly isolatesMobile: boolean;
   readonly modelManagement?: ModelManagement;
+  readonly modelPicker?: ModelPicker;
   private o: { homeDir: string; userHome: string; hermes: AssistantEngine; native: NativeEngine };
 
   constructor(o: { homeDir: string; userHome: string; hermes: AssistantEngine; native: NativeEngine }) {
     this.o = o;
     this.isolatesMobile = !!o.hermes.isolatesMobile && o.native.isolatesMobile;
     this.modelManagement = o.hermes.modelManagement;
+    if (this.modelManagement) this.modelPicker = new ModelPicker({ homeDir: o.homeDir, userHome: o.userHome, management: this.modelManagement, list: (p) => this.models(p) });
   }
 
   /** Motor vigente; los errores de configuración se devuelven como motivo, sin lanzar. */
