@@ -57,6 +57,16 @@ final class GeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(p.x, 0)
         XCTAssertLessThanOrEqual(p.y + ph, 400)
     }
+
+    func testConfigurableCharSizes() {
+        XCTAssertEqual(Geometry.charSize("small"), 60)
+        XCTAssertEqual(Geometry.charSize("medium"), 80)
+        XCTAssertEqual(Geometry.charSize("large"), 104)
+        XCTAssertEqual(Geometry.charSize("xlarge"), 128)
+        XCTAssertEqual(Geometry.charSize("xlarge", quiet: true), 68)
+        XCTAssertEqual(Geometry.charSize("unknown"), 80)
+        XCTAssertEqual(Geometry.charSize("unknown", quiet: true), 48)
+    }
 }
 
 final class FaceTests: XCTestCase {
@@ -259,6 +269,11 @@ final class StreamTests: XCTestCase {
         XCTAssertFalse(j["d"].bool)
         XCTAssertTrue(j["e"].isNull)
         XCTAssertTrue(j["nada"]["más"].isNull)
+    }
+
+    func testCompanionViewDecodesSizeWithMediumFallback() {
+        XCTAssertEqual(CompanionView(JSON.parse(#"{"size":"xlarge"}"#)!).size, "xlarge")
+        XCTAssertEqual(CompanionView(JSON.parse(#"{}"#)!).size, "medium")
     }
 
     func testOllamaModelMatching() {

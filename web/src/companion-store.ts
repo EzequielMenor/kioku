@@ -5,7 +5,7 @@ import type { Step, Usage } from "../../src/assistant/steps.ts";
 import type { AttachmentRef } from "../../src/assistant/attachments.ts";
 import type { LiveJob } from "../../src/server/companion.ts";
 import type { AgentSnapshot, CompanionMode, CompanionView, EngineInfo, MessageView } from "./types.ts";
-import { DEFAULT_KIO_APPEARANCE, type KioAppearance } from "../../src/assistant/kio-appearance.ts";
+import { DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE, type KioAppearance, type KioSize } from "../../src/assistant/kio-appearance.ts";
 
 /** Añadido al mensaje que aún no se ha enviado; sin `ref`, se está leyendo. */
 export interface PendingFile { id: string; name: string; ref?: AttachmentRef }
@@ -42,7 +42,7 @@ export interface CompanionDeps {
 }
 
 const IDLE: AgentSnapshot = { state: "idle", label: null, activity: null, conversation: null, since: "", busy: false, awaiting: [] };
-const DEFAULT_VIEW: CompanionView = { mode: "active", appearance: DEFAULT_KIO_APPEARANCE, animation: true, conversation: "", overlay: null, quiet: false, focusSession: false, webForeground: false };
+const DEFAULT_VIEW: CompanionView = { mode: "active", appearance: DEFAULT_KIO_APPEARANCE, animation: true, size: DEFAULT_KIO_SIZE, conversation: "", overlay: null, quiet: false, focusSession: false, webForeground: false };
 
 /** Sin trabajo en curso. */
 const noLive = () => ({ steps: [] as Step[], thinking: "", usage: null, startedAt: null });
@@ -165,7 +165,7 @@ export function createCompanionStore(deps: CompanionDeps) {
     async setMode(mode: CompanionMode): Promise<void> {
       set({ companion: await deps.api<CompanionView>("POST", "/api/assistant/companion", { mode }) });
     },
-    async setAppearance(patch: { appearance?: KioAppearance; animation?: boolean }): Promise<void> {
+    async setAppearance(patch: { appearance?: KioAppearance; animation?: boolean; size?: KioSize }): Promise<void> {
       set({ companion: await deps.api<CompanionView>("POST", "/api/assistant/companion", patch) });
     },
     /** El usuario está escribiendo: el agente «escucha». Se limita para no enviar una petición por tecla. */

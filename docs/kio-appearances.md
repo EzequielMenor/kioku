@@ -17,11 +17,11 @@ Un diseño de Kio son **dos piezas con el mismo identificador** (`owl`, `robot`�
 |---|---|
 | Iconos PNG (uno por diseño) | `web/icons/kio/<id>.png` |
 | Catálogo de diseños (nombre, brillo, estilo y formas de respaldo) | `src/assistant/kio-appearances.json` |
-| Tipos, `isKioAppearance()` y `kioIconUrl()` | `src/assistant/kio-appearance.ts` |
-| Dibujo y animación en la web: `createFace()`, `drawIllustrated()` e `iconMotion()` | `web/src/companion-face.ts` |
+| Tipos, `isKioAppearance()`, `KIO_SIZES` y `kioIconUrl()` | `src/assistant/kio-appearance.ts` |
+| Dibujo y animación en la web: `createFace()`, `drawIllustrated()` e `iconMotion()` (escala de icono `0.94`) | `web/src/companion-face.ts` |
 | Lo mismo en Kio flotante del Mac (CoreGraphics) | `macos/Sources/Kioku/KioWindow.swift` y `macos/Sources/KiokuKit/Face.swift` |
 | Lo mismo en el compañero de Linux (Cairo) | `companion/overlay/face.py` |
-| Galería de Ajustes → Kio | `web/src/kio-appearance-settings.tsx` |
+| Galería y tamaño configurable (`small`, `medium`, `large`, `xlarge`) en Ajustes → Kio | `web/src/kio-appearance-settings.tsx` |
 | Pruebas | `test/kio-icons.test.ts` y `test/kio-appearance-browser.test.ts` |
 
 Las tres plataformas leen **el mismo JSON y los mismos PNG**. No copies los diseños a otro sitio.

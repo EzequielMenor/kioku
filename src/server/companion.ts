@@ -11,7 +11,7 @@ import { MOBILE_PROPOSAL_PREFIX, type AssistantSession } from "../assistant/sess
 import type { UndoRecord, UndoStore } from "../assistant/undo.ts";
 import type { Kioku } from "../core/kioku.ts";
 import type { Proposal } from "../core/proposals.ts";
-import { DEFAULT_KIO_APPEARANCE, isKioAppearance, type KioAppearance } from "../assistant/kio-appearance.ts";
+import { DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE, isKioAppearance, isKioSize, type KioAppearance, type KioSize } from "../assistant/kio-appearance.ts";
 
 /** `active`: presente · `focus`: modo concentración (mínimo, sin animación ni avisos) · `hidden`: oculto. */
 export type CompanionMode = "active" | "focus" | "hidden";
@@ -21,6 +21,7 @@ export interface CompanionSettings {
   mode: CompanionMode;
   appearance: KioAppearance;
   animation: boolean;
+  size: KioSize;
   /** Conversación activa, compartida por todas las interfaces. */
   conversation: string;
   /** Posición del personaje de escritorio: márgenes en píxeles desde la esquina inferior derecha. */
@@ -163,6 +164,7 @@ export class CompanionHub {
       mode: MODES.includes(raw.mode as CompanionMode) ? (raw.mode as CompanionMode) : "active",
       appearance: isKioAppearance(raw.appearance) ? raw.appearance : DEFAULT_KIO_APPEARANCE,
       animation: raw.animation !== false,
+      size: isKioSize(raw.size) ? raw.size : DEFAULT_KIO_SIZE,
       conversation: isConversationId(raw.conversation) ? raw.conversation : newConversationId(),
       overlay: o && Number.isFinite(o.x) && Number.isFinite(o.y) ? { x: clampPx(o.x), y: clampPx(o.y) } : null,
     };
@@ -194,6 +196,10 @@ export class CompanionHub {
     if (patch.animation !== undefined) {
       if (typeof patch.animation !== "boolean") throw new AssistantError("invalid", "La animación debe estar activada o desactivada");
       s.animation = patch.animation;
+    }
+    if (patch.size !== undefined) {
+      if (!isKioSize(patch.size)) throw new AssistantError("invalid", "Tamaño de Kio no válido");
+      s.size = patch.size;
     }
     if (patch.conversation !== undefined) {
       if (!isConversationId(patch.conversation)) throw new AssistantError("invalid", "Conversación no válida");

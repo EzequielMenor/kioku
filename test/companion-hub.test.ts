@@ -156,23 +156,24 @@ test("presencia: con Kioku en primer plano el personaje integrado tiene priorida
   } finally { await s.done(); }
 });
 
-test("apariencia de Kio: código válido, animación y modo se guardan juntos y llegan al compañero", async () => {
+test("apariencia de Kio: código válido, tamaño, animación y modo se guardan juntos y llegan al compañero", async () => {
   const s = await setup();
   try {
     const route = "/api/assistant/companion";
     const original = (await s.call("GET", route)).json;
-    assert.deepEqual([original.appearance, original.animation], ["classic", true]);
+    assert.deepEqual([original.appearance, original.animation, original.size], ["classic", true, "medium"]);
     const updates = await Promise.all([
       s.call("POST", route, { appearance: "star" }),
       s.call("POST", route, { animation: false }),
+      s.call("POST", route, { size: "large" }),
       s.call("POST", route, { mode: "focus" }),
     ]);
     assert.ok(updates.every((response) => response.status === 200));
-    for (const patch of [{ appearance: "constructor" }, { animation: "false" }]) {
+    for (const patch of [{ appearance: "constructor" }, { animation: "false" }, { size: "giant" }]) {
       assert.equal((await s.call("POST", route, patch)).status, 400);
     }
     const saved = JSON.parse((await s.j.vault.readInternal("companion.json"))!);
-    assert.deepEqual([saved.appearance, saved.animation, saved.mode], ["star", false, "focus"]);
+    assert.deepEqual([saved.appearance, saved.animation, saved.size, saved.mode], ["star", false, "large", "focus"]);
     assert.deepEqual(s.events.filter((event) => event.kind === "assistant.companion").at(-1)?.companion, (await s.call("GET", route)).json);
   } finally { await s.done(); }
 });

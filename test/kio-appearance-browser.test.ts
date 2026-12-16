@@ -68,14 +68,51 @@ test("Ajustes de Kio: galería animada, estados de muestra y elección persisten
 
     await browser.ev(`document.querySelector('.kio-design input[value="star"]').click()`);
     await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-button canvas[data-appearance="star"]')`), "Kio usa el diseño elegido");
+
+    const selectSize = async (value: string) => {
+      await browser.ev(`(() => {
+        const size = document.querySelector(".kio-size select");
+        size.value = ${JSON.stringify(value)};
+        size.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`);
+    };
+    assert.equal(await browser.ev<string>(`document.querySelector(".kio-size select").value`), "medium");
+    assert.deepEqual(
+      await browser.ev<[number, number]>(`[
+        Math.round(document.querySelector('.kio-design canvas[data-appearance="star"]').getBoundingClientRect().width),
+        Math.round(document.querySelector('.kio-button canvas').getBoundingClientRect().width)
+      ]`),
+      [96, 64],
+    );
+    await selectSize("xlarge");
+    await until(
+      () => browser.ev<boolean>(`
+        document.querySelector(".kio")?.getAttribute("data-kio-size") === "xlarge"
+        && Math.round(document.querySelector('.kio-design canvas[data-appearance="star"]').getBoundingClientRect().width) === 128
+        && Math.round(document.querySelector('.kio-button canvas').getBoundingClientRect().width) === 108
+      `),
+      "Kio cambia a tamaño Extra grande",
+    );
+
     await browser.ev(`document.querySelector(".kio-animate input").click()`);
     await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design canvas[data-animation="false"]')`), "animaciones desactivadas");
     await sleep(100);
     const still = await pixels("star");
     await sleep(200);
     assert.equal(await pixels("star"), still);
+
+    await selectSize("large");
+    await until(
+      () => browser.ev<boolean>(`
+        document.querySelector(".kio")?.getAttribute("data-kio-size") === "large"
+        && document.querySelector('.kio-design canvas[data-appearance="star"]').width === Math.round(112 * devicePixelRatio)
+      `),
+      "redibuja el lienzo al cambiar de tamaño sin animación",
+    );
+    assert.ok((await pixels("star")).length > 100);
+
     await browser.send("Page.reload");
-    await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design input[value="star"]:checked') && !document.querySelector(".kio-animate input").checked`), "elección guardada al recargar");
+    await until(() => browser.ev<boolean>(`!!document.querySelector('.kio-design input[value="star"]:checked') && !document.querySelector(".kio-animate input").checked && document.querySelector(".kio-size select")?.value === "large"`), "elección guardada al recargar");
   } finally {
     await page?.close();
     await server.close();

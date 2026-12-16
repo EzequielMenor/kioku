@@ -15,6 +15,7 @@ import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarg
 import type { MessageView } from "./types.ts";
 import { KioFace, companion, useCompanion } from "./companion.tsx";
 import { useLocalKioAppearance } from "./kio-appearance-settings.tsx";
+import { kioSizePx } from "../../src/assistant/kio-appearance.ts";
 import type { FaceState } from "./companion-face.ts";
 import { faceState } from "./companion-store.ts";
 import "./assistant-layered.css";
@@ -119,6 +120,7 @@ export function AssistantView({ rev, say, go, demo = false }: { rev: number; say
   const live = local ? legacy.live : shared.agent.label ?? "Pensando…";
   const streaming = local ? "" : shared.streaming;
   const appearance = local ? ownAppearance : shared.companion;
+  const headerPx = kioSizePx(appearance.size);
   const state: FaceState = local
     ? busy ? "thinking" : answering ? "responding" : typing ? "listening" : "idle"
     : faceState(shared.agent, false);
@@ -152,7 +154,7 @@ export function AssistantView({ rev, say, go, demo = false }: { rev: number; say
   return (
     <div class="page narrow assistant-page" {...dropTarget(say, !local && ack)}>
       <header class="kio-head">
-        <div class="assistant-kio"><KioFace state={state} size={mobile ? 34 : 40} activity={local ? null : shared.agent.activity}
+        <div class="assistant-kio"><KioFace state={state} size={mobile ? headerPx.headerMobile : headerPx.header} activity={local ? null : shared.agent.activity}
           appearance={appearance.appearance} animation={appearance.animation} watches /><h1>Kio</h1></div>
         <button class="ghost" onClick={reset} disabled={busy || !msgs.length}>Nueva conversación</button>
       </header>

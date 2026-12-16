@@ -603,7 +603,7 @@ class Face:
             expand_scale = 1 + 0.05 * idle_b if self.state == "idle" else 1 + 0.055 * math.sin(t * 3.1)
         slime_wobble = 0.035 * math.sin(t * 5.2) if (not self.reduced and effect == "slime" and self.state != "quiet") else 0.0
         cx, cy = S / 2 + dx * S, S / 2 + dy * S
-        icon_box = S * 0.86
+        icon_box = S * 0.94
         cr.save()
         if not self.reduced and self.state != "quiet":
             if self.state == "thinking":

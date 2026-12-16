@@ -11,7 +11,7 @@ import { OpView } from "./proposal-ops.tsx";
 import { UndoJobButton } from "./kio-job.tsx";
 import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
 import type { CompanionMode, MessageView, Proposal, UndoRecord } from "./types.ts";
-import { DEFAULT_KIO_APPEARANCE, type KioAppearance } from "../../src/assistant/kio-appearance.ts";
+import { DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE, kioSizePx, type KioAppearance } from "../../src/assistant/kio-appearance.ts";
 import "./companion.css";
 
 export const companion = createCompanionStore({ api, upload: uploadAttachment, onEvent: (cb) => onChange((e) => cb(e as CompanionEvent)) });
@@ -64,8 +64,9 @@ export function KioFace({ state, size, activity = null, watches = false, appeara
       face.current?.stop();
     };
   }, [appearance, animation, preview]);
-  // Dormido tras diez minutos sin que nadie le haga caso; cualquier cosa cerca o un cambio de estado lo despierta.
+  // Dormido tras un rato sin que nadie le haga caso; cualquier cosa cerca o un cambio de estado lo despierta.
   useEffect(() => { face.current?.set(pose.current.state, pose.current.activity); }, [state, activity, asleep]);
+  useEffect(() => { face.current?.draw(); }, [size]);
   useEffect(() => {
     if (!watches) return;
     let timer = 0;
@@ -165,15 +166,17 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
   const dropKio = { onDragOver: drop.onDragOver, onDrop: (e: DragEvent) => { drop.onDrop(e); setOpen(true); } };
   const fs = faceState(s.agent, quiet);
   const label = s.agent.label ?? STATE_TEXT[fs];
+  const px = kioSizePx(s.companion.size);
+  const faceSize = open ? px.floatingOpen : quiet ? px.floatingQuiet : px.floating;
   // Sin el panel abierto, solo asoma un aviso corto cuando hay algo que atender; en concentración, ni eso.
   const peek = !open && !quiet && (fs === "awaiting_confirmation" || fs === "error" || fs === "thinking" || fs === "responding");
 
   return (
-    <div class={`kio ${open ? "open" : ""} ${quiet ? "quiet" : ""}`} data-state={fs}>
+    <div class={`kio ${open ? "open" : ""} ${quiet ? "quiet" : ""}`} data-state={fs} data-kio-size={s.companion.size ?? DEFAULT_KIO_SIZE} style={{ "--kio-size": `${faceSize}px` } as Record<string, string>}>
       {open && <CompanionPanel s={s} route={route} go={go} say={say} onClose={() => setOpen(false)} />}
       {peek && <button class="kio-peek" onClick={() => setOpen(true)}>{label}</button>}
       <button class="kio-button" aria-label={`${CHARACTER_NAME}, tu compañero: ${label}. ${open ? "Cerrar" : "Abrir"} el panel`} aria-expanded={open} {...dropKio} title={`${CHARACTER_NAME} · ${label}  (.)`} onClick={() => setOpen(!open)}>
-        <KioFace state={fs} size={open ? 48 : quiet ? 32 : 40} activity={s.agent.activity}
+        <KioFace state={fs} size={faceSize} activity={s.agent.activity}
           appearance={s.companion.appearance} animation={s.companion.animation} watches />
       </button>
     </div>

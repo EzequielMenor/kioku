@@ -971,7 +971,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
 
     const cx = S / 2 + (im.dx + gazeDx) * S;
     const cy = S / 2 + (im.dy + gazeDy) * S;
-    const iconBox = S * 0.86;
+    const iconBox = S * 0.94;
 
     ctx.save();
     if (state === "quiet") ctx.globalAlpha = 0.55;

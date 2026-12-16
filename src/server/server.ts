@@ -1014,7 +1014,7 @@ export async function startServer(
           catch (e) { if (e instanceof AssistantError) throw new HttpError(400, e.message); throw e; }
         }
         case "/api/assistant/companion": {
-          try { return send(res, 200, await hub.update({ mode: body.mode, overlay: body.overlay, appearance: body.appearance, animation: body.animation })); }
+          try { return send(res, 200, await hub.update({ mode: body.mode, overlay: body.overlay, appearance: body.appearance, animation: body.animation, size: body.size })); }
           catch (e) { if (e instanceof AssistantError) throw new HttpError(400, e.message); throw e; }
         }
         case "/api/assistant/companion/presence": {

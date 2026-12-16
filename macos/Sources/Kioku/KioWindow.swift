@@ -530,7 +530,7 @@ enum KioPainter {
 
         let cx = S / 2 + (f.iconDx + gazeDx) * S
         let cy = S / 2 + (f.iconDy + gazeDy) * S
-        let iconBox = S * 0.86
+        let iconBox = S * 0.94
 
         ctx.saveGState()
         if f.state == "quiet" { ctx.setAlpha(0.55) }
@@ -852,7 +852,7 @@ final class KioController {
     init(model: AppModel, spec: CharacterSpec) {
         self.model = model
         let kioView = KioView(face: Face(spec: spec, theme: Appearance.theme, reducedMotion: Appearance.reduceMotion))
-        let b = Geometry.box(Geometry.char)
+        let b = Geometry.box(Geometry.charSize(model.store.companion.size))
         let kioPanel = FloatingPanel(size: NSSize(width: b, height: b))
         kioPanel.contentView = kioView
         view = kioView
@@ -889,7 +889,7 @@ final class KioController {
 
     var screen: NSScreen { NSScreen.main ?? NSScreen.screens.first! }
     var area: NSRect { screen.visibleFrame }
-    var size: Double { model.store.companion.quiet && !model.panelOpen ? Geometry.charQuiet : Geometry.char }
+    var size: Double { Geometry.charSize(model.store.companion.size, quiet: model.store.companion.quiet && !model.panelOpen) }
 
     var margins: (x: Double, y: Double) {
         if let m = dragMargins { return m }
