@@ -549,6 +549,10 @@ export class Index {
     const q = query.trim();
     if (!q) return [];
     const qk = normKey(q);
+    const all = q.match(/[\p{L}\p{N}_]+/gu) ?? [];
+    // Ni letras sueltas ni palabras vacías: «<b>hola</b>» busca «hola», y «de la» no busca nada.
+    const meaningful = all.filter((t) => t.length > 1 && !NORM_STOPWORDS.has(normKey(t)));
+    if (!meaningful.length) return [];
     const out = new Map<string, SearchHit>();
     const pathFilter = paths && JSON.stringify([...paths]);
 
@@ -560,13 +564,8 @@ export class Index {
         out.set(t.path, { path: t.path, title: t.title, type: t.type, snippet: body.replace(/\s+/g, " ").trim(), kind: "title", score: 1000 + s });
       }
     }
-    const all = q.match(/[\p{L}\p{N}_]+/gu) ?? [];
-    const meaningful = all.filter((t) => !STOPWORDS.has(t.toLowerCase()));
-    const toks = meaningful.length ? meaningful : all;
-    if (toks.length) {
-      const match = toks.map((t) => `"${t}"*`).join(" ");
-      for (const h of this.ftsQuery(match, limit, undefined, pathFilter)) if (!out.has(h.path)) out.set(h.path, h);
-    }
+    const match = meaningful.map((t) => `"${t}"*`).join(" ");
+    for (const h of this.ftsQuery(match, limit, undefined, pathFilter)) if (!out.has(h.path)) out.set(h.path, h);
     // Si no todas las palabras aparecen («fontanero cocina precio»), se completa con las notas que tienen alguna,
     // por relevancia (bm25 premia las que tienen más), siempre por debajo de las que las tienen todas.
     if (meaningful.length > 1 && out.size < limit) {
@@ -583,6 +582,7 @@ export class Index {
     edges: [number, number][];
     total: number;
     isolated: number;
+    missing?: "note" | "not-in-graph";
   } {
     const all = this.db.prepare("SELECT path,title,type,json_extract(fm_json, '$.icon') AS icon FROM notes").all() as { path: string; title: string; type: NoteType; icon: string | null }[];
     const typeSet = opts.types ? new Set<NoteType>(opts.types) : null;
@@ -599,6 +599,12 @@ export class Index {
     for (const e of raw) if (known.has(e.src) && known.has(e.dst)) { link(e.src, e.dst); link(e.dst, e.src); }
     const degree = (p: string) => adj.get(p)?.size ?? 0;
     const isolated = notes.filter((n) => degree(n.path) === 0).length;
+    if (opts.focus && !known.has(opts.focus)) {
+      return {
+        nodes: [], edges: [], total: notes.length, isolated,
+        missing: all.some((n) => n.path === opts.focus) ? "not-in-graph" : "note",
+      };
+    }
     let keep: Set<string>;
     if (opts.focus && known.has(opts.focus)) {
       keep = new Set([opts.focus]);

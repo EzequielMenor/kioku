@@ -902,6 +902,12 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
     }
     const deg = (p: string) => adj.get(p)?.size ?? 0;
     const isolated = knowledge.filter((e) => deg(e.path) === 0).length;
+    if (focus && !byPath.has(focus)) {
+      return {
+        nodes: [], edges: [], total: knowledge.length, isolated,
+        missing: entries.some((e) => e.path === focus) ? "not-in-graph" : "note",
+      } as T;
+    }
     let visible = knowledge;
     if (focus && byPath.has(focus)) {
       const keep = new Set([focus]);

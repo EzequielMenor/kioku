@@ -5,7 +5,7 @@ import { useApi } from "./hooks.ts";
 import { extractFolders, noteFolder } from "./notes-model.ts";
 
 interface GNode { path: string; title: string; type: string; degree: number; icon?: string }
-interface GraphData { nodes: GNode[]; edges: [number, number][]; total: number; isolated: number }
+interface GraphData { nodes: GNode[]; edges: [number, number][]; total: number; isolated: number; missing?: "note" | "not-in-graph" }
 interface SimNode { n: GNode; x: number; y: number; vx: number; vy: number; r: number; pinned: boolean }
 
 // Los colores por tipo y colección son variables del tema (--t-*, --g-*): se adaptan a modo oscuro y claro.
@@ -53,17 +53,18 @@ export function GraphView({ rev, go, focus }: { rev: number; go(route: string): 
   const toggleSet = (setter: typeof setHidden, key: string) =>
     setter((prev) => { const n = new Set(prev); n.has(key) ? n.delete(key) : n.add(key); return n; });
 
+  const missing = data?.missing;
   return (
     <div class="graph-page">
       <header class="graph-bar">
         <h1>{focus ? "Grafo local" : "Grafo de conocimiento"}</h1>
         {focus && <button class="chip btn" onClick={() => go("/grafo")}>Ver todo</button>}
-        {focus && (
+        {focus && !missing && (
           <span class="row" style="margin:0">
             {[1, 2, 3].map((d) => <button key={d} class={`chip btn ${depth === d ? "on" : ""}`} onClick={() => setDepth(d)}>{d} salto{d > 1 ? "s" : ""}</button>)}
           </span>
         )}
-        <input class="search" placeholder="Resaltar por título…" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
+        {!missing && <input class="search" placeholder="Resaltar por título…" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />}
         {!focus && (
           <label class="graph-check">
             <input type="checkbox" checked={showIsolated} onChange={(e) => setShowIsolated(e.currentTarget.checked)} />
@@ -71,27 +72,37 @@ export function GraphView({ rev, go, focus }: { rev: number; go(route: string): 
           </label>
         )}
         <span class="grow" />
-        {data && <span class="muted small">{visibleCount} visibles · {data.total} notas de conocimiento</span>}
+        {data && !missing && <span class="muted small">{visibleCount} {visibleCount === 1 ? "visible" : "visibles"} · {data.total} notas de conocimiento</span>}
       </header>
-      <div class="chips graph-types">
-        {types.map((t) => (
-          <button key={t} class={`chip btn ${hidden.has(t) ? "" : "on"}`}
-            onClick={() => toggleSet(setHidden, t)}>
-            {t === "resource" ? "◆ " : "● "}{TYPE_LABEL[t] ?? t}
-          </button>
-        ))}
-        {folders.length > 0 && folders.map((f) => {
-          const v = folderVar.get(f.folder) ?? "--g-0";
-          const on = !hiddenFolders.has(f.folder);
-          return (
-            <button key={f.folder} class={`chip btn ${on ? "on" : ""}`} onClick={() => toggleSet(setHiddenFolders, f.folder)}>
-              <span class="graph-dot" style={`background:var(${v})`} />{f.folder} · {f.count}
+      {!missing && (
+        <div class="chips graph-types">
+          {types.map((t) => (
+            <button key={t} class={`chip btn ${hidden.has(t) ? "" : "on"}`}
+              onClick={() => toggleSet(setHidden, t)}>
+              {t === "resource" ? "◆ " : "● "}{TYPE_LABEL[t] ?? t}
             </button>
-          );
-        })}
-      </div>
+          ))}
+          {folders.length > 0 && folders.map((f) => {
+            const v = folderVar.get(f.folder) ?? "--g-0";
+            const on = !hiddenFolders.has(f.folder);
+            return (
+              <button key={f.folder} class={`chip btn ${on ? "on" : ""}`} onClick={() => toggleSet(setHiddenFolders, f.folder)}>
+                <span class="graph-dot" style={`background:var(${v})`} />{f.folder} · {f.count}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {error && <div class="empty">No se pudo cargar el grafo: {error}</div>}
-      {data && data.nodes.length === 0 && (
+      {missing && (
+        <div class="graph-empty">
+          <div class="muted">{missing === "note"
+            ? <>No existe ninguna nota en <code>{focus}</code>.</>
+            : <>Ese elemento no está en el grafo de conocimiento: el grafo solo incluye notas y recursos.</>}</div>
+          <button class="primary" onClick={() => go("/grafo")}>Ver el grafo completo</button>
+        </div>
+      )}
+      {data && !missing && data.nodes.length === 0 && (
         <div class="graph-empty">
           {data.isolated > 0 && !showIsolated && !focus ? (
             <>
@@ -103,7 +114,12 @@ export function GraphView({ rev, go, focus }: { rev: number; go(route: string): 
           )}
         </div>
       )}
-      {data && data.nodes.length > 0 && (
+      {data && !missing && data.nodes.length > 0 && visibleCount === 0 && (
+        <div class="graph-empty">
+          <div class="muted">Los filtros ocultan todas las notas. Activa algún tipo o carpeta para volver a verlas.</div>
+        </div>
+      )}
+      {data && !missing && data.nodes.length > 0 && visibleCount > 0 && (
         <Canvas data={data} hidden={hidden} hiddenFolders={hiddenFolders} folderVar={folderVar} showIsolated={showIsolated} query={query} focus={focus} go={go} />
       )}
     </div>
@@ -141,7 +157,8 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
       const v = s.folderVar.get(noteFolder(nd.path)) ?? `--t-${nd.type}`;
       return (tint[v] ??= cssVar(v, muted));
     };
-    const q = s.query.trim().toLowerCase();
+    const qTokens = s.query.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/\s+/).filter(Boolean);
+    const fold = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     const hv = s.hover;
     const near = hv >= 0 ? s.adj[hv] : null;
     const vis = (i: number) => visNode(s.nodes[i].n);
@@ -164,10 +181,11 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
     ctx.font = `${12 / s.k}px ${cssVar("--sans", "system-ui")}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    const labels: { x: number; y: number; w: number; h: number; text: string; textColor: string; dim: boolean; priority: number }[] = [];
     for (let i = 0; i < s.nodes.length; i++) {
       if (!vis(i)) continue;
       const nd = s.nodes[i];
-      const match = !q || nd.n.title.toLowerCase().includes(q);
+      const match = !qTokens.length || qTokens.every((word) => fold(nd.n.title).includes(word));
       const dim = (hv >= 0 && i !== hv && !near!.has(i)) || !match;
       const color = nodeColor(nd.n);
       const alpha = dim ? 0.16 : nd.n.degree === 0 ? 0.72 : 1;
@@ -203,20 +221,38 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
         ctx.lineWidth = 1 / s.k;
       }
 
-      const showLabel = i === hv || (near && near.has(i)) || (!dim && (nd.n.degree >= 3 || s.k > 1.35 || (q && match) || nd.n.path === focus || visCount <= 30));
+      const showLabel = i === hv || (near && near.has(i)) || (!dim && (nd.n.degree >= 3 || s.k > 1.35 || (qTokens.length && match) || nd.n.path === focus || visCount <= 30));
       if (showLabel) {
         const rawTitle = nd.n.title.length > 26 ? nd.n.title.slice(0, 25) + "…" : nd.n.title;
         const label = nd.n.icon ? `${nd.n.icon} ${rawTitle}` : rawTitle;
         const ly = nd.y + nd.r + 12 / s.k;
         const tw = ctx.measureText(label).width;
         const padX = 4 / s.k, padY = 2.5 / s.k, lh = 13 / s.k;
-        ctx.globalAlpha = dim ? 0.35 : 0.88;
-        ctx.fillStyle = surface;
-        ctx.fillRect(nd.x - tw / 2 - padX, ly - lh / 2 - padY / 2, tw + padX * 2, lh + padY);
-        ctx.globalAlpha = dim ? 0.4 : 0.96;
-        ctx.fillStyle = i === hv ? fg : (near && near.has(i)) || nd.n.degree >= 3 ? fg : muted;
-        ctx.fillText(label, nd.x, ly);
+        labels.push({
+          x: nd.x, y: ly, w: tw + padX * 2, h: lh + padY, text: label,
+          textColor: i === hv ? fg : (near && near.has(i)) || nd.n.degree >= 3 ? fg : muted,
+          dim,
+          priority: i === hv ? 4 : nd.n.path === focus ? 3 : (qTokens.length && match) ? 2 : nd.n.degree >= 3 ? 1 : 0,
+        });
       }
+    }
+    // Etiquetas aparte: las que se salen del lienzo o pisan a otra ya dibujada se omiten.
+    const margin = 2 / s.k;
+    const x0 = -s.tx / s.k + margin, x1 = (s.w - s.tx) / s.k - margin;
+    const y0 = -s.ty / s.k + margin, y1 = (s.h - s.ty) / s.k - margin;
+    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    labels.sort((a, b) => b.priority - a.priority);
+    for (const item of labels) {
+      const box = { x0: item.x - item.w / 2, y0: item.y - item.h / 2, x1: item.x + item.w / 2, y1: item.y + item.h / 2 };
+      if (box.x0 < x0 || box.x1 > x1 || box.y0 < y0 || box.y1 > y1) continue;
+      if (placed.some((other) => box.x0 < other.x1 + margin && box.x1 > other.x0 - margin && box.y0 < other.y1 + margin && box.y1 > other.y0 - margin)) continue;
+      placed.push(box);
+      ctx.globalAlpha = item.dim ? 0.35 : 0.88;
+      ctx.fillStyle = surface;
+      ctx.fillRect(box.x0, box.y0, item.w, item.h);
+      ctx.globalAlpha = item.dim ? 0.4 : 0.96;
+      ctx.fillStyle = item.textColor;
+      ctx.fillText(item.text, item.x, item.y);
     }
     ctx.restore();
   };

@@ -53,7 +53,10 @@ test("navegación: Proyectos tiene un acceso directo y su propio atajo", () => {
   // Cada ruta secundaria ilumina la sección que la contiene.
   assert.match(app, /SECTION_OF: Record<string, string> = {[^}]*bandeja: "\/notas"[^}]*grafo: "\/notas"[^}]*proyecto: "\/proyectos"[^}]*propuestas: "\/asistente"[^}]*conexiones: "\/ajustes"/);
   assert.match(app, /href="#\/ajustes"/, "Ajustes abajo en la barra lateral");
-  assert.match(app, /\["g h · a · n · t · p · c · d  ·  b bandeja · g grafo · r propuestas · s ajustes"/);
+  assert.doesNotMatch(app, /g h · a · n · t · p · c · d/, "la ayuda ya no mezcla secuencias y letras sueltas");
+  assert.match(app, /const goRows = \[\.\.\.visibleNav\(\), \.\.\.visibleSecondary\(\)\]\.filter\(\(n\) => n\.key\)/, "las secciones de la ayuda salen de los atajos reales");
+  assert.match(app, /<kbd>g<\/kbd> y luego <kbd>\{n\.key\}<\/kbd>/, "cada secuencia se muestra como «g y luego h»");
+  assert.match(app, /<kbd>\.<\/kbd>, action: "Abrir o cerrar el panel de Kio"/, "incluye la tecla . para Kio");
   assert.match(app, /MORE_ROUTES = \["\/proyectos"/);
 });
 

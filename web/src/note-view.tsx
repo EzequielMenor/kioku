@@ -297,7 +297,7 @@ const TASK_STATUS = ["todo", "doing", "done", "dropped"];
 const STATUS_LABEL: Record<string, string> = { todo: "Pendiente", doing: "En curso", done: "Hecha", dropped: "Descartada" };
 const PROJECT_STATUS = ["active", "paused", "done", "someday"];
 const PROJECT_LABEL: Record<string, string> = { active: "Activo", paused: "En pausa", done: "Terminado", someday: "Algún día" };
-const TYPE_LABEL: Record<string, string> = { note: "Nota", resource: "Recurso", project: "Proyecto", task: "Tarea", capture: "Captura", journal: "Diario", area: "Área", block: "Bloque", event: "Evento" };
+export const TYPE_LABEL: Record<string, string> = { note: "Nota", resource: "Recurso", project: "Proyecto", task: "Tarea", capture: "Captura", journal: "Diario", area: "Área", block: "Bloque", event: "Evento", database: "Base de datos" };
 
 export function NoteView(props: { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean }) {
   return isMobile() ? <MobileNoteView key={props.path} {...props} /> : <DesktopNoteView key={props.path} {...props} />;

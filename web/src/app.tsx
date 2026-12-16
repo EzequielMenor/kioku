@@ -28,7 +28,7 @@ import { MOBILE_HIDDEN, getRole, isAdmin, isMobile, setRole } from "./role.ts";
 import { discardCapture, formatAgo, loadQueue, retryCapture, startOffline, syncNow, useOffline, wipeOffline, loadMutations, retryMutation, resetMutationPath, setTaskStatus, type OfflineState } from "./offline/runtime.ts";
 import type { TaskStatus } from "./offline/store.ts";
 import type { QueuedCapture, StoredMutation } from "./offline/store.ts";
-import { NoteView } from "./note-view.tsx";
+import { NoteView, TYPE_LABEL } from "./note-view.tsx";
 import { KioBox, KioRecent } from "./kio-box.tsx";
 import { HabitsToday } from "./db-trackers.tsx";
 import { UNTITLED, extractFolders, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows } from "./notes-model.ts";
@@ -86,14 +86,19 @@ const SIDE_GROUPS: { label: string | null; routes: string[] }[] = [
   { label: "Organizar", routes: ["/proyectos", "/bases"] },
 ];
 /** Pantallas que viven dentro de una sección: siguen teniendo ruta y atajo «g …», pero no ocupan sitio en el menú. */
-const SECONDARY: { route: string; key: string }[] = [
-  { route: "/bandeja", key: "b" }, { route: "/grafo", key: "g" }, { route: "/propuestas", key: "r" }, { route: "/ajustes", key: "s" },
+const SECONDARY: { route: string; label: string; key: string }[] = [
+  { route: "/bandeja", label: "Sin organizar", key: "b" },
+  { route: "/grafo", label: "Grafo", key: "g" },
+  { route: "/propuestas", label: "Propuestas", key: "r" },
+  { route: "/ajustes", label: "Ajustes", key: "s" },
+  { route: "/papelera", label: "Papelera", key: "" },
 ];
 /** Sección del menú que se ilumina para cada ruta. */
 const SECTION_OF: Record<string, string> = { bandeja: "/notas", nota: "/notas", grafo: "/notas", papelera: "/notas", proyecto: "/proyectos", propuestas: "/asistente", conexiones: "/ajustes" };
 
 /** Entradas de navegación que ve quien usa la interfaz (`MOBILE_HIDDEN` lista las que el móvil no tiene). */
 const visibleNav = () => NAV.filter((n) => !(isMobile() && MOBILE_HIDDEN.has(n.route)));
+const visibleSecondary = () => SECONDARY.filter((n) => !(isMobile() && (MOBILE_HIDDEN.has(n.route) || n.route === "/papelera")));
 
 const enc = (p: string) => encodeRoute(p);
 const localToday = () => new Date().toLocaleDateString("sv"); // YYYY-MM-DD en hora local
@@ -233,7 +238,7 @@ function App() {
       if (e.key === "Escape" && item && !document.querySelector(".scrim, dialog[open]")) { setItem(null); return; }
       if (typing || e.ctrlKey || e.metaKey || e.altKey || overlay) return;
       if (g && Date.now() - g < 1200) {
-        const hit = [...visibleNav(), ...SECONDARY].find((n) => n.key === e.key);
+        const hit = [...visibleNav(), ...visibleSecondary()].find((n) => n.key && n.key === e.key);
         g = 0;
         if (hit) { e.preventDefault(); setRoute(hit.route); }
         return;
@@ -320,7 +325,11 @@ function App() {
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
     case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route}><ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView></SettingsView>; break;
     case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} />; break;
-    default: view = <TodayScreen onCreateTask={() => setOverlay("capture-task")} rev={rev} go={setRoute} guard={guard} say={say} openItem={openItem} item={item} />;
+    case "hoy": view = <TodayScreen onCreateTask={() => setOverlay("capture-task")} rev={rev} go={setRoute} guard={guard} say={say} openItem={openItem} item={item} />; break;
+    default:
+      view = !head || head === "demo"
+        ? <TodayScreen onCreateTask={() => setOverlay("capture-task")} rev={rev} go={setRoute} guard={guard} say={say} openItem={openItem} item={item} />
+        : <div class="page narrow"><div class="empty"><h1>Esta página no existe</h1><p class="muted">No hay ninguna sección en esa dirección.</p><a class="pill" href="#/hoy">Ir a Hoy</a></div></div>;
   }
   const activeRoute = head ? SECTION_OF[head] ?? `/${head}` : "/hoy";
   const inbox = counts?.inbox.count ?? 0;
@@ -1243,6 +1252,7 @@ function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; new
   const [sel, setSel] = useState(0);
   const cmds: PaletteItem[] = [
     ...visibleNav().map((n) => ({ label: `Ir a ${n.label}`, hint: isMobile() ? undefined : `g ${n.key}`, run: () => p.go(n.route) })),
+    ...visibleSecondary().map((n) => ({ label: `Ir a ${n.label}`, hint: !isMobile() && n.key ? `g ${n.key}` : undefined, run: () => p.go(n.route) })),
     { label: "Nueva nota", run: p.newNote },
     ...(isMobile() ? [] : [{ label: "Nuevo proyecto", run: p.newProject }, ...(isAdmin() ? [{ label: "Modelo de Kio", run: p.manageAssistant }] : [])]),
     { label: "Abrir diario de hoy", run: p.journal },
@@ -1269,7 +1279,7 @@ function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; new
   const items: PaletteItem[] = [
     ...leading,
     ...hits.map((h) => ({
-      label: h.title, hint: h.type,
+      label: h.title, hint: TYPE_LABEL[h.type] ?? h.type,
       run: () => p.go(h.type === "project" ? `/proyecto/${h.path}` : `/nota/${h.path}`),
       snippet: h.snippet,
     })),
@@ -1325,14 +1335,34 @@ function snippetHtml(s: string): string {
 }
 
 function Help({ onClose }: { onClose(): void }) {
-  const rows: [string, string][] = [
-    [`${MOD} K  ·  /`, "Buscar y comandos"], ["c", "Captura rápida"], ["a", "Hablar con el asistente"], ["f", "Iniciar / terminar foco"],
-    ["g h · a · n · t · p · c · d  ·  b bandeja · g grafo · r propuestas · s ajustes", "Ir a Hoy · Kio · Notas · Tareas · Proyectos · Calendario · Bases (y a Sin organizar, Grafo, Propuestas o Ajustes)"],
-    [`${MOD} Enter (editor)`, "Seguir [[enlace]] o marcar casilla"], [`/ · ${MOD} B · ${MOD} I (editor)`, "Menú de formato · negrita · cursiva"], [`${MOD} S (editor)`, "Guardar ahora (si no, autoguardado)"], ["j · k · Enter · x", "En listas: bajar · subir · abrir · marcar hecha"], ["Esc", "Cerrar"],
+  // Las secciones salen de los mismos atajos que usa el teclado (NAV y SECONDARY) para no quedarse desfasadas.
+  const goRows = [...visibleNav(), ...visibleSecondary()].filter((n) => n.key);
+  const rows: { key: string; keys: preact.ComponentChildren; action: string }[] = [
+    { key: "search", keys: <><kbd>{MOD} K</kbd> · <kbd>/</kbd></>, action: "Buscar y ejecutar comandos" },
+    { key: "capture", keys: <kbd>c</kbd>, action: "Captura rápida" },
+    { key: "assistant", keys: <kbd>a</kbd>, action: "Ir a Kio" },
+    { key: "kio-panel", keys: <kbd>.</kbd>, action: "Abrir o cerrar el panel de Kio" },
+    { key: "focus", keys: <kbd>f</kbd>, action: "Iniciar / terminar foco" },
+    { key: "help", keys: <kbd>?</kbd>, action: "Mostrar esta ayuda" },
+    { key: "close", keys: <kbd>Esc</kbd>, action: "Cerrar ventanas y paneles" },
+    { key: "editor-enter", keys: <><kbd>{MOD} Enter</kbd> <span class="muted">(editor)</span></>, action: "Seguir [[enlace]] o marcar casilla" },
+    { key: "editor-format", keys: <><kbd>/</kbd> · <kbd>{MOD} B</kbd> · <kbd>{MOD} I</kbd> <span class="muted">(editor)</span></>, action: "Menú de formato · negrita · cursiva" },
+    { key: "editor-save", keys: <><kbd>{MOD} S</kbd> <span class="muted">(editor)</span></>, action: "Guardar ahora (si no, autoguardado)" },
+    { key: "list-nav", keys: <><kbd>j</kbd> · <kbd>k</kbd> · <kbd>Enter</kbd> · <kbd>x</kbd></>, action: "En listas: bajar · subir · abrir · marcar hecha" },
   ];
   return (
     <Modal title="Atajos" onClose={onClose}>
-      <table class="keys"><tbody>{rows.map(([k, d]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{d}</td></tr>)}</tbody></table>
+      <div class="eyebrow">Ir a una sección</div>
+      <p class="muted small">Pulsa <kbd>g</kbd> y, en menos de 1,2 s, la tecla del destino.</p>
+      <table class="keys">
+        <tbody>{goRows.map((n) => (
+          <tr key={`g-${n.key}`}><td><kbd>g</kbd> y luego <kbd>{n.key}</kbd></td><td>→ {n.label}</td></tr>
+        ))}</tbody>
+      </table>
+      <div class="eyebrow" style="margin-top: 16px">Atajos directos y del editor</div>
+      <table class="keys">
+        <tbody>{rows.map((r) => <tr key={r.key}><td>{r.keys}</td><td>{r.action}</td></tr>)}</tbody>
+      </table>
       <p class="muted small">Quick (desde cualquier lugar): asigna una tecla de Hyprland a <code>kioku quick</code>.<br />Sintaxis: <code>t tarea !mañana @proyecto p1</code> · <code>d decisión @proyecto</code> · <code>n nota</code></p>
     </Modal>
   );

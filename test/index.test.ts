@@ -185,3 +185,36 @@ test("listNotes con extracto: primera línea útil, sin el título repetido ni m
     assert.equal(ix.listNotes()[0].excerpt, undefined, "sin pedirlo no se calcula");
   } finally { cleanup(); }
 });
+
+test("búsqueda: la coincidencia parcial ignora palabras de una letra y palabras vacías", async () => {
+  const { root, cleanup } = tmpVault({
+    "Notas/Biblioteca técnica.md": "# Biblioteca técnica\nCatálogo de libros con la letra b y la letra a.\n",
+    "Notas/Mapa.md": "# Mapa\nBanderas de b y bahías.\n",
+    "Notas/Saludo.md": "# Saludo\nAlguien dice hola al pasar.\n",
+  });
+  try {
+    const ix = new Index(":memory:");
+    await ix.sync(new Vault(root));
+    assert.deepEqual(ix.search("<b>hola</b>").map((h) => h.path), ["Notas/Saludo.md"], "no completa con la «b» suelta");
+    assert.deepEqual(ix.search("de la").map((h) => h.path), [], "solo palabras vacías: nada");
+    assert.deepEqual(ix.search("a b").map((h) => h.path), [], "solo letras sueltas: nada");
+    assert.ok(ix.search("la biblioteca").some((h) => h.path === "Notas/Biblioteca técnica.md"), "descarta la palabra vacía y busca la útil");
+  } finally { cleanup(); }
+});
+
+test("graph: un foco inexistente o fuera del grafo no devuelve el grafo global", async () => {
+  const { root, cleanup } = tmpVault(FILES);
+  try {
+    const ix = new Index(":memory:");
+    await ix.sync(new Vault(root));
+    const missing = ix.graph({ focus: "Notas/No existe.md" });
+    assert.deepEqual(missing.nodes, []);
+    assert.equal(missing.missing, "note");
+    const outside = ix.graph({ focus: "Proyectos/Kioku.md", types: ["note", "resource"] });
+    assert.deepEqual(outside.nodes, []);
+    assert.equal(outside.missing, "not-in-graph");
+    const local = ix.graph({ focus: "Notas/Arquitectura.md", types: ["note", "resource"], depth: 1 });
+    assert.ok(local.nodes.some((n) => n.path === "Notas/Arquitectura.md"));
+    assert.equal(local.missing, undefined);
+  } finally { cleanup(); }
+});

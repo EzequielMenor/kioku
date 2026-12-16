@@ -30,6 +30,13 @@ test("demo engine: carga datos de prueba ricos para Hoy, Proyectos, Bases, Calen
   assert.ok(graph.nodes.every((n) => n.type === "note" || n.type === "resource"), "el grafo solo incluye notas de conocimiento");
   assert.ok(graph.edges.length >= 8, "grafo con enlaces entre notas");
 
+  const missing = await handleDemoApi<{ nodes: unknown[]; missing?: string }>("GET", `/api/graph?focus=${encodeURIComponent("Notas/No existe.md")}`);
+  assert.deepEqual(missing.nodes, [], "foco inexistente: sin grafo global");
+  assert.equal(missing.missing, "note");
+  const projectOutside = await handleDemoApi<{ nodes: unknown[]; missing?: string }>("GET", `/api/graph?focus=${encodeURIComponent("Proyectos/Lanzamiento de Kioku Cloud.md")}`);
+  assert.deepEqual(projectOutside.nodes, []);
+  assert.equal(projectOutside.missing, "not-in-graph");
+
   const cal = await handleDemoApi<CalendarResponse>("GET", "/api/calendar?from=2026-11-06&to=2026-11-06");
   assert.ok(cal.items.length >= 2, "actividades programadas hoy en el calendario");
   assert.ok(cal.areas.length >= 3, "áreas de color en el calendario");
