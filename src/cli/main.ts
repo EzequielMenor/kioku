@@ -241,7 +241,8 @@ async function main(): Promise<void> {
     }
     case "export": {
       const dest = args[0] ?? die("falta el archivo de destino");
-      exportVault(home, dest);
+      const r = exportVault(home, dest);
+      for (const w of r.warnings) console.warn(`Aviso: ${w}`);
       console.log(`Exportado → ${path.resolve(dest)}`);
       return;
     }

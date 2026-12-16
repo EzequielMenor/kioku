@@ -1,6 +1,8 @@
 // Exportar / restaurar / importar. Principio: el origen de una importación es de SOLO LECTURA.
 import { spawnSync } from "node:child_process";
-import { promises as fs } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdtempSync, mkdirSync, openSync, promises as fs, renameSync, rmSync, statSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { normKey, parseNote } from "./markdown.ts";
 
@@ -9,28 +11,81 @@ function inside(child: string, parent: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-/** Copia de seguridad completa (.tar.gz) sin el índice derivado: se reconstruye al restaurar. */
-export function exportVault(home: string, dest: string): { bytes: number } {
+/** Comprime en streaming un archivo .tar existente a .tar.gz mediante proceso externo (soporta archivos > 2 GiB sin cargarlos en RAM). */
+export function compressTarFile(src: string, dest: string): void {
+  const d = path.resolve(dest);
+  mkdirSync(path.dirname(d), { recursive: true });
+  const stage = path.join(path.dirname(d), `.${path.basename(d)}.${process.pid}.${Date.now()}.tmp`);
+  const outFd = openSync(stage, "w", 0o600);
+  let r: ReturnType<typeof spawnSync>;
+  try {
+    r = spawnSync("gzip", ["-n", "-c", src], { stdio: ["ignore", outFd, "pipe"], encoding: "utf8" });
+  } finally {
+    closeSync(outFd);
+  }
+  if (r.status !== 0) {
+    rmSync(stage, { force: true });
+    throw new Error(`gzip falló: ${r.stderr || r.error?.message || `código ${String(r.status)}`}`);
+  }
+  renameSync(stage, d);
+}
+
+/** Copia de seguridad completa (.tar.gz) sin el índice derivado y con instantánea consistente de memory.db. */
+export function exportVault(home: string, dest: string): { bytes: number; warnings: string[] } {
   const h = path.resolve(home);
   const d = path.resolve(dest);
   if (inside(d, h)) throw new Error("El destino no puede estar dentro del vault");
-  const r = spawnSync(
-    "tar",
-    [
-      "-czf", d,
-      "--exclude=.kioku/index.db", "--exclude=.kioku/index.db-wal", "--exclude=.kioku/index.db-shm",
-      "--exclude=.kioku/device-credentials.json", "--exclude=.kioku/device-credentials.json.*.tmp",
-      "--exclude=.kioku/runtime.json", "--exclude=.kioku/daemon.log", "--exclude=.kioku/secret", "--exclude=.kioku/secret-mobile", "--exclude=.kioku/secret-companion",
-      // Hermes: la memoria y las sesiones viajan; credenciales, cachés y logs no.
-      ...["hermes", "hermes-mobile", "hermes-mobile/*"].flatMap((dir) =>
-        ["auth.json", "auth.lock", ".env", "config.yaml", "logs", "cache", "image_cache", "audio_cache", "sandboxes"].map((x) => `--exclude=.kioku/${dir}/${x}`)),
-      "--exclude=.kioku/docker-runs",
-      "-C", path.dirname(h), path.basename(h),
-    ],
-    { encoding: "utf8" },
-  );
-  if (r.status !== 0) throw new Error(`tar falló: ${r.stderr}`);
-  return { bytes: 0 };
+  const base = path.basename(h);
+  const warnings: string[] = [];
+  const excludes = [
+    "--exclude=.kioku/index.db", "--exclude=.kioku/index.db-wal", "--exclude=.kioku/index.db-shm",
+    "--exclude=.kioku/memory.db", "--exclude=.kioku/memory.db-wal", "--exclude=.kioku/memory.db-shm", "--exclude=.kioku/memory.db-journal",
+    "--exclude=.kioku/device-credentials.json", "--exclude=.kioku/device-credentials.json.*.tmp",
+    "--exclude=.kioku/runtime.json", "--exclude=.kioku/daemon.log", "--exclude=.kioku/secret", "--exclude=.kioku/secret-mobile", "--exclude=.kioku/secret-companion",
+    // Hermes: la memoria y las sesiones viajan; credenciales, cachés y logs no.
+    ...["hermes", "hermes-mobile", "hermes-mobile/*"].flatMap((dir) =>
+      ["auth.json", "auth.lock", ".env", "config.yaml", "logs", "cache", "image_cache", "audio_cache", "sandboxes"].map((x) => `--exclude=.kioku/${dir}/${x}`)),
+    "--exclude=.kioku/docker-runs",
+  ];
+  const liveMemoryDb = path.join(h, ".kioku", "memory.db");
+  if (!existsSync(liveMemoryDb)) {
+    const r = spawnSync("tar", ["-czf", d, ...excludes, "-C", path.dirname(h), base], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`tar falló: ${r.stderr}`);
+    return { bytes: statSync(d).size, warnings };
+  }
+
+  const tmp = mkdtempSync(path.join(os.tmpdir(), "kioku-export-"));
+  try {
+    const tarFile = path.join(tmp, "vault.tar");
+    const r1 = spawnSync("tar", ["-cf", tarFile, ...excludes, "-C", path.dirname(h), base], { encoding: "utf8" });
+    if (r1.status !== 0) throw new Error(`tar falló: ${r1.stderr}`);
+
+    const snapDir = path.join(tmp, "snap", base, ".kioku");
+    mkdirSync(snapDir, { recursive: true });
+    const snapDb = path.join(snapDir, "memory.db");
+    try {
+      const db = new DatabaseSync(liveMemoryDb, { readOnly: true });
+      try {
+        db.exec("PRAGMA busy_timeout = 3000;");
+        db.prepare("VACUUM INTO ?").run(snapDb);
+      } finally {
+        db.close();
+      }
+    } catch {
+      rmSync(snapDb, { force: true });
+      copyFileSync(liveMemoryDb, snapDb);
+      warnings.push("No se pudo hacer instantánea consistente de .kioku/memory.db (archivo dañado o ilegible): se incluyó el archivo original sin modificar.");
+    }
+    chmodSync(snapDb, 0o600);
+
+    const r2 = spawnSync("tar", ["-rf", tarFile, "-C", path.join(tmp, "snap"), path.posix.join(base, ".kioku", "memory.db")], { encoding: "utf8" });
+    if (r2.status !== 0) throw new Error(`tar falló: ${r2.stderr}`);
+
+    compressTarFile(tarFile, d);
+    return { bytes: statSync(d).size, warnings };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 /** Restaura en una carpeta vacía o inexistente. Nunca sobrescribe. */
