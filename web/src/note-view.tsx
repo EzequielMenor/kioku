@@ -1,4 +1,5 @@
 import { Popover } from "./popover.tsx";
+import { RowMenu } from "./row-menu.tsx";
 import { askConfirm } from "./dialogs.tsx";
 import { isMobile } from "./role.ts";
 import { Fragment } from "preact";
@@ -587,10 +588,15 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
               </Popover>
             )}
             <div class="crumbs" title={path}>{folderCrumb(path)}</div>
-            {canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}
-            {n && <button type="button" class="mini danger" title="Mover a la papelera" onClick={() => void trash()}>Mover a la papelera</button>}
           </div>
-          <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>
+          <div class="note-head-right">
+            <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>
+            {n && <RowMenu label="Opciones de la nota" items={[
+              canRename && { label: "Renombrar o mover", icon: "edit", run: () => setRenaming(true) },
+              { label: "Ver en el grafo", icon: "graph", run: () => go(`/grafo/${path}`) },
+              !embedded && { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trash() },
+            ]} />}
+          </div>
         </header>
         {n && needsTitleHeading(info?.text ?? "", n.title) && !isUntitledPath(path) && <h1 class="note-title">{n.title}</h1>}
         {renaming && n && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleRename} />}
@@ -665,15 +671,12 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
                 <ChipListEditor items={aliases} placeholder="+ alias" ariaLabel="Añadir alias" onSave={(next) => setProp({ aliases: next })} />
                 <label class="more-label">Propiedad nueva</label>
                 <AddProp setProp={setProp} />
-                {canRename && <button type="button" class="link small" onClick={() => setRenaming(true)}>Renombrar o mover archivo →</button>}
-                {!isMobile() && <button type="button" class="link small danger-link" onClick={() => void trash()}>Mover a la papelera</button>}
               </details>
             )}
             {n.type === "project" && !embedded && <button class="link" onClick={() => go(`/proyecto/${path}`)}>Abrir panel del proyecto →</button>}
           </section>
         )}
         <KioNoteActions path={path} go={go} beforeAsk={async () => { if (s.current.dirty) await save(); }} />
-        <section><button class="link" onClick={() => go(`/grafo/${path}`)}>Ver grafo local →</button></section>
         <LinkList title="Enlaces entrantes" empty="Nadie enlaza aquí todavía." items={info?.backlinks ?? []} go={go} />
         <section>
           <h3>Enlaces salientes</h3>

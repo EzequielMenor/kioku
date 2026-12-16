@@ -27,6 +27,6 @@ test("nota: selector de un toque con nombres y opción sin prioridad, guardado n
 
 test("captura rápida conserva el atajo y orden de tareas conserva prioridad numérica", () => {
   assert.match(src("quick.tsx"), /@proyecto  p1/);
-  assert.match(src("app.tsx"), /\(a\.priority \?\? 9\) - \(b\.priority \?\? 9\)/);
+  assert.match(src("task-groups.ts"), /\(a\.priority \?\? 9\) - \(b\.priority \?\? 9\)/);
   assert.match(src("task-views.tsx"), /\(a\.priority \?\? 9\) - \(b\.priority \?\? 9\)/);
 });

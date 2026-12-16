@@ -8,7 +8,9 @@ import { HeaderMenu } from "./db-header-menu.tsx";
 import type { HeaderMenuCtx } from "./db-header-menu.tsx";
 import type { Result } from "./db-common.ts";
 import { editSchema } from "./db-schema.ts";
+import { draftAbout } from "./kio-draft.ts";
 import { optionClass } from "./option-colors.ts";
+import { RowMenu, type MenuItem } from "./row-menu.tsx";
 import type { Column, ResultRow, View } from "./types.ts";
 
 /* ───────────────────────── vistas ───────────────────────── */
@@ -86,6 +88,12 @@ function CompactPropCell({ col, row, setCell, menu }: { col: Column; row: Result
   return <Cell col={col} row={row} setCell={setCell} menu={menu} emptyLabel={interactive ? `+ ${label(col.key)}` : undefined} />;
 }
 
+const rowItems = (r: ResultRow, onDelete: (path: string, title: string) => void): MenuItem[] => [
+  { label: "Abrir nota", icon: "open", run: () => { location.hash = `/nota/${enc(r.path)}`; } },
+  { label: "Preguntar a Kio", icon: "kio", run: () => { draftAbout(r.path); location.hash = "/asistente"; } },
+  { label: "Mover a la papelera", icon: "trash", danger: true, run: () => onDelete(r.path, r.title) },
+];
+
 /** `menu` es null en el rol móvil: allí la cabecera solo ordena y la estructura no se edita. */
 export function Table({ res, view, sortBy, setCell, menu, addRow, onDeleteRow }: { res: Result; view: View; sortBy(k: string): void; setCell: SetCell; menu: HeaderMenuCtx | null; addRow?: AddRowFn; onDeleteRow?: (path: string, title: string) => void }) {
   const cur = view.sort[0];
@@ -108,7 +116,7 @@ export function Table({ res, view, sortBy, setCell, menu, addRow, onDeleteRow }:
           {rowsOf.map((g) => (
             <>
               {res.groups && <tr class="grouprow" key={`g:${g.key}`}><td colSpan={res.columns.length + (actions ? 1 : 0)}>{g.key || "Sin valor"} <span class="muted">{g.rows.length}</span></td></tr>}
-              {g.rows.map((r) => <tr key={`${g.key}:${r.path}`}>{res.columns.map((c) => <td key={c.key}><Cell col={c} row={r} setCell={setCell} menu={menu} /></td>)}{actions && <td>{onDeleteRow && <button type="button" class="mini danger" title={`Mover «${r.title}» a la papelera`} onClick={() => onDeleteRow(r.path, r.title)}>Borrar</button>}</td>}</tr>)}
+              {g.rows.map((r) => <tr key={`${g.key}:${r.path}`}>{res.columns.map((c) => <td key={c.key}><Cell col={c} row={r} setCell={setCell} menu={menu} /></td>)}{actions && <td class="col-more">{onDeleteRow && <RowMenu label={`Opciones de «${r.title}»`} items={rowItems(r, onDeleteRow)} />}</td>}</tr>)}
             </>
           ))}
         </tbody>
@@ -136,7 +144,7 @@ export function List({ res, setCell, menu, addRow, onDeleteRow }: { res: Result;
           <a href={`#/nota/${enc(r.path)}`}>{r.title}</a>
           <div class="dblist-props">
             {rest.map((c) => <CompactPropCell key={c.key} col={c} row={r} setCell={setCell} menu={menu} />)}
-            {onDeleteRow && <button type="button" class="mini danger" title={`Mover «${r.title}» a la papelera`} onClick={() => onDeleteRow(r.path, r.title)}>Borrar</button>}
+            {onDeleteRow && <RowMenu label={`Opciones de «${r.title}»`} items={rowItems(r, onDeleteRow)} />}
           </div>
         </li>
       ))}
@@ -248,14 +256,12 @@ export function Board({ res, view, available, edit, setCell, menu, addRow, onDel
             {items.map((r) => (
               <article key={r.path} class="kcard" draggable={movable} onDragStart={(e) => e.dataTransfer?.setData("text/plain", r.path)}>
                 <a href={`#/nota/${enc(r.path)}`}>{r.title}</a>
+                <RowMenu label={`Mover «${r.title}» y más opciones`} items={[
+                  ...(movable ? lanes.filter((l) => l !== lane && l !== "").map((l) => ({ label: `Mover a «${l}»`, icon: "chevron" as const, run: () => setCell(r, group, laneValue(col?.type, l)) })) : []),
+                  ...(onDeleteRow ? rowItems(r, onDeleteRow) : []),
+                ]} />
                 <div class="meta">
                   {rest.map((c) => <CompactPropCell key={c.key} col={c} row={r} setCell={setCell} menu={menu} />)}
-                  {movable && (
-                    <select class="cell-select kmove" value={lane} aria-label={`Mover «${r.title}»`} onChange={(e) => setCell(r, group, laneValue(col?.type, e.currentTarget.value))}>
-                      {lanes.filter((l) => l !== "" || lane === "").map((l) => <option key={l} value={l}>{l || "Sin valor"}</option>)}
-                    </select>
-                  )}
-                  {onDeleteRow && <button type="button" class="mini danger" title={`Mover «${r.title}» a la papelera`} onClick={() => onDeleteRow(r.path, r.title)}>Borrar</button>}
                 </div>
               </article>
             ))}

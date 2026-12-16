@@ -17,7 +17,7 @@ import { enableDemoMode, handleDemoApi, isDemoMode, onDemoChange, resetDemoState
 import { askConfirm, askText } from "./dialogs.tsx";
 import { WorkspaceDialog } from "./workspace-dialog.tsx";
 import { CaptureOverlay } from "./capture-overlay.tsx";
-import { useApi, useRevision, useRoute } from "./hooks.ts";
+import { useApi, useMedia, useRevision, useRoute } from "./hooks.ts";
 import { GraphView } from "./graph.tsx";
 import { DemoBar, LandingView } from "./landing.tsx";
 import { extractKey } from "./pairing.ts";
@@ -37,9 +37,15 @@ import { OpView } from "./proposal-ops.tsx";
 import { currentState, disablePush, enablePush, type PushState } from "./push.ts";
 import { TaskForm } from "./task-form.tsx";
 import { TaskBoard, TaskTable } from "./task-views.tsx";
+import { groupOpenTasks } from "./task-groups.ts";
+import { ItemPanel } from "./item-panel.tsx";
+import { RowMenu } from "./row-menu.tsx";
+import { LineIcon, type IconName } from "./icons.tsx";
+import { draftAbout } from "./kio-draft.ts";
 import type {
   CalendarEntry, CalendarResponse, CaptureResult, FocusState, NoteListItem, Proposal, ResumeCard, SearchHit, TaskRow, TodayView,
 } from "./types.ts";
+import "./desktop.css"; // la última: afina en escritorio lo que definen las demás
 
 type Go = (route: string) => void;
 type Toast = { text: string; error?: boolean; action?: { label: string; run(): void } };
@@ -71,6 +77,11 @@ const NAV: { route: string; label: string; key: string; icon: string }[] = [
   { route: "/calendario", label: "Calendario", key: "c", icon: "calendario" },
   { route: "/bases", label: "Bases", key: "d", icon: "bases" },
 ];
+/** Barra lateral: primero lo de cada día, en el mismo orden que las pestañas del iPhone; después, lo que organiza el resto. */
+const SIDE_GROUPS: { label: string | null; routes: string[] }[] = [
+  { label: null, routes: ["/hoy", "/notas", "/asistente", "/tareas", "/calendario"] },
+  { label: "Organizar", routes: ["/proyectos", "/bases"] },
+];
 /** Pantallas que viven dentro de una sección: siguen teniendo ruta y atajo «g …», pero no ocupan sitio en el menú. */
 const SECONDARY: { route: string; key: string }[] = [
   { route: "/bandeja", key: "b" }, { route: "/grafo", key: "g" }, { route: "/propuestas", key: "r" }, { route: "/ajustes", key: "s" },
@@ -84,6 +95,7 @@ const visibleNav = () => NAV.filter((n) => !(isMobile() && MOBILE_HIDDEN.has(n.r
 const enc = (p: string) => encodeURI(p);
 const localToday = () => new Date().toLocaleDateString("sv"); // YYYY-MM-DD en hora local
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function relDate(d: string | null, today?: string): string {
@@ -130,6 +142,9 @@ function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [overlay, setOverlay] = useState<null | "palette" | "capture" | "capture-task" | "help" | "context" | "endfocus" | "more" | "assistant-management">(null);
   const [ctxPath, setCtxPath] = useState<string | null>(null);
+  const [item, setItem] = useState<string | null>(null); // elemento abierto en la ficha lateral (solo escritorio)
+  const wide = useMedia("(min-width: 721px)");
+  useEffect(() => setItem(null), [route, wide]);
   useEffect(() => {
     const open = () => { if (isAdmin()) setOverlay("assistant-management"); };
     window.addEventListener(MANAGE_KIO_EVENT, open);
@@ -197,6 +212,7 @@ function App() {
       const t = e.target as HTMLElement;
       const typing = t.closest("input, textarea, select, .cm-editor");
       if (e.key === "Escape" && overlay) { setOverlay(null); return; }
+      if (e.key === "Escape" && item && !document.querySelector(".scrim, dialog[open]")) { setItem(null); return; }
       if (typing || e.ctrlKey || e.metaKey || e.altKey || overlay) return;
       if (g && Date.now() - g < 1200) {
         const hit = [...visibleNav(), ...SECONDARY].find((n) => n.key === e.key);
@@ -222,6 +238,8 @@ function App() {
       say("Foco iniciado. Lo que captures quedará aparcado hasta terminar.");
     });
   };
+
+  const startFocus = (taskPath: string) => void guard(async () => { await api("POST", "/api/focus/start", { taskPath }); say("Foco iniciado."); });
 
   const openContext = (path: string) => { setCtxPath(path); setOverlay("context"); };
 
@@ -253,6 +271,7 @@ function App() {
     return <LockedScreen />;
   }
 
+  const openItem = mobile || !wide ? undefined : setItem; // en el móvil o en una ventana muy estrecha no hay sitio al lado: se abre la nota o el formulario
   let view;
   const [head, ...rest] = route.split("/").filter(Boolean);
   const arg = rest.join("/");
@@ -260,8 +279,8 @@ function App() {
     case "bandeja": view = <InboxView rev={rev} go={setRoute} say={say} guard={guard} />; break;
     case "papelera": view = <TrashView rev={rev} guard={guard} say={say} />; break;
     case "proyectos": view = <ProjectsView rev={rev} go={setRoute} onNew={() => newNote("project")} />; break;
-    case "proyecto": view = <ProjectView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} focus={focus} onContext={openContext} />; break;
-    case "tareas": view = <TasksView rev={rev} go={setRoute} guard={guard} say={say} today={counts?.date} />; break;
+    case "proyecto": view = <ProjectView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} focus={focus} onContext={openContext} openItem={openItem} item={item} />; break;
+    case "tareas": view = <TasksView rev={rev} go={setRoute} guard={guard} say={say} today={counts?.date} openItem={openItem} item={item} onFocus={focus?.active ? undefined : startFocus} />; break;
     case "calendario": view = <CalendarView rev={rev} guard={guard} say={say} />; break;
     case "notas": view = <NotesView rev={rev} go={setRoute} guard={guard} say={say} onNew={(tp, folder) => newNote(tp, folder)} onJournal={() => void openJournal()} />; break;
     case "bases": view = arg ? <DatabaseView key={arg} path={arg} rev={rev} go={setRoute} guard={guard} say={say} /> : <DatabasesList rev={rev} go={setRoute} guard={guard} />; break;
@@ -270,7 +289,7 @@ function App() {
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
     case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} focusConnections={head === "conexiones"}><ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView></SettingsView>; break;
     case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} />; break;
-    default: view = <TodayScreen onCreateTask={() => setOverlay("capture-task")} rev={rev} go={setRoute} guard={guard} say={say} />;
+    default: view = <TodayScreen onCreateTask={() => setOverlay("capture-task")} rev={rev} go={setRoute} guard={guard} say={say} openItem={openItem} item={item} />;
   }
   const activeRoute = head ? SECTION_OF[head] ?? `/${head}` : "/hoy";
   const inbox = counts?.inbox.count ?? 0;
@@ -285,18 +304,25 @@ function App() {
     <div class="shell">
       <nav class="sidebar" aria-label="Navegación">
         <div class="brand"><Seal />Kioku</div>
-        {visibleNav().map((n) => (
-          <a key={n.route} href={`#${n.route}`} class={activeRoute === n.route ? "active" : ""}>
-            <Icon name={n.icon} /><span>{n.label}</span>
-            {n.route === "/notas" && counts && counts.inbox.count > 0 && <b class="badge" title="Sin organizar">{counts.inbox.count}</b>}
-            {n.route === "/asistente" && counts && counts.proposals > 0 && <b class="badge" title="Propuestas por revisar">{counts.proposals}</b>}
-          </a>
+        <button class="side-new" onClick={() => setOverlay("capture")}><LineIcon name="edit" /><span>Anotar</span><kbd>c</kbd></button>
+        <button class="side-search" onClick={() => setOverlay("palette")}><LineIcon name="search" /><span>Buscar</span><kbd>{MOD} K</kbd></button>
+        {SIDE_GROUPS.map((g) => (
+          <div key={g.label ?? "dia"} class="side-group" role="group" aria-label={g.label ?? "Cada día"}>
+            {g.label && <div class="side-label" aria-hidden="true">{g.label}</div>}
+            {g.routes.map((r) => visibleNav().find((n) => n.route === r)).filter((n) => !!n).map((n) => (
+              <a key={n.route} href={`#${n.route}`} class={activeRoute === n.route ? "active" : ""} aria-current={activeRoute === n.route ? "page" : undefined}>
+                <Icon name={n.icon} /><span>{n.label}</span>
+                {n.route === "/notas" && counts && counts.inbox.count > 0 && <b class="badge" title="Sin organizar">{counts.inbox.count}</b>}
+                {n.route === "/asistente" && counts && counts.proposals > 0 && <b class="badge" title="Propuestas por revisar">{counts.proposals}</b>}
+              </a>
+            ))}
+          </div>
         ))}
         <div class="spacer" />
-        <button class="side-btn" onClick={() => setOverlay("capture")}>Capturar <kbd>c</kbd></button>
-        <button class="side-btn" onClick={() => setOverlay("palette")}>Buscar <kbd>{MOD} K</kbd></button>
-        <a href="#/conexiones" class={`side-link ${head === "conexiones" ? "active" : ""}`}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg><span>Conexiones y sincronización</span></a>
-        <a href="#/ajustes" class={`side-link ${activeRoute === "/ajustes" && head !== "conexiones" ? "active" : ""}`}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg><span>Ajustes</span></a>
+        <div class="side-foot">
+          <a href="#/ajustes" class={`side-link ${activeRoute === "/ajustes" && head !== "conexiones" ? "active" : ""}`}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg><span>Ajustes</span></a>
+          <a href="#/conexiones" class={`side-link side-conn ${head === "conexiones" ? "active" : ""}`} title="Conexiones y sincronización"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg><span class="sr-only">Conexiones y sincronización</span></a>
+        </div>
       </nav>
       <div class="content">
         {demo && <DemoBar onReset={() => { resetDemoState(); say("Datos de prueba restaurados."); }} onLanding={() => setRoute("/inicio")} />}
@@ -304,6 +330,8 @@ function App() {
         {focus?.active && !mobile && <FocusBar focus={focus} onEnd={() => setOverlay("endfocus")} go={setRoute} />}
         <main class={sectionClass}>{mobile && !off.online && <div class="offline-bar" role="status">{off.lastSync ? `Sin conexión · datos de ${formatAgo(off.lastSync, Date.now())}` : "Sin conexión · aún sin copia"}</div>}{tabs && <SectionTabs tabs={tabs} active={subRoute!} />}{view}</main>
       </div>
+      {item && openItem && <ItemPanel key={item} path={item} rev={rev} today={counts?.date ?? localToday()} go={setRoute} guard={guard} say={say} onClose={() => setItem(null)}
+        onFocus={focus?.active ? undefined : startFocus} onToggle={(t) => void (t.status === "done" ? guard(() => setTaskStatus(t.path, "todo")) : completeTask(t, guard))} />}
 
       <BottomNav active={activeRoute} pending={off.pending + off.failed + off.mutations} proposals={counts?.proposals ?? 0} onMore={() => setOverlay("more")} />
       {overlay === "more" && <MoreSheet onCapture={() => setOverlay("capture")} onClose={() => setOverlay(null)} onSearch={() => setOverlay("palette")} onJournal={() => { setOverlay(null); void openJournal(); }} />}
@@ -381,34 +409,44 @@ async function completeTask(t: { path: string; title: string; status: TaskStatus
   if (ok) toastApi?.({ text: `Hecha: ${t.title.length > 40 ? t.title.slice(0, 40) + "…" : t.title}`, action: { label: "Deshacer", run: () => void guard(() => setTaskStatus(t.path, before)) } });
 }
 
-/** `compact`: la fecha ya la dice el grupo (Hoy, Próximas…), así que solo se repite si está vencida. */
-function TaskLine({ t, today, go, guard, onFocus, onEdit, onDelete, compact }: { t: TaskRow; today?: string; go: Go; guard: Guard; onFocus?: () => void; onEdit?: (path: string) => void; onDelete?: () => void; compact?: boolean }) {
+/** Lo que una fila deja hacer sin abrirla, además de lo propio de cada lista. */
+const commonActions = (path: string, go: Go) => [
+  { label: "Abrir nota", icon: "open" as const, run: () => go(`/nota/${path}`) },
+  { label: "Preguntar a Kio", icon: "kio" as const, run: () => { draftAbout(path); go("/asistente"); } },
+];
+/** Clic en el hueco de una fila = clic en su título; los controles y enlaces de dentro hacen lo suyo. */
+const rowClick = (open?: () => void) => open && ((e: MouseEvent) => { if (!(e.target as HTMLElement).closest("a, button, input, select") && !getSelection()?.toString()) open(); });
+
+/** `compact`: la fecha ya la dice el grupo (Hoy, Sin fecha…), así que solo se repite si está vencida. */
+function TaskLine({ t, today, go, guard, onFocus, onEdit, onDelete, compact, selected }: { t: TaskRow; today?: string; go: Go; guard: Guard; onFocus?: () => void; onEdit?: (path: string) => void; onDelete?: () => void; compact?: boolean; selected?: boolean }) {
   const done = t.status === "done" || t.status === "dropped";
   const overdue = !!t.due && !!today && t.due < today && !done;
   return (
-    <li class={`task ${done ? "is-done" : ""}`}>
+    <li class={`task ${done ? "is-done" : ""} ${selected ? "is-open" : ""}`} onClick={rowClick(onEdit && (() => onEdit(t.path)))}>
       <input type="checkbox" checked={t.status === "done"} aria-label={`Marcar «${t.title}» como hecha`}
         onChange={(e) => void (e.currentTarget.checked ? completeTask(t, guard) : guard(() => setTaskStatus(t.path, "todo")))} />
       <a class="ttitle" href={`#/nota/${enc(t.path)}`} onClick={onEdit && ((e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onEdit(t.path); } })}>{t.title}</a>
-      {t.status === "doing" && <span class="chip accent">en curso</span>}
-      {t.priority && (!isMobile() || t.priority === 1) && <span class="chip">{priorityLabel(t.priority)}</span>}
+      {t.priority && (!isMobile() || t.priority === 1) && <span class={`chip prio prio-${t.priority}`}>{priorityLabel(t.priority)}</span>}
       {t.due && !(compact && !overdue) && <span class={`chip ${overdue ? "bad" : ""}`}>{relDate(t.due, today)}</span>}
       {t.projectPath && <a class="chip link" href={`#/proyecto/${enc(t.projectPath)}`}>{t.projectTitle}</a>}
-      {onFocus && !done && <button class="mini" onClick={onFocus} title="Empezar foco">▶</button>}
-      {onDelete && <button class="mini danger" onClick={onDelete} title="Mover a la papelera" aria-label={`Borrar «${t.title}»`}>Borrar</button>}
+      <RowMenu label={`Opciones de «${t.title}»`} items={[
+        onFocus && !done && { label: "Empezar foco", icon: "focus", run: onFocus },
+        ...commonActions(t.path, go),
+        onDelete && { label: "Mover a la papelera", icon: "trash", danger: true, run: onDelete },
+      ]} />
     </li>
   );
 }
 
-/** Móvil: lo que hay hoy en el calendario, para ver el día de un vistazo sin abrir Calendario. Sin actividades no ocupa sitio. */
-function TodayAgenda({ date, rev }: { date: string; rev: number }) {
+/** Lo que hay hoy en el calendario, para ver el día de un vistazo sin abrir Calendario. Sin actividades no ocupa sitio, salvo con `quiet`, que lo dice. */
+function TodayAgenda({ date, rev, quiet }: { date: string; rev: number; quiet?: boolean }) {
   const { data } = useApi<CalendarResponse>(`/api/calendar?from=${date}&to=${date}`, rev);
   const items = (data?.items ?? []).filter((i) => i.start.slice(0, 10) <= date && i.end.slice(0, 10) >= date).sort((a, b) => a.start.localeCompare(b.start));
-  if (!items.length) return null;
+  if (!items.length) return quiet && data ? <section><h2 class="sec">Agenda de hoy <a class="small" href="#/calendario">Abrir</a></h2><p class="side-empty">Día tranquilo: no hay nada en el calendario.</p></section> : null;
   const when = (i: CalendarEntry) => (i.start.slice(0, 10) < date ? "desde ayer" : i.start.slice(11));
   return (
     <section>
-      <h2 class="sec">Agenda de hoy</h2>
+      <h2 class="sec">Agenda de hoy{quiet && <a class="small" href="#/calendario">Abrir</a>}</h2>
       <ul class="agenda">
         {items.map((i) => (
           <li key={i.path} class={`st-${i.state}`}>
@@ -420,47 +458,101 @@ function TodayAgenda({ date, rev }: { date: string; rev: number }) {
   );
 }
 
-function TodayScreen({ rev, go, guard, say, onCreateTask }: { onCreateTask(): void; rev: number; go: Go; guard: Guard; say: Say }) {
+function TodayScreen({ rev, go, guard, say, onCreateTask, openItem, item }: { onCreateTask(): void; rev: number; go: Go; guard: Guard; say: Say; openItem?: (path: string) => void; item: string | null }) {
   const { data: t, error } = useApi<TodayView>("/api/today", rev);
   if (error) return <div class="empty">No se pudo cargar: {error}</div>;
   if (!t) return <div class="empty muted">Cargando…</div>;
   const start = (path: string) => guard(async () => { await api("POST", "/api/focus/start", { taskPath: path }); say("Foco iniciado."); });
   const nothing = !t.suggestion && t.resume.length === 0 && t.inbox.count === 0;
   const mobile = isMobile();
+  const next = t.suggestion?.task;
+  const nextStep = next ? (
+    <section class="card next">
+      <div class="eyebrow">Siguiente paso</div>
+      <h2><a href={`#/nota/${enc(next.path)}`} onClick={openItem && ((e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); openItem(next.path); })}>{next.title}</a></h2>
+      {mobile ? (
+        <div class="meta">
+          {next.projectTitle && <a class="chip link" href={`#/proyecto/${enc(next.projectPath!)}`}>{next.projectTitle}</a>}
+          {t.suggestion!.reasons.map((r) => <span class="chip" key={r}>{r}</span>)}
+        </div>
+      ) : (
+        <p class="next-why">
+          {next.projectTitle && <a href={`#/proyecto/${enc(next.projectPath!)}`}>{next.projectTitle}</a>}
+          {t.suggestion!.reasons.length > 0 && <span>{capitalize(t.suggestion!.reasons.join(" · "))}</span>}
+        </p>
+      )}
+      <div class="row">
+        {!t.focus.active && !mobile && <button class="primary" onClick={() => void start(next.path)}>Empezar foco</button>}
+        <button onClick={() => void completeTask(next, guard)}>Ya está hecha</button>
+      </div>
+      {t.alternatives.length > 0 && (
+        <details>
+          <summary>Otras opciones ({t.alternatives.length})</summary>
+          <ul class="tasks">
+            {t.alternatives.map((a) => <TaskLine key={a.task.path} t={a.task} today={t.date} go={go} guard={guard} onEdit={openItem} selected={item === a.task.path} onFocus={t.focus.active || mobile ? undefined : () => void start(a.task.path)} onDelete={() => void trashNote(a.task.path, a.task.title, guard, say)} />)}
+          </ul>
+        </details>
+      )}
+    </section>
+  ) : (
+    <section class="card welcome">
+      <h2>{nothing ? "Empieza por aquí" : "Tu próxima tarea"}</h2>
+      <p class="muted">{nothing
+        ? "Puedes convertir tus ideas guardadas en notas o tareas. Si ya sabes qué tienes que hacer, crea una tarea directamente."
+        : "Puedes apuntar una tarea en cuanto sepas qué quieres hacer."}</p>
+      <button onClick={onCreateTask}>Crear una tarea</button>
+    </section>
+  );
+  const resume = t.resume.length > 0 && (
+    <section>
+      <h2 class="sec">Retomar</h2>
+      <div class="grid">
+        {t.resume.map((r) => <ResumeTile key={r.project.path} r={r} go={go} />)}
+      </div>
+    </section>
+  );
+
+  // Escritorio: a la izquierda lo que toca hacer; a la derecha el resto del día de un vistazo. En ventanas estrechas, una columna.
+  if (!mobile) return (
+    <div class="page today">
+      <h1><time dateTime={t.date}>{capitalize(humanDay(t.date))}</time></h1>
+      <div class="today-cols">
+        <div class="today-main">
+          <KioBox rev={rev} say={say} />
+          {nextStep}
+          {resume}
+          <KioRecent rev={rev} say={say} />
+        </div>
+        <aside class="today-side" aria-label="El resto del día">
+          <TodayAgenda date={t.date} rev={rev} quiet />
+          {(t.overdue > 0 || t.proposals > 0) && (
+            <section>
+              <h2 class="sec">Pendiente</h2>
+              <ul class="side-list">
+                {t.overdue > 0 && <SideRow href="#/tareas" icon="alert" bad text={plural(t.overdue, "tarea vencida", "tareas vencidas")} />}
+                {t.proposals > 0 && <SideRow href="#/propuestas" icon="spark" text={plural(t.proposals, "propuesta por revisar", "propuestas por revisar")} />}
+              </ul>
+            </section>
+          )}
+          {t.inbox.count > 0 && (
+            <section>
+              <h2 class="sec">Sin organizar <a class="small" href="#/bandeja">{t.inbox.count > t.inbox.items.length ? `Ver las ${t.inbox.count}` : "Ver todo"}</a></h2>
+              <ul class="side-list">
+                {t.inbox.items.map((i) => <SideRow key={i.path} href={`#/nota/${enc(i.path)}`} icon="inbox" text={i.title} on={item === i.path} open={openItem && (() => openItem(i.path))} />)}
+              </ul>
+            </section>
+          )}
+          <HabitsToday rev={rev} />
+        </aside>
+      </div>
+    </div>
+  );
+
   return (
     <div class="page narrow">
       <h1>Hoy <span class="muted date"><time dateTime={t.date}>{humanDay(t.date)}</time></span></h1>
       <KioBox rev={rev} say={say} />
-      {t.suggestion ? (
-        <section class="card next">
-          <div class="eyebrow">Siguiente paso</div>
-          <h2><a href={`#/nota/${enc(t.suggestion.task.path)}`}>{t.suggestion.task.title}</a></h2>
-          <div class="meta">
-            {t.suggestion.task.projectTitle && <a class="chip link" href={`#/proyecto/${enc(t.suggestion.task.projectPath!)}`}>{t.suggestion.task.projectTitle}</a>}
-            {t.suggestion.reasons.map((r) => <span class="chip" key={r}>{r}</span>)}
-          </div>
-          <div class="row">
-            {!t.focus.active && !mobile && <button class="primary" onClick={() => void start(t.suggestion!.task.path)}>Empezar foco</button>}
-            <button onClick={() => void completeTask(t.suggestion!.task, guard)}>Ya está hecha</button>
-          </div>
-          {t.alternatives.length > 0 && (
-            <details>
-              <summary>Otras opciones ({t.alternatives.length})</summary>
-              <ul class="tasks">
-                {t.alternatives.map((a) => <TaskLine key={a.task.path} t={a.task} today={t.date} go={go} guard={guard} onFocus={t.focus.active || mobile ? undefined : () => void start(a.task.path)} onDelete={() => void trashNote(a.task.path, a.task.title, guard, say)} />)}
-              </ul>
-            </details>
-          )}
-        </section>
-      ) : (
-        <section class="card welcome">
-          <h2>{nothing ? "Empieza por aquí" : "Tu próxima tarea"}</h2>
-          <p class="muted">{nothing
-            ? "Puedes convertir tus ideas guardadas en notas o tareas. Si ya sabes qué tienes que hacer, crea una tarea directamente."
-            : "Puedes apuntar una tarea en cuanto sepas qué quieres hacer."}</p>
-          <button onClick={onCreateTask}>Crear una tarea</button>
-        </section>
-      )}
+      {nextStep}
 
       {(t.overdue > 0 || t.inbox.count > 0 || t.proposals > 0) && (
         <div class="pills">
@@ -470,20 +562,20 @@ function TodayScreen({ rev, go, guard, say, onCreateTask }: { onCreateTask(): vo
         </div>
       )}
 
-      {mobile && <TodayAgenda date={t.date} rev={rev} />}
+      <TodayAgenda date={t.date} rev={rev} />
       <HabitsToday rev={rev} />
       <KioRecent rev={rev} say={say} />
-
-      {t.resume.length > 0 && (
-        <section>
-          <h2 class="sec">Retomar</h2>
-          <div class="grid">
-            {t.resume.map((r) => <ResumeTile key={r.project.path} r={r} go={go} />)}
-          </div>
-        </section>
-      )}
-
+      {resume}
     </div>
+  );
+}
+
+/** Fila de la columna derecha de Hoy: icono, texto y a dónde lleva. Con `open`, abre la ficha en vez de navegar. */
+function SideRow({ href, icon, text, bad, on, open }: { href: string; icon: IconName; text: string; bad?: boolean; on?: boolean; open?: () => void }) {
+  return (
+    <li><a href={href} class={`${bad ? "bad" : ""} ${on ? "is-open" : ""}`} onClick={open && ((e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); open(); })}>
+      <LineIcon name={icon} /><span>{text}</span><LineIcon name="chevron" />
+    </a></li>
   );
 }
 
@@ -571,7 +663,7 @@ function ProjectsView({ rev, go, onNew }: { rev: number; go: Go; onNew(): void }
 
 const STATUS_ES: Record<string, string> = { active: "activo", paused: "en pausa", someday: "algún día", done: "terminado" };
 
-function ProjectView({ path, rev, go, say, guard, focus, onContext }: { path: string; rev: number; go: Go; say: Say; guard: Guard; focus: FocusState | null; onContext(p: string): void }) {
+function ProjectView({ path, rev, go, say, guard, focus, onContext, openItem, item }: { openItem?: (path: string) => void; item: string | null; path: string; rev: number; go: Go; say: Say; guard: Guard; focus: FocusState | null; onContext(p: string): void }) {
   const { data: r, error } = useApi<ResumeCard>(`/api/project?path=${encodeURIComponent(path)}`, rev);
   const [cp, setCp] = useState("");
   const [dec, setDec] = useState("");
@@ -595,9 +687,12 @@ function ProjectView({ path, rev, go, say, guard, focus, onContext }: { path: st
           <div class="muted small">{STATUS_ES[r.project.status] ?? r.project.status} · {r.idleDays === null ? "sin actividad registrada" : r.idleDays === 0 ? "activo hoy" : `parado hace ${r.idleDays} d`}</div>
         </div>
         <div class="row">
-          {!isMobile() && <button onClick={() => onContext(path)} title="Muestra exactamente qué datos recibiría un modelo de IA">Contexto IA</button>}
           {!isMobile() && !focus?.active && <button class="primary" onClick={() => void guard(async () => { await api("POST", "/api/focus/start", { projectPath: path }); say("Foco iniciado."); })}>Foco en este proyecto</button>}
-          <button class="danger" onClick={() => void trashNote(path, r.project.title, guard, say).then((ok) => { if (ok) go("/proyectos"); })}>Mover a la papelera</button>
+          <RowMenu label={`Opciones de «${r.project.title}»`} items={[
+            { label: "Preguntar a Kio", icon: "kio", run: () => { draftAbout(path); go("/asistente"); } },
+            !isMobile() && { label: "Ver qué leería la IA", icon: "spark", run: () => onContext(path) },
+            { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trashNote(path, r.project.title, guard, say).then((ok) => { if (ok) go("/proyectos"); }) },
+          ]} />
         </div>
       </header>
       <div class="two">
@@ -612,7 +707,7 @@ function ProjectView({ path, rev, go, say, guard, focus, onContext }: { path: st
           </section>
           <section class="card">
             <div class="eyebrow">Tareas abiertas ({r.open.length})</div>
-            <ul class="tasks">{r.open.map((t) => <TaskLine key={t.path} t={t} today={localToday()} go={go} guard={guard} onDelete={() => void trashNote(t.path, t.title, guard, say)} />)}</ul>
+            <ul class="tasks">{r.open.map((t) => <TaskLine key={t.path} t={{ ...t, projectPath: null, projectTitle: null }} today={localToday()} go={go} guard={guard} onEdit={openItem} selected={item === t.path} onDelete={() => void trashNote(t.path, t.title, guard, say)} />)}</ul>
             <form class="inline" onSubmit={(e) => { e.preventDefault(); void addTask(); }}>
               <input placeholder="Nueva tarea… (!mañana p1)" value={task} onInput={(e) => setTask(e.currentTarget.value)} />
               <button>Añadir</button>
@@ -645,31 +740,23 @@ function ProjectView({ path, rev, go, say, guard, focus, onContext }: { path: st
 
 // ───────────────────────────── Tareas ─────────────────────────────
 
-function TasksView({ rev, go, guard, say, today }: { rev: number; go: Go; guard: Guard; say: Say; today?: string }) {
+function TasksView({ rev, go, guard, say, today, openItem, item, onFocus }: { openItem?: (path: string) => void; item: string | null; onFocus?: (path: string) => void; rev: number; go: Go; guard: Guard; say: Say; today?: string }) {
   const { data, reload } = useApi<TaskRow[]>("/api/tasks", rev);
   const remove = (path: string, title: string) => { void trashNote(path, title, guard, say); };
   const [showDone, setShowDone] = useState(false);
   const [q, setQ] = useState("");
   const [form, setForm] = useState<{ path: string | null } | null>(null);
-  const edit = (path: string) => setForm({ path });
+  const edit = openItem ?? ((path: string) => setForm({ path })); // escritorio: ficha al lado de la lista; móvil: formulario
   const mobile = isMobile(); // en el móvil solo hay lista: Tabla y Tablero no caben en la pantalla
   const [storedMode, setModeRaw] = useState<"lista" | "tabla" | "tablero">(() => { const m = lsGet("tasks.mode"); return m === "tabla" || m === "tablero" ? m : "lista"; });
   const mode = mobile ? "lista" : storedMode;
   const setMode = (m: typeof mode) => { setModeRaw(m); lsSet("tasks.mode", m); };
   const list = (data ?? []).filter((t) => !q || t.title.toLowerCase().includes(q.toLowerCase()) || (t.projectTitle ?? "").toLowerCase().includes(q.toLowerCase()));
-  const doing = list.filter((t) => t.status === "doing");
-  const open = list.filter((t) => t.status === "todo").sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || (a.priority ?? 9) - (b.priority ?? 9));
   const closed = list.filter((t) => t.status === "done" || t.status === "dropped").sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? "")).slice(0, 50);
   // Función, no componente: un componente definido aquí se recrea en cada render y desmonta las filas (y el foco del título que abrió el formulario).
   const group = (title: string, items: TaskRow[], compact = false) => items.length ? (
-    <section><h2 class="sec">{title} <span class="muted">{items.length}</span></h2><ul class="tasks">{items.map((t) => <TaskLine key={t.path} t={t} today={today} go={go} guard={guard} onEdit={edit} onDelete={() => remove(t.path, t.title)} compact={compact} />)}</ul></section>
+    <section key={title}><h2 class="sec">{title} <span class="muted">{items.length}</span></h2><ul class="tasks">{items.map((t) => <TaskLine key={t.path} t={t} today={today} go={go} guard={guard} onEdit={edit} selected={item === t.path} onFocus={onFocus && !mobile ? () => onFocus(t.path) : undefined} onDelete={() => remove(t.path, t.title)} compact={compact} />)}</ul></section>
   ) : null;
-  // Móvil: lo pendiente se agrupa por cuándo toca, no en una sola lista.
-  const byDue = (pred: (due: string | null) => boolean) => open.filter((t) => pred(t.due));
-  const overdue = byDue((d) => !!d && !!today && d < today);
-  const dueToday = byDue((d) => !!d && d === today);
-  const upcoming = byDue((d) => !!d && (!today || d > today));
-  const undated = byDue((d) => !d);
   return (
     <div class="page wide">
       <header class="page-head"><h1>Tareas</h1><div class="row">
@@ -677,20 +764,14 @@ function TasksView({ rev, go, guard, say, today }: { rev: number; go: Go; guard:
           {(["lista", "tabla", "tablero"] as const).map((m) => <button key={m} role="tab" aria-selected={mode === m} class={mode === m ? "on" : ""} onClick={() => setMode(m)}>{m[0].toUpperCase() + m.slice(1)}</button>)}
         </div>}
         <input class="search" placeholder="Filtrar…" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
-        {mobile && <button class="primary add-compact" aria-label="Añadir tarea" onClick={() => setForm({ path: null })}>+ Tarea</button>}
+        <button class={`primary ${mobile ? "add-compact" : ""}`} aria-label="Añadir tarea" onClick={() => setForm({ path: null })}>{mobile ? "+ Tarea" : "Añadir tarea"}</button>
       </div></header>
-      {!mobile && <div class="addbar"><button class="primary" onClick={() => setForm({ path: null })}>Añadir tarea</button></div>}
-      {data && data.length === 0 && <div class="empty">{mobile ? <>Sin tareas. Toca <b>+ Tarea</b> para crear la primera.</> : <>Sin tareas. Crea una con <code>t …</code> desde Quick (o pulsa <kbd>c</kbd>).</>}</div>}
-      {mode === "tabla" && <TaskTable tasks={list} today={today} guard={guard} fmt={relDate} onEdit={edit} onDelete={remove} />}
-      {mode === "tablero" && <TaskBoard tasks={list} today={today} guard={guard} fmt={relDate} onEdit={edit} onDelete={remove} />}
+      {data && data.length === 0 && <div class="empty">{mobile ? <>Sin tareas. Toca <b>+ Tarea</b> para crear la primera.</> : <>Sin tareas. Pulsa <b>Añadir tarea</b> para crear la primera.</>}</div>}
+      {mode === "tabla" && <TaskTable tasks={list} today={today} guard={guard} fmt={relDate} onEdit={edit} onDelete={remove} selected={item} />}
+      {mode === "tablero" && <TaskBoard tasks={list} today={today} guard={guard} fmt={relDate} onEdit={edit} onDelete={remove} selected={item} />}
       {mode === "lista" && <>
-        {group("En curso", doing)}
-        {mobile ? <>
-          {group("Vencidas", overdue, true)}
-          {group("Hoy", dueToday, true)}
-          {group("Próximas", upcoming)}
-          {group("Sin fecha", undated, true)}
-        </> : group("Pendientes", open)}
+        {groupOpenTasks(list, today).map((g) => group(g.title, g.tasks, g.compact))}
+        {data && data.length > 0 && !list.length && <div class="empty">Ninguna tarea tiene «{q}».</div>}
         <div class="row"><button class={`chip btn ${showDone ? "on" : ""}`} onClick={() => setShowDone(!showDone)}>{showDone ? "Ocultar completadas" : "Mostrar completadas"}</button></div>
         {showDone && group("Completadas", closed)}
       </>}
@@ -767,7 +848,7 @@ function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go:
         {list.slice(0, 400).map((n) => {
           const fld = noteFolder(n.path);
           return (
-            <li key={n.path} class="note-row">
+            <li key={n.path} class="note-row" onClick={rowClick(() => go(`/nota/${n.path}`))}>
               {n.icon && <span class="note-row-icon" aria-hidden="true">{n.icon}</span>}
               <div class="note-row-main">
                 <div class="note-row-top">
@@ -784,7 +865,11 @@ function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go:
               <div class="note-row-meta">
                 <span title={new Date(n.mtime).toLocaleString()}>{editedAgo(n.mtime)}</span>
                 {folders.length > 1 && <button type="button" class="link small folder-chip" onClick={() => setFolder(fld === activeFolder ? "all" : fld)} title="Filtrar por carpeta">{fld}</button>}
-                <button type="button" class="mini danger" title="Mover a la papelera" aria-label={`Borrar «${n.title}»`} onClick={() => void trashNote(n.path, n.title, guard, say)}>Borrar</button>
+                <RowMenu label={`Opciones de «${n.title}»`} items={[
+                  ...commonActions(n.path, go),
+                  { label: "Ver en el grafo", icon: "graph", run: () => go(`/grafo/${n.path}`) },
+                  { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trashNote(n.path, n.title, guard, say) },
+                ]} />
               </div>
             </li>
           );

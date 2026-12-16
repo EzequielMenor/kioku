@@ -1,4 +1,4 @@
-// Formulario de tareas: Tareas crea y edita con un diálogo; Hoy y Proyecto siguen con el enlace a la nota.
+// Tareas: se crean con un diálogo; en el escritorio se editan en la ficha lateral y en el móvil con el mismo diálogo.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,7 +17,7 @@ test("Tareas: «Añadir tarea» abre el formulario y sustituye a la barra de cap
   assert.match(view, /reload\(\)/, "tras guardar se recarga la lista de forma explícita");
 });
 
-test("Tareas: el título abre el formulario en lista, tabla y tablero; Hoy y Proyecto conservan el enlace", () => {
+test("Tareas: el título abre la ficha (o el formulario en el móvil) en lista, tabla y tablero; también en Hoy y Proyecto", () => {
   const app = src("app.tsx");
   const views = src("task-views.tsx");
   const line = between(app, "function TaskLine(", "function TodayScreen(");
@@ -29,7 +29,11 @@ test("Tareas: el título abre el formulario en lista, tabla y tablero; Hoy y Pro
   assert.match(tasks, /<TaskBoard[^>]*onEdit=/);
   assert.equal((views.match(/editClick\(onEdit, t\.path\)/g) ?? []).length, 2, "tabla y tablero");
   const rest = app.replace(tasks, "");
-  assert.doesNotMatch(rest, /<TaskLine[^>]*onEdit=/, "Hoy y Proyecto no cambian");
+  const elsewhere = rest.match(/<TaskLine[^>]*onEdit=\{[^}]*\}/g) ?? [];
+  assert.equal(elsewhere.length, 2, "Hoy y Proyecto");
+  for (const line of elsewhere) assert.match(line, /onEdit=\{openItem\}/, "abren la ficha");
+  assert.match(app, /const openItem = mobile \|\| !wide \? undefined : setItem;/, "el móvil no tiene ficha lateral: sigue con el enlace a la nota");
+  assert.match(tasks, /const edit = openItem \?\? \(\(path: string\) => setForm\(\{ path \}\)\);/, "y en Tareas, con su formulario");
 });
 
 test("formulario: diálogo nativo modal, solo lo cambiado, sin cola sin conexión", () => {

@@ -1,0 +1,210 @@
+/* Escritorio: las ideas del iPhone (una acción clara, listas agrupadas en papel, lo secundario guardado) con sitio para verlo todo a la vez.
+   Todo lo que cambia el aspecto va dentro de min-width: 721px; fuera solo quedan las piezas nuevas que también usa el móvil. */
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ico { width: 17px; height: 17px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Botón «⋯» y su menú */
+.row-more { display: inline-grid; place-items: center; flex: none; width: 30px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
+.row-more:hover, .row-more[aria-expanded="true"] { background: var(--hover); color: var(--fg); }
+.row-menu .pop-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; }
+.row-menu .pop-item .ico { color: var(--muted); }
+.row-menu .pop-item.danger .ico { color: inherit; }
+td.col-more, th.col-more { width: 1%; text-align: right; white-space: nowrap; }
+@media (hover: none) { .row-more { width: 40px; height: 40px; } }
+
+/* Filas de la columna derecha de Hoy */
+.side-list { list-style: none; margin: 0; padding: 0; }
+
+@media (min-width: 721px) {
+  :root { --r-card: 14px; --r-ctl: 9px; }
+
+  button, input, select, textarea { border-radius: var(--r-ctl); }
+  .seg { border-radius: 10px; padding: 3px; }
+  .seg button { border-radius: 7px; }
+  .chip, .pill { border-radius: 999px; }
+  .popover, .modal { border-radius: 14px; }
+  .popover .pop-item { border-radius: 8px; }
+
+  .toast { display: flex; align-items: center; gap: 14px; border-radius: 12px; padding: 10px 18px; }
+  .toast button { min-height: 0; padding: 2px 4px; border: 0; background: transparent; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+  /* ── Barra lateral ── */
+  .sidebar { width: 228px; padding: 18px 12px 12px; gap: 0; }
+  .brand { font: 600 19px/1 var(--serif); letter-spacing: .01em; text-transform: none; color: var(--fg); padding: 2px 8px 18px; }
+  .seal { width: 24px; height: 24px; }
+  .side-new, .side-search { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 0 10px; border-radius: 10px; text-align: left; font-size: 14px; }
+  .side-new span, .side-search span { flex: 1; }
+  .side-new { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+  .side-new:hover { background: var(--accent); border-color: var(--accent); filter: brightness(1.08); }
+  .side-new kbd { background: transparent; border-color: color-mix(in srgb, var(--accent-fg) 35%, transparent); color: inherit; }
+  .side-search { margin-top: 8px; background: var(--surface); border-color: var(--line2); color: var(--muted); }
+  .side-search:hover { color: var(--fg); }
+  .side-group { display: flex; flex-direction: column; gap: 2px; margin-top: 18px; }
+  .side-label { padding: 0 10px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+  .sidebar a { min-height: 36px; padding: 0 10px; border-radius: 10px; }
+  .sidebar a svg { width: 18px; height: 18px; }
+  .sidebar a.active, .sidebar a.active:hover { background: var(--sel); box-shadow: none; }
+  .badge { border-radius: 999px; min-width: 20px; text-align: center; }
+  .side-foot { display: flex; align-items: center; gap: 4px; padding-top: 10px; }
+  .sidebar .side-foot a { margin: 0; }
+  .side-foot a:first-child { flex: 1; }
+  .sidebar .side-conn { flex: none; width: 36px; padding: 0; justify-content: center; }
+
+  /* ── Página ── */
+  .page { padding: 36px 40px 96px; }
+  .page-head { margin-bottom: 18px; }
+  .page-head .search { min-height: 38px; flex: 0 1 220px; min-width: 110px; }
+  .page-head .row:has(.search) { flex: 1; flex-wrap: nowrap; justify-content: flex-end; min-width: 0; }
+  .page-head .row:has(.search) button { white-space: nowrap; }
+  .page-head button:not(.row-more):not(.seg button) { min-height: 38px; }
+  h1 { font-size: 30px; font-weight: 600; }
+  .sec { font: 600 14px/1.3 var(--sans); letter-spacing: 0; text-transform: none; color: var(--fg2); margin: 26px 4px 8px; }
+  .sec .muted { font-weight: 400; }
+  .sec a.small { margin-left: auto; font-size: 13px; color: var(--accent); }
+  .sec a.small:hover { text-decoration: underline; }
+  .eyebrow { font-size: 13px; letter-spacing: 0; text-transform: none; }
+  .card { border-radius: var(--r-card); }
+  .card.next { background: var(--surface); border-color: var(--line); padding: 22px 24px; }
+  .card.next h2 { font-size: 24px; letter-spacing: 0; margin: 4px 0 8px; }
+  .next-why { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; color: var(--muted); }
+  .next-why a { color: var(--accent); } .next-why a:hover { text-decoration: underline; }
+  .tile { display: flex; flex-direction: column; justify-content: flex-start; border-radius: var(--r-card); padding: 16px 18px; }
+  .tile::before { content: none; }
+  .tile:hover { background: var(--hover); }
+
+  /* ── Hoy ── */
+  .page.today { max-width: 1120px; }
+  .page.today h1 { font-size: 32px; margin-bottom: 18px; }
+  .today-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 32px; align-items: start; }
+  .today-main > *, .today-side > * { min-width: 0; }
+  .today .kio-box { margin: 0 0 16px; }
+  .today .kio-box form { border-radius: var(--r-card); border-color: var(--line2); box-shadow: none; }
+  .today .card.next, .today .card.welcome { margin: 0; }
+  .today .kio-recent { border-radius: var(--r-card); }
+  .side-list, .agenda { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; list-style: none; margin: 0; padding: 0; }
+  .side-list li + li, .agenda li + li { border-top: 1px solid var(--line); }
+  .side-list a, .agenda a { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 9px 14px; }
+  .side-list a:hover, .agenda a:hover, .side-list a.is-open { background: var(--hover); }
+  .side-list span, .agenda span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .side-list .ico { color: var(--muted); } .side-list .ico:last-child { width: 14px; opacity: .6; }
+  .side-list a.bad, .side-list a.bad .ico:first-child { color: var(--bad); }
+  .agenda b { flex: none; min-width: 42px; color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .agenda em { flex: none; font-style: normal; font-size: 12px; color: var(--accent); }
+  .agenda .st-past a, .agenda .st-done a, .agenda .st-past b, .agenda .st-done b { color: var(--muted); }
+  .side-empty { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); color: var(--muted); }
+
+  /* ── Listas en papel: tareas y notas ── */
+  .tasks-section .tasks, .notes-section .rows, .card .tasks { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; }
+  .card .tasks { border: 0; border-radius: 10px; margin: 4px -10px 0; }
+  .task { gap: 12px; min-height: 46px; padding: 7px 8px 7px 14px; cursor: default; }
+  .card .task { padding: 6px 4px 6px 10px; }
+  .task:hover, .rows li.note-row:hover { background: var(--hover); }
+  .task.is-open, .dbtable tr.is-open { background: var(--sel); }
+  .kcard.is-open { border-color: var(--accent); }
+  .task:has(.ttitle[href]) , .rows li.note-row { cursor: pointer; }
+  .task .ttitle { min-width: 180px; }
+  .task .chip { background: transparent; border-color: transparent; padding: 0 4px; font-size: 13px; color: var(--muted); }
+  .task .chip.bad { color: var(--bad); font-weight: 600; }
+  .task .chip.prio-1 { color: var(--fg); font-weight: 600; }
+  .task .chip.link { max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+  .task .chip.link:hover { color: var(--accent); background: transparent; text-decoration: underline; }
+  .kb-sel { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 10px; }
+
+  .task input[type="checkbox"], .check-round { appearance: none; flex: none; width: 20px; height: 20px; padding: 0; border: 1.7px solid var(--muted); border-radius: 50%; background: transparent; cursor: pointer; display: grid; place-items: center; }
+  .task input[type="checkbox"]:hover, .check-round:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .task input[type="checkbox"]:checked, .check-round:checked { border-color: var(--accent); background: var(--accent); }
+  .task input[type="checkbox"]:checked::after, .check-round:checked::after { content: ""; width: 5px; height: 9px; margin-top: -2px; border: solid var(--accent-fg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+
+  .rows li.note-row { align-items: center; padding: 11px 8px 11px 16px; }
+  .notes-section .rows li:last-child { border-bottom: 0; }
+  .note-row-top a { font-size: 15px; }
+  .note-row .chip.btn { background: transparent; border-color: transparent; color: var(--muted); padding: 0 3px; }
+  .note-row .chip.btn:hover { color: var(--accent); }
+  .note-row-meta { flex-direction: row; align-items: center; gap: 12px; font-size: 13px; }
+  .section-tabs { padding: 18px 40px 0; }
+  .notes-section > .graph-page { padding-inline: 40px; }
+
+  .section-tabs:has(+ .page.narrow) { box-sizing: border-box; }
+
+  /* ── Kio ── */
+  .assistant-page .kio-head { padding: 0; border: 0; background: none; }
+  .assistant-page .assistant-kio { justify-content: flex-start; }
+  .assistant-page .assistant-dock { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); padding: 12px 14px 12px 18px; }
+
+  /* Desplegables con la misma altura y forma que los demás campos (los nativos de WebKit salen enanos). */
+  .ip-field select, .props select, .task-form-fields select { appearance: none; padding-right: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8375' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; background-size: 15px; }
+
+  /* ── Tabla, tablero y bases ── */
+  .dbtable, .dblist, .cal-board { border-radius: var(--r-card); }
+  .dbtable td.col-more { padding: 4px 8px; }
+  .board .col { border-radius: var(--r-card); background: var(--side); padding: 12px 10px; }
+  .board .sec { margin: 2px 6px 10px; }
+  .kcard { border-radius: 10px; background: var(--surface); padding: 11px 12px; }
+  .kcard > a { margin-right: 26px; }
+  .kcard > .row-more { position: absolute; right: 6px; top: 6px; }
+
+  /* ── Nota ── */
+  .note-head-left .icon-pick:not(.set) { order: 2; }
+  .note-main { padding: 26px 48px 80px; }
+  .note-head-right { display: flex; align-items: center; gap: 8px; flex: none; }
+  .note-title { font: 600 30px/1.25 var(--serif); letter-spacing: 0; }
+  .note-side h3 { font-size: 13px; letter-spacing: 0; text-transform: none; color: var(--fg2); }
+  .priority-selector button { min-height: 30px; padding: 3px 10px; font-size: 13px; }
+  .priority-selector button[aria-pressed="true"] { outline: 0; background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); font-weight: 600; }
+
+  /* ── Calendario ── */
+  .cal-quick { margin: 10px 0 14px; gap: 0; }
+  .cal-quick input { min-height: 42px; padding: 0 14px; border-radius: 12px; }
+  .cal-quick .cal-note:not(:empty) { margin-top: 6px; }
+  .cal-step button:first-child { border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
+  .cal-step button:last-child { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; }
+  .cal-step button:not(:first-child):not(:last-child) { border-radius: 0; }
+
+  /* ── Ficha lateral ── */
+  .item-panel { width: 348px; flex: none; overflow-y: auto; padding: 16px 18px 24px; background: var(--surface); border-left: 1px solid var(--line); outline: none; }
+  .item-panel:focus-visible { outline: none; }
+  .ip-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .ip-title { display: block; width: 100%; margin: 0; padding: 2px 6px; border: 1px solid transparent; background: transparent; font: 600 20px/1.3 var(--serif); resize: none; overflow: hidden; overflow-wrap: anywhere; }
+  h2.ip-title { padding: 0; }
+  textarea.ip-title:hover { border-color: var(--line2); }
+  .ip-title.is-done { color: var(--muted); text-decoration: line-through; }
+  .ip-task { display: flex; gap: 6px; align-items: flex-start; }
+  .ip-task .check-round { margin-top: 7px; width: 22px; height: 22px; }
+  .ip-fields { display: grid; gap: 14px; margin: 18px 0 0; }
+  .ip-field { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+  .ip-field select, .ip-field input { width: 100%; min-height: 36px; background-color: var(--bg); color: var(--fg); font-size: 14px; }
+  .ip-field .seg { display: flex; background: var(--bg); }
+  .ip-field .seg button { flex: 1; padding: 5px 4px; font-size: 13px; }
+  .ip-field .seg button.on { color: var(--fg); font-weight: 600; }
+  .ip-field .seg + input { margin-top: 6px; }
+  .ip-more { margin: 0; } .ip-more .ip-field { margin-top: 10px; }
+  .ip-preview { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--line); color: var(--fg2); font-size: 14px; overflow-wrap: anywhere; }
+  .ip-actions { list-style: none; margin: 18px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); }
+  .ip-actions button { display: flex; align-items: center; gap: 12px; width: calc(100% + 16px); min-height: 40px; margin: 0 -8px; padding: 0 8px; border: 0; background: transparent; text-align: left; }
+  .ip-actions button:hover { background: var(--hover); }
+  .ip-actions .ico { color: var(--accent); } .ip-actions .danger .ico { color: inherit; }
+
+  .shell:has(> .item-panel) .task .chip.link { max-width: 130px; }
+  .shell:has(> .item-panel) .task .ttitle { min-width: 150px; }
+  /* Con la ficha abierta, el Kio flotante se aparta para no tapar sus opciones. */
+  .shell:has(> .item-panel) .kio { right: 366px; }
+}
+
+/* Dos columnas en Hoy según el sitio que queda de verdad (la ficha lo reduce), no según la ventana.
+   El contenedor es la propia página de Hoy y no `main`: en WebKit un contenedor atrapa a los `position: fixed` de dentro (hojas y diálogos). */
+@media (min-width: 721px) {
+  .page.today { container: today / inline-size; }
+  @container today (min-width: 760px) {
+    .today-cols { grid-template-columns: minmax(0, 1fr) 320px; }
+    .today-side > :first-child .sec { margin-top: 0; }
+  }
+}
+
+/* Ventanas medianas: la ficha se superpone en vez de estrujar la lista. */
+@media (min-width: 721px) and (max-width: 1099px) {
+  .sidebar { width: 196px; }
+  .page { padding-inline: 24px; } .section-tabs { padding-inline: 24px; } .page-head { flex-wrap: wrap; }
+  .item-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 30; box-shadow: var(--shadow); }
+}
+:root[data-shell="macos"] .item-panel { padding-top: 32px; }

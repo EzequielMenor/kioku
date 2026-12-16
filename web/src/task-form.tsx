@@ -10,7 +10,7 @@ interface Values {
   areaPath: string; projectPath: string; estimate: string;
 }
 const EMPTY: Values = { title: "", due: "", status: "todo", priority: "", areaPath: "", projectPath: "", estimate: "" };
-const relation = (value: unknown, info: NoteInfo) => {
+export const relation = (value: unknown, info: NoteInfo) => {
   if (typeof value !== "string") return "";
   const target = value.replace(/^\[\[/, "").replace(/\]\]$/, "");
   return info.outgoing.find((o) => o.target === target)?.path ?? target.replace(/(?:\.md)?$/, ".md");

@@ -15,6 +15,7 @@ import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarg
 import type { MessageView } from "./types.ts";
 import { KioFace, companion, useCompanion } from "./companion.tsx";
 import { faceState } from "./companion-store.ts";
+import { takeDraft } from "./kio-draft.ts";
 import "./assistant-layered.css";
 
 /** Abre la configuración de Kio desde cualquier vista (la escucha app.tsx). */
@@ -95,7 +96,7 @@ export function liveLabel(tool: string, path?: string | null): string {
 export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: string): void }) {
   const [legacy, setChat] = useState(chat.getState());
   useEffect(() => { setChat(chat.getState()); return chat.subscribe(setChat); }, []);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(takeDraft);
   const [acked, setAck] = useState(lsGet("assistant.privacy.v3") === "1");
   const mobile = isMobile();
   // Escritorio: la conversación vive en el daemon y es la misma que la del compañero (aquí y en el escritorio).

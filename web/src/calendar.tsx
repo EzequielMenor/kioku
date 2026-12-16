@@ -6,6 +6,7 @@ import "./calendar.css";
 import { DayGrid, QuickAdd } from "./calendar-grid.tsx";
 import { api, lsGet, lsSet } from "./api.ts";
 import { isMobile } from "./role.ts";
+import { RowMenu } from "./row-menu.tsx";
 import { useApi } from "./hooks.ts";
 import { localDate } from "../../src/core/dates.ts";
 import {
@@ -398,10 +399,10 @@ export function CalendarView({ rev, guard, say }: { rev: number; guard: Guard; s
           <div class="seg" role="group" aria-label="Alcance">
             {(["dia", "semana"] as const).map((s) => <button key={s} class={scope === s ? "on" : ""} aria-pressed={scope === s} onClick={() => setScope(s)}>{s === "dia" ? "Día" : "Semana"}</button>)}
           </div>
-          {scope === "dia" && <div class="seg" role="group" aria-label="Vista del día">
-            {(["grid", "list"] as const).map((view) => <button key={view} class={dayView === view ? "on" : ""} aria-pressed={dayView === view} onClick={() => setDayView(view)}>{view === "grid" ? (readOnly ? "Horas" : "Cuadrícula") : "Lista"}</button>)}
+          {readOnly && scope === "dia" && <div class="seg" role="group" aria-label="Vista del día">
+            {(["grid", "list"] as const).map((view) => <button key={view} class={dayView === view ? "on" : ""} aria-pressed={dayView === view} onClick={() => setDayView(view)}>{view === "grid" ? "Horas" : "Lista"}</button>)}
           </div>}
-          {scope === "semana" && (
+          {readOnly && scope === "semana" && (
             <div class="cal-weekopts row" role="group" aria-label="Opciones de la semana">
               <label><input type="checkbox" checked={week.weekend} onChange={(e) => setWeek({ ...week, weekend: e.currentTarget.checked })} /> Fin de semana</label>
               <label>Empieza el <select value={week.start} disabled={!week.weekend} onChange={(e) => setWeek({ ...week, start: e.currentTarget.value === "domingo" ? "domingo" : "lunes" })}><option value="lunes">lunes</option><option value="domingo">domingo</option></select></label>
@@ -412,8 +413,15 @@ export function CalendarView({ rev, guard, say }: { rev: number; guard: Guard; s
             <button onClick={() => setDay(today)}>Hoy</button>
             <button aria-label={scope === "dia" ? "Día siguiente" : "Semana siguiente"} onClick={() => setDay(shiftView(scope, day, 1))}>›</button>
           </div>
-          <button onClick={() => setPanel({ kind: "areas" })}>Áreas</button>
+          {readOnly && <button onClick={() => setPanel({ kind: "areas" })}>Áreas</button>}
           <button class="primary" onClick={() => compose()}>{readOnly ? "+ Actividad" : "Nueva actividad"}</button>
+          {/* Escritorio: lo que se toca de vez en cuando vive en «⋯»; a la vista quedan el alcance, el día y crear. */}
+          {!readOnly && <RowMenu label="Opciones del calendario" items={[
+            scope === "dia" && { label: dayView === "grid" ? "Ver el día como lista" : "Ver el día por horas", icon: "open", run: () => setDayView(dayView === "grid" ? "list" : "grid") },
+            scope === "semana" && { label: week.weekend ? "Ocultar el fin de semana" : "Mostrar el fin de semana", icon: week.weekend ? "close" : "check", run: () => setWeek({ ...week, weekend: !week.weekend }) },
+            scope === "semana" && week.weekend && { label: week.start === "lunes" ? "Empezar la semana en domingo" : "Empezar la semana en lunes", icon: "chevron", run: () => setWeek({ ...week, start: week.start === "lunes" ? "domingo" : "lunes" }) },
+            { label: "Editar áreas", icon: "edit", run: () => setPanel({ kind: "areas" }) },
+          ]} />}
         </div>
       </header>
 
@@ -469,10 +477,10 @@ export function CalendarView({ rev, guard, say }: { rev: number; guard: Guard; s
                   );
                 })}
               </div>
-              <p class="cal-legend">Cada barra es el día de 07:00 a 22:00: lo lleno está ocupado, lo vacío está libre y la marca es ahora. Toca un día para verlo solo o arrastra una actividad sobre un día para moverla; con el teclado, usa «Un día antes / después» en su detalle.</p>
+              <p class="cal-legend">Cada barra es el día de 07:00 a 22:00 y lo lleno está ocupado. Pulsa un día para verlo solo o arrastra una actividad hasta otro día.</p>
             </>
           )}
-          {scope === "dia" && <p class="cal-free">{freeSummary(items, day, now)}{!readOnly && <> <span class="muted">No hace falta llenar los huecos.</span></>}</p>}
+          {scope === "dia" && <p class="cal-free">{freeSummary(items, day, now)}</p>}
 
           {!readOnly && <QuickAdd now={now} onCreate={(title, start, end) => create({ kind: "event", title, start, end }, newId())} />}
           {scope === "dia" && dayView === "grid" ? <DayGrid day={day} items={shown} now={now} today={today} onOpen={(path) => setPanel({ kind: "detail", path })} onCreate={(title, start, end) => create({ kind: "event", title, start, end }, newId())} onChange={reschedule} /> : <section class="cal-board" aria-label={scope === "dia" ? "Actividades del día en orden" : "Actividades de la semana en orden"}>

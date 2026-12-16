@@ -9,6 +9,7 @@ import { trashNote } from "./trash.ts";
 import { useApi } from "./hooks.ts";
 import { AddPropertyButton } from "./db-add-property.tsx";
 import { enc, READONLY } from "./db-common.ts";
+import { RowMenu } from "./row-menu.tsx";
 import type { Result } from "./db-common.ts";
 import { CustomizePanel } from "./db-customize.tsx";
 import { ViewPanel } from "./db-panel.tsx";
@@ -178,9 +179,12 @@ export function DatabaseView({ path, rev, go, guard, say }: { path: string; rev:
         <span class="db-spacer" />
         {!tracker && <button type="button" class="subtle" onClick={() => setPanel(!panel)} aria-expanded={panel}>Filtrar y ordenar{view.filter.length + view.sort.length ? ` · ${view.filter.length + view.sort.length}` : ""}</button>}
         {menu && !tracker && <AddPropertyButton ctx={menu} variant="btn" labelText="+ Columna" />}
-        {!isMobile() && !tracker && <button type="button" class="subtle" onClick={() => setCustom(!custom)} aria-expanded={custom} title="Nombre, icono, de dónde salen las filas y propiedades">Ajustes</button>}
         {isMobile() && draft && <button class="subtle" onClick={() => setDraft(null)}>Deshacer cambios</button>}
-        {db.views.length > 1 && !isMobile() && <button class="subtle" title={`Borrar la vista «${saved.name}»`} onClick={() => void deleteView()}>Borrar vista</button>}
+        {!isMobile() && <RowMenu label={`Opciones de «${db.title}»`} items={[
+          !tracker && { label: custom ? "Cerrar ajustes de la base" : "Ajustes de la base", icon: "edit", run: () => setCustom(!custom) },
+          { label: "Abrir la nota de la base", icon: "open", run: () => go(`/nota/${path}`) },
+          db.views.length > 1 && { label: `Borrar la vista «${saved.name}»`, icon: "trash", danger: true, run: () => void deleteView() },
+        ]} />}
       </div>
 
       {db.warnings.length > 0 && <div class="notice warn" role="status">{db.warnings.map((w) => <div key={w}>{w}</div>)}</div>}

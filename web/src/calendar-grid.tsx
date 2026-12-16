@@ -181,11 +181,11 @@ export function QuickAdd({ now, onCreate }: { now: Date; onCreate(title: string,
   return (
     <form class="cal-quick" onSubmit={(e) => void submit(e)}>
       <label>
-        <span class="cal-eyebrow">Añadir rápido</span>
-        <input type="text" value={text} disabled={busy} placeholder="gym mañana 18-19" autoComplete="off" onInput={(e) => setText(e.currentTarget.value)} />
+        <span class="sr-only">Añadir rápido</span>
+        <input type="text" value={text} disabled={busy} placeholder="Añadir rápido: gym mañana 18-19" autoComplete="off" onInput={(e) => setText(e.currentTarget.value)} />
       </label>
       <p class="cal-note" role="status" aria-live="polite">
-        {!parsed ? "Escribe qué, cuándo y a qué hora; Enter crea un evento." : parsed.ok ? `◆ ${parsed.title} · ${parsed.start.slice(0, 10)} · ${hm(parsed.start)}–${hm(parsed.end)}` : parsed.error}
+        {!parsed ? "" : parsed.ok ? `Enter crea: ◆ ${parsed.title} · ${parsed.start.slice(0, 10)} · ${hm(parsed.start)}–${hm(parsed.end)}` : parsed.error}
       </p>
     </form>
   );

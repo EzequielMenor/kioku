@@ -39,6 +39,19 @@ export function useApi<T>(path: string | null, rev: number): { data: T | null; e
   return { data, error, reload: useCallback(() => setTick((t) => t + 1), []) };
 }
 
+/** ¿Cumple la ventana esta consulta? Se actualiza al redimensionar. */
+export function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const h = () => setOn(m.matches);
+    h();
+    m.addEventListener("change", h);
+    return () => m.removeEventListener("change", h);
+  }, [query]);
+  return on;
+}
+
 /** Portada pública de la demo: solo en un alojamiento estático reconocido, nunca en un host propio con sesión real. */
 export function isPublicWebHost(): boolean {
   if (typeof window === "undefined") return false;
