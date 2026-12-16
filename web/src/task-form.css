@@ -2,7 +2,15 @@
 .task-dialog::backdrop { background: rgb(0 0 0 / 60%); }
 .task-form-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
 .task-form-fields label { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
-.task-form-fields input, .task-form-fields select { width: 100%; min-width: 0; }
+.task-form-fields input, .task-form-fields select { width: 100%; min-width: 0; block-size: max(40px, 2.5em); }
+.task-form-fields select {
+  appearance: none;
+  padding-inline-end: 30px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--fg2) 50%), linear-gradient(135deg, var(--fg2) 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
 .task-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
 @media (max-width: 340px) { .task-form-grid { grid-template-columns: 1fr; } }
 /* Móvil: hoja anclada abajo, campos cortos en dos columnas y Guardar siempre a la vista (antes el formulario era una columna de seis campos con los botones al final del scroll). */

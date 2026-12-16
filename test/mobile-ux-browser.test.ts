@@ -47,6 +47,12 @@ test("móvil · formulario de tarea: Guardar queda a la vista sin desplazarse y 
     assert.ok(r.saveBottom <= r.inner, "el botón principal cabe en la pantalla");
     assert.equal(r.cols, 2, "dos columnas");
     assert.ok(r.sheet, "hoja anclada abajo");
+    const controlHeights = () => t.p.ev<number[]>(`[...document.querySelectorAll(".task-form-fields :is(input, select)")].map((control) => control.getBoundingClientRect().height)`);
+    const mobileHeights = await controlHeights();
+    assert.ok(mobileHeights.length > 1 && mobileHeights.every((height) => height === mobileHeights[0] && height >= 40));
+    await t.p.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    const desktopHeights = await controlHeights();
+    assert.ok(desktopHeights.length > 1 && desktopHeights.every((height) => height === desktopHeights[0] && height >= 40));
   } finally { await t.done(); }
 });
 
