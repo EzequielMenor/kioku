@@ -29,6 +29,12 @@ test("lanzador: gestión de Hermes accesible en escritorio y oculta para el móv
     assert.equal(await page.ev<boolean>(`!!document.querySelector('.palette')`), false);
     await until(() => page!.ev<boolean>(`!!document.querySelector('.am [role=alert]')`), "error honesto sin motor");
     assert.match(await page.ev<string>(`document.querySelector('.am [role=alert]').textContent`), /no está configurado/);
+    for (const label of ["Internet", "Estado", "iPhone"]) {
+      await page.ev(`[...document.querySelectorAll('.am-tabs button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`);
+      assert.equal(await page.ev<boolean>(`!!document.querySelector('.am [role=alert]')`), false, `el error del modelo no queda pegado en la pestaña ${label}`);
+    }
+    await page.ev(`[...document.querySelectorAll('.am-tabs button')].find((b) => b.textContent === "Modelo").click()`);
+    assert.equal(await page.ev<boolean>(`!!document.querySelector('.am [role=alert]')`), true, "en Modelo sigue explicando el problema");
     await page.ev(`document.querySelector('[aria-label="Cerrar la gestión del asistente"]').click()`);
     await page.send("Page.navigate", { url: `${srv.url}/?k=${loadOrCreateMobileKey(v.root)}#/asistente` });
     await until(() => page!.ev<boolean>(`localStorage.getItem('role') === 'mobile'`), "rol móvil");

@@ -72,6 +72,8 @@ function setData(next: ClientUpdateStatus, fromHttp = false) {
   const prev = state.data;
   // La respuesta 202 («installing») puede llegar después del SSE («restarting» / «error»); nunca retroceder.
   if (fromHttp && next.phase === "installing" && prev && (prev.phase === "restarting" || prev.phase === "error")) return;
+  // Una respuesta HTTP con «checking» puede llegar detrás del SSE que ya avisó del final de esa misma comprobación.
+  if (fromHttp && next.phase === "checking" && prev && prev.phase !== "checking") return;
   const localAdmin = typeof next.localAdmin === "boolean" ? next.localAdmin : (prev?.localAdmin ?? false);
   const merged: ClientUpdateStatus = { ...next, localAdmin };
   state = { ...state, data: merged, loaded: true };
@@ -110,15 +112,22 @@ function startRestartWatch() {
   reloadTimer = window.setTimeout(() => { void tick(); }, 900);
 }
 
+function friendlyError(message: string): string {
+  return /fetch failed|failed to fetch|networkerror/i.test(message)
+    ? "No se pudo consultar la actualización (puede faltar internet o el feed no responde). Prueba a buscar de nuevo."
+    : message;
+}
+
 function ensureStarted() {
   if (started) return;
   started = true;
-  void refreshUpdates();
+  // Suscribir antes de pedir el estado: la comprobación de fondo puede terminar antes de que responda el GET.
   onChange((ev) => {
     if (ev.kind === "update" && "status" in ev && ev.status && typeof ev.status === "object") {
       setData(ev.status as ClientUpdateStatus);
     }
   });
+  void refreshUpdates();
 }
 
 async function refreshUpdates() {
@@ -140,7 +149,7 @@ async function checkUpdates() {
     state = { ...state, dismissed: null };
     setData(s, true);
   } catch (e) {
-    state = { ...state, actionError: e instanceof Error ? e.message : "No se pudo comprobar si hay actualizaciones" };
+    state = { ...state, actionError: e instanceof Error ? friendlyError(e.message) : "No se pudo comprobar si hay actualizaciones" };
   } finally {
     state = { ...state, busy: false };
     notify();
@@ -163,7 +172,7 @@ async function installUpdate() {
     const next = await deviceRequest<ClientUpdateStatus>("POST", "/api/update/install", { confirm: true });
     setData(next, true);
   } catch (e) {
-    state = { ...state, actionError: e instanceof Error ? e.message : "No se pudo iniciar la actualización" };
+    state = { ...state, actionError: e instanceof Error ? friendlyError(e.message) : "No se pudo iniciar la actualización" };
   } finally {
     state = { ...state, busy: false };
     notify();
@@ -303,7 +312,7 @@ export function UpdateSection() {
       )}
       {s.message && <p role="status">{s.message}</p>}
       {activeOp && s.progress && <UpdateProgressBar progress={s.progress} />}
-      {(s.error || u.actionError) && <p role="alert" class="bad-text">{u.actionError || s.error}</p>}
+      {(s.error || u.actionError) && <p role="alert" class="bad-text">{friendlyError(u.actionError || s.error || "")}</p>}
       {!s.canAutoUpdate && s.cannotAutoUpdateReason && <p class="muted small">{s.cannotAutoUpdateReason}</p>}
       {s.canAutoUpdate && !s.localAdmin && (
         <p class="muted small">Abre Kioku en el propio ordenador (<code>127.0.0.1</code>) para instalar la actualización desde aquí.</p>

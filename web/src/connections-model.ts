@@ -47,7 +47,7 @@ export interface HealthView { tone: "ok" | "bad" | "wait" | "demo"; title: strin
 export function describeHealth(h: HealthState): HealthView {
   switch (h.state) {
     case "checking": return { tone: "wait", title: "Comprobando…", detail: "Preguntando a Kioku si responde." };
-    case "simulated": return { tone: "demo", title: "Simulación: sin conexión real", detail: DEMO_NOTICE };
+    case "simulated": return { tone: "demo", title: "Simulación: sin conexión real", detail: "Los datos de ejemplo viven solo en tu navegador." };
     case "ok": return { tone: "ok", title: "Kioku responde", detail: `El ordenador contestó en ${h.ms} ms. Que responda ahora no garantiza que siga encendido más tarde.` };
     case "error": return { tone: "bad", title: "Kioku respondió con un error", detail: `El servidor devolvió ${h.status} en lugar de «todo bien». El ordenador se alcanza, pero Kioku o su proxy no están sanos: ejecuta kioku doctor en él.` };
     case "unreachable": return {

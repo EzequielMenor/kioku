@@ -18,6 +18,7 @@ async function openMobile(route: string) {
   const today = new Date().toISOString().slice(0, 10);
   const proj = await j.createProject("Reforma del piso");
   await j.createNote({ title: "Guía de pintura", type: "note", body: "**Colores** y rodillos\n" });
+  for (let i = 1; i <= 24; i++) await j.createNote({ title: `Relleno ${i}`, type: "note", body: `Nota de relleno ${i}\n` });
   await j.createTask({ title: "Llamar al fontanero", due: today, projectPath: proj.path });
   await j.calendar.create({ id: "evento-ux-0001", title: "Tutoría con Marta", kind: "event", start: `${today}T10:00`, end: `${today}T11:00` });
   const srv = await startServer(j, { port: 0, webDir: WEB, key: KEY });
@@ -113,5 +114,59 @@ test("móvil · Buscar no muestra atajos de teclado", { skip: browserSkip, timeo
     await t.p.ev(`[...document.querySelectorAll(".bottomnav button")].pop().click()`);
     await until(() => t.p.ev<boolean>(`(() => { const b = document.querySelector(".sheet-list button"); if (b) b.click(); return !!document.querySelector(".palette"); })()`), "paleta");
     assert.equal(await t.p.ev<boolean>(`/\\bg [a-z]\\b/.test(document.querySelector(".palette").textContent)`), false);
+  } finally { await t.done(); }
+});
+
+
+test("móvil · al cambiar de sección la pantalla nueva empieza arriba, también al volver atrás", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openMobile("/notas");
+  try {
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".notes-section .rows") && document.querySelector("main").scrollHeight > innerHeight + 400`), "lista larga de notas");
+    await t.p.ev(`document.querySelector("main").scrollTop = 500`);
+    const moved = await t.p.ev<boolean>(`document.querySelector("main").scrollTop > 400`);
+    assert.ok(moved, "se desplazó la lista");
+    await t.p.ev(`[...document.querySelectorAll(".bottomnav a, .bottomnav button")].find((x) => /Tareas/.test(x.textContent)).click()`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".tasks-section")`), "sección Tareas");
+    assert.equal(await t.p.ev<number>(`document.querySelector("main").scrollTop`), 0, "Tareas empieza arriba");
+    await t.p.ev(`history.back()`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".notes-section")`), "volver a Notas con atrás");
+    assert.equal(await t.p.ev<number>(`document.querySelector("main").scrollTop`), 0, "al volver atrás, la pantalla también empieza arriba");
+  } finally { await t.done(); }
+});
+
+test("móvil · Ordenar con Kio no se ofrece en rol móvil y Proyectos/Bases explican que crear es en el ordenador", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openMobile("/bandeja");
+  try {
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".page")`), "Sin organizar");
+    assert.equal(await t.p.ev<boolean>(`[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Ordenar con Kio")`), false, "no ofrece una acción que el servidor rechazará");
+    await t.p.ev(`location.hash = "/proyectos"`);
+    await until(() => t.p.ev<boolean>(`document.querySelector(".page h1")?.textContent === "Proyectos"`), "Proyectos");
+    assert.match(await t.p.ev<string>(`document.querySelector(".page").textContent`), /ordenador/i);
+    await t.p.ev(`location.hash = "/bases"`);
+    await until(() => t.p.ev<boolean>(`document.querySelector(".page h1")?.textContent === "Bases"`), "Bases");
+    assert.match(await t.p.ev<string>(`document.querySelector(".page").textContent`), /ordenador/i);
+  } finally { await t.done(); }
+});
+
+test("móvil · los controles frecuentes tienen 44 px de alto", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openMobile("/notas");
+  const minHeight = (selector: string) => t.p.ev<number[]>(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter((e) => e.getBoundingClientRect().width > 0).map((e) => Math.round(e.getBoundingClientRect().height))`);
+  try {
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".notes-section .rows li")`), "Notas");
+    assert.ok((await minHeight(".notes-section button, .notes-section .rows .row-more, .section-tabs a")).every((h) => h >= 44), "botones y pestañas de Notas");
+    await t.p.ev(`location.hash = "/tareas"`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".tasks-section .task")`), "Tareas");
+    const task = await t.p.ev<{ controls: number[]; checkArea: number; rowMore: number[] }>(`(() => { const c = document.querySelector(".task input[type=checkbox]"); const cs = getComputedStyle(c); return { controls: [...document.querySelectorAll(".tasks-section .page-head :is(input, button), .tasks-section .row") ].map((e) => Math.round(e.getBoundingClientRect().height)), checkArea: Math.round(c.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom)), rowMore: [...document.querySelectorAll(".tasks-section .row-more")].map((e) => Math.round(e.getBoundingClientRect().height)) }; })()`);
+    assert.ok(task.controls.every((h) => h >= 44), `controles de Tareas: ${task.controls}`);
+    assert.ok(task.checkArea >= 44, `área de la casilla: ${task.checkArea}`);
+    assert.ok(task.rowMore.every((h) => h >= 44), "menú ⋯ de cada fila");
+    await t.p.ev(`location.hash = "/calendario"`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".cal-gbody")`), "Calendario");
+    const cal = await minHeight(".cal .page-head button");
+    assert.ok(cal.length > 0 && cal.every((h) => h >= 44), `controles del calendario: ${cal}`);
+    await t.p.ev(`location.hash = "/nota/Notas/Gu%C3%ADa%20de%20pintura.md"`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-head .back")`), "nota móvil");
+    const note = await minHeight(".note-head button");
+    assert.ok(note.length > 0 && note.every((h) => h >= 44), `cabecera de nota: ${note}`);
   } finally { await t.done(); }
 });

@@ -99,8 +99,7 @@ function Panel({ onClose, go, initial }: AssistantManagementProps) {
           <button key={id} class={section === id ? "on" : ""} aria-current={section === id ? "page" : undefined} onClick={() => setSection(id)}>{label}</button>
         ))}
       </nav>
-      {error && <p class="notice bad" role="alert">{error}</p>}
-      {section === "model" && (data ? <ModelSection data={data} onData={setData} /> : !error && <p class="muted" role="status">Leyendo la configuración…</p>)}
+      {section === "model" && (error ? <p class="notice bad" role="alert">{error}</p> : data ? <ModelSection data={data} onData={setData} /> : <p class="muted" role="status">Leyendo la configuración…</p>)}
       {section === "web" && <WebSection />}
       {section === "status" && <StatusSection data={data} reload={load} />}
       {section === "iphone" && <IphoneSection go={go ? (r) => { go(r); onClose(); } : undefined} />}

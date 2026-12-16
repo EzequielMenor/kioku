@@ -69,7 +69,9 @@ test("demo engine: permite capturar, editar notas, aplicar propuestas y restaura
     const afterApply = await handleDemoApi<Proposal[]>("GET", "/api/proposals?status=pending");
     assert.equal(afterApply.length, 0);
 
-    const ask = await handleDemoApi<{ answer: string; reads: string[] }>("POST", "/api/assistant/ask", { message: "¿Qué hago hoy?" });
+    const organize = await handleDemoApi<{ available: boolean }>("GET", "/api/assistant/organize");
+  assert.equal(organize.available, false, "la demo no tiene organizador real");
+  const ask = await handleDemoApi<{ answer: string; reads: string[] }>("POST", "/api/assistant/ask", { message: "¿Qué hago hoy?" });
     assert.match(ask.answer, /paso prioritario/);
     assert.ok(ask.reads.length >= 1);
 

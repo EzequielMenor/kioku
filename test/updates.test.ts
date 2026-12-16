@@ -482,3 +482,53 @@ test("progreso: sigue las líneas reales del instalador, nunca retrocede y avisa
     assert.equal(fail.snapshot().progress, null, "tras un fallo no queda una barra a medias");
   } finally { cleanup(); }
 });
+
+
+test("UpdateManager: si falla la comprobación automática, vuelve a idle y avisa para que la interfaz deje de buscar", async () => {
+  const { root, cleanup } = tmpVault();
+  const appRoot = path.join(root, "fake-app");
+  mkdirSync(appRoot, { recursive: true });
+  writeFileSync(path.join(appRoot, "build-info.json"), JSON.stringify({
+    version: "0.8.0", commit: SHA_OLD, ref: "main", repo: "EzequielMenor/kioku", channel: "macos-app", installedAt: "2026-11-15T10:00:00Z",
+  }));
+  try {
+    let fetches = 0;
+    const mgr = new UpdateManager({
+      home: root, appRoot, autoCheck: true, cacheTtlMs: 60_000,
+      fetcher: async () => { fetches++; throw new TypeError("fetch failed"); },
+      onRestart: () => {}, restartDelayMs: 0,
+    });
+    const phases: string[] = [];
+    mgr.subscribe((s) => phases.push(s.phase));
+    const initial = await mgr.status();
+    assert.equal(initial.phase, "idle", "la primera respuesta ya deja el botón en «Buscar actualizaciones»");
+    await new Promise((r) => setTimeout(r, 10));
+    await mgr.waitIdle();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(fetches, 1, "la comprobación de fondo sí se lanzó");
+    assert.equal(mgr.snapshot().phase, "idle");
+    assert.equal(mgr.snapshot().error, null, "una comprobación automática no muestra error en la tarjeta");
+    assert.ok(phases.includes("idle"), `la comprobación de fondo avisa el paso a idle: ${phases.join(",")}`);
+    mgr.close();
+  } finally { cleanup(); }
+});
+
+test("UpdateManager: «fetch failed» se explica en español al comprobar a mano", async () => {
+  const { root, cleanup } = tmpVault();
+  const appRoot = path.join(root, "fake-app");
+  mkdirSync(appRoot, { recursive: true });
+  writeFileSync(path.join(appRoot, "build-info.json"), JSON.stringify({
+    version: "0.8.0", commit: SHA_OLD, ref: "main", repo: "EzequielMenor/kioku", channel: "macos-app", installedAt: "2026-11-15T10:00:00Z",
+  }));
+  try {
+    const mgr = new UpdateManager({
+      home: root, appRoot, autoCheck: false,
+      fetcher: async () => { throw new TypeError("fetch failed"); },
+      onRestart: () => {}, restartDelayMs: 0,
+    });
+    const s = await mgr.checkNow();
+    assert.equal(s.phase, "error");
+    assert.match(s.error ?? "", /No se pudo consultar la actualización|internet|feed|buscar de nuevo/i);
+    assert.doesNotMatch(s.error ?? "", /fetch failed/i);
+  } finally { cleanup(); }
+});

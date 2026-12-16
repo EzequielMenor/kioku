@@ -161,3 +161,9 @@ test("Conexiones y sincronización: pestaña de Ajustes, lista visual de Tailsca
     assert.doesNotMatch(joined, /kioku doctor|kioku pair|sudo|terminal/i, "la recuperación visual no pide terminal");
   }
 });
+
+test("describeHealth: la simulación no repite literalmente el aviso de la página", () => {
+  const d = describeHealth({ state: "simulated" });
+  assert.notEqual(d.detail, DEMO_NOTICE);
+  assert.match(d.detail, /navegador|datos de ejemplo/i);
+});

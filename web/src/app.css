@@ -937,3 +937,31 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .card.routine.paused { opacity: .6; }
 .card.routine .row { display: flex; gap: 6px; flex-wrap: wrap; }
 .undo-job { margin-top: 6px; }
+
+/* Móvil: área táctil de 44 px en los controles frecuentes. Todo va dentro del corte móvil: el escritorio no cambia. */
+@media (max-width: 720px) {
+  button, .chip.btn, .pill, select, input:not([type=checkbox]):not([type=radio]), textarea { min-height: 44px; }
+  .mini, button.mini, button.small, .action .mini { min-height: 44px; }
+  .section-tabs a { display: inline-flex; align-items: center; min-height: 44px; }
+  .plist li { min-height: 44px; align-items: center; padding: 10px 12px; }
+  .toast button { min-height: 44px; }
+  .popover .pop-item, .row-menu .pop-item { min-height: 44px; padding: 8px 10px; }
+  button.row-more { width: 44px; height: 44px; }
+  .popover .opt-chip, button.opt-chip, .cell-misfit, .opt-row button, .opt-swatches button, .multi-cell, .chip-color-btn, .inline-row-btn { min-height: 44px; }
+  .cell-select { min-height: 44px; }
+  .note-head .back, .note-head .link.small, .note-head .rename-btn, .note-head .mobile-trash { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 4px 9px; }
+  .note-head .back { padding-left: 0; }
+  .note-head .mobile-trash { margin-top: 0; }
+  .note-actions button, .note-actions .note-panel-toggle { min-width: 44px; min-height: 44px; }
+  .note-actions .note-panel-toggle { min-inline-size: 44px; }
+  .task input[type=checkbox] { width: 24px; height: 24px; margin: 10px; }
+  .check { min-height: 44px; }
+  .graph-check { min-height: 44px; padding: 8px 0; }
+  .graph-check input[type=checkbox] { width: 22px; height: 22px; }
+  .db-view { min-height: 44px; padding: 10px 8px; }
+  .dbtable th .th { min-height: 44px; padding: 12px 14px; }
+  .dbtable td .cell-input { min-height: 44px; }
+  .cal .page-head .cal-tools .seg button, .cal .page-head .cal-tools .cal-step button { min-height: 44px; min-width: 44px; padding: 4px 9px; }
+  .cal .page-head .cal-tools .seg button { padding-inline: 6px; }
+  .cal .cal-compose input[type=color] { min-height: 44px; }
+}

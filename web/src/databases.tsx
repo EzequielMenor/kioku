@@ -44,6 +44,7 @@ export function DatabasesList({ rev, go, guard }: { rev: number; go: Go; guard: 
     <div class="page narrow">
       <header class="page-head"><h1>Bases</h1></header>
       <p class="muted">Colecciones de notas con propiedades y vistas: hábitos, lecturas, libros, lo que quieras seguir. Todo queda en ficheros Markdown.</p>
+      {isMobile() && <p class="muted small">Crear bases, filas, columnas y vistas se hace desde el ordenador.</p>}
       {!isMobile() && <form class="inline addbar" onSubmit={create}>
         <input placeholder="Nombre de la nueva base…" value={name} onInput={(e) => setName(e.currentTarget.value)} aria-label="Nombre de la base" />
         <select value={tpl} onChange={(e) => setTpl(e.currentTarget.value)} aria-label="Plantilla">
@@ -164,6 +165,7 @@ export function DatabaseView({ path, rev, go, guard, say }: { path: string; rev:
       <header class="page-head">
         <h1>{db.icon && <span class="db-head-icon" aria-hidden="true">{db.icon}</span>}{db.title}</h1>
       </header>
+      {isMobile() && <p class="muted small">Crear filas, columnas y vistas se hace desde el ordenador.</p>}
 
       {/* Una sola barra: vistas guardadas (solo si hay más de una) · cómo se ve · acciones. Los cambios se guardan solos. */}
       <div class="dbbar">

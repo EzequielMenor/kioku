@@ -11,3 +11,9 @@ export function pushState(supported: boolean, permission: NotificationPermission
   if (permission === "denied") return "denied";
   return subscribed ? "on" : "off";
 }
+
+/** Solo un iPhone o iPad (incluido iPadOS, que se presenta como Mac táctil) tiene Ajustes de iOS. */
+export function pushDeniedLabel(userAgent: string, platform = "", maxTouchPoints = 0): string {
+  const ios = /iPad|iPhone|iPod/.test(userAgent) || (platform === "MacIntel" && maxTouchPoints > 1);
+  return ios ? "Bloqueados en Ajustes de iOS" : "Bloqueados en los ajustes del navegador";
+}

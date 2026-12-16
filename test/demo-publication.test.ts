@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isPublicWebHost } from "../web/src/hooks.ts";
-import { handleDemoApi, isDemoMode, resetDemoState } from "../web/src/demo/engine.ts";
+import { disableDemoMode, handleDemoApi, isDemoMode, resetDemoState } from "../web/src/demo/engine.ts";
 import { buildSeedState } from "../web/src/demo/seed.ts";
 
 const root = path.join(import.meta.dirname, "..");
@@ -180,5 +180,42 @@ test("vista previa: sirve dist/web, responde 404 a /api y no sale de su raíz ni
     child?.removeAllListeners("exit");
     child?.kill();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("demo: salir borra la marca guardada y quita ?demo=1 de la URL para que recargar no vuelva a activarla", () => {
+  const g = globalThis as Record<string, unknown>;
+  const prev = { window: g.window, location: g.location, localStorage: g.localStorage, history: g.history };
+  const store = new Map<string, string>([["kioku.demo.active", "1"]]);
+  const loc = { hostname: "notas.midominio.com", pathname: "/", search: "?demo=1&x=2", hash: "#/hoy", href: "https://notas.midominio.com/?demo=1&x=2#/hoy" };
+  let replaced = "";
+  g.window = globalThis;
+  g.location = loc;
+  g.localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); },
+  };
+  g.history = {
+    state: null,
+    replaceState(_s: unknown, _t: string, url: string) {
+      replaced = url;
+      const u = new URL(url, "https://notas.midominio.com");
+      loc.pathname = u.pathname;
+      loc.search = u.search;
+      loc.hash = u.hash;
+      loc.href = u.href;
+    },
+  };
+  try {
+    assert.equal(isDemoMode(), true);
+    disableDemoMode();
+    assert.equal(store.has("kioku.demo.active"), false, "borra la marca persistente");
+    assert.equal(replaced, "/?x=2#/hoy", "conserva el resto de la URL y el hash actual");
+    assert.equal(loc.search, "?x=2");
+    assert.equal(isDemoMode(), false, "recargar ya no entra en la demo");
+  } finally {
+    for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete g[k]; else g[k] = v; }
   }
 });

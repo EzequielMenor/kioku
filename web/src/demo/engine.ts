@@ -74,6 +74,17 @@ export function disableDemoMode(): void {
   } catch {
     /* ignorar */
   }
+  if (typeof window === "undefined" || typeof location === "undefined") return;
+  const params = new URLSearchParams(location.search);
+  if (!params.has("demo")) return;
+  params.delete("demo");
+  const query = params.toString();
+  const next = `${location.pathname}${query ? `?${query}` : ""}${location.hash}`;
+  try {
+    history.replaceState(history.state, "", next);
+  } catch {
+    /* sin History API: al menos queda borrada la marca */
+  }
 }
 
 export function resetDemoState(now = new Date()): DemoState {
@@ -1348,6 +1359,9 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
   // ── Asistente ──
   if (route === "/api/assistant/status" && method === "GET") {
     return { ok: true } as T;
+  }
+  if (route === "/api/assistant/organize" && method === "GET") {
+    return { available: false } as T;
   }
   if (route === "/api/assistant/actions" && method === "GET") {
     return st.actions as T;

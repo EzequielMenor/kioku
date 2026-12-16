@@ -46,7 +46,7 @@ export function ConnectionsView({ demo = false, mobile = isMobile(), children }:
         <section class="card">
           <div class="eyebrow">Sincronización</div>
           <p>{off.online ? "Último estado observado por Kioku: conexión disponible." : "Último estado observado por Kioku: sin conexión."} Para comprobar el acceso ahora, usa la comprobación de arriba.</p>
-          <p class="muted small">Última sincronización: {off.lastSync ? formatAgo(off.lastSync, Date.now()) : "todavía ninguna"}</p>
+          {!children && <p class="muted small">Última sincronización: {off.lastSync ? formatAgo(off.lastSync, Date.now()) : "todavía ninguna"}</p>}
           {children}
         </section>
       )}

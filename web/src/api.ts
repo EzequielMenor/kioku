@@ -20,10 +20,37 @@ let demoApiHandler: DemoApiHandler | null = null;
 let demoEventSubscriber: DemoEventSubscriber | null = null;
 const activeChangeCallbacks = new Set<(e: ChangeEvent) => void>();
 const activeEventSources = new Set<EventSource>();
+const sseSubscriptions = new Map<(e: ChangeEvent) => void, { close(): void }>();
 let demoUnsubscribe: (() => void) | null = null;
 
 /** Lector de respaldo para GET cuando no hay red (réplica local). `null` lo quita. */
 export function setOfflineReader(fn: OfflineReader | null): void { offlineReader = fn; }
+
+function openSse(cb: (e: ChangeEvent) => void): { close(): void } {
+  let es: EventSource | null = null;
+  let retry = 0;
+  let closed = false;
+  const open = () => {
+    if (closed || demoEventSubscriber) return;
+    es = new EventSource("/api/events");
+    activeEventSources.add(es);
+    es.onmessage = (m) => { try { cb(JSON.parse(m.data)); } catch { /* ignorar */ } };
+    es.onerror = () => {
+      if (es) activeEventSources.delete(es);
+      es?.close();
+      if (!closed && !demoEventSubscriber) retry = window.setTimeout(open, 1500) as unknown as number;
+    };
+  };
+  open();
+  return {
+    close() {
+      closed = true;
+      clearTimeout(retry);
+      if (es) activeEventSources.delete(es);
+      es?.close();
+    },
+  };
+}
 
 /** Conecta o desconecta el motor de demostración en el navegador (Vercel / portfolio). */
 export function setDemoTransport(apiFn: DemoApiHandler | null, eventFn: DemoEventSubscriber | null = null): void {
@@ -31,16 +58,25 @@ export function setDemoTransport(apiFn: DemoApiHandler | null, eventFn: DemoEven
   demoEventSubscriber = eventFn;
   demoUnsubscribe?.();
   demoUnsubscribe = null;
-  if (apiFn) {
-    for (const es of activeEventSources) es.close();
-    activeEventSources.clear();
-  }
+  for (const sub of sseSubscriptions.values()) sub.close();
+  sseSubscriptions.clear();
+  for (const es of activeEventSources) es.close();
+  activeEventSources.clear();
   if (eventFn) {
     demoUnsubscribe = eventFn((ev) => {
       for (const cb of activeChangeCallbacks) {
         try { cb(ev); } catch { /* ignorar */ }
       }
     });
+  } else if (!apiFn) {
+    // De vuelta a Kioku real: reabre el SSE de los suscriptores que siguen vivos y refresca sus datos.
+    if (typeof EventSource !== "undefined") {
+      for (const cb of activeChangeCallbacks) if (!sseSubscriptions.has(cb)) sseSubscriptions.set(cb, openSse(cb));
+    }
+    const refresh: ChangeEvent = { kind: "reindex", path: null };
+    for (const cb of activeChangeCallbacks) {
+      try { cb(refresh); } catch { /* ignorar */ }
+    }
   }
 }
 
@@ -85,28 +121,16 @@ export interface ChangeEvent { kind: string; path?: string | null; route?: strin
 /** Suscripción a cambios del vault (SSE) con reconexión, o en memoria en modo Demo. */
 export function onChange(cb: (e: ChangeEvent) => void): () => void {
   activeChangeCallbacks.add(cb);
-  if (demoEventSubscriber || typeof EventSource === "undefined") {
-    return () => { activeChangeCallbacks.delete(cb); };
+  if (!demoEventSubscriber && typeof EventSource !== "undefined" && !sseSubscriptions.has(cb)) {
+    sseSubscriptions.set(cb, openSse(cb));
   }
-  let es: EventSource | null = null;
-  let closed = false;
-  const open = () => {
-    if (demoEventSubscriber || closed) return;
-    es = new EventSource("/api/events");
-    activeEventSources.add(es);
-    es.onmessage = (m) => { try { cb(JSON.parse(m.data)); } catch { /* ignorar */ } };
-    es.onerror = () => {
-      if (es) activeEventSources.delete(es);
-      es?.close();
-      if (!closed && !demoEventSubscriber) setTimeout(open, 1500);
-    };
-  };
-  open();
   return () => {
-    closed = true;
     activeChangeCallbacks.delete(cb);
-    if (es) activeEventSources.delete(es);
-    es?.close();
+    const sub = sseSubscriptions.get(cb);
+    if (sub) {
+      sub.close();
+      sseSubscriptions.delete(cb);
+    }
   };
 }
 

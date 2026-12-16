@@ -1,6 +1,7 @@
 // Portada de presentación, guía de instalación local, nota sobre Kioku Cloud (planificado) + barra superior del modo Demo.
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { SEAL_PATH } from "./seal.ts";
+import { landingThemeLabel, nextLandingTheme } from "./landing-theme.ts";
 
 const Seal = () => (
   <svg class="seal" viewBox="12 12 76 76" aria-hidden="true">
@@ -90,12 +91,13 @@ function CopyCode({ code }: { code: string }) {
   );
 }
 
-export function DemoBar({ onReset, onLanding }: { onReset(): void; onLanding(): void }) {
+export function DemoBar({ onReset, onLanding, onExit }: { onReset(): void; onLanding(): void; onExit?(): void }) {
   return (
     <div class="demobar" role="region" aria-label="Modo demostración">
       <span class="demobar-badge">Modo demo</span>
       <span class="demobar-text">Estás probando Kioku en vivo con datos de ejemplo guardados solo en tu navegador.</span>
       <div class="demobar-actions">
+        {onExit && <button type="button" class="mini" onClick={onExit}>Salir de la demo</button>}
         <button type="button" class="mini" onClick={onReset}>Restaurar datos de prueba</button>
         <button type="button" class="mini accent-btn" onClick={onLanding}>Cómo instalar →</button>
       </div>
@@ -113,6 +115,28 @@ export function LandingView({
   onStartDemo(route?: string): void;
 }) {
   const [cloudModal, setCloudModal] = useState(false);
+  const cloudBox = useRef<HTMLDivElement>(null);
+  const cloudReturn = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!cloudModal) return;
+    const first = cloudBox.current?.querySelector<HTMLElement>("button");
+    first?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); setCloudModal(false); return; }
+      if (e.key !== "Tab" || !cloudBox.current) return;
+      const els = [...cloudBox.current.querySelectorAll<HTMLElement>("button, a[href]")].filter((x) => !x.hasAttribute("disabled"));
+      if (!els.length) return;
+      const head = els[0], tail = els[els.length - 1];
+      if (e.shiftKey && document.activeElement === head) { e.preventDefault(); tail.focus(); }
+      else if (!e.shiftKey && document.activeElement === tail) { e.preventDefault(); head.focus(); }
+    };
+    addEventListener("keydown", onKey);
+    return () => {
+      removeEventListener("keydown", onKey);
+      if (cloudReturn.current?.isConnected) cloudReturn.current.focus();
+    };
+  }, [cloudModal]);
 
   const scrollTo = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
@@ -132,10 +156,10 @@ export function LandingView({
             <button
               type="button"
               class="mini"
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              onClick={() => setTheme(nextLandingTheme(theme, matchMedia("(prefers-color-scheme: dark)").matches))}
               aria-label="Cambiar tema visual"
             >
-              Tema: {theme === "light" ? "papel (claro)" : "tinta (oscuro)"}
+              Tema: {landingThemeLabel(theme)}
             </button>
             <button type="button" class="primary" onClick={() => onStartDemo("/hoy")}>
               Probar demo en vivo →
@@ -267,7 +291,7 @@ export function LandingView({
                 <li>· Esta página no recoge correos ni datos tuyos</li>
               </ul>
               <div class="row">
-                <button type="button" onClick={() => setCloudModal(true)}>Más información</button>
+                <button type="button" onClick={(e) => { cloudReturn.current = e.currentTarget; setCloudModal(true); }}>Más información</button>
                 <button type="button" class="primary" onClick={() => onStartDemo("/hoy")}>Probar la demo</button>
               </div>
             </div>
@@ -292,7 +316,7 @@ export function LandingView({
 
       {cloudModal && (
         <div class="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) setCloudModal(false); }}>
-          <div class="modal" role="dialog" aria-modal="true" aria-label="Sobre Kioku Cloud">
+          <div class="modal" role="dialog" aria-modal="true" aria-label="Sobre Kioku Cloud" ref={cloudBox}>
             <h2>Kioku Cloud está planificado</h2>
             <p>Todavía no existe ningún servicio alojado: no hay cuentas, planes ni cobros que contratar.</p>
             <p class="muted small">

@@ -274,6 +274,15 @@ export async function performDefaultRestart(opts: {
   process.exit(0);
 }
 
+/** Los fallos de red de `fetch` llegan en inglés y sin contexto: se explican en español para la tarjeta. */
+export function updateErrorMessage(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  if (/fetch failed|failed to fetch|networkerror|econnrefused|econnreset|enotfound|eai_again|aborted due to timeout|operation was aborted/i.test(raw)) {
+    return "No se pudo consultar la actualización (puede faltar internet o el feed no responde). Prueba a buscar de nuevo.";
+  }
+  return raw;
+}
+
 export interface UpdateManagerOptions {
   home: string;
   appRoot: string;
@@ -314,6 +323,7 @@ export class UpdateManager {
   private progress: UpdateProgress | null = null;
   private checkPromise: Promise<UpdateStatus> | null = null;
   private installPromise: Promise<void> | null = null;
+  private backgroundScheduled = false;
   private timer: NodeJS.Timeout | null = null;
   private listeners = new Set<(status: UpdateStatus) => void>();
 
@@ -439,10 +449,18 @@ export class UpdateManager {
   }
 
   async status(): Promise<UpdateStatus> {
-    if (this.autoCheck && this.stale() && !this.installPromise) {
-      void this.maybeCheckInBackground();
+    const snap = this.snapshot();
+    // La comprobación de fondo arranca después de responder: si falla a los pocos milisegundos, el cliente ya tiene un
+    // estado utilizable («Buscar actualizaciones») en vez de un «checking» cuyo aviso SSE pudo perderse antes de conectar.
+    if (this.autoCheck && this.stale() && !this.installPromise && !this.backgroundScheduled) {
+      this.backgroundScheduled = true;
+      const timer = setTimeout(() => {
+        this.backgroundScheduled = false;
+        void this.maybeCheckInBackground();
+      }, 0);
+      timer.unref?.();
     }
-    return this.snapshot();
+    return snap;
   }
 
   async checkNow(): Promise<UpdateStatus> {
@@ -454,6 +472,7 @@ export class UpdateManager {
     if (this.checkPromise) return this.checkPromise;
     this.checkPromise = (async () => {
       const prevPhase = this.phase;
+      const prevError = this.error;
       if (this.phase !== "installing" && this.phase !== "restarting") {
         this.phase = "checking";
         this.error = null;
@@ -476,9 +495,10 @@ export class UpdateManager {
       } catch (e) {
         if (this.phase === "checking") {
           this.phase = surfaceError ? "error" : prevPhase === "error" ? "error" : "idle";
-          this.error = surfaceError ? (e instanceof Error ? e.message : String(e)) : null;
+          this.error = surfaceError ? updateErrorMessage(e) : prevPhase === "error" ? prevError : null;
         }
-        if (surfaceError) this.emit();
+        // También en la comprobación de fondo: la interfaz que vio «Buscando…» necesita saber que terminó.
+        this.emit();
       } finally {
         this.checkPromise = null;
       }

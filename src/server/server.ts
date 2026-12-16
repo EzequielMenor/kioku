@@ -562,6 +562,7 @@ export async function startServer(
           if (role === "mobile" && !opts.assistant.engine.isolatesMobile) return send(res, 200, { ok: false, reason: MOBILE_ISOLATION_REASON });
           return send(res, 200, await opts.assistant.engine.available());
         }
+        case "/api/assistant/organize": return send(res, 200, { available: !!organizer });
         case "/api/assistant/actions": {
           if (role !== "mobile") return send(res, 200, await undo.list(50));
           const ex = (await mobileScope()).exclude;
@@ -1024,7 +1025,7 @@ export async function startServer(
           return send(res, 200, { ok: true });
         }
         case "/api/assistant/organize": {
-          if (!organizer) throw new HttpError(503, "Kio no está ordenando en este daemon");
+          if (!organizer) throw new HttpError(503, "Kio no está ordenando ahora mismo. Puedes ordenar las capturas a mano.");
           return send(res, 200, { organized: (await organizer.tick({ now: true })).length });
         }
         case "/api/assistant/attachments/discard": await attachments.discard(str(body.id, "id")); return send(res, 200, { ok: true });

@@ -93,6 +93,9 @@ test("organizador en el daemon: «Ordenar ahora» convierte lo capturado en nota
   const srv = await startServer(j, { port: 0, webDir: web, key: "a".repeat(64), assistant: { engine: new FakeEngine() }, organize: true });
   const post = (p: string) => fetch(srv.url + p, { method: "POST", headers: { "x-kioku-key": srv.key, "content-type": "application/json" }, body: "{}" });
   try {
+    const available = await fetch(srv.url + "/api/assistant/organize", { headers: { "x-kioku-key": srv.key } });
+    assert.equal(available.status, 200);
+    assert.deepEqual(await available.json(), { available: true });
     await j.capture("las ideas buenas llegan caminando");
     const r = await post("/api/assistant/organize");
     assert.equal(r.status, 200);
@@ -109,7 +112,12 @@ test("organizador en el daemon: «Ordenar ahora» convierte lo capturado en nota
   const j2 = await Kioku.open({ root: b.root });
   const srv2 = await startServer(j2, { port: 0, webDir: web, key: "a".repeat(64), assistant: { engine: new FakeEngine() } });
   try {
+    const off = await fetch(srv2.url + "/api/assistant/organize", { headers: { "x-kioku-key": srv2.key } });
+    assert.equal(off.status, 200);
+    assert.deepEqual(await off.json(), { available: false }, "la interfaz puede saber que el organizador está apagado");
     const r = await fetch(srv2.url + "/api/assistant/organize", { method: "POST", headers: { "x-kioku-key": srv2.key, "content-type": "application/json" }, body: "{}" });
     assert.equal(r.status, 503, "sin organize: true, el daemon no ordena nada por su cuenta");
+    const msg = (await r.json() as { error?: string }).error ?? "";
+    assert.doesNotMatch(msg, /daemon/i, "sin jerga técnica en el aviso");
   } finally { await srv2.close(); j2.close(); b.cleanup(); }
 });

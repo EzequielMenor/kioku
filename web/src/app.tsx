@@ -15,7 +15,7 @@ import { DeviceEnrollment } from "./device-access.tsx";
 import { enrollmentToken } from "./device-access-model.ts";
 import { DatabasesList, DatabaseView } from "./databases.tsx";
 import { CalendarView } from "./calendar.tsx";
-import { enableDemoMode, handleDemoApi, isDemoMode, onDemoChange, resetDemoState } from "./demo/engine.ts";
+import { disableDemoMode, enableDemoMode, handleDemoApi, isDemoMode, isStaticDemoHost, onDemoChange, resetDemoState } from "./demo/engine.ts";
 import { askConfirm, askText } from "./dialogs.tsx";
 import { WorkspaceDialog } from "./workspace-dialog.tsx";
 import { CaptureOverlay } from "./capture-overlay.tsx";
@@ -37,6 +37,7 @@ import { trashNote } from "./trash.ts";
 import { priorityLabel } from "./priority.ts";
 import { OpView } from "./proposal-ops.tsx";
 import { currentState, disablePush, enablePush, type PushState } from "./push.ts";
+import { pushDeniedLabel } from "./push-state.ts";
 import { TaskForm } from "./task-form.tsx";
 import { TaskBoard, TaskTable } from "./task-views.tsx";
 import { groupOpenTasks, filterTasks } from "./task-groups.ts";
@@ -146,7 +147,13 @@ function App() {
   const [ctxPath, setCtxPath] = useState<string | null>(null);
   const [item, setItem] = useState<string | null>(null); // elemento abierto en la ficha lateral (solo escritorio)
   const wide = useMedia("(min-width: 721px)");
+  const mainRef = useRef<HTMLElement>(null);
   useEffect(() => setItem(null), [route, wide]);
+  useEffect(() => {
+    // Cada pantalla empieza arriba. El panel de la nota en escritorio tiene su propio scroll (.note-main) y no se toca.
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+    else if (typeof window !== "undefined") window.scrollTo(0, 0);
+  }, [route]);
   useEffect(() => {
     const open = () => { if (isAdmin()) setOverlay("assistant-management"); };
     window.addEventListener(MANAGE_KIO_EVENT, open);
@@ -160,6 +167,7 @@ function App() {
   const toastTimer = useRef(0);
   const [locked, setLocked] = useState(false);
 
+  const canExitDemo = !isStaticDemoHost(location.hostname);
   const activateDemo = (targetRoute = "/hoy") => {
     enableDemoMode();
     setDemoTransport(handleDemoApi, onDemoChange);
@@ -167,6 +175,14 @@ function App() {
     setLocked(false);
     setRoute(targetRoute);
   };
+  const exitDemo = () => {
+    disableDemoMode();
+    setDemoTransport(null);
+    setDemo(false);
+    setLocked(false);
+    setRoute("/hoy");
+  };
+  const resetDemo = () => { resetDemoState(); say("Datos de prueba restaurados."); };
 
   useEffect(() => {
     if (route === "/demo") activateDemo("/hoy");
@@ -273,7 +289,13 @@ function App() {
   });
 
   if (isLanding) {
-    return <LandingView theme={theme} setTheme={setTheme} onStartDemo={(r) => activateDemo(r ?? "/hoy")} />;
+    return (
+      <>
+        {demo && canExitDemo && <DemoBar onReset={resetDemo} onLanding={() => setRoute("/inicio")} onExit={exitDemo} />}
+        <LandingView theme={theme} setTheme={setTheme} onStartDemo={(r) => activateDemo(r ?? "/hoy")} />
+        {toast && <div class={`toast ${toast.error ? "err" : ""}`} role="status"><span>{toast.text}</span>{toast.action && <button onClick={() => { const a = toast.action!; setToast(null); a.run(); }}>{toast.action.label}</button>}</div>}
+      </>
+    );
   }
 
   if (locked) {
@@ -333,10 +355,10 @@ function App() {
         </div>
       </nav>
       <div class="content">
-        {demo && <DemoBar onReset={() => { resetDemoState(); say("Datos de prueba restaurados."); }} onLanding={() => setRoute("/inicio")} />}
+        {demo && <DemoBar onReset={resetDemo} onLanding={() => setRoute("/inicio")} onExit={canExitDemo ? exitDemo : undefined} />}
         {!mobile && !demo && !isLanding && isAdmin() && <UpdateBanner go={setRoute} />}
         {focus?.active && !mobile && <FocusBar focus={focus} onEnd={() => setOverlay("endfocus")} go={setRoute} />}
-        <main class={sectionClass}>{mobile && !off.online && <div class="offline-bar" role="status">{off.lastSync ? `Sin conexión · datos de ${formatAgo(off.lastSync, Date.now())}` : "Sin conexión · aún sin copia"}</div>}{tabs && <SectionTabs tabs={tabs} active={subRoute!} />}{view}</main>
+        <main class={sectionClass} ref={mainRef}>{mobile && !off.online && <div class="offline-bar" role="status">{off.lastSync ? `Sin conexión · datos de ${formatAgo(off.lastSync, Date.now())}` : "Sin conexión · aún sin copia"}</div>}{tabs && <SectionTabs tabs={tabs} active={subRoute!} />}{view}</main>
       </div>
       {item && openItem && <ItemPanel key={item} path={item} rev={rev} today={counts?.date ?? localToday()} go={setRoute} guard={guard} say={say} onClose={() => setItem(null)}
         onFocus={focus?.active ? undefined : startFocus} onToggle={(t) => void toggleTask(t, t.status !== "done", guard)} />}
@@ -649,6 +671,7 @@ function ResumeTile({ r, go }: { r: ResumeCard; go: Go }) {
 function InboxView({ rev, go, say, guard }: { rev: number; go: Go; say: Say; guard: Guard }) {
   const { data } = useApi<{ path: string; title: string; mtime: number; excerpt: string }[]>("/api/inbox", rev);
   const mobile = isMobile();
+  const organizeReady = useApi<{ available: boolean }>(mobile ? null : "/api/assistant/organize", rev).data?.available === true;
   const props = useApi<Proposal[]>(mobile ? null : "/api/proposals", rev).data ?? [];
   const triaged = new Set(props.map((p) => p.key));
   const organize = () => guard(async () => {
@@ -668,7 +691,7 @@ function InboxView({ rev, go, say, guard }: { rev: number; go: Go; say: Say; gua
     <div class="page">
       <header class="page-head">
         <h1>Sin organizar</h1>
-        {data && data.length > 0 && <button onClick={() => void organize()}>Ordenar con Kio</button>}
+        {data && data.length > 0 && organizeReady && <button onClick={() => void organize()}>Ordenar con Kio</button>}
       </header>
       <p class="muted">Lo que has escrito sin decir dónde va. Kio lo ordena solo cuando está disponible (cada cambio se puede deshacer en <a href="#/asistente/actividad">Actividad</a>), o hazlo tú aquí.</p>
       {data && data.length === 0 && <div class="empty">Todo ordenado.</div>}
@@ -701,7 +724,8 @@ function ProjectsView({ rev, go, onNew }: { rev: number; go: Go; onNew(): void }
   return (
     <div class="page">
       <header class="page-head"><h1>Proyectos</h1>{!isMobile() && <button class="primary" onClick={onNew}>Nuevo proyecto</button>}</header>
-      {data && data.length === 0 && <div class="empty">Aún no hay proyectos. Crea uno o escribe <code>t algo @NuevoProyecto</code>.</div>}
+      {isMobile() && <p class="muted small">Crear proyectos, checkpoints y decisiones se hace desde el ordenador.</p>}
+      {data && data.length === 0 && <div class="empty">{isMobile() ? "Aún no hay proyectos. Se crean desde el ordenador." : <>Aún no hay proyectos. Crea uno o escribe <code>t algo @NuevoProyecto</code>.</>}</div>}
       {groups.map(([st, label]) => {
         const items = (data ?? []).filter((r) => (r.project.status || "active") === st);
         if (!items.length) return null;
@@ -752,6 +776,7 @@ function ProjectView({ path, rev, go, say, guard, focus, onContext, openItem, it
           ]} />
         </div>
       </header>
+      {isMobile() && <p class="muted small">Crear checkpoints y decisiones se hace desde el ordenador.</p>}
       <div class="two">
         <div>
           <section class="card">
@@ -1143,7 +1168,7 @@ function PushSetting() {
     try { setPush(await currentState()); } catch (e) { setError(errText(e)); }
     setBusy(false);
   };
-  const label = { on: "Avisos: activados", off: "Activar avisos", denied: "Bloqueados en Ajustes de iOS", unsupported: "No disponibles: instala la app en la pantalla de inicio" }[push];
+  const label = { on: "Avisos: activados", off: "Activar avisos", denied: pushDeniedLabel(navigator.userAgent, navigator.platform, navigator.maxTouchPoints), unsupported: "No disponibles: instala la app en la pantalla de inicio" }[push];
   return (
     <section class="card">
       <div class="eyebrow">Avisos</div>
