@@ -615,6 +615,7 @@ export async function startServer(
           const notes = j.index.listNotes({ type: type ?? undefined, limit: Number(q.get("limit") ?? 2000), excerpt: true, paths });
           return send(res, 200, mobileLibrary ? notes.map(({ path, title, type, excerpt }) => ({ path, title, type, excerpt })) : notes);
         }
+        case "/api/trash": return send(res, 200, { items: await j.listTrash() });
         case "/api/sync/manifest": return send(res, 200, j.index.listNotes({ limit: 1_000_000 }).map((n) => ({ path: n.path, mtime: n.mtime, hash: n.hash })));
         case "/api/sync/notes": {
           let want: unknown;
@@ -753,6 +754,10 @@ export async function startServer(
           return send(res, 200, { path: n.path });
         }
         case "/api/note/delete": return send(res, 200, { trashed: await j.deleteNote(userPath(body.path)) });
+        case "/api/note/restore": {
+          const note = await j.restoreNote(userPath(body.path));
+          return send(res, 200, { ok: true, path: note.path, title: note.title, hash: note.hash });
+        }
         case "/api/note": {
           const r = await j.saveNote(userPath(body.path), str(body.text, "text"), str(body.hash, "hash"));
           return send(res, 200, { hash: r.hash });

@@ -327,3 +327,34 @@ test("mobile operations reject invalid/private/deleted notes without creating da
     assert.equal(old.status, 200); assert.match((await s.j.vault.read(s.op.path)).text, /status: doing/);
   } finally { await s.close(); }
 });
+
+test("mobile delete: idempotent trash, stale base rejected without copy, private blocked, restore works", async () => {
+  const s = await setup();
+  try {
+    const row = await s.j.vault.read(s.op.path);
+    const del = { opId: "aaaaaaaa-0301", kind: "delete", path: s.op.path, baseHash: row.hash, text: "" };
+    const first = await s.call(del);
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body, { outcome: "applied", path: s.op.path, hash: row.hash });
+    assert.equal(s.j.vault.exists(s.op.path), false);
+    assert.equal(s.j.index.getNote(s.op.path), null);
+    assert.ok((await s.j.listTrash()).some((it) => it.path === s.op.path && it.title === "A"));
+    assert.deepEqual(await s.call(del), first);
+    await s.restart();
+    assert.deepEqual(await s.call(del), first);
+    assert.equal(s.j.index.listNotes({ limit: 100 }).length, 1);
+    // Restaurar desde el movil (deshacer) y rechazar otra vez si la base ya no coincide: no se crea copia de conflicto.
+    const restored = await s.call({ path: s.op.path }, "/api/note/restore");
+    assert.equal(restored.status, 200);
+    assert.equal((await s.j.vault.read(s.op.path)).text, TEXT);
+    const stale = await s.call({ opId: "aaaaaaaa-0302", kind: "delete", path: s.op.path, baseHash: "0".repeat(40), text: "" });
+    assert.equal(stale.status, 409);
+    assert.match(stale.body.error, /no se borr/i);
+    assert.ok(s.j.vault.exists(s.op.path));
+    assert.ok(s.j.vault.exists("Privado/A.md"));
+    assert.equal((await s.call({ ...del, opId: "aaaaaaaa-0303", path: "Privado/A.md", baseHash: (await s.j.vault.read("Privado/A.md")).hash })).status, 403);
+    assert.ok(s.j.vault.exists("Privado/A.md"));
+    const bad = await s.call({ ...del, opId: "aaaaaaaa-0304", text: "no", path: s.op.path });
+    assert.equal(bad.status, 400);
+  } finally { await s.close(); }
+});

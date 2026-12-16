@@ -260,8 +260,38 @@ export class Vault {
       const dest = `${INTERNAL_DIR}/trash/${stamp}__${rel.replaceAll("/", "__")}`;
       await fs.mkdir(path.dirname(this.abs(dest)), { recursive: true });
       await fs.rename(src, this.abs(dest));
+      // Metadatos junto a la entrada: la ruta original puede contener «__» y la heurística de nombres sería ambigua.
+      await fs.writeFile(this.abs(`${dest}.json`), JSON.stringify({ path: rel, at: stamp }), { encoding: "utf8", mode: 0o600 }).catch(() => undefined);
       return dest;
     });
+  }
+
+  /** Entradas de la papelera, de la más reciente a la más antigua. Las copias antiguas sin metadatos se leen como antes. */
+  async listTrash(): Promise<{ trashName: string; path: string; mtimeMs: number }[]> {
+    const dir = this.abs(`${INTERNAL_DIR}/trash`);
+    let names: string[];
+    try { names = await fs.readdir(dir); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
+    const old = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)__(.+)\.md$/i;
+    const out: { trashName: string; path: string; mtimeMs: number }[] = [];
+    for (const name of names) {
+      const m = old.exec(name);
+      if (!m) continue;
+      const full = path.join(dir, name);
+      let st;
+      try { st = await fs.stat(full); } catch { continue; }
+      if (!st.isFile()) continue;
+      let rel = m[2].replaceAll("__", "/");
+      const meta = await fs.readFile(path.join(dir, `${name}.json`), "utf8").catch(() => null);
+      if (meta) {
+        try {
+          const parsed = JSON.parse(meta) as { path?: unknown };
+          if (typeof parsed.path === "string" && parsed.path && !parsed.path.split("/").some((s) => s === ".." || s.startsWith("."))) rel = parsed.path;
+        } catch { /* metadatos rotos: se usa la ruta deducida */ }
+      }
+      out.push({ trashName: name, path: rel, mtimeMs: st.mtimeMs });
+    }
+    return out.sort((a, b) => b.mtimeMs - a.mtimeMs || b.trashName.localeCompare(a.trashName));
   }
 
   /** Devuelve a su sitio la última copia de `rel` que está en la papelera. Falla si ya hay algo en `rel` o si no hay copia. */
@@ -276,6 +306,7 @@ export class Vault {
       if (!last) throw new VaultError("not-found", "No hay copia en la papelera");
       await fs.mkdir(path.dirname(this.abs(rel)), { recursive: true });
       await fs.rename(path.join(dir, last), this.abs(rel));
+      await fs.rm(path.join(dir, `${last}.json`), { force: true }).catch(() => undefined);
       this.turn.getStore()?.created.add(rel);
     });
   }

@@ -13,9 +13,10 @@ import { KNOWLEDGE_TYPES, relationTarget, type Index } from "../core/index.ts";
 
 export type Role = "full" | "mobile";
 
-/** Lo único que el móvil puede escribir: capturar, tareas (estado y formulario en línea), notas y el asistente (preguntar y deshacer). Borrar, escritorio y mantenimiento quedan fuera. */
+/** Lo único que el móvil puede escribir: capturar, tareas (estado y formulario en línea), notas, borrar/restaurar desde la papelera y el asistente (preguntar y deshacer). Escritorio y mantenimiento quedan fuera. */
 const WRITES = new Set([
   "POST /api/capture", "POST /api/capture/convert", "POST /api/note/create", "PUT /api/note", "POST /api/note/props", "POST /api/note/rename",
+  "POST /api/note/restore",
   "POST /api/task/status", "POST /api/task/create", "POST /api/task/update", "POST /api/journal", "POST /api/note/open", "POST /api/mobile/operation",
   "POST /api/database/query", // lectura que viaja por POST
   "POST /api/push/subscribe", "POST /api/push/unsubscribe", // avisos al móvil: cada móvil gestiona su propia suscripción
@@ -31,7 +32,7 @@ const PROPOSAL_ACTION = /^\/api\/proposals\/[0-9A-Z]{26}\/(?:apply|reject)$/;
 const under = (p: string, base: string) => p === base || p.startsWith(`${base}/`);
 
 export function mobileAllowed(method: string, p: string): boolean {
-  if (method === "GET") return !(under(p, "/api/devices") || under(p, "/api/connections") || under(p, "/api/update") || under(p, "/api/ai") || (under(p, "/api/assistant") && !ASSISTANT_READS.has(p)) || (under(p, "/api/proposals") && p !== "/api/proposals"));
+  if (method === "GET") return !(under(p, "/api/devices") || under(p, "/api/connections") || under(p, "/api/update") || under(p, "/api/ai") || under(p, "/api/trash") || (under(p, "/api/assistant") && !ASSISTANT_READS.has(p)) || (under(p, "/api/proposals") && p !== "/api/proposals"));
   return WRITES.has(`${method} ${p}`) || (method === "POST" && PROPOSAL_ACTION.test(p));
 }
 

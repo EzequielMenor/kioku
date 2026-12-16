@@ -11,7 +11,7 @@ class OperationError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 type Result = { outcome: "applied" | "conflict"; path: string; hash: string; text?: string };
-type Receipt = { fingerprint: string; target: string; text: string; baseHash: string; result: Result; complete: boolean };
+type Receipt = { fingerprint: string; target: string; text: string; baseHash: string; result: Result; complete: boolean; kind?: string };
 
 /** Limita el nombre por bytes sin dividir caracteres Unicode. */
 function conflictPath(rel: string, opId: string, counter = 1): string {
@@ -58,13 +58,18 @@ export class MobileOperations {
 
   private async execute(body: Record<string, unknown>, visible: (path: string) => boolean): Promise<Result> {
     const { opId, kind, path: rel, baseHash, text, status } = body;
-    if (typeof opId !== "string" || !/^[0-9a-f-]{8,64}$/i.test(opId) ||
-        (kind !== "edit" && kind !== "task") || typeof rel !== "string" || !rel.toLowerCase().endsWith(".md") ||
-        rel.includes("\\") || rel.includes("\0") || rel.startsWith("/") || rel.split("/").some(s => !s || s.startsWith(".")) ||
-        typeof baseHash !== "string" || !/^[0-9a-f]{40}$/.test(baseHash) || typeof text !== "string" ||
-        (kind === "task" && !["todo", "doing", "done", "dropped"].includes(status as string)) ||
-        (kind === "edit" && status !== undefined)) throw new OperationError(400, "Operación móvil inválida");
-    const fingerprint = createHash("sha256").update(JSON.stringify([kind, rel, baseHash, text, status ?? null])).digest("hex");
+    const kinds = kind === "edit" || kind === "task" || kind === "delete";
+    const validFields =
+      typeof opId === "string" && /^[0-9a-f-]{8,64}$/i.test(opId) && kinds &&
+      typeof rel === "string" && rel.toLowerCase().endsWith(".md") &&
+      !rel.includes("\\") && !rel.includes("\0") && !rel.startsWith("/") && !rel.split("/").some(s => !s || s.startsWith(".")) &&
+      typeof baseHash === "string" && /^[0-9a-f]{40}$/.test(baseHash) &&
+      (kind === "delete"
+        ? (text === undefined || text === "") && status === undefined
+        : typeof text === "string" &&
+          (kind === "task" ? ["todo", "doing", "done", "dropped"].includes(status as string) : status === undefined));
+    if (!validFields) throw new OperationError(400, "Operación móvil inválida");
+    const fingerprint = createHash("sha256").update(JSON.stringify([kind, rel, baseHash, kind === "delete" ? null : text, kind === "task" ? status : null])).digest("hex");
     const file = `mobile-operations/${opId}.json`;
     await this.safePath(rel);
     let receipt: Receipt | null = null;
@@ -74,24 +79,52 @@ export class MobileOperations {
       if (receipt.fingerprint !== fingerprint) throw new OperationError(400, "Identificador de operación reutilizado con otros datos");
       if (receipt.complete || receipt.result.outcome === "applied") await this.safePath(receipt.target);
       if (!visible(receipt.target)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
-      if (receipt.complete) return receipt.result.outcome === "applied" ? { ...receipt.result, text: receipt.text } : receipt.result;
+      if (receipt.complete) return receipt.kind === "delete" ? receipt.result : receipt.result.outcome === "applied" ? { ...receipt.result, text: receipt.text } : receipt.result;
     }
+
+    // Borrado: idempotente y sin copia de conflicto. Si el hash cambió, no se borra nada y se pide reintentarlo a mano.
+    if (kind === "delete") {
+      if (!receipt) {
+        if (!visible(rel)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
+        let current;
+        try { current = await this.j.vault.read(rel); }
+        catch (e) { if (e instanceof VaultError && e.code === "not-found") throw new OperationError(404, "La nota ya no existe en el Mac"); throw e; }
+        if (current.hash !== baseHash) throw new OperationError(409, "La nota cambió en el Mac; no se borró. Recárgala y vuelve a intentarlo.");
+        receipt = { fingerprint, target: rel, text: "", baseHash, result: { outcome: "applied", path: rel, hash: baseHash }, complete: false, kind: "delete" };
+        await this.j.vault.writeInternal(file, JSON.stringify(receipt));
+      }
+      if (!receipt.complete) {
+        if (!visible(receipt.target)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
+        let current = null;
+        try { current = await this.j.vault.read(rel); }
+        catch (e) { if (!(e instanceof VaultError && e.code === "not-found")) throw e; }
+        if (current) {
+          if (current.hash !== baseHash) throw new OperationError(409, "La nota cambió en el Mac; no se borró. Recárgala y vuelve a intentarlo.");
+          await this.j.deleteNote(rel);
+        }
+        receipt.complete = true;
+        await this.j.vault.writeInternal(file, JSON.stringify(receipt));
+      }
+      return receipt.result;
+    }
+
     if (!receipt) {
       const current = await this.j.vault.read(rel);
-      let desired = text;
+      let desired = text as string;
       if (kind === "task") {
-        const parsed = parseNote(text, rel);
+        const parsed = parseNote(desired, rel);
         if (parsed.frontmatterError || parsed.frontmatter.type !== "task") throw new OperationError(400, "La nota no es una tarea válida");
-        desired = setFrontmatter(text, this.j.taskStatusProps(status as TaskStatus));
+        desired = setFrontmatter(desired, this.j.taskStatusProps(status as TaskStatus));
       }
       const conflict = current.hash !== baseHash;
-      let target = conflict ? conflictPath(rel, opId) : rel;
+      const target = conflict ? conflictPath(rel, opId as string) : rel;
+      let resolvedTarget = target;
       if (conflict) {
         let n = 2;
-        while (await this.occupied(target)) target = conflictPath(rel, opId, n++);
+        while (await this.occupied(resolvedTarget)) resolvedTarget = conflictPath(rel, opId as string, n++);
       }
-      if (!visible(target)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
-      receipt = { fingerprint, target, text: desired, baseHash, result: { outcome: conflict ? "conflict" : "applied", path: target, hash: hashText(desired) }, complete: false };
+      if (!visible(resolvedTarget)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
+      receipt = { fingerprint, target: resolvedTarget, text: desired, baseHash: baseHash as string, result: { outcome: conflict ? "conflict" : "applied", path: resolvedTarget, hash: hashText(desired) }, complete: false };
       await this.j.vault.writeInternal(file, JSON.stringify(receipt));
     }
     if (receipt.result.outcome === "applied") {
@@ -102,7 +135,7 @@ export class MobileOperations {
       } catch (e) {
         if (!(e instanceof VaultError && e.code === "conflict")) throw e;
         await this.j.vault.read(rel); // Si se eliminó, no se recrea ni se convierte en conflicto.
-        const target = conflictPath(rel, opId);
+        const target = conflictPath(rel, opId as string);
         if (!visible(target)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
         receipt.target = target;
         receipt.result = { outcome: "conflict", path: target, hash: receipt.result.hash };
@@ -111,9 +144,9 @@ export class MobileOperations {
     }
     if (receipt.result.outcome === "conflict") {
       for (let n = 2; ; n++) {
-        try { await this.j.vault.writeExclusive(receipt.target, receipt.text, opId); break; }
+        try { await this.j.vault.writeExclusive(receipt.target, receipt.text, opId as string); break; }
         catch (e) { if (!(e instanceof VaultError && e.code === "exists")) throw e; }
-        const target = conflictPath(rel, opId, n);
+        const target = conflictPath(rel, opId as string, n);
         if (!visible(target)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
         receipt.target = target;
         receipt.result.path = target;

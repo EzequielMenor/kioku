@@ -111,6 +111,14 @@ export interface ResumeCard {
   touched: { path: string; title: string }[];
 }
 
+export interface TrashItem {
+  id: string;
+  path: string;
+  title: string;
+  type: string;
+  trashedAt: string;
+}
+
 export interface TodayView {
   date: string;
   focus: FocusState;
@@ -425,6 +433,25 @@ export class Kioku {
       this.changed("note", rel);
       return note;
     });
+  }
+
+  /** Papelera para la interfaz: entradas recuperables con su título y tipo deducidos del Markdown guardado. */
+  async listTrash(): Promise<TrashItem[]> {
+    const entries = await this.vault.listTrash();
+    const out: TrashItem[] = [];
+    for (const e of entries) {
+      const raw = await this.vault.readInternal(`trash/${e.trashName}`).catch(() => null);
+      const parsed = raw === null ? null : parseNote(raw, e.path);
+      const type = parsed && typeof parsed.frontmatter.type === "string" ? parsed.frontmatter.type : "note";
+      out.push({
+        id: e.trashName,
+        path: e.path,
+        title: parsed?.title || path.posix.basename(e.path).replace(/\.md$/i, ""),
+        type,
+        trashedAt: new Date(e.mtimeMs).toISOString(),
+      });
+    }
+    return out;
   }
 
   /** Renombra título/archivo o mueve de carpeta comprobando hash y actualizando referencias entrantes. */

@@ -39,6 +39,23 @@ test("borrar = papelera recuperable; uniquePath evita pisar", async () => {
   } finally { cleanup(); }
 });
 
+test("la papelera lista con metadatos, restaura la copia y limpia el sidecar", async () => {
+  const { root, cleanup } = tmpVault();
+  try {
+    const v = new Vault(root);
+    await v.write("Notas/a__b.md", "uno");
+    await v.write("Notas/dos.md", "dos");
+    await v.trash("Notas/a__b.md");
+    await v.trash("Notas/dos.md");
+    const list = await v.listTrash();
+    assert.deepEqual(list.map((e) => e.path).sort(), ["Notas/a__b.md", "Notas/dos.md"]);
+    await v.restoreFromTrash("Notas/a__b.md");
+    assert.equal((await v.read("Notas/a__b.md")).text, "uno");
+    assert.equal((await v.listTrash()).length, 1);
+    assert.equal((await v.listTrash())[0].path, "Notas/dos.md");
+  } finally { cleanup(); }
+});
+
 test("sanitizeFileName conserva acentos y quita caracteres peligrosos", () => {
   assert.equal(sanitizeFileName("¿Qué/hacer? [[hoy]] #1"), "¿Qué hacer hoy 1");
   assert.equal(sanitizeFileName("..."), "Sin título");
