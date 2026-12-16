@@ -845,6 +845,10 @@ final class KioController {
     private(set) var visible = false
     private var dragStart: (x: Double, y: Double)? = nil
     private var dragMargins: (x: Double, y: Double)? = nil
+    private var dragStartArea: NSRect? = nil
+    /// Posición recién soltada, hasta que el daemon la devuelva guardada.
+    private var pendingMargins: (x: Double, y: Double)? = nil
+    private var pendingSince: (x: Int, y: Int)? = nil
     var onClick: () -> Void = {}
     var onMoved: () -> Void = {}
     private(set) var peekText: String? = nil
@@ -867,11 +871,17 @@ final class KioController {
             guard let self else { return }
             let o = self.origin()
             self.dragStart = (o.x, o.y)
+            self.dragStartArea = self.area
         }
         view.onDrag = { [weak self] dx, dy in self?.drag(dx, dy) }
         view.onDragEnd = { [weak self] in
             guard let self, let m = self.dragMargins else { return }
             self.dragStart = nil
+            self.dragStartArea = nil
+            if let id = self.screenID { UserDefaults.standard.set(NSNumber(value: id), forKey: KioController.screenKey) }
+            // Hasta que el daemon confirme, la posición soltada manda (si no, Kio volvería un instante a la anterior).
+            self.pendingMargins = m
+            self.pendingSince = self.model.store.companion.overlay
             self.dragMargins = nil
             self.model.store.setOverlay(x: Int(m.x), y: Int(m.y))
         }
@@ -887,13 +897,28 @@ final class KioController {
         }
     }
 
-    var screen: NSScreen { NSScreen.main ?? NSScreen.screens.first! }
+    /// Pantalla de Kio. No es `NSScreen.main` (la del foco del teclado, que cambia sola con varios monitores y hacía
+    /// saltar a Kio o lo dejaba atrapado en una pantalla): es la última a la que lo arrastraste, recordada en este Mac.
+    /// Si esa pantalla ya no está, la de la barra de menús.
+    private static let screenKey = "kioScreen"
+    private var screenID: CGDirectDisplayID? = (UserDefaults.standard.object(forKey: KioController.screenKey) as? NSNumber)?.uint32Value
+    var screen: NSScreen {
+        if let id = screenID, let s = NSScreen.screens.first(where: { $0.displayID == id }) { return s }
+        return NSScreen.screens.first ?? NSScreen.main!
+    }
     var area: NSRect { screen.visibleFrame }
     var size: Double { Geometry.charSize(model.store.companion.size, quiet: model.store.companion.quiet && !model.panelOpen) }
 
     var margins: (x: Double, y: Double) {
         if let m = dragMargins { return m }
         let o = model.store.companion.overlay
+        if let m = pendingMargins {
+            // El daemon ya respondió (la posición guardada cambió): manda la suya, aunque la haya ajustado.
+            if o?.x != pendingSince?.x || o?.y != pendingSince?.y || (o.map { Double($0.x) == m.x && Double($0.y) == m.y } ?? false) {
+                pendingMargins = nil
+                pendingSince = nil
+            } else { return m }
+        }
         return Geometry.clampMargins(x: Double(o?.x ?? Int(Geometry.defaultMargin)), y: Double(o?.y ?? Int(Geometry.defaultMargin)),
                                      w: area.width, h: area.height, size: size)
     }
@@ -912,9 +937,16 @@ final class KioController {
     var charRect: NSRect { panel.frame }
 
     private func drag(_ dx: Double, _ dy: Double) {
-        guard let s = dragStart else { return }
-        let o = Geometry.dragOrigin(startX: s.x, startY: s.y, dx: dx, dy: dy, w: area.width, h: area.height, size: size)
-        dragMargins = Geometry.marginsFromOrigin(ox: o.x, oy: o.y, w: area.width, h: area.height, size: size)
+        guard let s = dragStart, let startArea = dragStartArea else { return }
+        // Posición deseada en coordenadas globales; Kio pasa a la pantalla que tenga el cursor debajo.
+        let left = startArea.minX + s.x + dx, top = startArea.maxY - s.y - dy
+        let cursor = NSEvent.mouseLocation
+        if let target = NSScreen.screens.first(where: { NSMouseInRect(cursor, $0.frame, false) }), let id = target.displayID {
+            screenID = id
+        }
+        let a = area
+        let o = Geometry.dragOrigin(startX: left - a.minX, startY: a.maxY - top, dx: 0, dy: 0, w: a.width, h: a.height, size: size)
+        dragMargins = Geometry.marginsFromOrigin(ox: o.x, oy: o.y, w: a.width, h: a.height, size: size)
         place()
         onMoved()
     }
@@ -957,4 +989,9 @@ final class KioController {
         peek.setFrame(appKitRect(x: p.x, y: p.y, w: fit.width, h: fit.height), display: true)
         peek.orderFrontRegardless()
     }
+}
+
+extension NSScreen {
+    /// Identificador estable de la pantalla mientras siga conectada.
+    var displayID: CGDirectDisplayID? { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
 }
