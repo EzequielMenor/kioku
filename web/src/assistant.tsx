@@ -10,6 +10,9 @@ import { isAdmin, isMobile } from "./role.ts";
 import { useOffline } from "./offline/runtime.ts";
 import { AssistantProposals } from "./assistant-proposals.tsx";
 import { UndoJobButton } from "./kio-job.tsx";
+import { memoryEntries, withoutEntry, type MemoryEntry } from "./kio-memory.ts";
+import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
+import type { MessageView } from "./types.ts";
 import { KioFace, companion, useCompanion } from "./companion.tsx";
 import { faceState } from "./companion-store.ts";
 import "./assistant-layered.css";
@@ -80,7 +83,7 @@ export function liveLabel(tool: string, path?: string | null): string {
   if (tool === "move_notes") return "Renombrando y moviendo notas…";
   if (tool === "edit_database") return `Ajustando la base${p}…`;
   if (tool === "move_note") return `Moviendo${p}…`;
-  if (tool === "remember") return "Guardando en su memoria…";
+  if (tool === "remember" || tool === "forget") return "Actualizando lo que sabe de ti…";
   if (tool === "delete_notes") return "Preparando un borrado para que lo apruebes…";
   if (tool.endsWith("_routine") || tool === "list_routines") return "Gestionando rutinas…";
   if (tool.startsWith("create_") || tool.startsWith("add_") || tool === "append_to_note") return `Escribiendo${p}…`;
@@ -116,7 +119,7 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
   useEffect(() => { input.current?.focus(); }, [ack]);
 
   const send = (message: string) => {
-    if (!message.trim() || busy || offline) return Promise.resolve();
+    if ((!message.trim() && (mobile || !shared.pending.length)) || busy || offline) return Promise.resolve();
     setText("");
     return mobile ? chat.send(message) : companion.send(message, { route: "/asistente" });
   };
@@ -127,9 +130,9 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
   };
 
   return (
-    <div class="page narrow assistant-page">
+    <div class="page narrow assistant-page" {...dropTarget(say, !mobile && ack)}>
       <header class="kio-head">
-        {mobile ? <h1>Kio</h1> : <div class="assistant-kio"><KioFace state={faceState(shared.agent, false)} size={40} /><h1>Kio</h1></div>}
+        {mobile ? <h1>Kio</h1> : <div class="assistant-kio"><KioFace state={faceState(shared.agent, false)} size={40} activity={shared.agent.activity} /><h1>Kio</h1></div>}
         <button class="ghost" onClick={reset} disabled={busy || !msgs.length}>Nueva conversación</button>
       </header>
 
@@ -156,7 +159,8 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
           </div>
         )}
         {msgs.map((m, i) => <Bubble key={i} m={m} say={say} />)}
-        {busy && (streaming
+        {busy && !mobile && <div class="kio-live-job"><LiveSteps s={shared} />{streaming && <ChatText text={`${streaming} ▍`} markdown />}</div>}
+        {busy && mobile && (streaming
           ? <div class="bubble assistant"><div class="btext">{streaming}</div></div>
           : <div class="bubble assistant live"><span class="dots" aria-hidden="true" /> {live}</div>)}
         {!mobile && shared.problem && <div class="notice bad" role="alert">{shared.problem}</div>}
@@ -165,12 +169,13 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
 
       <div class="assistant-input-area">
       <AssistantProposals rev={rev} busy={busy} offline={offline} />
+      {!mobile ? <KioComposer s={shared} enabled={ack} say={say} onSend={(t) => void send(t)} value={text} onValue={setText} focusKey={shared.conversation} /> :
       <form class="composer" onSubmit={(e) => { e.preventDefault(); void send(text); }}>
-        <textarea ref={input} rows={2} value={text} disabled={!ack || offline} aria-label="Mensaje para Kio" placeholder={!ack ? "Acepta el aviso para empezar" : offline ? "Sin conexión con tu ordenador" : mobile ? "Escribe a Kio…" : "Escribe a Kio…  (Enter envía · Shift+Enter nueva línea)"}
+        <textarea ref={input} rows={2} value={text} disabled={!ack || offline} aria-label="Mensaje para Kio" placeholder={!ack ? "Acepta el aviso para empezar" : offline ? "Sin conexión con tu ordenador" : "Escribe a Kio…"}
           onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(text); } }} />
         <button class="primary" type="submit" disabled={!ack || offline || busy || !text.trim()}>Enviar</button>
-      </form>
+      </form>}
       </div>
     </div>
   );
@@ -179,7 +184,10 @@ export function AssistantView({ rev, say, go }: { rev: number; say: Say; go(r: s
 function Bubble({ m, say }: { m: Msg; say: Say }) {
   return (
     <div class={`bubble ${m.role}${m.error ? " error" : ""}`}>
+      {m.role !== "user" && <MessageTrace m={m as Partial<MessageView>} />}
       <ChatText text={m.text} markdown={m.role !== "user" && !m.error} />
+      <AttachmentTags list={(m as Partial<MessageView>).attachments} />
+      <Sources steps={(m as Partial<MessageView>).steps} />
       {!!m.reads?.length && (
         <details class="reads"><summary>Ha leído {m.reads.length} {m.reads.length === 1 ? "nota" : "notas"}</summary>
           <ul>{m.reads.map((p) => <li key={p}><a href={`#/nota/${enc(p)}`}>{p}</a></li>)}</ul>
@@ -215,7 +223,7 @@ export function AssistantActivity({ rev, say }: { rev: number; say: Say }) {
   const { data, reload } = useApi<UndoRecord[]>("/api/assistant/actions", rev);
   return (
     <div class="page narrow">
-      <header class="page-head"><h1>Lo que ha hecho Kio</h1>{!isMobile() && <a class="pill" href="#/asistente/memoria">Qué recuerda</a>}{!isMobile() && <a class="pill" href="#/asistente/rutinas">Rutinas</a>}</header>
+      <header class="page-head"><h1>Lo que ha hecho Kio</h1>{!isMobile() && <a class="pill" href="#/asistente/memoria">Lo que sabe de ti</a>}{!isMobile() && <a class="pill" href="#/asistente/rutinas">Rutinas</a>}</header>
       <p class="muted">Cada cambio que Kio hace por su cuenta queda aquí con Deshacer (también los cambios de estructura de una tabla, marcados «Desde la tabla»). Si editaste la nota después, Deshacer avisa del conflicto y no pisa nada.</p>
       {data && data.length === 0 && <div class="empty">Kio aún no ha hecho cambios por su cuenta.</div>}
       <ul class="cards">
@@ -246,7 +254,32 @@ function ActivityUndo({ a, say, onDone }: { a: UndoRecord; say: Say; onDone(): v
   );
 }
 
-/** Lo que el asistente recuerda entre conversaciones: texto plano, visible y borrable. */
+const MEMORY_NOTE = "Kio/Memoria.md";
+
+/** Lo que Kio sabe de ti, recuerdo a recuerdo. Es la nota Kio/Memoria.md: aquí se quitan; editarla se hace en la nota. */
+function KioKnows({ rev, say }: { rev: number; say: Say }) {
+  const { data, error, reload } = useApi<{ text: string; hash: string }>(`/api/note?path=${encodeURIComponent(MEMORY_NOTE)}`, rev);
+  const list = data && !error ? memoryEntries(data.text) : [];
+  const forget = async (e: MemoryEntry) => {
+    try { await api("PUT", "/api/note", { path: MEMORY_NOTE, text: withoutEntry(data!.text, e), hash: data!.hash }); say("Olvidado."); }
+    catch (x) { say((x as Error).message, true); }
+    reload();
+  };
+  if (!list.length) return <div class="empty">Todavía nada. Cuéntale algo de ti («soy vegetariano», «los lunes libro») y lo tendrá en cuenta.</div>;
+  return (
+    <>
+      {[...new Set(list.map((e) => e.section))].map((section) => (
+        <section key={section} class="kio-knows">
+          <h2>{section}</h2>
+          <ul>{list.filter((e) => e.section === section).map((e) => <li key={`${e.line}-${e.text}`}><span>{e.text}</span><button class="mini" aria-label={`Olvidar: ${e.text}`} onClick={() => void forget(e)}>Olvidar</button></li>)}</ul>
+        </section>
+      ))}
+      <p><a class="pill" href={`#/nota/${MEMORY_NOTE}`}>Editar la nota</a></p>
+    </>
+  );
+}
+
+/** Lo que Kio recuerda entre conversaciones. La memoria interna antigua solo sale si queda algo en ella. */
 export function AssistantMemory({ rev, say }: { rev: number; say: Say }) {
   const { data, reload } = useApi<{ path: string; text: string }[]>("/api/assistant/memory", rev);
   const forget = async (path: string) => {
@@ -256,9 +289,10 @@ export function AssistantMemory({ rev, say }: { rev: number; say: Say }) {
   };
   return (
     <div class="page narrow">
-      <header class="page-head"><h1>Qué recuerda Kio</h1><a class="pill" href="#/asistente/actividad">Volver</a></header>
-      <p class="muted">La memoria principal de Kio es la nota <a href="#/nota/Kio/Memoria.md">Kio/Memoria.md</a> (lo que sabe de ti, tus objetivos y preferencias): edítala como cualquier nota. Lo que hace cada día queda en <a href="#/notas">Kio/Diario</a>. Abajo, la memoria antigua y la interna del motor: puedes borrar lo que no quieras que recuerde.</p>
-      {data && data.length === 0 && <div class="empty">Todavía no recuerda nada.</div>}
+      <header class="page-head"><h1>Lo que Kio sabe de ti</h1><a class="pill" href="#/asistente/actividad">Volver</a></header>
+      <p class="muted">Lo tiene en cuenta en todas las conversaciones. Se guarda en tu bóveda y, como el resto del texto que lee, se envía al modelo que uses.</p>
+      <KioKnows rev={rev} say={say} />
+      {!!data?.length && <h2>Memoria antigua del motor</h2>}
       <ul class="cards">
         {(data ?? []).map((m) => (
           <li key={m.path} class="card memory">

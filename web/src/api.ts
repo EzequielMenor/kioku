@@ -71,6 +71,15 @@ export async function api<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: st
   return data as T;
 }
 
+/** Pasa un archivo a Kio, en crudo. */
+export async function uploadAttachment(data: Blob, name: string): Promise<{ id: string; name: string; kind: "text" | "pdf" | "image" | "selection" }> {
+  if (demoApiHandler) throw new Error("En la demostración no se pueden pasar archivos");
+  const r = await fetch("/api/assistant/attachments", { method: "POST", headers: { "content-type": "application/octet-stream", "x-file-name": encodeURIComponent(name) }, body: data });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ApiError(r.status, j.error ?? `Error ${r.status}`, j.code);
+  return j;
+}
+
 export interface ChangeEvent { kind: string; path?: string | null; route?: string; tool?: string; level?: string }
 
 /** Suscripción a cambios del vault (SSE) con reconexión, o en memoria en modo Demo. */

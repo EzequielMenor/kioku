@@ -8,7 +8,7 @@ import { ApiError, api } from "./api.ts";
 import { isAdmin, isMobile } from "./role.ts";
 import "./assistant-management.css";
 
-export type ManagementSection = "model" | "status" | "iphone";
+export type ManagementSection = "model" | "web" | "status" | "iphone";
 
 export interface AssistantManagementProps {
   onClose(): void;
@@ -32,7 +32,7 @@ const FIXED_CHAT: Record<string, string> = { "opencode-go": "ID del modelo de Op
 const SOURCE_LABEL: Record<string, string> = {
   ui: "Elegido aquí, en Kioku", "assistant.json": "Fichero .kioku/assistant.json", hermes: "Tu configuración de Hermes (~/.hermes/config.yaml)", default: "Valor por defecto (Codex)",
 };
-const SECTIONS: [ManagementSection, string][] = [["model", "Modelo"], ["status", "Estado"], ["iphone", "iPhone"]];
+const SECTIONS: [ManagementSection, string][] = [["model", "Modelo"], ["web", "Internet"], ["status", "Estado"], ["iphone", "iPhone"]];
 
 /** Diálogo accesible: Esc cierra, el foco queda atrapado dentro y vuelve a donde estaba al cerrar. */
 function Dialog({ onClose, children }: { onClose(): void; children: ComponentChildren }) {
@@ -101,6 +101,7 @@ function Panel({ onClose, go, initial }: AssistantManagementProps) {
       </nav>
       {error && <p class="notice bad" role="alert">{error}</p>}
       {section === "model" && (data ? <ModelSection data={data} onData={setData} /> : !error && <p class="muted" role="status">Leyendo la configuración…</p>)}
+      {section === "web" && <WebSection />}
       {section === "status" && <StatusSection data={data} reload={load} />}
       {section === "iphone" && <IphoneSection go={go ? (r) => { go(r); onClose(); } : undefined} />}
     </Dialog>
@@ -385,6 +386,38 @@ function CredentialForm({ data, provider, label, onData }: { data: ModelResponse
       </div>
       {result && <p class={`notice ${result.bad ? "bad" : ""}`} role={result.bad ? "alert" : "status"}>{result.text}</p>}
     </form>
+  );
+}
+
+type WebState = { enabled: boolean; keys: string[]; engine: string };
+const SEARCHERS: [string, string][] = [["tavily", "Tavily"], ["brave", "Brave"]];
+
+/** Internet para Kio: interruptor y clave opcional del buscador. La clave solo entra; aquí se ve si hay una guardada. */
+function WebSection() {
+  const [state, setState] = useState<WebState | null>(null);
+  const [provider, setProvider] = useState("tavily");
+  const [value, setValue] = useState("");
+  const [result, setResult] = useState<{ text: string; bad?: boolean } | null>(null);
+  const run = async (call: () => Promise<WebState>, ok = "") => {
+    try { setState(await call()); setResult(ok ? { text: ok } : null); } catch (e) { setResult({ text: errText(e), bad: true }); }
+  };
+  useEffect(() => { void run(() => api<WebState>("GET", "/api/assistant/web")); }, []);
+  if (!state) return result ? <p class="notice bad" role="alert">{result.text}</p> : <p class="muted">Comprobando…</p>;
+  const stored = state.keys.includes(provider);
+  const label = SEARCHERS.find(([id]) => id === provider)![1];
+  return (
+    <div>
+      <label class="row"><input type="checkbox" checked={state.enabled} onChange={(e) => { const enabled = e.currentTarget.checked; void run(() => api<WebState>("PUT", "/api/assistant/web", { enabled })); }} /> Kio puede usar internet</label>
+      <p class="muted small">Busca y lee páginas públicas cuando hace falta. Las palabras que busca salen de este equipo hacia el buscador ({state.engine}) y siempre las ves en los pasos de la respuesta. Desde el móvil no está disponible.</p>
+      <form class="am-form am-cred" onSubmit={(e) => { e.preventDefault(); if (value.trim()) void run(async () => { const r = await api<WebState>("PUT", "/api/assistant/web", { provider, value }); setValue(""); return r; }, "Clave guardada. Kio buscará con ella."); }}>
+        <h3>Clave propia (opcional)</h3>
+        <p class="am-keys">Sin clave funciona con un límite diario gratuito. Si se te queda corto, pega la tuya.</p>
+        <label>Buscador<select value={provider} onChange={(e) => { setProvider(e.currentTarget.value); setResult(null); }}>{SEARCHERS.map(([id, l]) => <option key={id} value={id}>{l}{state.keys.includes(id) ? " · guardada" : ""}</option>)}</select></label>
+        <label>Clave de {label}<input type="password" value={value} autocomplete="off" spellcheck={false} maxLength={4096} placeholder={stored ? "Pega otra para reemplazar la guardada" : "Pega aquí la clave"} onInput={(e) => setValue(e.currentTarget.value)} /><span class="muted small">Se guarda solo en este Mac, fuera de tus notas. Kioku no la vuelve a mostrar.</span></label>
+        <div class="row"><button type="submit" class="primary" disabled={!value.trim()}>Guardar clave</button>{stored && <button type="button" onClick={() => void run(() => api<WebState>("DELETE", "/api/assistant/web", { provider }), "Clave quitada de Kioku.")}>Quitar</button>}</div>
+      </form>
+      {result && <p class={`notice ${result.bad ? "bad" : ""}`} role={result.bad ? "alert" : "status"}>{result.text}</p>}
+    </div>
   );
 }
 

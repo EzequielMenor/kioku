@@ -8,6 +8,8 @@ export type Palette = { accent: string; ink: string; good: string; bad: string; 
 type StateSpec = { open: number; arc: number; tilt: number; raise: number; look: number[]; motion: string; badge: string | null; tone: string; body: string; blink: boolean };
 
 const STATES = spec.states as Record<string, StateSpec>;
+/** Variantes de «pensando» según la actividad, y «doze» (dormido). */
+const GESTURES = spec.gestures as Record<string, StateSpec>;
 export const FACE_STATES = Object.keys(STATES) as FaceState[];
 export const CHARACTER_NAME = spec.name;
 
@@ -22,7 +24,10 @@ const hex = (c: string): number[] => {
 const rgb = (c: number[], a = 1) => `rgba(${c.map((x) => Math.round(x)).join(",")},${a})`;
 
 export interface Face {
-  set(state: FaceState): void;
+  /** `activity`: a qué se dedica mientras piensa (search, web, read, write), o «doze» en reposo. */
+  set(state: FaceState, activity?: string | null): void;
+  /** Adónde mirar (-1…1) cuando está libre, o null. `interest` 0…1: el ratón encima o un archivo acercándose. */
+  look(gaze: [number, number] | null, interest?: number): void;
   /** Dibuja un fotograma en el instante `t` (segundos). Sin `t` usa el reloj propio. */
   draw(t?: number): void;
   start(): void;
@@ -30,7 +35,9 @@ export interface Face {
 }
 
 export function poseTarget(state: FaceState, palette: Palette): Pose {
-  const s = STATES[state];
+  return poseOf(STATES[state], palette);
+}
+function poseOf(s: StateSpec, palette: Palette): Pose {
   return { open: s.open, arc: s.arc, tilt: s.tilt, raise: s.raise, lookX: s.look[0], lookY: s.look[1], mix: hex(palette[s.body as keyof Palette]) };
 }
 
@@ -41,6 +48,8 @@ export function motion(name: string, t: number, since: number): number[] {
     case "breathe": return [0, 0, 1, 1 + 0.014 * Math.sin(t * 1.7)];
     case "lean": return [0, -0.02, 1.03, 1.03 + 0.008 * Math.sin(t * 3)];
     case "orbit": return [0, 0.006 * Math.sin(t * 2.4), 1, 1];
+    case "scribble": return [0.008 * Math.sin(t * 11), 0.006 * Math.sin(t * 5), 1, 1];
+    case "doze": return [0, 0, 1 + 0.012 * Math.sin(t * 0.9), 1 - 0.03 + 0.022 * Math.sin(t * 0.9)];
     case "talk": return [0, -0.012 * Math.abs(Math.sin(t * 7)), 1, 1];
     case "nudge": { const p = (tau % 2.6) / 0.36; return [0, p < 1 ? -0.06 * Math.sin(p * Math.PI) : 0, 1, 1]; }
     case "bounce": return [0, -0.13 * Math.abs(Math.sin(tau * 8)) * Math.exp(-tau * 2.6), 1, 1];
@@ -49,9 +58,26 @@ export function motion(name: string, t: number, since: number): number[] {
   }
 }
 
+/** Hacia dónde miran los ojos en los movimientos que los mueven; null si el movimiento no los mueve. */
+export function eyeMotion(name: string, t: number, look: [number, number]): [number, number] | null {
+  switch (name) {
+    case "orbit": return [Math.cos(t * 2.4) * 0.6, -0.55 + Math.sin(t * 2.4) * 0.3];
+    case "scan": return [0.85 * Math.sin(t * 2.2), look[1]];
+    // Recorre un renglón y vuelve rápido al principio del siguiente.
+    case "lines": { const p = (t * 0.8) % 1; return [p < 0.82 ? -0.7 + (1.4 * p) / 0.82 : 0.7 - (1.4 * (p - 0.82)) / 0.18, look[1]]; }
+    case "scribble": return [look[0] + 0.25 * Math.sin(t * 5), look[1]];
+    default: return null;
+  }
+}
+
 export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; reducedMotion?: boolean }): Face {
   const ctx = canvas.getContext("2d")!;
   let state: FaceState = "idle";
+  let gesture: string | null = null;
+  let gaze: [number, number] | null = null;
+  let interest = 0;
+  let settled = true;
+  const current = () => GESTURES[gesture ?? ""] ?? STATES[state];
   let since = 0;
   let pose: Pose | null = null;
   let last = 0;
@@ -139,8 +165,13 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     if (canvas.width !== Math.round(css * dpr)) { canvas.width = canvas.height = Math.round(css * dpr); }
     const S = canvas.width;
     const pal = o.palette();
-    const sp = STATES[state];
-    const target = poseTarget(state, pal);
+    const sp = current();
+    const target = poseOf(sp, pal);
+    // Solo mira a su alrededor cuando no está ocupado en otra cosa.
+    if (!gesture && !o.reducedMotion && (state === "idle" || state === "listening" || state === "awaiting_confirmation")) {
+      if (gaze) [target.lookX, target.lookY] = gaze;
+      target.open += 0.16 * interest;
+    }
     const dt = last ? Math.min(0.1, Math.max(0, t - last)) : 0;
     last = t;
     if (!pose || o.reducedMotion) pose = target;
@@ -152,6 +183,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
         lookX: mixTo(pose.lookX, target.lookX), lookY: mixTo(pose.lookY, target.lookY), mix: pose.mix.map((c, i) => mixTo(c, target.mix[i])),
       };
     }
+    settled = Math.abs(pose.lookX - target.lookX) + Math.abs(pose.lookY - target.lookY) + Math.abs(pose.open - target.open) < 0.02;
     // Parpadeo.
     let lid = 1;
     if (sp.blink && !o.reducedMotion) {
@@ -166,9 +198,10 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     const [dx, dy, sx, sy] = o.reducedMotion ? [0, 0, 1, 1] : motion(sp.motion, t, since);
     let lookX = pose.lookX, lookY = pose.lookY, open = pose.open;
     if (!o.reducedMotion) {
-      if (sp.motion === "orbit") { lookX = Math.cos(t * 2.4) * 0.6; lookY = -0.55 + Math.sin(t * 2.4) * 0.3; }
+      const eyes = eyeMotion(sp.motion, t, [lookX, lookY]);
+      if (eyes) [lookX, lookY] = eyes;
       if (sp.motion === "talk") open *= 1 + 0.1 * Math.sin(t * 9);
-      if (sp.motion === "breathe") lookX += 0.35 * Math.sin(t * 0.37) * Math.max(0, Math.sin(t * 0.11));
+      if (sp.motion === "breathe" && !gaze) lookX += 0.35 * Math.sin(t * 0.37) * Math.max(0, Math.sin(t * 0.11));
     }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -219,7 +252,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
   // Un bucle continuo a 60 fps en una pestaña siempre abierta gastaría batería sin aportar nada.
   let running = false;
   let wait = 0;
-  const idleGap = () => (state === "idle" ? 80 : state === "quiet" ? 400 : 0);
+  const idleGap = () => (state === "quiet" ? 400 : !settled || blinkAt >= 0 ? 0 : gesture === "doze" ? 250 : state === "idle" ? 100 : 0);
   const schedule = () => {
     if (!running) return;
     const gap = idleGap();
@@ -229,13 +262,23 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
   const loop = () => { if (!running) return; draw(); schedule(); };
   const cancel = () => { cancelAnimationFrame(raf); clearTimeout(wait); raf = 0; wait = 0; };
   return {
-    set(next) {
-      if (next === state || !STATES[next]) return;
+    set(next, activity) {
+      if (!STATES[next]) return;
+      const g = activity && GESTURES[activity] && (activity === "doze" ? next === "idle" : next === "thinking") ? activity : null;
+      if (next === state && g === gesture) return;
+      gesture = g;
       state = next;
       since = now();
       if (o.reducedMotion || !running) { draw(); return; }
       cancel(); // el cambio de estado se ve al momento, sin esperar al siguiente latido del reposo
       raf = requestAnimationFrame(loop);
+    },
+    look(next, keen = 0) {
+      const moved = (next === null) !== (gaze === null) || keen !== interest || (!!next && !!gaze && Math.hypot(next[0] - gaze[0], next[1] - gaze[1]) > 0.04);
+      if (!moved) return;
+      gaze = next;
+      interest = keen;
+      if (running && wait && !o.reducedMotion) { cancel(); raf = requestAnimationFrame(loop); }
     },
     draw,
     start() { if (o.reducedMotion) { draw(); return; } if (!running) { running = true; raf = requestAnimationFrame(loop); } },

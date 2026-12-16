@@ -3,16 +3,17 @@
 // lo que se haga aquí aparece igual en la página Asistente y en el compañero de escritorio.
 import { ChatText } from "./chat-text.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { api, lsGet, lsSet, onChange } from "./api.ts";
+import { api, lsGet, lsSet, onChange, uploadAttachment } from "./api.ts";
 import { CHARACTER_NAME, createFace, themePalette, type Face, type FaceState } from "./companion-face.ts";
 import { createCompanionStore, faceState, viewContext, type CompanionEvent, type CompanionState } from "./companion-store.ts";
 import { askConfirm } from "./dialogs.tsx";
 import { OpView } from "./proposal-ops.tsx";
 import { UndoJobButton } from "./kio-job.tsx";
+import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
 import type { CompanionMode, MessageView, Proposal, UndoRecord } from "./types.ts";
 import "./companion.css";
 
-export const companion = createCompanionStore({ api, onEvent: (cb) => onChange((e) => cb(e as CompanionEvent)) });
+export const companion = createCompanionStore({ api, upload: uploadAttachment, onEvent: (cb) => onChange((e) => cb(e as CompanionEvent)) });
 
 /** Estado compartido del compañero. `enabled`: solo el escritorio conecta (el móvil tiene su propia conversación privada). */
 export function useCompanion(enabled = true): CompanionState {
@@ -32,20 +33,54 @@ const STATE_TEXT: Record<FaceState, string> = {
 };
 
 /** El personaje. Se anima solo mientras está a la vista y respeta «reducir movimiento». */
-export function KioFace({ state, size = 56 }: { state: FaceState; size?: number }) {
+const DOZE_MS = 600_000;
+
+/** `watches`: sigue el cursor y se duerme (el Kio flotante; los de las cabeceras, no). */
+export function KioFace({ state, size, activity = null, watches = false }: { state: FaceState; size: number; activity?: string | null; watches?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const face = useRef<Face | null>(null);
   useEffect(() => {
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const f = createFace(ref.current!, { palette: themePalette, reducedMotion: reduced });
     face.current = f;
-    f.set(state);
+    f.set(state, activity);
     f.start();
     const vis = () => (document.hidden ? f.stop() : f.start());
     document.addEventListener("visibilitychange", vis);
     return () => { document.removeEventListener("visibilitychange", vis); f.stop(); };
   }, []);
-  useEffect(() => { face.current?.set(state); }, [state]);
+  // Dormido tras diez minutos sin que nadie le haga caso; cualquier cosa cerca o un cambio de estado lo despierta.
+  const [asleep, setAsleep] = useState(false);
+  useEffect(() => { face.current?.set(state, asleep && state === "idle" ? "doze" : activity); }, [state, activity, asleep]);
+  useEffect(() => {
+    if (!watches) return;
+    let timer = 0;
+    const stir = () => { setAsleep(false); clearTimeout(timer); timer = window.setTimeout(() => setAsleep(true), DOZE_MS); };
+    const toward = (x: number, y: number, keen: number) => {
+      const r = ref.current!.getBoundingClientRect(), dx = x - (r.left + r.width / 2), dy = y - (r.top + r.height / 2), d = Math.hypot(dx, dy), n = Math.max(size * 1.2, d);
+      return { d, go: () => face.current?.look([dx / n, dy / n], keen) };
+    };
+    const move = (e: PointerEvent) => {
+      // Mientras escribes a Kio, mira el cuadro; si no, el cursor cuando anda cerca.
+      const box = document.activeElement?.closest?.(".kio-panel textarea") as HTMLTextAreaElement | null;
+      if (box?.value) return;
+      const t = toward(e.clientX, e.clientY, 0);
+      const over = t.d < size * 0.55;
+      if (over) stir();
+      if (t.d < size * 5) toward(e.clientX, e.clientY, over ? 0.6 : 0).go(); else face.current?.look(null);
+    };
+    const type = (e: Event) => {
+      const box = (e.target as HTMLElement).closest?.(".kio-panel textarea");
+      if (!box) return;
+      stir();
+      const r = box.getBoundingClientRect();
+      toward(r.left + r.width / 2, r.top + r.height / 2, 0).go();
+    };
+    stir();
+    addEventListener("pointermove", move, { passive: true });
+    addEventListener("input", type, { passive: true });
+    return () => { clearTimeout(timer); removeEventListener("pointermove", move); removeEventListener("input", type); };
+  }, [watches, size, state]);
   return <canvas ref={ref} class="kio-face" style={{ width: `${size}px`, height: `${size}px` }} data-state={state} aria-hidden="true" />;
 }
 
@@ -105,6 +140,9 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
 
   if (!s.ready || s.companion.mode === "hidden" || onAssistantPage) return null;
   const quiet = s.companion.quiet;
+  // Un archivo soltado encima de Kio: se le pasa y se abre el chat.
+  const drop = dropTarget(say, lsGet("assistant.privacy.v2") === "1");
+  const dropKio = { onDragOver: drop.onDragOver, onDrop: (e: DragEvent) => { drop.onDrop(e); setOpen(true); } };
   const fs = faceState(s.agent, quiet);
   const label = s.agent.label ?? STATE_TEXT[fs];
   // Sin el panel abierto, solo asoma un aviso corto cuando hay algo que atender; en concentración, ni eso.
@@ -114,8 +152,8 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
     <div class={`kio ${open ? "open" : ""} ${quiet ? "quiet" : ""}`} data-state={fs}>
       {open && <CompanionPanel s={s} route={route} go={go} say={say} onClose={() => setOpen(false)} />}
       {peek && <button class="kio-peek" onClick={() => setOpen(true)}>{label}</button>}
-      <button class="kio-button" aria-label={`${CHARACTER_NAME}, tu compañero: ${label}. ${open ? "Cerrar" : "Abrir"} el panel`} aria-expanded={open} title={`${CHARACTER_NAME} · ${label}  (.)`} onClick={() => setOpen(!open)}>
-        <KioFace state={fs} size={open ? 48 : quiet ? 32 : 40} />
+      <button class="kio-button" aria-label={`${CHARACTER_NAME}, tu compañero: ${label}. ${open ? "Cerrar" : "Abrir"} el panel`} aria-expanded={open} {...dropKio} title={`${CHARACTER_NAME} · ${label}  (.)`} onClick={() => setOpen(!open)}>
+        <KioFace state={fs} size={open ? 48 : quiet ? 32 : 40} activity={s.agent.activity} watches />
       </button>
     </div>
   );
@@ -125,38 +163,38 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
   const [text, setText] = useState("");
   const [ack, setAck] = useState(lsGet("assistant.privacy.v2") === "1");
   const [status, setStatus] = useState<{ ok: boolean; reason?: string } | null>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const ctx = viewContext(route);
   const busy = s.agent.busy || s.sending;
   const fs = faceState(s.agent, false);
 
-  useEffect(() => { input.current?.focus(); }, [ack]);
-  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [s.msgs.length, s.streaming, s.agent.label]);
+  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [s.msgs.length, s.streaming, s.steps.length]);
   useEffect(() => { api<{ ok: boolean; reason?: string }>("GET", "/api/assistant/status").then(setStatus, () => setStatus(null)); }, [s.engine?.model, s.problem]);
 
-  const send = () => {
-    if (!text.trim() || busy || !ack) return;
-    const m = text;
+  const send = (m: string) => {
     setText("");
-    companion.listening(false);
     void companion.send(m, { route: ctx.route, path: ctx.path });
   };
   const engine = s.engine;
 
   return (
-    <section class="kio-panel" role="dialog" aria-label={`Conversación con ${CHARACTER_NAME}`} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+    <section class="kio-panel" role="dialog" aria-label={`Conversación con ${CHARACTER_NAME}`} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }} {...dropTarget(say, ack)}>
       <header class="kio-head">
         <div class="kio-title">
           <strong>{CHARACTER_NAME}</strong>
           <span class="kio-status" role="status">{s.agent.label ?? STATE_TEXT[fs]}</span>
         </div>
-        {engine?.model && <span class={`chip ${engine.local ? "" : "bad"}`} title={engine.local ? "El modelo corre en tus equipos: tus notas no salen de ellos" : "Proveedor remoto: el texto de las notas que lea sale de tu equipo"}>{engine.local ? "local" : "remoto"} · {engine.model}</span>}
         <span class="grow" />
         <button class="kio-icon" title="Nueva conversación" aria-label="Nueva conversación" disabled={busy} onClick={() => void companion.newConversation()}>＋</button>
-        <button class={`kio-icon ${s.companion.mode === "focus" ? "on" : ""}`} title="Modo concentración: mínimo y en silencio" aria-label="Modo concentración" aria-pressed={s.companion.mode === "focus"} onClick={() => void companion.setMode(s.companion.mode === "focus" ? "active" : "focus")}>◐</button>
-        <button class="kio-icon" title="Abrir la conversación completa" aria-label="Abrir la conversación completa" onClick={() => { onClose(); go("/asistente"); }}>⤢</button>
-        <button class="kio-icon" title="Ocultar el compañero (se recupera en la barra lateral)" aria-label="Ocultar el compañero" onClick={() => { say(`${CHARACTER_NAME} se oculta. Recupéralo en la barra lateral.`); void companion.setMode("hidden"); }}>⌄</button>
+        <details class="kio-menu" onClick={(e) => { if ((e.target as HTMLElement).closest("button")) e.currentTarget.open = false; }} onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) e.currentTarget.open = false; }}>
+          <summary class="kio-icon" title="Más opciones" aria-label="Más opciones">⋯</summary>
+          <div>
+            <button aria-pressed={s.companion.mode === "focus"} onClick={() => void companion.setMode(s.companion.mode === "focus" ? "active" : "focus")}>{s.companion.mode === "focus" ? "Salir de concentración" : "Modo concentración"}</button>
+            <button onClick={() => { onClose(); go("/asistente"); }}>Abrir la conversación completa</button>
+            <button onClick={() => { onClose(); go("/asistente/memoria"); }}>Lo que sabe de ti</button>
+            <button onClick={() => { say(`${CHARACTER_NAME} se oculta. Recupéralo en la barra lateral.`); void companion.setMode("hidden"); }}>Ocultar a Kio</button>
+          </div>
+        </details>
         <button class="kio-icon" title="Cerrar (Esc)" aria-label="Cerrar el panel" onClick={onClose}>×</button>
       </header>
 
@@ -164,32 +202,25 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
         {status && !status.ok && <div class="notice bad">El asistente no está disponible: {status.reason}</div>}
         {!ack && (
           <div class="kio-ack">
-            <p>Para responder, {CHARACTER_NAME} <b>lee las notas que necesita</b> con las herramientas de Kioku y envía ese texto al modelo configurado{engine?.model ? <> (<b>{engine.local ? "local" : "remoto"}</b>: {engine.model})</> : null}. Lo que le pidas lo hace solo, con <b>Deshacer</b> (también un trabajo entero); <b>borrar</b> siempre te lo pregunta antes.</p>
+            <p>Para responder, {CHARACTER_NAME} <b>lee las notas que necesita</b> y envía ese texto a tu modelo{engine?.model ? <> ({engine.model}, {engine.local ? "en tus equipos" : "remoto"})</> : null}. Puede buscar en internet: siempre ves qué busca. Lo que cambia se puede <b>deshacer</b>, y <b>borrar</b> te lo pregunta antes.</p>
             <button class="primary" onClick={() => { lsSet("assistant.privacy.v2", "1"); setAck(true); }}>Entendido</button>
           </div>
         )}
-        {ack && s.msgs.length === 0 && !busy && <p class="muted kio-empty">Pregúntame por tus notas, tareas o proyectos, o pídeme que cree o actualice algo. Veo que estás en <b>{ctx.label}</b>.</p>}
+        {ack && s.msgs.length === 0 && !busy && (
+          <div class="kio-empty">
+            {["¿Qué hago hoy?", ctx.path ? `Resume «${ctx.label}»` : "Ordena lo que tengo sin organizar", "Busca en internet y guárdame una nota sobre…"].map((t) => (
+              <button key={t} class="pill" onClick={() => (t.endsWith("…") ? setText(`${t.slice(0, -1)} `) : send(t))}>{t}</button>
+            ))}
+            <p class="muted small">Veo que estás en <b>{ctx.label}</b>. También puedes pegarme o arrastrarme archivos.</p>
+          </div>
+        )}
         {s.msgs.map((m) => <PanelMessage key={m.id} m={m} say={say} busy={busy} />)}
-        {busy && (s.streaming
-          ? <div class="bubble assistant"><div class="btext">{s.streaming}<span class="kio-caret" aria-hidden="true" /></div></div>
-          : <div class="bubble assistant live"><span class="dots" aria-hidden="true" /> {s.agent.label ?? "Pensando…"}</div>)}
+        {busy && <div class="kio-live-job"><LiveSteps s={s} />{s.streaming && <ChatText text={`${s.streaming} ▍`} markdown />}</div>}
         {s.problem && <div class="notice bad" role="alert">{s.problem} <button class="mini" onClick={() => companion.dismissProblem()}>Vale</button></div>}
         <div ref={bottom} />
       </div>
 
-      <form class="kio-composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <div class="kio-context muted small" title="Kio sabe qué tienes delante; el contenido lo lee con sus herramientas y permisos">Viendo: {ctx.label}</div>
-        <div class="row">
-          <textarea ref={input} rows={Math.min(4, Math.max(1, text.split("\n").length))} value={text} disabled={!ack} aria-label={`Mensaje para ${CHARACTER_NAME}`}
-            placeholder={ack ? "Escribe a Kio…  (Enter envía)" : "Acepta el aviso para empezar"}
-            onInput={(e) => { const v = (e.target as HTMLTextAreaElement).value; setText(v); companion.listening(v.trim() !== ""); }}
-            onBlur={() => companion.listening(false)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
-          {s.agent.busy
-            ? <button type="button" onClick={() => void companion.cancel()}>Detener</button>
-            : <button class="primary" type="submit" disabled={!ack || busy || !text.trim()}>Enviar</button>}
-        </div>
-      </form>
+      <KioComposer s={s} enabled={ack} say={say} onSend={send} value={text} onValue={setText} focusKey={s.conversation + (text === "")} />
     </section>
   );
 }
@@ -197,8 +228,11 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
 function PanelMessage({ m, say, busy }: { m: MessageView; say: Say; busy: boolean }) {
   return (
     <div class={`bubble ${m.role}${m.error ? " error" : ""}`}>
+      {m.role !== "user" && <MessageTrace m={m} />}
       <ChatText text={m.text} markdown={m.role !== "user" && !m.error} />
-      {!!m.reads?.length && <div class="kio-reads muted small">Leyó {m.reads.length} {m.reads.length === 1 ? "nota" : "notas"}: {m.reads.slice(0, 3).map((p, i) => <span key={p}>{i > 0 && ", "}<a href={`#/nota/${encodeURI(p)}`}>{p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/, "")}</a></span>)}{m.reads.length > 3 && "…"}</div>}
+      <AttachmentTags list={m.attachments} />
+      <Sources steps={m.steps} />
+      {!m.steps?.length && !!m.reads?.length && <div class="kio-reads muted small">Leyó {m.reads.length} {m.reads.length === 1 ? "nota" : "notas"}: {m.reads.slice(0, 3).map((p, i) => <span key={p}>{i > 0 && ", "}<a href={`#/nota/${encodeURI(p)}`}>{p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/, "")}</a></span>)}{m.reads.length > 3 && "…"}</div>}
       {m.actions.map((a) => <PanelAction key={a.id} a={a} say={say} />)}
       {m.actions.length > 1 && <UndoJobButton actions={m.actions} say={say} onDone={() => companion.reload()} />}
       {m.proposals.map((p) => <PanelProposal key={p.id} p={p} say={say} busy={busy} />)}
