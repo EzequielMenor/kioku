@@ -10,7 +10,7 @@ import { isAdmin, isMobile } from "./role.ts";
 import { useOffline } from "./offline/runtime.ts";
 import { AssistantProposals } from "./assistant-proposals.tsx";
 import { UndoJobButton } from "./kio-job.tsx";
-import { memoryEntries, withoutEntry, type MemoryEntry } from "./kio-memory.ts";
+import { MEMORY_SECTIONS, groupBySection, type MemoriesResponse, type MemoryRecord, type MemorySection } from "./kio-memory.ts";
 import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
 import type { MessageView } from "./types.ts";
 import { KioFace, companion, useCompanion } from "./companion.tsx";
@@ -20,7 +20,7 @@ import "./assistant-layered.css";
 /** Abre la configuración de Kio desde cualquier vista (la escucha app.tsx). */
 export const MANAGE_KIO_EVENT = "kioku:manage-kio";
 
-type Say = (text: string, error?: boolean) => void;
+type Say = (text: string, error?: boolean, action?: { label: string; run(): void }) => void;
 
 // La conversación vive en memoria del cliente, fuera de la vista: sobrevive a cambiar de pantalla (también
 // con una consulta en curso) y no a recargar.
@@ -66,6 +66,7 @@ export function liveLabel(tool: string, path?: string | null): string {
   const p = path ? ` ${path}` : "";
   if (tool === "read_note" || tool === "get_project") return `Leyendo${p}…`;
   if (tool === "search") return "Buscando en tus notas…";
+  if (tool === "recall") return "Consultando su memoria…";
   if (tool === "inbox") return "Revisando tu Bandeja…";
   if (tool === "today") return "Mirando tu día…";
   if (tool === "list_tasks") return "Revisando tus tareas…";
@@ -231,7 +232,7 @@ export function AssistantActivity({ rev, say }: { rev: number; say: Say }) {
           <li key={a.id} class="card activity">
             <div>
               <div class="ctitle">{a.summary}{activityOrigin(a) && <span class="chip origin">{activityOrigin(a)}</span>}</div>
-              <div class="muted small">{new Date(a.ts).toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" })} · {a.files.map((f) => f.path).join(", ")}</div>
+              <div class="muted small">{new Date(a.ts).toLocaleString("es-ES", { dateStyle: "medium", timeStyle: "short" })} · {[...a.files.map((f) => f.path), ...(a.memories?.length ? ["Memoria"] : [])].join(", ")}</div>
             </div>
             <ActivityUndo a={a} say={say} onDone={reload} />
           </li>
@@ -254,53 +255,166 @@ function ActivityUndo({ a, say, onDone }: { a: UndoRecord; say: Say; onDone(): v
   );
 }
 
-const MEMORY_NOTE = "Kio/Memoria.md";
-
-/** Lo que Kio sabe de ti, recuerdo a recuerdo. Es la nota Kio/Memoria.md: aquí se quitan; editarla se hace en la nota. */
+/** Lo que Kio sabe de ti: ver, buscar, corregir, marcar como esencial y olvidar. */
 function KioKnows({ rev, say }: { rev: number; say: Say }) {
-  const { data, error, reload } = useApi<{ text: string; hash: string }>(`/api/note?path=${encodeURIComponent(MEMORY_NOTE)}`, rev);
-  const list = data && !error ? memoryEntries(data.text) : [];
-  const forget = async (e: MemoryEntry) => {
-    try { await api("PUT", "/api/note", { path: MEMORY_NOTE, text: withoutEntry(data!.text, e), hash: data!.hash }); say("Olvidado."); }
-    catch (x) { say((x as Error).message, true); }
-    reload();
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(100);
+  const [editing, setEditing] = useState<{ id: string; text: string; section: MemorySection } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const q = query.trim();
+  const url = `/api/assistant/memories?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+  const { data, reload } = useApi<MemoriesResponse>(url, rev);
+
+  const update = async (id: string, patch: { text?: string; section?: MemorySection; essential?: boolean }, okMsg: string) => {
+    setBusyId(id);
+    try {
+      await api("POST", "/api/assistant/memories/update", { id, ...patch });
+      if (editing?.id === id && patch.text !== undefined) setEditing(null);
+      say(okMsg);
+      reload();
+    } catch (e) {
+      say((e as Error).message, true);
+    } finally {
+      setBusyId(null);
+    }
   };
-  if (!list.length) return <div class="empty">Todavía nada. Cuéntale algo de ti («soy vegetariano», «los lunes libro») y lo tendrá en cuenta.</div>;
+
+  const forget = async (m: MemoryRecord) => {
+    setBusyId(m.id);
+    try {
+      const res = await api<{ ok: boolean; id: string; undoId?: string }>("POST", "/api/assistant/memories/delete", { id: m.id });
+      if (editing?.id === m.id) setEditing(null);
+      say(
+        "Olvidado.",
+        false,
+        res.undoId
+          ? {
+              label: "Deshacer",
+              run: () => void api("POST", "/api/assistant/undo", { id: res.undoId })
+                .then(() => { say("Recuerdo recuperado."); reload(); })
+                .catch((e) => say((e as Error).message, true)),
+            }
+          : undefined,
+      );
+      reload();
+    } catch (e) {
+      say((e as Error).message, true);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const items = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const maxEss = data?.maxEssentials ?? 10;
+  const essCount = data?.essentialsCount ?? 0;
+  const unavailable = data?.unavailable ?? null;
+
+  const renderRow = (m: MemoryRecord, showSection = false) => {
+    const isEd = editing?.id === m.id;
+    const busy = busyId === m.id;
+    if (isEd && editing) {
+      return (
+        <li key={m.id} class="kio-mem-edit">
+          <form onSubmit={(e) => { e.preventDefault(); void update(m.id, { text: editing.text, section: editing.section }, "Recuerdo actualizado."); }}>
+            <input
+              type="text"
+              maxLength={300}
+              value={editing.text}
+              aria-label="Texto del recuerdo"
+              ref={(el) => { if (el && !el.dataset.f) { el.dataset.f = "1"; el.focus(); } }}
+              onInput={(e) => setEditing({ ...editing, text: e.currentTarget.value })}
+              onKeyDown={(e) => { if (e.key === "Escape") setEditing(null); }}
+            />
+            <select aria-label="Sección del recuerdo" value={editing.section} onChange={(e) => setEditing({ ...editing, section: e.currentTarget.value as MemorySection })}>
+              {MEMORY_SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+            <button class="primary mini" type="submit" disabled={busy || !editing.text.trim()}>Guardar</button>
+            <button class="mini" type="button" onClick={() => setEditing(null)}>Cancelar</button>
+          </form>
+        </li>
+      );
+    }
+    return (
+      <li key={m.id}>
+        <div class="kio-mem-main">
+          <span>{m.text}</span>
+          {showSection && <span class="chip">{m.section}</span>}
+        </div>
+        <div class="kio-mem-actions">
+          <button
+            class={`mini${m.essential ? " on" : ""}`}
+            aria-pressed={m.essential}
+            aria-label={m.essential ? `Quitar esencial: ${m.text}` : `Marcar como esencial: ${m.text}`}
+            disabled={busy}
+            onClick={() => void update(m.id, { essential: !m.essential }, m.essential ? "Ya no es esencial." : "Marcado como esencial.")}
+          >
+            {m.essential ? "★ Esencial" : "Esencial"}
+          </button>
+          <button class="mini" aria-label={`Corregir: ${m.text}`} disabled={busy} onClick={() => setEditing({ id: m.id, text: m.text, section: m.section })}>Corregir</button>
+          <button class="mini" aria-label={`Olvidar: ${m.text}`} disabled={busy} onClick={() => void forget(m)}>Olvidar</button>
+        </div>
+      </li>
+    );
+  };
+
   return (
     <>
-      {[...new Set(list.map((e) => e.section))].map((section) => (
-        <section key={section} class="kio-knows">
-          <h2>{section}</h2>
-          <ul>{list.filter((e) => e.section === section).map((e) => <li key={`${e.line}-${e.text}`}><span>{e.text}</span><button class="mini" aria-label={`Olvidar: ${e.text}`} onClick={() => void forget(e)}>Olvidar</button></li>)}</ul>
-        </section>
-      ))}
-      <p><a class="pill" href={`#/nota/${MEMORY_NOTE}`}>Editar la nota</a></p>
+      {unavailable && <div class="banner warn" role="alert">{unavailable}</div>}
+      <div class="kio-mem-bar">
+        <input
+          type="search"
+          placeholder="Buscar recuerdos…"
+          aria-label="Buscar recuerdos"
+          disabled={!!unavailable}
+          value={query}
+          onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }}
+        />
+        <span class="muted small">{essCount}/{maxEss} esenciales · {total} {total === 1 ? "recuerdo" : "recuerdos"}</span>
+      </div>
+      {data && !unavailable && !items.length && (
+        <div class="empty">{q ? "No hay recuerdos que coincidan con esa búsqueda." : "Todavía nada. Cuéntale algo de ti («soy celíaco», «los lunes libro») y lo tendrá en cuenta."}</div>
+      )}
+      {q ? (
+        items.length > 0 && <section class="kio-knows"><ul>{items.map((m) => renderRow(m, true))}</ul></section>
+      ) : (
+        groupBySection(items).map((g) => (
+          <section key={g.section} class="kio-knows">
+            <h2>{g.section}</h2>
+            <ul>{g.items.map((m) => renderRow(m, false))}</ul>
+          </section>
+        ))
+      )}
+      {!q && items.length < total && (
+        <p><button class="pill" onClick={() => setLimit((l) => l + 100)}>Mostrar más ({total - items.length} restantes)</button></p>
+      )}
     </>
   );
 }
 
-/** Lo que Kio recuerda entre conversaciones. La memoria interna antigua solo sale si queda algo en ella. */
+/** Lo que Kio recuerda entre conversaciones. La memoria antigua solo aparece si queda algo no convertible. */
 export function AssistantMemory({ rev, say }: { rev: number; say: Say }) {
-  const { data, reload } = useApi<{ path: string; text: string }[]>("/api/assistant/memory", rev);
-  const forget = async (path: string) => {
-    if (!(await askConfirm({ title: "Borrar este recuerdo", body: `El asistente dejará de recordar lo de «${path}». No se puede deshacer.`, confirm: "Borrar", danger: true }))) return;
+  const { data, reload } = useApi<MemoriesResponse>("/api/assistant/memories?limit=1", rev);
+  const legacy = data?.legacyHermes ?? [];
+  const forgetLegacy = async (path: string) => {
+    if (!(await askConfirm({ title: "Borrar este recuerdo antiguo", body: `El asistente dejará de conservar «${path}». No se puede deshacer.`, confirm: "Borrar", danger: true }))) return;
     try { await api("POST", "/api/assistant/memory/delete", { path }); say("Recuerdo borrado."); reload(); }
     catch (e) { say((e as Error).message, true); }
   };
   return (
     <div class="page narrow">
       <header class="page-head"><h1>Lo que Kio sabe de ti</h1><a class="pill" href="#/asistente/actividad">Volver</a></header>
-      <p class="muted">Lo tiene en cuenta en todas las conversaciones. Se guarda en tu bóveda y, como el resto del texto que lee, se envía al modelo que uses.</p>
+      <p class="muted">En cada mensaje solo viajan los esenciales (máximo 10) y los pocos recuerdos relacionados con tu pregunta. Tienes control total para buscarlos, corregirlos o borrarlos.</p>
       <KioKnows rev={rev} say={say} />
-      {!!data?.length && <h2>Memoria antigua del motor</h2>}
+      {!!legacy.length && <h2>Memoria antigua del motor</h2>}
       <ul class="cards">
-        {(data ?? []).map((m) => (
+        {legacy.map((m) => (
           <li key={m.path} class="card memory">
             <div>
               <div class="ctitle">{m.path}</div>
               <pre class="memtext">{m.text}</pre>
             </div>
-            <button class="mini" onClick={() => void forget(m.path)}>Borrar</button>
+            <button class="mini" onClick={() => void forgetLegacy(m.path)}>Borrar</button>
           </li>
         ))}
       </ul>

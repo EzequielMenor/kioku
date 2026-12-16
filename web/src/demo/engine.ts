@@ -1328,10 +1328,74 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       if (f.beforeText === null) delete st.files[f.path];
       else st.files[f.path] = { text: f.beforeText, mtime: Date.now() };
     }
+    if (act.memories?.length) {
+      const items = (st.memoryItems ??= []);
+      for (const m of act.memories) {
+        const idx = items.findIndex((x) => x.id === m.id);
+        if (m.before === null) {
+          if (idx >= 0) items.splice(idx, 1);
+        } else if (idx >= 0) {
+          items[idx] = { ...m.before };
+        } else {
+          items.push({ ...m.before });
+        }
+      }
+      emitChange("assistant.memory", null);
+    }
     act.undone = new Date().toISOString();
     saveState();
     emitChange("note", null);
     return act as T;
+  }
+  if (route === "/api/assistant/memories" && method === "GET") {
+    const items = (st.memoryItems ??= []);
+    const q = (params.get("q") ?? "").trim().toLowerCase();
+    const filtered = q ? items.filter((m) => m.text.toLowerCase().includes(q) || m.section.toLowerCase().includes(q)) : items;
+    const limit = Number(params.get("limit") ?? 100);
+    return {
+      items: filtered.slice(0, limit),
+      total: filtered.length,
+      essentialsCount: items.filter((m) => m.essential).length,
+      maxEssentials: 10,
+      maxEssentialTokens: 300,
+      legacyHermes: st.memories,
+    } as T;
+  }
+  if (route === "/api/assistant/memories/update" && method === "POST") {
+    const items = (st.memoryItems ??= []);
+    const item = items.find((m) => m.id === String(payload.id ?? ""));
+    if (!item) throw new ApiError(404, "Recuerdo no encontrado");
+    if (typeof payload.text === "string" && payload.text.trim()) item.text = payload.text.trim().slice(0, 300);
+    if (typeof payload.section === "string") item.section = payload.section as typeof item.section;
+    if (typeof payload.essential === "boolean") {
+      if (payload.essential && !item.essential && items.filter((m) => m.essential).length >= 10) {
+        throw new ApiError(400, "Ya tienes 10 recuerdos esenciales (el máximo).");
+      }
+      item.essential = payload.essential;
+    }
+    item.updatedAt = new Date().toISOString();
+    saveState();
+    return item as T;
+  }
+  if (route === "/api/assistant/memories/delete" && method === "POST") {
+    const id = String(payload.id ?? "");
+    const items = (st.memoryItems ??= []);
+    const removed = items.find((m) => m.id === id);
+    if (!removed) throw new ApiError(404, "Recuerdo no encontrado");
+    st.memoryItems = items.filter((m) => m.id !== id);
+    const undoId = `undo-mem-${Date.now()}`;
+    st.actions.unshift({
+      id: undoId,
+      ts: new Date().toISOString(),
+      sessionId: "ui",
+      tool: "memory.forget",
+      summary: `Olvidar: ${removed.text.slice(0, 120)}`,
+      files: [],
+      memories: [{ id: removed.id, before: { ...removed }, after: null, afterHash: null }],
+    });
+    saveState();
+    emitChange("assistant.memory", null);
+    return { ok: true, id, undoId } as T;
   }
   if (route === "/api/assistant/memory" && method === "GET") {
     return st.memories as T;

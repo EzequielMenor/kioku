@@ -104,7 +104,13 @@
 @media (prefers-reduced-motion: reduce) { .kio-panel, .kio-peek, .kio-trace li[data-status="running"] > span:first-child { animation: none; } .kio-button { transition: none; } }
 
 /* Lo que Kio sabe de ti. */
+.kio-mem-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0 8px; }
+.kio-mem-bar input { flex: 1; min-width: 180px; }
 .kio-knows h2 { margin: 18px 0 4px; font-size: 14px; }
 .kio-knows ul { list-style: none; margin: 0; padding: 0; }
 .kio-knows li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.kio-knows li button { flex: none; }
+.kio-mem-main { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; flex-wrap: wrap; }
+.kio-mem-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.kio-mem-actions button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.kio-mem-edit form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+.kio-mem-edit input { flex: 1; min-width: 200px; }

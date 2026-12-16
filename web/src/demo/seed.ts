@@ -22,6 +22,7 @@ export interface DemoState {
   proposals: Proposal[];
   actions: UndoRecord[];
   memories: { path: string; text: string }[];
+  memoryItems?: { id: string; text: string; section: "Sobre ti" | "Objetivos" | "Preferencias" | "Contexto"; essential: boolean; createdAt: string; updatedAt: string; lastUsedAt: string | null }[];
 }
 
 export function simpleHash(text: string): string {
@@ -457,14 +458,25 @@ export function buildSeedState(now = new Date()): DemoState {
     },
   ];
 
-  const memories = [
+  const memories: { path: string; text: string }[] = [];
+  const memoryItems = [
     {
-      path: "preferencias-trabajo.md",
-      text: "Prefiere bloques de foco de 45–60 minutos por la mañana para tareas de arquitectura y dejar revisiones de diseño para después de comer.",
+      id: "01JDEMO0000000000000000001",
+      text: "Prefiere bloques de foco de 45–60 minutos por la mañana para arquitectura.",
+      section: "Preferencias" as const,
+      essential: true,
+      createdAt: new Date(baseTime - 86_400_000 * 3).toISOString(),
+      updatedAt: new Date(baseTime - 86_400_000 * 3).toISOString(),
+      lastUsedAt: null,
     },
     {
-      path: "stack-kioku.md",
-      text: "Kioku mantiene los archivos Markdown como única fuente de verdad; la demo de Vercel corre 100 % en el navegador y Kioku Cloud es solo una idea planificada.",
+      id: "01JDEMO0000000000000000002",
+      text: "Kioku mantiene los archivos Markdown como única fuente de verdad.",
+      section: "Contexto" as const,
+      essential: false,
+      createdAt: new Date(baseTime - 86_400_000 * 2).toISOString(),
+      updatedAt: new Date(baseTime - 86_400_000 * 2).toISOString(),
+      lastUsedAt: null,
     },
   ];
 
@@ -477,5 +489,6 @@ export function buildSeedState(now = new Date()): DemoState {
     proposals,
     actions,
     memories,
+    memoryItems,
   };
 }
