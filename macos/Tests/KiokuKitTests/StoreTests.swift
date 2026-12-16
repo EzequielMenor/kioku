@@ -12,6 +12,7 @@ final class FakeAPI: KiokuAPI {
         "engine": ["provider": "ollama", "model": "qwen3.5:9b", "local": true],
     ]
     var conversation: [String: Any] = ["id": "c1", "messages": [[String: Any]]()]
+    var conversations: [[String: Any]] = []
     var holdConversation = false
     var held: [() -> Void] = []
 
@@ -25,6 +26,10 @@ final class FakeAPI: KiokuAPI {
             let snapshot = JSON(any: conversation)
             if holdConversation { held.append { completion(.success(snapshot)) } } else { completion(.success(snapshot)) }
         case ("GET", "/api/assistant/status"): completion(.success(JSON(any: ["ok": true])))
+        case ("GET", "/api/assistant/conversations"): completion(.success(JSON(any: conversations)))
+        case ("POST", "/api/assistant/conversation/select"):
+            if let id = body?["id"] as? String { conversation = ["id": id, "messages": [["id": "m", "role": "user", "text": "x"]]] }
+            completion(.success(.object([:])))
         case ("POST", "/api/assistant/companion"):
             var c = state["companion"] as! [String: Any]
             for (k, v) in body ?? [:] { c[k] = v }
@@ -94,6 +99,23 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(s.streaming, "")
         s.onEvent(ev(["kind": "assistant.state", "agent": ["state": "success", "label": "Hecho", "busy": false]]))
         XCTAssertEqual(s.agent.state, "success")
+    }
+
+    func testListsAndSelectsPastConversations() {
+        let (s, api, _) = make()
+        api.conversations = [["id": "c1", "title": "Hola", "updatedAt": "2026-12-16T10:00:00.000Z", "count": 2],
+                             ["id": "c0", "title": "Antes", "updatedAt": "2026-12-15T10:00:00.000Z", "count": 4]]
+        s.onStatus(true)
+        XCTAssertEqual(s.conversations.map(\.id), ["c1", "c0"])
+        XCTAssertEqual(s.conversations.first?.title, "Hola")
+        XCTAssertEqual(s.conversations.first?.count, 2)
+        s.selectConversation("c1") // la activa no se vuelve a pedir
+        XCTAssertTrue(api.posted("/api/assistant/conversation/select").isEmpty)
+        s.selectConversation("c0")
+        let selected = api.posted("/api/assistant/conversation/select").first.flatMap { $0 }
+        XCTAssertEqual(selected?["id"] as? String, "c0")
+        XCTAssertEqual(s.conversation, "c0")
+        XCTAssertEqual(s.messages.map(\.text), ["x"])
     }
 
     func testSwitchingConversationReloadsIt() {

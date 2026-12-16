@@ -174,6 +174,22 @@ public struct PendingAttachment: Equatable, Identifiable {
     public var ref: Attachment?
 }
 
+/// Una conversación guardada en el daemon, tal como la devuelve `GET /api/assistant/conversations`.
+public struct ConversationSummary: Identifiable, Equatable {
+    public let id: String
+    public let title: String
+    public let updatedAt: String
+    public let count: Int
+
+    init?(_ j: JSON) {
+        guard let id = j["id"].string, !id.isEmpty else { return nil }
+        self.id = id
+        title = j["title"].string ?? "Conversación"
+        updatedAt = j["updatedAt"].string ?? ""
+        count = j["count"].int ?? 0
+    }
+}
+
 /// Espejo de lo que tiene el daemon, sin nada propio: mismo contrato que `web/src/companion-store.ts` y
 /// `companion/overlay/store.py` (carga por HTTP y cambios por el flujo de eventos `assistant.*`).
 @MainActor
@@ -187,6 +203,8 @@ public final class CompanionStore {
     public private(set) var status: (ok: Bool, reason: String?)? = nil
     public private(set) var conversation = ""
     public private(set) var messages: [Message] = []
+    /// Conversaciones guardadas en el daemon, de la más reciente a la más antigua.
+    public private(set) var conversations: [ConversationSummary] = []
     public private(set) var streaming = ""
     private var messageEpoch = 0
     /// Trabajo en curso: pasos, razonamiento y uso que van llegando.
@@ -261,6 +279,7 @@ public final class CompanionStore {
             case .success(let s):
                 self.loadConversation { ok in
                     guard ok else { done(false); return }
+                    self.listConversations()
                     self.api.get("/api/assistant/status") { st in
                         if case .success(let j) = st { self.status = (j["ok"].bool, j["reason"].string) } else { self.status = nil }
                         self.ready = true
@@ -387,7 +406,29 @@ public final class CompanionStore {
     }
 
     public func cancel() { attempt("POST", "/api/assistant/cancel") }
-    public func newConversation() { attempt("POST", "/api/assistant/conversation/new") { [weak self] _ in self?.loadConversation() } }
+    public func newConversation() {
+        attempt("POST", "/api/assistant/conversation/new") { [weak self] _ in
+            self?.loadConversation()
+            self?.listConversations()
+        }
+    }
+
+    /// Pide al daemon las últimas conversaciones guardadas (las que tienen algún mensaje).
+    public func listConversations() {
+        api.get("/api/assistant/conversations") { [weak self] r in
+            guard let self else { return }
+            if case .success(let j) = r {
+                self.conversations = j.array.compactMap(ConversationSummary.init)
+                self.changed()
+            }
+        }
+    }
+
+    /// Cambia la conversación activa del daemon: es la misma que ven el panel, la web y el escritorio.
+    public func selectConversation(_ id: String) {
+        guard !id.isEmpty, id != conversation, !busy else { return }
+        attempt("POST", "/api/assistant/conversation/select", ["id": id]) { [weak self] _ in self?.loadConversation() }
+    }
 
     public func setMode(_ mode: String) {
         attempt("POST", "/api/assistant/companion", ["mode": mode]) { [weak self] v in

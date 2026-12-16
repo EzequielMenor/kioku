@@ -94,7 +94,7 @@ struct ConversationView: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(pal.surface))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(pal.line2, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .onChange(of: model.panelOpen) { open in if open { focusToken += 1 } else { listening(false); picking = false; s.cancelRemote() } }
+        .onChange(of: model.panelOpen) { open in if open { focusToken += 1; s.listConversations() } else { listening(false); picking = false; s.cancelRemote() } }
         .onChange(of: picking) { open in if !open { focusToken += 1 } }
     }
 
@@ -107,6 +107,7 @@ struct ConversationView: View {
             Text(KioText.name).font(.system(size: 14, weight: .bold))
             Text(model.statusText).font(.system(size: 12)).foregroundColor(pal.muted).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 4)
+            conversationsMenu
             iconButton("square.and.pencil", "Nueva conversación", enabled: s.connected && !s.busy) { s.newConversation(); focusToken += 1 }
             Menu {
                 Toggle("Modo concentración", isOn: Binding(get: { s.companion.mode == "focus" }, set: { s.setMode($0 ? "focus" : "active") }))
@@ -121,6 +122,27 @@ struct ConversationView: View {
         }
         .padding(.leading, 8).padding(.trailing, 8).padding(.vertical, 5)
         .background(pal.raised)
+    }
+
+    /// Conversaciones guardadas en el daemon: la activa no se puede volver a elegir.
+    private var conversationsMenu: some View {
+        Menu {
+            if s.conversations.isEmpty {
+                Text("No hay conversaciones guardadas")
+            } else {
+                ForEach(s.conversations) { c in
+                    Button { s.selectConversation(c.id); focusToken += 1 } label: {
+                        Text(c.id == s.conversation ? "\(c.title) · actual" : c.title)
+                    }
+                    .disabled(c.id == s.conversation)
+                }
+            }
+            Divider()
+            Button("Actualizar lista") { s.listConversations() }
+        } label: { Image(systemName: "clock.arrow.circlepath").frame(width: 16, height: 16) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).foregroundColor(pal.fg2).frame(width: 28)
+            .disabled(!s.connected || s.busy)
+            .help("Conversaciones anteriores").accessibilityLabel("Conversaciones anteriores")
     }
 
     private func iconButton(_ symbol: String, _ tip: String, on: Bool = false, enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
