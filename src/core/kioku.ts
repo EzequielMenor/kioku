@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { watch as fsWatch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { ActivityLog, type EventKind } from "./activity.ts";
+import { MemoryStore } from "../assistant/memory.ts";
 import { RulesProvider, triageInput, type AIProvider } from "./ai.ts";
 import { buildPayload, LlmProvider, MAX_CAPTURES, parseLlmConfig, type LlmConfig, type LlmPayload } from "./llm.ts";
 import { parseCapture, type ParsedCapture } from "./capture.ts";
@@ -171,6 +172,7 @@ export class Kioku {
   readonly providers: AIProvider[];
   readonly areas: Areas;
   readonly calendar: Calendar;
+  readonly memory: MemoryStore;
   private now: () => Date;
   private watcher: FSWatcher | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
@@ -185,13 +187,15 @@ export class Kioku {
     this.providers = opts.providers ?? [new RulesProvider()];
     this.areas = new Areas(this);
     this.calendar = new Calendar(this, this.now);
+    this.memory = new MemoryStore(path.join(this.vault.root, ".kioku", "memory.db"), { now: this.now });
   }
 
   static async open(opts: KiokuOptions): Promise<Kioku> {
     const j = new Kioku(opts);
     await j.vault.writeInternal("README.txt",
       "Carpeta interna de Kioku. index.db es un índice DERIVADO: se puede borrar y se reconstruye.\n" +
-      "log/ = actividad (texto plano), proposals/ = propuestas de IA, trash/ = borrados recuperables.\n");
+      "memory.db = memoria persistente de Kio (no derivada), log/ = actividad (texto plano), proposals/ = propuestas de IA, trash/ = borrados recuperables.\n");
+    j.memory.importLegacy(j.vault.root);
     await j.log.reload();
     await j.index.sync(j.vault);
     return j;
@@ -200,6 +204,7 @@ export class Kioku {
   close(): void {
     this.unwatch();
     this.index.close();
+    this.memory.close();
   }
 
   today_(): string {
