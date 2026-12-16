@@ -11,7 +11,7 @@ import { Devices } from "../src/server/devices.ts";
 import { loadOrCreateCompanionKey, loadOrCreateKey } from "../src/server/key.ts";
 import { startServer } from "../src/server/server.ts";
 import { extractCommitFromTarGz, readBuildInfo } from "../src/server/build-info.ts";
-import { parseCommitsAtom, UpdateManager, type UpdateRunner } from "../src/server/updates.ts";
+import { INSTALL_STEPS, installProgress, parseCommitsAtom, UpdateManager, type UpdateRunner } from "../src/server/updates.ts";
 import { WEB, browserSkip, launch, until } from "./cdp.ts";
 import { tmpVault } from "./helpers.ts";
 
@@ -438,5 +438,45 @@ test("UpdateManager no ofrece «actualizar» a un commit más antiguo que el ins
     stamp("2026-11-01T09:00:00Z"); // anterior: sí hay actualización
     assert.equal(mgr.snapshot().updateAvailable, true);
     mgr.close();
+  } finally { cleanup(); }
+});
+
+test("progreso: sigue las líneas reales del instalador, nunca retrocede y avisa solo si algo cambia", async () => {
+  // Si alguien cambia los textos del instalador, la barra se quedaría parada: se comprueba contra los scripts.
+  const scripts = ["install-macos.command", "install.sh", "build-macos-native.sh"].map((f) => readFileSync(path.resolve("scripts", f), "utf8")).join("\n");
+  for (const s of INSTALL_STEPS) {
+    if (s.starts === "Build complete") continue; // lo escribe Swift
+    const echoed = s.starts === "Descargando node-" ? "Descargando ${file}" : s.starts;
+    assert.ok(scripts.includes(`echo "${echoed}`), `ningún script escribe «${s.starts}…»`);
+  }
+  assert.equal(installProgress("cualquier otra cosa"), null);
+  assert.equal(installProgress("[0 / 0]"), null);
+  assert.ok(installProgress("[71 / 71]")!.percent <= 92);
+
+  const { root, cleanup } = tmpVault();
+  const appRoot = path.join(root, "app");
+  mkdirSync(appRoot, { recursive: true });
+  writeFileSync(path.join(appRoot, "build-info.json"), JSON.stringify({ version: "0.8.0", commit: SHA_OLD, ref: "main", repo: "EzequielMenor/kioku", channel: "macos-app", installedAt: "2026-11-15T10:00:00Z" }));
+  try {
+    const mgr = new UpdateManager({
+      home: root, appRoot, autoCheck: false, restartDelayMs: 0, onRestart: () => {},
+      runner: async (_req, onLine) => {
+        for (const l of ["Instalando Kioku. Tarda unos minutos y necesita Internet.", "Descargando node-v24.1.0-darwin-arm64.tar.gz…", "Descargando Kioku (main)…", "Preparando la aplicación…", "Compilando Kio (Swift, release)…", "[30 / 34]", "[34 / 71]", "ruido", "[71 / 71]", "Build complete! (10,57 s)"]) onLine?.(l);
+        return { ok: true };
+      },
+    });
+    assert.equal(mgr.snapshot().progress, null);
+    const seen: { percent: number; step: string }[] = [];
+    mgr.subscribe((s) => { if (s.progress) seen.push({ percent: s.progress.percent, step: s.progress.step }); });
+    await mgr.startInstall();
+    await mgr.waitIdle();
+    const pct = seen.map((x) => x.percent);
+    assert.deepEqual(pct, [...pct].sort((a, b) => a - b), "nunca retrocede");
+    assert.deepEqual(pct, [1, 3, 6, 16, 22, 40, 54, 56, 73, 92, 100]);
+    assert.equal(seen.at(-1)!.step, "Reiniciando Kioku");
+
+    const fail = new UpdateManager({ home: root, appRoot, autoCheck: false, runner: async () => ({ ok: false, error: "sin red" }) });
+    await fail.startInstall(); await fail.waitIdle();
+    assert.equal(fail.snapshot().progress, null, "tras un fallo no queda una barra a medias");
   } finally { cleanup(); }
 });

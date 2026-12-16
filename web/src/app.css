@@ -189,6 +189,11 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .focusbar .ftxt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .updatebar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 22px; font-size: 13px; background: var(--accent-soft); border-bottom: 1px solid var(--accent-line); }
 .updatebar button { padding: 4px 10px; font-size: 12.5px; }
+.update-progress { flex: 1 1 220px; max-width: 420px; margin: 4px 0 8px; }
+.updatebar .update-progress { margin: 0; }
+.update-progress .track { height: 6px; border-radius: 3px; background: var(--line2); overflow: hidden; margin-bottom: 4px; }
+.update-progress .fill { height: 100%; border-radius: 3px; background: var(--accent); transition: width .6s ease; }
+@media (prefers-reduced-motion: reduce) { .update-progress .fill { transition: none; } }
 .updatebar .utxt { flex: 1; min-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: pulse 2.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }

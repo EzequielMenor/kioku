@@ -29,6 +29,8 @@ export interface ClientUpdateStatus {
   phase: "idle" | "checking" | "installing" | "restarting" | "error";
   message: string | null;
   error: string | null;
+  /** Falta si el daemon es de una versión anterior. */
+  progress?: { percent: number; step: string; startedAt: string } | null;
   localAdmin: boolean;
 }
 
@@ -189,6 +191,29 @@ export function useUpdates() {
   return state;
 }
 
+function elapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+}
+
+/** Barra de la instalación: porcentaje y paso según el instalador, y el tiempo que lleva. */
+function UpdateProgressBar({ progress }: { progress: NonNullable<ClientUpdateStatus["progress"]> }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div class="update-progress">
+      <div class="track" role="progressbar" aria-label="Progreso de la actualización" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-valuetext={`${progress.percent} %, ${progress.step}`}>
+        <div class="fill" style={{ width: `${progress.percent}%` }} />
+      </div>
+      {/* El reloj cambia cada segundo: fuera de los avisos del lector de pantalla. */}
+      <div class="small muted" aria-hidden="true">{progress.percent} % · {progress.step} · {elapsed(now - Date.parse(progress.startedAt))}</div>
+    </div>
+  );
+}
+
 export function UpdateBanner({ go }: { go: (route: string) => void }) {
   const u = useUpdates();
   const s = u.data;
@@ -200,7 +225,7 @@ export function UpdateBanner({ go }: { go: (route: string) => void }) {
   return (
     <div class="updatebar" role="status" aria-live="polite">
       <div class="utxt">
-        {s.phase === "installing" && <>Actualizando Kioku… {s.message ?? "preparando la nueva versión (tus datos no se tocan)."}</>}
+        {s.phase === "installing" && <>Actualizando Kioku… {s.progress ? "Tus datos no se tocan." : s.message ?? "preparando la nueva versión (tus datos no se tocan)."}</>}
         {s.phase === "restarting" && (
           u.reloadTimedOut
             ? <>Actualización instalada. Si ya se abrió la nueva ventana de Kioku, cierra esta o recarga.</>
@@ -213,6 +238,7 @@ export function UpdateBanner({ go }: { go: (route: string) => void }) {
           </>
         )}
       </div>
+      {s.phase === "installing" && s.progress && <UpdateProgressBar progress={s.progress} />}
       {s.phase === "restarting" && u.reloadTimedOut && (
         <button class="primary" onClick={() => location.reload()}>Recargar ahora</button>
       )}
@@ -276,6 +302,7 @@ export function UpdateSection() {
         <p class="muted small">Última comprobación: {new Date(s.checkedAt).toLocaleString()}</p>
       )}
       {s.message && <p role="status">{s.message}</p>}
+      {activeOp && s.progress && <UpdateProgressBar progress={s.progress} />}
       {(s.error || u.actionError) && <p role="alert" class="bad-text">{u.actionError || s.error}</p>}
       {!s.canAutoUpdate && s.cannotAutoUpdateReason && <p class="muted small">{s.cannotAutoUpdateReason}</p>}
       {s.canAutoUpdate && !s.localAdmin && (

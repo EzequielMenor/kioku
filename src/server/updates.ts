@@ -15,6 +15,14 @@ export interface RemoteCommit {
 
 export type UpdatePhase = "idle" | "checking" | "installing" | "restarting" | "error";
 
+/** Avance de la instalación, leído de lo que escribe el instalador. */
+export interface UpdateProgress {
+  /** 0-100; nunca retrocede durante una instalación. */
+  percent: number;
+  step: string;
+  startedAt: string;
+}
+
 export interface UpdateStatus {
   installed: BuildInfo;
   latest: RemoteCommit | null;
@@ -27,6 +35,8 @@ export interface UpdateStatus {
   phase: UpdatePhase;
   message: string | null;
   error: string | null;
+  /** Solo mientras se instala o reinicia. */
+  progress: UpdateProgress | null;
 }
 
 export interface UpdateRunRequest {
@@ -36,7 +46,8 @@ export interface UpdateRunRequest {
   env: Record<string, string | undefined>;
 }
 
-export type UpdateRunner = (req: UpdateRunRequest) => Promise<{ ok: boolean; error?: string }>;
+/** `onLine`: cada línea que escribe el instalador, para saber por dónde va. */
+export type UpdateRunner = (req: UpdateRunRequest, onLine?: (line: string) => void) => Promise<{ ok: boolean; error?: string }>;
 export type UpdateFetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
 export class UpdateError extends Error {
@@ -52,6 +63,33 @@ interface CacheFile {
   repo: string;
   ref: string;
   latest: RemoteCommit;
+}
+
+/**
+ * Pasos del instalador (`scripts/install-macos.command`, `install.sh` y `build-macos-native.sh`) por el principio de la
+ * línea que escriben. El porcentaje es el punto de la barra en que empieza cada uno, según lo que suelen tardar.
+ */
+export const INSTALL_STEPS: readonly { starts: string; percent: number; step: string }[] = [
+  { starts: "Instalando Kioku", percent: 3, step: "Preparando la instalación" },
+  { starts: "Descargando node-", percent: 6, step: "Descargando lo necesario para construir la app" },
+  { starts: "Descargando Kioku", percent: 16, step: "Descargando la nueva versión" },
+  { starts: "Preparando la aplicación", percent: 22, step: "Preparando la aplicación" },
+  { starts: "Compilando Kio", percent: 40, step: "Compilando la app de Mac" },
+  { starts: "Build complete", percent: 92, step: "Montando la app" },
+];
+const COMPILE_FROM = 40, COMPILE_TO = 92;
+/** Swift va descubriendo piezas («[22 / 34]»… «[108 / 109]»): sin este mínimo, la barra saltaría al principio y se pararía. */
+const COMPILE_MIN_TOTAL = 110;
+
+/** Qué avance indica una línea del instalador; `null` si no dice nada del progreso. */
+export function installProgress(line: string): { percent: number; step?: string } | null {
+  const text = line.trim();
+  const known = INSTALL_STEPS.find((s) => text.startsWith(s.starts));
+  if (known) return { percent: known.percent, step: known.step };
+  // Swift cuenta las piezas compiladas: «[47 / 71]» o «[47/71] Compiling…».
+  const m = /^\[(\d+)\s*\/\s*(\d+)\]/.exec(text);
+  if (!m || Number(m[2]) === 0) return null;
+  return { percent: Math.floor(COMPILE_FROM + (COMPILE_TO - COMPILE_FROM) * Math.min(1, Number(m[1]) / Math.max(COMPILE_MIN_TOTAL, Number(m[2])))) };
 }
 
 const DEFAULT_TTL_MS = 6 * 60 * 60 * 1000;
@@ -138,7 +176,7 @@ function cannotAutoUpdateMessage(info: BuildInfo): string | null {
   return "Instalación de origen desconocido: actualiza manualmente con git pull o el instalador oficial.";
 }
 
-async function runInstallerFromRemote(req: UpdateRunRequest, fetcher: UpdateFetcher): Promise<{ ok: boolean; error?: string }> {
+async function runInstallerFromRemote(req: UpdateRunRequest, fetcher: UpdateFetcher, onLine?: (line: string) => void): Promise<{ ok: boolean; error?: string }> {
   const repo = validateRepo(req.repo);
   const ref = validateRef(req.ref);
   const url = `https://raw.githubusercontent.com/${repo}/${ref}/scripts/install.sh`;
@@ -168,7 +206,14 @@ async function runInstallerFromRemote(req: UpdateRunRequest, fetcher: UpdateFetc
       });
       let err = "";
       let out = "";
-      child.stdout?.on("data", (d) => { out = (out + String(d)).slice(-2000); });
+      child.stdout?.setEncoding("utf8");
+      let partial = "";
+      child.stdout?.on("data", (d: string) => {
+        out = (out + d).slice(-2000);
+        const lines = (partial + d).split(/\r?\n/);
+        partial = lines.pop()!.slice(-2000);
+        for (const l of lines) onLine?.(l);
+      });
       child.stderr?.on("data", (d) => { err = (err + String(d)).slice(-2000); });
       child.on("error", (e) => resolve({ ok: false, error: e.message }));
       child.on("close", (code) => {
@@ -266,6 +311,7 @@ export class UpdateManager {
   private phase: UpdatePhase = "idle";
   private message: string | null = null;
   private error: string | null = null;
+  private progress: UpdateProgress | null = null;
   private checkPromise: Promise<UpdateStatus> | null = null;
   private installPromise: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
@@ -281,7 +327,7 @@ export class UpdateManager {
     this.inDocker = opts.inDocker;
     this.now = opts.now ?? (() => Date.now());
     this.fetcher = opts.fetcher ?? ((url, init) => fetch(url, init));
-    this.runner = opts.runner ?? ((req) => runInstallerFromRemote(req, this.fetcher));
+    this.runner = opts.runner ?? ((req, onLine) => runInstallerFromRemote(req, this.fetcher, onLine));
     this.onEvent = opts.onEvent;
     this.onRestart = opts.onRestart;
     this.onShutdown = opts.onShutdown;
@@ -358,7 +404,18 @@ export class UpdateManager {
       phase: this.phase,
       message: this.message,
       error: this.error,
+      progress: this.phase === "installing" || this.phase === "restarting" ? this.progress : null,
     };
+  }
+
+  /** Avanza la barra con una línea del instalador. Solo avisa si algo visible cambia. */
+  private advance(line: string): void {
+    const next = installProgress(line);
+    if (!next || !this.progress || this.phase !== "installing") return;
+    const percent = Math.max(this.progress.percent, next.percent), step = next.step ?? this.progress.step;
+    if (percent === this.progress.percent && step === this.progress.step) return;
+    this.progress = { ...this.progress, percent, step };
+    this.emit();
   }
 
   private emit(): void {
@@ -441,6 +498,7 @@ export class UpdateManager {
     this.phase = "installing";
     this.error = null;
     this.message = "Descargando y preparando la nueva versión (tus datos y claves quedan intactos)…";
+    this.progress = { percent: 1, step: "Empezando", startedAt: new Date(this.now()).toISOString() };
     this.emit();
 
     this.installPromise = (async () => {
@@ -461,7 +519,7 @@ export class UpdateManager {
         const args = ["--yes", "--no-open"];
         if (snap.installed.channel === "linux-install") args.push("--no-service");
 
-        const result = await this.runner({ repo: snap.installed.repo, ref: snap.installed.ref, args, env });
+        const result = await this.runner({ repo: snap.installed.repo, ref: snap.installed.ref, args, env }, (line) => this.advance(line));
         if (!result.ok) {
           this.phase = "error";
           this.message = null;
@@ -475,6 +533,7 @@ export class UpdateManager {
         this.phase = "restarting";
         this.error = null;
         this.message = "Actualización instalada. Reiniciando Kioku…";
+        if (this.progress) this.progress = { ...this.progress, percent: 100, step: "Reiniciando Kioku" };
         this.emit();
 
         if (this.restartDelayMs > 0) await new Promise((r) => setTimeout(r, this.restartDelayMs));
