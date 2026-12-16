@@ -73,6 +73,8 @@ export function parseCapture(input: string, today: string): ParsedCapture {
   }
 
   const firstLine = text.split("\n")[0].trim();
-  // El título completo se guarda en el frontmatter; solo el nombre del fichero se recorta al escribirlo.
-  return { kind, title: firstLine, text, due, priority, projectQuery, unparsed };
+  // Una idea o nota larga lleva su texto entero en el cuerpo: basta un título corto. Una tarea solo tiene el título, así que
+  // se guarda completo (el nombre del fichero se recorta al escribirlo).
+  const short = (kind === "capture" || kind === "note") && firstLine.length > 80;
+  return { kind, title: short ? firstLine.slice(0, 77).trimEnd() + "…" : firstLine, text, due, priority, projectQuery, unparsed };
 }

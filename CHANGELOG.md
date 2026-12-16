@@ -4,6 +4,17 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### Arreglos tras la revisión con diez probadores
+- **Captura:** una tarea larga ya no pierde el final del texto. Las tareas añadidas desde un proyecto van siempre a ese proyecto, aunque su título lleve corchetes o esté repetido. `!pasado manana` se entiende sin ñ y Quick no guarda un prefijo vacío.
+- **Kio:** si dice que ha recordado, olvidado o va a hacer algo sin usar ninguna herramienta, Kioku lo detecta y lo aclara. Al detenerlo, la respuesta a medias queda marcada como cancelada.
+- **Foco:** `f` e «Iniciar foco» empiezan con la tarea sugerida. «Checkpoint guardado» solo aparece si se guardó.
+- **Notas:** renombrar con espacios, acentos, `%` o `#` abre la nota en su sitio. Las notas nuevas se nombran solas también en el móvil y si el título ya existe. Lo escrito mientras se guarda no se pierde al salir. Borrar desde la nota ofrece «Deshacer».
+- **Tareas:** la confirmación de borrar queda por encima del formulario, el tablero muestra todas las tarjetas («Ver N más»), reabrir devuelve el estado anterior (en ese navegador) y el filtro ignora los acentos.
+- **Bases:** borrar una opción limpia los filtros que la usaban, «Agrupar por» funciona en Lista, un filtro sin valor no vacía la tabla y en el móvil el tablero va en una columna.
+- **Calendario:** año en los títulos cuando hace falta, salto a una fecha, duración real al cruzar medianoche y áreas sin nombres repetidos. En el móvil ya no se ofrece editar ni borrar, que es del ordenador.
+- **Búsqueda, atajos y grafo:** menos resultados sin relación, tipos en español, ayuda de atajos en tabla, más destinos en la paleta, aviso en rutas y grafos que no existen y etiquetas que no se pisan.
+- **Ajustes, demo y móvil:** «Salir de la demo», «Buscar actualizaciones» no se queda bloqueado y explica los fallos de red, cada pantalla empieza arriba y los controles del móvil miden 44 px.
+
 ### Escritorio más claro, con las ideas del iPhone
 - **Barra lateral:** «Anotar» y «Buscar» arriba, siempre a la vista. Debajo, lo de cada día en el mismo orden que las pestañas del iPhone (Hoy, Notas, Kio, Tareas, Calendario) y, aparte, Proyectos y Bases. Ajustes queda al pie, y Conexiones es una de sus pestañas.
 - **Hoy en dos columnas:** a la izquierda la caja de Kio, el siguiente paso y lo que retomar; a la derecha la agenda de hoy (antes solo en el móvil), lo pendiente, lo que está sin organizar y los hábitos. Si no hay ancho, una columna.

@@ -552,18 +552,19 @@ export class Index {
     const all = q.match(/[\p{L}\p{N}_]+/gu) ?? [];
     // Ni letras sueltas ni palabras vacías: «<b>hola</b>» busca «hola», y «de la» no busca nada.
     const meaningful = all.filter((t) => t.length > 1 && !NORM_STOPWORDS.has(normKey(t)));
-    if (!meaningful.length) return [];
     const out = new Map<string, SearchHit>();
     const pathFilter = paths && JSON.stringify([...paths]);
 
     for (const t of this.titles()) {
       if (paths && !paths.has(t.path)) continue;
-      const s = fuzzyScore(qk, t.key);
+      // Sin palabras útiles («C++», «de la») solo cuenta el título que lo contiene tal cual.
+      const s = meaningful.length ? fuzzyScore(qk, t.key) : t.key.includes(qk) ? 1 : 0;
       if (s > 0) {
         const body = (this.db.prepare("SELECT substr(body,1,140) b FROM notes WHERE path=?").get(t.path) as { b: string }).b;
         out.set(t.path, { path: t.path, title: t.title, type: t.type, snippet: body.replace(/\s+/g, " ").trim(), kind: "title", score: 1000 + s });
       }
     }
+    if (!meaningful.length) return [...out.values()].sort((a, b) => b.score - a.score).slice(0, limit);
     const match = meaningful.map((t) => `"${t}"*`).join(" ");
     for (const h of this.ftsQuery(match, limit, undefined, pathFilter)) if (!out.has(h.path)) out.set(h.path, h);
     // Si no todas las palabras aparecen («fontanero cocina precio»), se completa con las notas que tienen alguna,

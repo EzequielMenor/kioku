@@ -447,7 +447,7 @@ export function CalendarView({ rev, guard, say }: { rev: number; guard: Guard; s
 
       <label class="cal-jump">
         Ir a una fecha
-        <input type="date" value={day} aria-label="Ir a una fecha" onInput={(e) => { const value = e.currentTarget.value; if (/^\d{4}-\d{2}-\d{2}$/.test(value)) setDay(value); }} />
+        <input type="date" value={day} aria-label="Ir a una fecha" onInput={(e) => { const value = e.currentTarget.value; if (/^(?:19|20|21)\d{2}-\d{2}-\d{2}$/.test(value)) setDay(value); }} />
       </label>
 
       {!online && <p class="cal-alert" role="status">Sin conexión: el calendario solo funciona en línea. Mover, terminar o crear no está disponible hasta que vuelva la red.</p>}

@@ -14,7 +14,7 @@ const KEY = "e".repeat(64);
 async function openDesktop(route: string) {
   const { root, cleanup } = tmpVault();
   const j = await Kioku.open({ root });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString("sv");
   await j.createNote({ title: "Nota Origen", type: "note", body: [
     "## Lectura", "", "Ver [[Recurso Enlazado|Recurso]] y **texto importante**.", "",
     "> Una cita", "", "- [x] Hecho", "", "| Clave | Valor |", "| --- | --- |", "| Uno | Dos |", "",
@@ -128,7 +128,9 @@ test("navegador · nota: renombrar título, .md y carpeta, personalizar propieda
     await until(() => t.p.ev<boolean>(`!/Guardando|Sin guardar/.test(document.body.textContent ?? "")`), "guardado inicial");
 
     // Renombra título, nombre de archivo .md y carpeta
-    await t.p.ev(`document.querySelector(".rename-btn").click()`);
+    await t.p.ev(`document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]').click()`);
+    await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".pop-list button")].some((b) => b.textContent.includes("Renombrar o mover"))`), "menú de la nota");
+    await t.p.ev(`[...document.querySelectorAll(".pop-list button")].find((b) => b.textContent.includes("Renombrar o mover")).click()`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector('form[aria-label="Renombrar o mover nota"]')`), "diálogo renombrar");
     await t.p.ev(`(() => {
       const dlg = document.querySelector('form[aria-label="Renombrar o mover nota"]');

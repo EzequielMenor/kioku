@@ -305,13 +305,15 @@ const CLAIM_RES = [
   // Pretérito en primera persona: «ya guardé tus preferencias», «creé la tarea», «programé la rutina».
   /(?<!\p{L})(?:guardé|creé|apunté|añadí|anoté|marqué|registré|actualicé|convertí|borré|eliminé|moví|envié|cambié|programé|organicé|completé|archivé|renombré|reescribí|edité|recordé|olvidé|memoricé|reemplacé|sustituí|quité|pausé|reanudé|solicité|propuse|tomé\s+nota)(?!\p{L})/giu,
   // Futuro: «voy a solicitarlo ahora mismo», «crearé la tarea», «lo tendré en cuenta en mi memoria».
-  new RegExp(`(?<!\\p{L})(?:voy|vamos|vas)\\s+(?:ahora(?:\\s+mismo)?\\s+)?a\\s+${ACTION_VERBS}(?:(?:lo|la|los|las|le|les|me|te|nos|se))?(?!\\p{L})`, "giu"),
+  new RegExp(`(?<!\\p{L})(?:voy|vamos)\\s+(?:ahora(?:\\s+mismo)?\\s+)?a\\s+${ACTION_VERBS}(?:(?:lo|la|los|las|le|les|me|te|nos|se))?(?!\\p{L})`, "giu"),
   new RegExp(`(?<!\\p{L})(?:${FUTURE_VERBS})(?!\\p{L})`, "giu"),
-  /(?<!\p{L})(?:voy|vamos|vas)\s+(?:ahora(?:\s+mismo)?\s+)?a\s+(?:usar|llamar\s+a)\s+[`'"“]?(?:[a-z]+(?:_[a-z]+)+|remember|forget|recall|search|propose)(?!\p{L})/giu,
+  /(?<!\p{L})(?:voy|vamos)\s+(?:ahora(?:\s+mismo)?\s+)?a\s+(?:usar|llamar\s+a)\s+[`'"“]?(?:[a-z]+(?:_[a-z]+)+|remember|forget|recall|search|propose)(?!\p{L})/giu,
   /(?<!\p{L})(?:lo\s+)?(?:tendré|tengo|tendremos|tenemos)\s+en\s+cuenta[^.!?\n]{0,80}\b(?:memoria|recuerdos?|lo que sé de ti|como dato)(?!\p{L})/giu,
   /(?<!\p{L})(?:guardo|apunto|anoto|registro|memorizo|recuerdo)[^.!?\n]{0,100}\b(?:memoria|recuerdos?|lo que sé de ti|como dato(?: esencial)?)(?!\p{L})/giu,
   /(?<!\p{L})(?:tomo|tomamos)\s+nota(?!\p{L})/giu,
 ];
+const FUTURE = new RegExp(`^[\\s\\S]*?(?:(?:voy|vamos)\\s|(?:${FUTURE_VERBS})$)`, "iu");
+const CONDITION = /(?<!\p{L})(?:si|cuando|en cuanto|dime|dímelo|indícame|confirma|confírmame|necesito|necesitaría|antes de|después de que)(?!\p{L})/iu;
 /** Mensaje de una respuesta cancelada: conserva lo que ya se había mostrado y lo marca como cancelada. */
 const cancelledText = (partial = ""): string => {
   const p = partial.trim();
@@ -334,7 +336,12 @@ export function claimsAction(text: string, o: { expectingStorage?: boolean } = {
       let to = text.length;
       for (let k = end; k < text.length; k++) if (".!?\n".includes(text[k])) { to = k + 1; break; }
       const sentence = text.slice(from, to);
-      if (/[?¿]/.test(sentence)) continue;
+      // Dentro de una pregunta no afirma nada; «He creado la tarea, ¿algo más?» sí, porque la pregunta empieza después.
+      const opened = text.lastIndexOf("¿", start), closed = text.lastIndexOf("?", start);
+      if (opened >= from && opened > closed) continue;
+      if (/\?\s*$/.test(sentence) && !sentence.includes("¿")) continue;
+      // «Dime la hora y crearé el evento»: promete hacerlo cuando el usuario conteste, no dice que esté hecho.
+      if (FUTURE.test(m[0]) && CONDITION.test(sentence)) continue;
       const before = text.slice(0, start);
       const clause = before.slice(Math.max(...[".", ",", ";", ":", "!", "?", "\n"].map((c) => before.lastIndexOf(c))) + 1).toLowerCase();
       if (/(?<!\p{L})(?:no|nunca|ningún|ninguno|ninguna|nada|tampoco)(?!\p{L})/u.test(clause)) continue;

@@ -1,4 +1,5 @@
 // Vistas de una base sobre el resultado ya consultado: tabla (con orden y grupos), lista y tablero (arrastrar tarjetas entre columnas).
+import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { laneValue } from "./cell-values.ts";
 import { AddPropertyButton } from "./db-add-property.tsx";
@@ -142,8 +143,8 @@ export function List({ res, setCell, menu, addRow, onDeleteRow }: { res: Result;
   return (
     <ul class="dblist">
       {rowsOf.map((g) => (
-        <>
-          {res.groups && <li class="grouprow" key={`g:${g.key}`}>{g.key || "Sin valor"} <span class="muted">{g.rows.length}</span></li>}
+        <Fragment key={g.key}>
+          {res.groups && <li class="grouprow">{g.key || "Sin valor"} <span class="muted">{g.rows.length}</span></li>}
           {g.rows.map((r) => (
             <li key={`${g.key}:${r.path}`}>
               <a href={`#/nota/${enc(r.path)}`}>{r.title}</a>
@@ -153,7 +154,7 @@ export function List({ res, setCell, menu, addRow, onDeleteRow }: { res: Result;
               </div>
             </li>
           ))}
-        </>
+        </Fragment>
       ))}
       {res.rows.length === 0 && <div class="empty">Nada que mostrar con esta vista.</div>}
       {menu && addRow && (

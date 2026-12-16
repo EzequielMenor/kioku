@@ -2,7 +2,7 @@ import { Popover } from "./popover.tsx";
 import { RowMenu } from "./row-menu.tsx";
 import { isMobile } from "./role.ts";
 import { Fragment } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "./api.ts";
 import { createEditor, splitNote, type EditorHandle } from "./editor.ts";
 import { useApi, encodeRoute } from "./hooks.ts";
@@ -106,7 +106,7 @@ function RenameModal({
   const cleanFolder = folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const previewPath = cleanFolder ? `${cleanFolder}/${effectiveFile || "…"}.md` : `${effectiveFile || "…"}.md`;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -365,7 +365,9 @@ function MobileNoteView({ path, go, embedded, say, guard }: { path: string; rev:
       const operations = await loadMutations();
       if (dead || !host.current) return;
       setLabel(operations.some(o => o.body.path === path && o.state === "conflict") ? "Conflicto" : draft ? "Pendiente de sincronizar" : "Guardado");
-      editor = createEditor(host.current, parts.body, { onChange: change, onSave: enqueue, onFollow: target => void followNoteTarget(target, go) });
+      editor = createEditor(host.current, parts.body, { onChange: change, onSave: enqueue, onFollow: target => void followNoteTarget(target, go),
+        ...(isUntitledPath(path) ? { placeholder: "Empieza a escribir: la primera línea será el título de la nota" } : {}) });
+      if (isUntitledPath(path)) editor.focus();
       editorRef.current = editor;
       setReading(parts.body);
       setInfo(d);
@@ -498,7 +500,7 @@ function KioNoteActions({ path, go, beforeAsk }: { path: string; go(route: strin
 
 function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
-  const s = useRef({ fm: "", hash: "", dirty: false, timer: 0, saving: false, savePromise: null as Promise<void> | null, editor: null as EditorHandle | null });
+  const s = useRef({ fm: "", hash: "", dirty: false, timer: 0, saving: false, savePromise: null as Promise<void> | null, sent: "", editor: null as EditorHandle | null });
   const [state, setState] = useState<SaveState>("saved");
   const [msg, setMsg] = useState("");
   const [info, setInfo] = useState<NoteInfo | null>(null);
@@ -524,6 +526,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
       c.saving = true;
       mark("saving");
       const body = ed.getBody();
+      c.sent = body;
       try {
         let hash = c.hash;
         if (force) hash = (await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)).hash;
@@ -572,9 +575,9 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
    * si quedó vacía, va a la papelera (recuperable) para no dejar notas en blanco por ahí.
    */
   const nameUntitled = async (body: string, saving: Promise<void>) => {
-    await saving;
     const t = titleFromBody(body);
     try {
+      await saving;
       if (!t) {
         const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
         if (!splitNote(d.text).body.trim()) await api("POST", "/api/note/delete", { path });
@@ -611,8 +614,18 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
     return () => {
       dead = true;
       const ed = c.editor;
-      if (!handledRef.current && isUntitledPath(path) && ed) void nameUntitled(ed.getBody(), c.dirty ? save() : Promise.resolve());
-      else if (c.dirty && ed) void save();
+      const body = ed?.getBody() ?? "";
+      // Si se sale mientras se guarda, lo escrito después de empezar ese guardado se envía al terminar.
+      const finish = async () => {
+        if (!c.savePromise) { if (c.dirty) await save(); return; }
+        await c.savePromise;
+        if (c.sent !== body) c.hash = (await api<{ hash: string }>("PUT", "/api/note", { path, text: c.fm + body, hash: c.hash })).hash;
+      };
+      if (ed && !handledRef.current) {
+        const saved = finish();
+        if (isUntitledPath(path)) void nameUntitled(body, saved);
+        else void saved.catch((e: unknown) => say(`No se guardó lo último de la nota: ${e instanceof Error ? e.message : String(e)}`, true));
+      }
       clearTimeout(c.timer);
       // destruir tras iniciar el guardado (que ya capturó el cuerpo)
       setTimeout(() => ed?.destroy(), 0);

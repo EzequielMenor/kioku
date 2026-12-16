@@ -57,6 +57,7 @@ test("tareas en navegador real: filtro, reabrir, confirmar sobre el diálogo, de
     // Ventana estrecha: el formulario es una hoja y la confirmación queda encima (top layer), recibe el foco y Esc no lo cierra.
     await p.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 749, deviceScaleFactor: 2, mobile: true });
     await until(() => p.ev<boolean>(`[...document.querySelectorAll("a.ttitle")].some((a) => a.textContent === "Guía de tareas") && innerWidth === 375`), "ventana estrecha");
+    await sleep(200); // la interfaz reacciona al cambio de ancho en el siguiente pintado
     await clickText(p, "a.ttitle", "Guía de tareas");
     await until(() => p.ev<boolean>(`!!${q("dialog.task-dialog[open] form")}`), "formulario de edición");
     await clickText(p, "dialog.task-dialog button", "Mover a la papelera");

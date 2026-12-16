@@ -8,7 +8,7 @@ import { Kioku } from "../src/core/kioku.ts";
 import { loadOrCreateMobileKey } from "../src/server/key.ts";
 import { startServer } from "../src/server/server.ts";
 import type { AssistantEngine } from "../src/assistant/engine.ts";
-import { WEB, browserSkip, launch, until } from "./cdp.ts";
+import { WEB, browserSkip, launch, until, sleep } from "./cdp.ts";
 import { tmpVault } from "./helpers.ts";
 
 test("asistente móvil: conversar, revisar, cancelar y aprobar un cambio crítico; sin chat offline", { skip: browserSkip, timeout: 60_000 }, async () => {
@@ -66,6 +66,7 @@ test("asistente móvil: conversar, revisar, cancelar y aprobar un cambio crític
     await assert.rejects(j.vault.read(note.path));
     await page.ev(`location.hash = '/asistente'`);
     await until(() => page.ev<boolean>(`!!document.querySelector('.composer')`), "volver al chat");
+    await sleep(2500); // deja terminar la sincronización aplazada: si acaba con la red ya cortada, vuelve a marcar «en línea»
     await page.send("Network.enable");
     await page.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
     await until(() => page.ev<boolean>(`document.querySelector('.composer textarea').disabled && document.body.textContent.includes('Sin conexión con tu ordenador')`), "chat bloqueado sin conexión");

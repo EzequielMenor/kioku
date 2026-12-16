@@ -49,6 +49,7 @@ test("navegador · notas: renombrar con espacios/acentos/% y desde proyecto no c
     await until(() => t.p.ev<boolean>(`!![...document.querySelectorAll(".rows a")].find((a) => a.textContent === "Destino Prueba")`), "lista de notas");
     await t.p.ev(`[...document.querySelectorAll(".rows a")].find((a) => a.textContent === "Destino Prueba").click()`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading")`), "nota en lectura");
+    await until(() => t.p.ev<boolean>(`!!document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]')`), "opciones de la nota");
     await t.p.ev(`document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]').click()`);
     await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".pop-list button")].some((b) => b.textContent.includes("Renombrar o mover"))`), "menú de la nota");
     await t.p.ev(`[...document.querySelectorAll(".pop-list button")].find((b) => b.textContent.includes("Renombrar o mover")).click()`);
@@ -67,6 +68,7 @@ test("navegador · notas: renombrar con espacios/acentos/% y desde proyecto no c
     const projPath = "Proyectos/Proyecto Prueba.md";
     await t.p.ev(`location.hash = "#/proyecto/" + ${JSON.stringify(projPath.split("/").map(encodeURIComponent).join("/"))}`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".embedded .note-layout")`), "proyecto con nota embebida");
+    await until(() => t.p.ev<boolean>(`!!document.querySelector('.embedded button.row-more[aria-label="Opciones de la nota"]')`), "opciones de la nota");
     await t.p.ev(`document.querySelector('.embedded button.row-more[aria-label="Opciones de la nota"]').click()`);
     await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".pop-list button")].some((b) => b.textContent.includes("Renombrar o mover"))`), "menú de la nota embebida");
     await t.p.ev(`[...document.querySelectorAll(".pop-list button")].find((b) => b.textContent.includes("Renombrar o mover")).click()`);
@@ -90,6 +92,7 @@ test("navegador · notas: renombrar con espacios/acentos/% y desde proyecto no c
     // Renombrar con «%» en el título genera un archivo con «%» y abre la nota igualmente.
     await t.p.ev(`location.hash = "#/nota/" + ${JSON.stringify("Notas/Destino Renombrado.md".split("/").map(encodeURIComponent).join("/"))}`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading")`), "volver a la nota");
+    await until(() => t.p.ev<boolean>(`!!document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]')`), "opciones de la nota");
     await t.p.ev(`document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]').click()`);
     await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".pop-list button")].some((b) => b.textContent.includes("Renombrar o mover"))`), "menú otra vez");
     await t.p.ev(`[...document.querySelectorAll(".pop-list button")].find((b) => b.textContent.includes("Renombrar o mover")).click()`);
@@ -135,6 +138,7 @@ test("navegador · notas: Sin título-2 se nombra sola, collision usa -2, Escape
     // Escape cierra el modal «Renombrar o mover».
     await t.p.ev(`location.hash = "#/nota/" + ${JSON.stringify("Notas/Duplicada-2.md".split("/").map(encodeURIComponent).join("/"))}`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading")`), "nota Duplicada-2 abierta");
+    await until(() => t.p.ev<boolean>(`!!document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]')`), "opciones de la nota");
     await t.p.ev(`document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]').click()`);
     await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".pop-list button")].some((b) => b.textContent.includes("Renombrar o mover"))`), "menú Duplicada-2");
     await t.p.ev(`[...document.querySelectorAll(".pop-list button")].find((b) => b.textContent.includes("Renombrar o mover")).click()`);
@@ -144,6 +148,7 @@ test("navegador · notas: Sin título-2 se nombra sola, collision usa -2, Escape
     await until(() => t.p.ev<boolean>(`!document.querySelector('form[aria-label="Renombrar o mover nota"]')`), "Escape cierra el modal");
 
     // Borrar desde la propia nota muestra «Movida a la papelera.» con «Deshacer», que restaura el archivo.
+    await until(() => t.p.ev<boolean>(`!!document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]')`), "opciones de la nota");
     await t.p.ev(`document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]').click()`);
     await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".pop-list button")].some((b) => b.textContent.includes("Mover a la papelera"))`), "menú papelera");
     await t.p.ev(`[...document.querySelectorAll(".pop-list button")].find((b) => b.textContent.includes("Mover a la papelera")).click()`);

@@ -18,8 +18,8 @@ test("lanzador: gestión de Hermes accesible en escritorio y oculta para el móv
   try {
     page = await launch(profile);
     await page.send("Page.navigate", { url: `${srv.url}/?k=${"b".repeat(64)}#/asistente` });
-    await until(() => page!.ev<boolean>(`!!document.querySelector('.sidebar .side-btn')`), "escritorio");
-    await page.ev(`[...document.querySelectorAll('.side-btn')].find(x => x.textContent.includes('Buscar')).click()`);
+    await until(() => page!.ev<boolean>(`!!document.querySelector('.sidebar .side-search')`), "escritorio");
+    await page.ev(`document.querySelector('.side-search').click()`);
     await until(() => page!.ev<boolean>(`!!document.querySelector('.palette')`), "lanzador");
     assert.equal(await page.ev<boolean>(`[...document.querySelectorAll('.plist li')].some(x => x.textContent === 'Nueva nota')`), true);
     assert.equal(await page.ev<boolean>(`[...document.querySelectorAll('.plist li')].some(x => x.textContent === 'Modelo de Kio')`), true);
@@ -86,6 +86,7 @@ test("la franja revisa una propuesta real y cancelar no toca la nota", { skip: b
     await page.send("Page.navigate", { url: `${srv.url}/?k=${loadOrCreateMobileKey(v.root)}#/asistente` });
     await until(() => page!.ev<boolean>(`!!document.querySelector('.notice-card button')`), "aviso");
     await page.ev(`document.querySelector('.notice-card button').click()`);
+    await until(() => page!.ev<boolean>(`!!document.querySelector('.composer textarea:not(:disabled)')`), "editor del chat");
     await page.ev(`(() => { const el = document.querySelector('.composer textarea'); el.value = 'Proponer'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await until(() => page!.ev<boolean>(`!document.querySelector('.composer button').disabled`), "enviar");
     await page.ev(`document.querySelector('.composer button').click()`);

@@ -65,7 +65,7 @@ test("buscar descarta resultados anteriores durante la consulta y permite reinte
   const f = await fixture();
   try {
     await f.j.createNote({ title: "Huerto de invierno", type: "note" });
-    await f.p.ev(`document.querySelectorAll(".side-btn")[1].click()`);
+    await f.p.ev(`document.querySelector(".side-search").click()`);
     await f.fill(".palette input", "Huerto");
     await until(() => f.p.ev<boolean>(`document.querySelector(".plist")?.textContent.includes("Huerto de invierno")`), "resultado");
     await f.p.ev(`(() => { const orig = window.fetch; window.fetch = (...args) => {

@@ -28,6 +28,7 @@ test("portada: el primer clic en tema con Sistema cambia el aspecto y Esc cierra
     assert.match(before.text, /automático|sistema/i, "Sistema se ve como automático, no como tinta");
     await page.ev(`document.querySelector('.landing-cta-group button').click()`);
     await until(async () => (await themeBtn()).text !== before.text, "el primer clic cambia la etiqueta");
+    await until(async () => (await themeBtn()).theme === "light", "con el sistema oscuro, el primer clic pasa a claro");
     const after = await themeBtn();
     assert.equal(after.theme, "light", "con el sistema oscuro, el primer clic pasa a claro");
     assert.notEqual(after.bg, before.bg, "el fondo cambia visiblemente en el primer clic");

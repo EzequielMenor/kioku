@@ -14,7 +14,7 @@ const KEY = "d".repeat(64);
 async function openEditSheet(device: "mobile" | "desktop") {
   const { root, cleanup } = tmpVault();
   const j = await Kioku.open({ root });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString("sv");
   await j.calendar.create({ id: "evento-hoja-001", title: "Evento de prueba", kind: "event", start: `${today}T10:00`, end: `${today}T11:00` });
   const srv = await startServer(j, { port: 0, webDir: WEB, key: KEY });
   const p = await launch(mkdtempSync(path.join(tmpdir(), "kioku-sheet-")));

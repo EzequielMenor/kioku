@@ -80,11 +80,12 @@ export function TaskForm({ path, guard, say, onClose, onSaved }: { path: string 
   };
   const remove = async () => {
     if (!path || saving.current) return;
-    saving.current = true; setBusy(true); setError("");
+    // Sin deshabilitar el formulario: al cancelar, el foco tiene que poder volver a su botón.
+    saving.current = true; setError("");
     try {
       // Mismo camino que lista y ficha: confirmación, aviso y «Deshacer» (en el móvil, solo el aviso que permite el rol).
       if (await trashNote(path, form.title.trim() || "esta tarea", guard, say)) onSaved();
-    } finally { saving.current = false; setBusy(false); }
+    } finally { saving.current = false; }
   };
   const options = (items: { path: string; title: string }[], value: string) => <>
     {value && !items.some((item) => item.path === value) && <option value={value}>{value}</option>}

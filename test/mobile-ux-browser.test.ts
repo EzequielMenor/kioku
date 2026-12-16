@@ -15,7 +15,7 @@ const KEY = "d".repeat(64);
 async function openMobile(route: string) {
   const { root, cleanup } = tmpVault();
   const j = await Kioku.open({ root });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString("sv");
   const proj = await j.createProject("Reforma del piso");
   await j.createNote({ title: "Guía de pintura", type: "note", body: "**Colores** y rodillos\n" });
   for (let i = 1; i <= 24; i++) await j.createNote({ title: `Relleno ${i}`, type: "note", body: `Nota de relleno ${i}\n` });

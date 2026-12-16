@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { addDays, localDate } from "../src/core/dates.ts";
 import { Kioku } from "../src/core/kioku.ts";
 import { hasCaptureContent, parseCapture } from "../src/core/capture.ts";
 import { startServer } from "../src/server/server.ts";
@@ -20,14 +21,17 @@ function clock(start: string) {
   return { now: () => new Date(t) };
 }
 
-test("captura: los títulos largos no se recortan y «!pasado manana» se entiende sin ñ", () => {
+test("captura: una tarea larga conserva su título, una idea o nota larga lo acorta y «!pasado manana» se entiende sin ñ", () => {
   const task = parseCapture(`t ${LONG_TASK} !mañana p1`, TODAY);
   assert.equal(task.title, LONG_TASK);
   assert.equal(task.text, LONG_TASK);
   assert.equal(task.due, "2026-12-17");
   assert.equal(task.priority, 1);
-  assert.equal(parseCapture(`n ${LONG_NOTE}`, TODAY).title, LONG_NOTE);
-  assert.equal(parseCapture(`Idea ${LONG_NOTE}`, TODAY).title, `Idea ${LONG_NOTE}`);
+  for (const input of [`n ${LONG_NOTE}`, `Idea ${LONG_NOTE}`]) {
+    const p = parseCapture(input, TODAY);
+    assert.ok(p.title.length <= 80 && p.title.endsWith("…"), "título corto para listas");
+    assert.ok(p.text.endsWith(LONG_NOTE), "el texto entero va al cuerpo");
+  }
   assert.equal(parseCapture(`d ${LONG_DECISION}`, TODAY).text, LONG_DECISION);
 
   const due = (s: string) => { const p = parseCapture(`t Pagar luz ${s}`, TODAY); return [p.title, p.due, p.unparsed.length]; };
@@ -45,7 +49,7 @@ test("captura: un prefijo suelto no tiene contenido que guardar", () => {
   assert.equal(hasCaptureContent("idea suelta"), true);
 });
 
-test("núcleo: captura guarda el título completo en tarea, nota, idea y decisión", async () => {
+test("núcleo: capturar nunca pierde texto: tarea en el título; nota, idea y decisión en el cuerpo", async () => {
   const { root, cleanup } = tmpVault();
   try {
     const j = await Kioku.open({ root, now: clock("2026-12-16T09:00:00").now });
@@ -63,15 +67,15 @@ test("núcleo: captura guarda el título completo en tarea, nota, idea y decisi�
     const note = await j.capture(`n ${LONG_NOTE}`);
     const noteRow = j.index.getNote(note.path)!;
     assert.equal(noteRow.type, "note");
-    assert.equal(noteRow.title, LONG_NOTE);
-    assert.equal(noteRow.fm.title, LONG_NOTE);
+    assert.ok(noteRow.title.length <= 80);
+    assert.ok(readFileSync(path.join(root, note.path), "utf8").includes(LONG_NOTE));
     assert.ok(noteRow.path.split("/").pop()!.length <= 83);
 
     const idea = await j.capture(LONG_DECISION);
     const ideaRow = j.index.getNote(idea.path)!;
     assert.equal(ideaRow.type, "capture");
-    assert.equal(ideaRow.title, LONG_DECISION);
-    assert.equal(ideaRow.fm.title, LONG_DECISION);
+    assert.ok(ideaRow.title.length <= 80);
+    assert.ok(readFileSync(path.join(root, idea.path), "utf8").includes(LONG_DECISION));
 
     const decision = await j.capture(`d ${LONG_DECISION} @[Proyecto captura]`);
     assert.equal(decision.kind, "decision");
@@ -166,7 +170,7 @@ test("API: POST /api/capture acepta projectPath validado y guarda el título com
 });
 
 test("demo: /api/capture con projectPath enlaza por ruta y conserva títulos largos", async () => {
-  resetDemoState(new Date("2026-12-16T09:00:00"));
+  resetDemoState();
   const bracket = await handleDemoApi<{ path: string }>("POST", "/api/project/create", { title: "Caso [raro] demo" });
   const original = await handleDemoApi<{ path: string }>("POST", "/api/project/create", { title: "Duplicado demo" });
   const duplicate = await handleDemoApi<{ path: string }>("POST", "/api/project/create", { title: "Duplicado demo" });
@@ -178,7 +182,7 @@ test("demo: /api/capture con projectPath enlaza por ruta y conserva títulos lar
   assert.deepEqual(card.open.map((t) => t.title), ["Revisar corchetes"]);
   const task = await handleDemoApi<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(r1.path)}`);
   assert.equal(task.note?.title, "Revisar corchetes");
-  assert.equal(task.note?.fm.due, "2026-12-17");
+  assert.equal(task.note?.fm.due, addDays(localDate(new Date()), 1));
   assert.equal(task.note?.fm.priority, 1);
 
   await handleDemoApi<CaptureResult>("POST", "/api/capture", { text: `t ${LONG_TASK}`, projectPath: duplicate.path });

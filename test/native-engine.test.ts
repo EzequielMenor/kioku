@@ -527,6 +527,8 @@ test("detector de afirmaciones: reconoce «Creada la tarea…», «ya está apun
   for (const yes of ["Creada la tarea «Renovar el DNI» con fecha 2026-11-30.", "Ya está apuntado en tu nota.", "Listo: tarea añadida al proyecto.", "He organizado tu bandeja.", "La nota ha sido actualizada.", "Te lo he apuntado.", "Ya guardé tus preferencias y objetivo con `remember`.", "Programé la rutina para los lunes."]) assert.ok(claimsAction(yes), yes);
   for (const no of ["No he creado ninguna tarea.", "¿Quieres que lo guarde en una nota?", "No encuentro el hábito «Correr».", "La tarea no está creada todavía.", "No tengo una herramienta para enviar correos.", "Ninguno de tus tres hábitos ha sido marcado hoy.", "Los únicos que están registrados son Ejercicio y Meditar.", "Hoy no has marcado ningún hábito: ninguno está marcado.", "No guardé nada todavía."]) assert.ok(!claimsAction(no), no);
   assert.ok(claimsAction("Como no existía, he creado la nota."), "la negación de otra frase no cuenta");
+  assert.ok(claimsAction("He creado la tarea, ¿quieres algo más?"), "la pregunta empieza después de la afirmación");
+  for (const no of ["Dime la hora y crearé el evento.", "Si me confirmas la fecha, voy a crear la tarea.", "Necesito saber el proyecto; en cuanto me lo digas la añadiré.", "Mañana vas a enviar el informe, según tu tarea."]) assert.ok(!claimsAction(no), no);
 });
 
 test("detector de afirmaciones: reconoce memoria (recordar, olvidar, memorizar, tomar nota), otros verbos de herramientas y anuncios en futuro", async () => {

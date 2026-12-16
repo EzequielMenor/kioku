@@ -188,6 +188,7 @@ test("listNotes con extracto: primera línea útil, sin el título repetido ni m
 
 test("búsqueda: la coincidencia parcial ignora palabras de una letra y palabras vacías", async () => {
   const { root, cleanup } = tmpVault({
+    "Notas/C++ moderno.md": "# C++ moderno\nPunteros.\n",
     "Notas/Biblioteca técnica.md": "# Biblioteca técnica\nCatálogo de libros con la letra b y la letra a.\n",
     "Notas/Mapa.md": "# Mapa\nBanderas de b y bahías.\n",
     "Notas/Saludo.md": "# Saludo\nAlguien dice hola al pasar.\n",
@@ -199,6 +200,7 @@ test("búsqueda: la coincidencia parcial ignora palabras de una letra y palabras
     assert.deepEqual(ix.search("de la").map((h) => h.path), [], "solo palabras vacías: nada");
     assert.deepEqual(ix.search("a b").map((h) => h.path), [], "solo letras sueltas: nada");
     assert.ok(ix.search("la biblioteca").some((h) => h.path === "Notas/Biblioteca técnica.md"), "descarta la palabra vacía y busca la útil");
+    assert.deepEqual(ix.search("C++").map((h) => h.path), ["Notas/C++ moderno.md"], "sin palabras útiles, encuentra el título que lo contiene");
   } finally { cleanup(); }
 });
 

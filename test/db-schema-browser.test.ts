@@ -599,7 +599,9 @@ test("Personalizar base: editar icono, título y origen sin abrir el YAML de Def
     "Notas/Apunte.md": FM("Autor: Yo\n") + "Apunte\n",
   });
   await withBase({ make }, async (p, root) => {
-    await clickText(p, `.dbbar button`, "Ajustes");
+    await p.ev(`document.querySelector(".dbbar button.row-more").click()`);
+    await until(() => p.ev<boolean>(`[...document.querySelectorAll(".pop-list button")].some((b) => b.textContent.trim() === "Ajustes de la base")`), "menú de la base");
+    await clickText(p, ".pop-list button", "Ajustes de la base");
     await until(() => p.ev<boolean>(`!!${q(`section[aria-label="Personalizar base"]`)}`), "panel Personalizar visible");
     assert.ok(await p.ev<boolean>(`!!${q(`section[aria-label="Personalizar base"] a[href="#/nota/Bases/Libros.md"]`)}`), "enlace a Definición accesible dentro de Personalizar");
 

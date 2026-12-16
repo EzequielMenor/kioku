@@ -115,6 +115,10 @@ test("formulario de tareas en un navegador real: crear, editar en lista, tabla y
     await until(async () => !(await isOpen(p)), "Cancelar cierra el diálogo");
     assert.equal(j.index.count(), countBefore);
 
+    // En ventana ancha el título abre la ficha lateral; el formulario de edición es el de ventana estrecha y móvil.
+    await p.send("Emulation.setDeviceMetricsOverride", { width: 700, height: 800, deviceScaleFactor: 1, mobile: false });
+    await until(() => p.ev<boolean>("innerWidth === 700"), "ventana estrecha");
+    await sleep(200); // la interfaz reacciona al cambio de ancho en el siguiente pintado
     // Editar y cancelar (botón o Escape) devuelve el foco al título de esa misma tarea, no al cuerpo del documento.
     const focused = () => p.ev<string>(`document.activeElement.tagName + ":" + document.activeElement.textContent`);
     for (const how of ["Cancelar", "Escape"]) {

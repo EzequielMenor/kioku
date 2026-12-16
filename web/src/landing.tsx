@@ -1,5 +1,5 @@
 // Portada de presentación, guía de instalación local, nota sobre Kioku Cloud (planificado) + barra superior del modo Demo.
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { SEAL_PATH } from "./seal.ts";
 import { landingThemeLabel, nextLandingTheme } from "./landing-theme.ts";
 
@@ -118,7 +118,7 @@ export function LandingView({
   const cloudBox = useRef<HTMLDivElement>(null);
   const cloudReturn = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!cloudModal) return;
     const first = cloudBox.current?.querySelector<HTMLElement>("button");
     first?.focus();
