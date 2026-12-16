@@ -58,15 +58,26 @@ export function isPublicWebHost(): boolean {
   return isStaticDemoHost(location.hostname) && !new URLSearchParams(location.search).has("k");
 }
 
+/** Codifica una ruta para el hash: una sola vez y por segmentos, para no romper nombres con `%` o `#`. */
+export function encodeRoute(route: string): string {
+  return route.split("/").map(encodeURIComponent).join("/");
+}
+
+/** Decodifica la ruta del hash una sola vez; si viene mal formada, la deja tal cual. */
+export function decodeRoute(hash: string): string {
+  const raw = hash.replace(/^#/, "");
+  try { return decodeURIComponent(raw); } catch { return raw; }
+}
+
 /** Ruta del cliente basada en el hash: "#/nota/Notas/x.md" → "/nota/Notas/x.md". */
 export function useRoute(): [string, (r: string) => void] {
   const defaultRoute = () => (isPublicWebHost() && new URLSearchParams(location.search).get("demo") !== "1" ? "/inicio" : "/hoy");
-  const read = () => decodeURI(location.hash.slice(1)) || defaultRoute();
+  const read = () => decodeRoute(location.hash) || defaultRoute();
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const h = () => setRoute(read());
     addEventListener("hashchange", h);
     return () => removeEventListener("hashchange", h);
   }, []);
-  return [route, (r) => { location.hash = encodeURI(r); }];
+  return [route, (r) => { location.hash = encodeRoute(r); }];
 }

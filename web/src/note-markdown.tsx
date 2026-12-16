@@ -2,6 +2,7 @@ import { GFM, parser as commonmark } from "@lezer/markdown";
 import { Fragment, type ComponentChildren } from "preact";
 import { useMemo, useRef } from "preact/hooks";
 import { api } from "./api.ts";
+import { askConfirm } from "./dialogs.tsx";
 
 const parser = commonmark.configure([GFM, {
   defineNodes: ["WikiLink"],
@@ -146,6 +147,16 @@ function renderNote(body: string, follow: (target: string) => void): ComponentCh
   return blocks(root);
 }
 
+/** Sigue un enlace a nota: si existe la abre; si no, ofrece crearla como en el editor. */
+export async function followNoteTarget(target: string, go: (route: string) => void): Promise<void> {
+  const result = await api<{ path: string | null }>("GET", `/api/resolve?q=${encodeURIComponent(target)}`).catch(() => null);
+  if (result?.path) { go(`/nota/${result.path}`); return; }
+  if (result && await askConfirm({ title: `«${target}» no existe`, body: "¿Quieres crear esa nota?", confirm: "Crear" })) {
+    const n = await api<{ path: string }>("POST", "/api/note/create", { title: target, type: "note" });
+    go(`/nota/${n.path}`);
+  }
+}
+
 export function NoteMarkdown({ body, go }: { body: string; go(route: string): void }) {
   const article = useRef<HTMLElement>(null);
   const rendered = useMemo(() => renderNote(body, async (target) => {
@@ -157,8 +168,7 @@ export function NoteMarkdown({ body, go }: { body: string; go(route: string): vo
         .find((heading) => normalize(heading.textContent ?? "") === normalize(label))?.scrollIntoView();
       return;
     }
-    const result = await api<{ path: string | null }>("GET", `/api/resolve?q=${encodeURIComponent(target)}`).catch(() => null);
-    if (result?.path) go(`/nota/${result.path}`);
+    await followNoteTarget(target, go);
   }), [body, go]);
   return <article ref={article} class="note-reading" aria-label="Contenido de la nota">{body.trim() ? rendered : <p class="muted">Nota vacía.</p>}</article>;
 }

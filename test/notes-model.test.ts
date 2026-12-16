@@ -77,7 +77,11 @@ test("nota sin título: el título sale de la primera línea al salir", async ()
   assert.equal(UNTITLED, "Sin título");
   assert.equal(isUntitledPath("Notas/Sin título.md"), true);
   assert.equal(isUntitledPath("Notas/Temas/Sin título 3.md"), true);
+  assert.equal(isUntitledPath("Notas/Temas/Sin título-2.md"), true);
+  assert.equal(isUntitledPath("Notas/Temas/Sin título-15.md"), true);
+  assert.equal(isUntitledPath("Notas/Sin título (2).md"), true);
   assert.equal(isUntitledPath("Notas/Sin título de verdad.md"), false);
+  assert.equal(isUntitledPath("Notas/Sin título-2 de verdad.md"), false);
   assert.equal(titleFromBody("\n\n# Ideas para el **viaje**\nmás"), "Ideas para el viaje");
   assert.equal(titleFromBody("- [ ] comprar [[Pan]] y leche"), "comprar Pan y leche");
   assert.equal(titleFromBody("a".repeat(90)), "a".repeat(60) + "…");
@@ -90,4 +94,22 @@ test("needsTitleHeading: si la primera línea ya es el título (nota nombrada so
   assert.equal(needsTitleHeading("Ideas para el viaje a Lisboa\nVer Alfama", "Ideas para el viaje a Lisboa"), false);
   assert.equal(needsTitleHeading("**Ideas** para el viaje\nmás", "Ideas para el viaje"), false);
   assert.equal(needsTitleHeading("Otra cosa\nIdeas", "Ideas"), true);
+});
+
+test("rutas del cliente: codificar una vez por segmentos admite nombres con % y #", async () => {
+  const { encodeRoute, decodeRoute } = await import("../web/src/hooks.ts");
+  for (const route of [
+    "/nota/Notas/Destino Renombrado.md",
+    "/nota/Notas/Sincronización móvil y PWA editada.md",
+    "/nota/Notas/100% #1.md",
+    "/nota/Notas/a#b.md",
+    "/nota/Notas/porcentaje%20literal.md",
+  ]) {
+    const hash = `#${encodeRoute(route)}`;
+    assert.equal(decodeRoute(hash), route, `ida y vuelta de ${route}`);
+    assert.equal(hash.includes("#"), true);
+    assert.equal(hash.indexOf("#", 1), -1, `un solo # separador para ${route}: ${hash}`);
+  }
+  assert.equal(decodeRoute("#/nota/Notas/Nota%20Origen.md"), "/nota/Notas/Nota Origen.md", "compatible con hashes ya codificados");
+  assert.equal(decodeRoute("#/nota/Notas/100%.md"), "/nota/Notas/100%.md", "un % suelto no rompe la ruta");
 });

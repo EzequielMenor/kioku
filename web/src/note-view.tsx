@@ -1,26 +1,25 @@
 import { Popover } from "./popover.tsx";
 import { RowMenu } from "./row-menu.tsx";
-import { askConfirm } from "./dialogs.tsx";
 import { isMobile } from "./role.ts";
 import { Fragment } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "./api.ts";
 import { createEditor, splitNote, type EditorHandle } from "./editor.ts";
-import { useApi } from "./hooks.ts";
+import { useApi, encodeRoute } from "./hooks.ts";
 import type { NoteInfo } from "./types.ts";
 import { parseValue } from "./cell-values.ts";
 import { PrioritySelector } from "./priority.tsx";
 
-import { loadMutations, persistDraft, readDraft, setTaskStatus, submitMutation, deleteNote as deleteOffline } from "./offline/runtime.ts";
-import { confirmTrash } from "./trash.ts";
+import { loadMutations, persistDraft, readDraft, setTaskStatus, submitMutation, deleteNote as deleteOffline, flushEditsFor } from "./offline/runtime.ts";
+import { trashNote, type TrashGuard, type TrashSay } from "./trash.ts";
 import { parseNote } from "../../src/core/markdown.ts";
 import { materializeTask, reconcileTaskAcknowledgement } from "./offline/mobile-editing.ts";
-import type { TaskStatus } from "./offline/store.ts";
+import type { StoredMutation, TaskStatus } from "./offline/store.ts";
 import { isUntitledPath, titleFromBody, needsTitleHeading } from "./notes-model.ts";
 import { sendToKio } from "./assistant.tsx";
 import { MOD } from "./keys.ts";
 import { KIO_NOTE_ACTIONS, kioNotePrompt, type KioNoteAction } from "./kio-actions.ts";
-import { NoteMarkdown } from "./note-markdown.tsx";
+import { followNoteTarget, NoteMarkdown } from "./note-markdown.tsx";
 
 type SaveState = "saved" | "dirty" | "saving" | "conflict" | "error";
 
@@ -47,6 +46,46 @@ function cleanSlugName(title: string): string {
   return s || "Sin título";
 }
 
+/** Renombra una nota «Sin título»; si el título ya existe prueba «-2», «-3»… sin pisar nunca otra nota. */
+async function renameUntitled(path: string, title: string, hash: string): Promise<boolean> {
+  for (let attempt = 1; attempt < 1000; attempt++) {
+    const candidate = attempt === 1 ? title : `${title}-${attempt}`;
+    try {
+      await api("POST", "/api/note/rename", { path, title: candidate, fileName: cleanSlugName(candidate), hash });
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && (e.code === "exists" || (e.status === 409 && /Ya existe/i.test(e.message)))) continue;
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Al salir de una nota «Sin título» en el móvil: la nombra con su primera línea o la envía a la papelera si quedó vacía.
+ * Primero espera a la cola offline; sin red no toca nada y deja el texto en el borrador y la operación pendiente.
+ */
+async function finishUntitledMobile(path: string, body: string, fallbackHash: string): Promise<void> {
+  const ops = await flushEditsFor(path);
+  if (ops.some((o) => o.state === "conflict" || o.state === "failed")) return;
+  if (body.trim() !== "") {
+    if (ops.some((o) => o.state !== "applied")) return;
+    const title = titleFromBody(body);
+    if (!title) return;
+    const cur = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
+    await renameUntitled(path, title, cur.hash);
+    return;
+  }
+  if (ops.some((o) => o.state === "pending")) {
+    // Sin red: el borrado se encola detrás de la edición pendiente y se rebasa cuando se sincroniza.
+    await deleteOffline(path, fallbackHash);
+    return;
+  }
+  let hash = fallbackHash;
+  try { hash = (await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)).hash; } catch { /* sin red: se usa la última conocida */ }
+  await deleteOffline(path, hash);
+}
+
 function RenameModal({
   path, title: initialTitle, type, onClose, onSubmit,
 }: {
@@ -66,6 +105,16 @@ function RenameModal({
   const effectiveFile = syncFile ? cleanSlugName(title) : fileName.replace(/\.md$/i, "").trim();
   const cleanFolder = folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const previewPath = cleanFolder ? `${cleanFolder}/${effectiveFile || "…"}.md` : `${effectiveFile || "…"}.md`;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (!busy) onClose();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
 
   const saveRename = async (e: Event) => {
     e.preventDefault();
@@ -250,7 +299,7 @@ const PROJECT_STATUS = ["active", "paused", "done", "someday"];
 const PROJECT_LABEL: Record<string, string> = { active: "Activo", paused: "En pausa", done: "Terminado", someday: "Algún día" };
 const TYPE_LABEL: Record<string, string> = { note: "Nota", resource: "Recurso", project: "Proyecto", task: "Tarea", capture: "Captura", journal: "Diario", area: "Área", block: "Bloque", event: "Evento" };
 
-export function NoteView(props: { path: string; rev: number; go(route: string): void; embedded?: boolean }) {
+export function NoteView(props: { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean }) {
   return isMobile() ? <MobileNoteView key={props.path} {...props} /> : <DesktopNoteView key={props.path} {...props} />;
 }
 
@@ -270,7 +319,7 @@ function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId }: {
   </div>;
 }
 
-function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(route: string): void; embedded?: boolean }) {
+function MobileNoteView({ path, go, embedded, say, guard }: { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorHandle | null>(null);
   const flush = useRef<(() => void) | null>(null);
@@ -286,12 +335,15 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
     let dead = false, timer = 0, generation = 0, queued = 0;
     let editor: EditorHandle | null = null, fm = "", hash = "", latest = "";
     const showError = (e: unknown) => { if (!dead) { setLabel("Error local"); setMessage(e instanceof Error ? e.message : String(e)); } };
-    const enqueue = () => {
+    const enqueue = (): Promise<boolean> => {
       clearTimeout(timer);
-      if (!generation || generation === queued) return;
+      if (!generation || generation === queued) return Promise.resolve(true);
       const version = generation, text = latest;
       queued = version;
-      void submitMutation({ kind: "edit", path, text, baseHash: hash }).then(() => { if (!dead && version === generation) setLabel("Pendiente de sincronizar"); }, e => { if (queued === version) queued = 0; showError(e); });
+      return submitMutation({ kind: "edit", path, text, baseHash: hash }).then(
+        () => { if (!dead && version === generation) setLabel("Pendiente de sincronizar"); return true; },
+        e => { if (queued === version) queued = 0; showError(e); return false; },
+      );
     };
     flush.current = enqueue;
     const change = () => {
@@ -313,10 +365,7 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
       const operations = await loadMutations();
       if (dead || !host.current) return;
       setLabel(operations.some(o => o.body.path === path && o.state === "conflict") ? "Conflicto" : draft ? "Pendiente de sincronizar" : "Guardado");
-      editor = createEditor(host.current, parts.body, { onChange: change, onSave: enqueue, onFollow: async target => {
-        const r = await api<{ path: string | null }>("GET", `/api/resolve?q=${encodeURIComponent(target)}`);
-        if (r.path) go(`/nota/${r.path}`);
-      } });
+      editor = createEditor(host.current, parts.body, { onChange: change, onSave: enqueue, onFollow: target => void followNoteTarget(target, go) });
       editorRef.current = editor;
       setReading(parts.body);
       setInfo(d);
@@ -337,7 +386,7 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
       } catch (err) { showError(err); }
     };
     const onMutations = (e: Event) => {
-      const operations = (e as CustomEvent<import("./offline/store.ts").StoredMutation[]>).detail.filter(o => o.body.path === path);
+      const operations = (e as CustomEvent<StoredMutation[]>).detail.filter(o => o.body.path === path);
       for (const op of operations) if (op.state === "applied" && op.result && op.body.baseHash === hash) {
         if (op.body.kind === "task" && op.result.text) {
           latest = reconcileTaskAcknowledgement(fm + (editor?.getBody() ?? splitNote(latest).body), op.result.text, op.body.status);
@@ -354,7 +403,15 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
     window.addEventListener("kioku:mutations", onMutations);
     host.current?.addEventListener("kioku-task-status", onTask);
     const node = host.current;
-    return () => { if (!deletingRef.current) enqueue(); dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); node?.removeEventListener("kioku-task-status", onTask); editor?.destroy(); editorRef.current = null; flush.current = null; };
+    return () => {
+      const ed = editor;
+      const autoName = !deletingRef.current && !renamedRef.current && isUntitledPath(path) && !!ed;
+      const body = ed?.getBody() ?? "";
+      const hashAtLeave = hash;
+      const saving = !deletingRef.current && ed ? enqueue() : Promise.resolve(true);
+      if (autoName) void saving.then((ok) => { if (ok) return finishUntitledMobile(path, body, hashAtLeave); }).catch(() => { /* la cola conserva el texto */ });
+      dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); node?.removeEventListener("kioku-task-status", onTask); editor?.destroy(); editorRef.current = null; flush.current = null;
+    };
   }, [path]);
   const toggleEditing = () => {
     if (editing) {
@@ -367,16 +424,17 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const deletingRef = useRef(false);
+  const renamedRef = useRef(false);
   const canRename = !!n && n.type !== "block" && n.type !== "area";
   const mobileIcon = typeof n?.fm.icon === "string" && n.fm.icon ? n.fm.icon : "";
   const back = () => { if (history.length > 1) history.back(); else go("/hoy"); };
   const trashMobile = async () => {
     if (deleting || !n) return;
-    if (!(await confirmTrash(n.title || path))) return;
     deletingRef.current = true;
     setDeleting(true);
-    try { await deleteOffline(path); go("/hoy"); }
-    catch (e) { deletingRef.current = false; setDeleting(false); setMessage(e instanceof Error ? e.message : String(e)); }
+    const ok = await trashNote(path, n.title || path, guard, say);
+    if (!ok) { deletingRef.current = false; setDeleting(false); return; }
+    go("/hoy");
   };
   const handleMobileRename = async (payload: { title?: string; fileName?: string; folder?: string }) => {
     if (!navigator.onLine) throw new Error("Renombrar requiere conexión con el portátil");
@@ -386,7 +444,8 @@ function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(
     }
     const cur = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     const res = await api<{ path: string; title: string; hash: string }>("POST", "/api/note/rename", { path, ...payload, hash: cur.hash });
-    if (res.path !== path) { go(`/nota/${encodeURI(res.path)}`); return; }
+    renamedRef.current = true;
+    if (res.path !== path) { go(`${n?.type === "project" ? "/proyecto" : "/nota"}/${res.path}`); return; }
     const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     setInfo(fresh);
   };
@@ -437,9 +496,9 @@ function KioNoteActions({ path, go, beforeAsk }: { path: string; go(route: strin
   );
 }
 
-function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: number; go(route: string): void; embedded?: boolean }) {
+function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
-  const s = useRef({ fm: "", hash: "", dirty: false, timer: 0, saving: false, editor: null as EditorHandle | null });
+  const s = useRef({ fm: "", hash: "", dirty: false, timer: 0, saving: false, savePromise: null as Promise<void> | null, editor: null as EditorHandle | null });
   const [state, setState] = useState<SaveState>("saved");
   const [msg, setMsg] = useState("");
   const [info, setInfo] = useState<NoteInfo | null>(null);
@@ -451,31 +510,39 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
   const [renaming, setRenaming] = useState(false);
   const [iconsOpen, setIconsOpen] = useState(false);
   const iconBtn = useRef<HTMLButtonElement>(null);
+  const handledRef = useRef(false);
 
   const mark = (st: SaveState, m = "") => { setState(st); setMsg(m); };
 
-  const save = async (force = false): Promise<void> => {
+  const save = (force = false): Promise<void> => {
     const c = s.current;
     const ed = c.editor;
-    if (!ed || c.saving) return;
-    clearTimeout(c.timer);
-    c.saving = true;
-    mark("saving");
-    const body = ed.getBody();
-    try {
-      let hash = c.hash;
-      if (force) hash = (await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)).hash;
-      const r = await api<{ hash: string }>("PUT", "/api/note", { path, text: c.fm + body, hash });
-      c.hash = r.hash;
-      c.dirty = c.editor === ed && ed.getBody() !== body;
-      mark(c.dirty ? "dirty" : "saved");
-      if (c.dirty) c.timer = window.setTimeout(() => void save(), 800);
-    } catch (e) {
-      if (e instanceof ApiError && e.code === "conflict") mark("conflict", "El archivo cambió fuera de Kioku.");
-      else mark("error", (e as Error).message);
-    } finally {
-      c.saving = false;
-    }
+    if (!ed) return Promise.resolve();
+    if (c.saving) return c.savePromise ?? Promise.resolve();
+    const run = async () => {
+      clearTimeout(c.timer);
+      c.saving = true;
+      mark("saving");
+      const body = ed.getBody();
+      try {
+        let hash = c.hash;
+        if (force) hash = (await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)).hash;
+        const r = await api<{ hash: string }>("PUT", "/api/note", { path, text: c.fm + body, hash });
+        c.hash = r.hash;
+        c.dirty = c.editor === ed && ed.getBody() !== body;
+        mark(c.dirty ? "dirty" : "saved");
+        if (c.dirty) c.timer = window.setTimeout(() => void save(), 800);
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "conflict") mark("conflict", "El archivo cambió fuera de Kioku.");
+        else mark("error", (e as Error).message);
+      } finally {
+        c.saving = false;
+        c.savePromise = null;
+      }
+    };
+    const pending = run();
+    c.savePromise = pending;
+    return pending;
   };
 
   const toggleEditing = () => {
@@ -513,7 +580,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
         if (!splitNote(d.text).body.trim()) await api("POST", "/api/note/delete", { path });
         return;
       }
-      await api("POST", "/api/note/rename", { path, title: t, fileName: cleanSlugName(t), hash: s.current.hash });
+      await renameUntitled(path, t, s.current.hash);
     } catch { /* si falla, la nota se queda como «Sin título»: no se pierde nada */ }
   };
 
@@ -521,7 +588,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
   useEffect(() => {
     let dead = false;
     const c = s.current;
-    c.editor = null; c.dirty = false; c.hash = ""; c.fm = "";
+    c.editor = null; c.dirty = false; c.hash = ""; c.fm = ""; c.saving = false; c.savePromise = null;
     setLoadErr(null); setInfo(null); mark("saved");
     api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`).then(
       (d) => {
@@ -534,14 +601,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
           onChange: () => { c.dirty = true; mark("dirty"); clearTimeout(c.timer); c.timer = window.setTimeout(() => void save(), 800); },
           onSave: () => void save(),
           ...(isUntitledPath(path) ? { placeholder: "Empieza a escribir: la primera línea será el título de la nota" } : {}),
-          onFollow: async (target) => {
-            const r = await api<{ path: string | null }>("GET", `/api/resolve?q=${encodeURIComponent(target)}`);
-            if (r.path) go(`/nota/${r.path}`);
-            else if (await askConfirm({ title: `«${target}» no existe`, body: "¿Quieres crear esa nota?", confirm: "Crear" })) {
-              const n = await api<{ path: string }>("POST", "/api/note/create", { title: target, type: "note" });
-              go(`/nota/${n.path}`);
-            }
-          },
+          onFollow: target => void followNoteTarget(target, go),
         });
         void api("POST", "/api/note/open", { path });
         if (isUntitledPath(path)) c.editor.focus();
@@ -551,7 +611,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
     return () => {
       dead = true;
       const ed = c.editor;
-      if (isUntitledPath(path) && ed) void nameUntitled(ed.getBody(), c.dirty ? save() : Promise.resolve());
+      if (!handledRef.current && isUntitledPath(path) && ed) void nameUntitled(ed.getBody(), c.dirty ? save() : Promise.resolve());
       else if (c.dirty && ed) void save();
       clearTimeout(c.timer);
       // destruir tras iniciar el guardado (que ya capturó el cuerpo)
@@ -597,8 +657,9 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
       hash: s.current.hash,
     });
     s.current.dirty = false;
+    handledRef.current = true;
     if (res.path !== path) {
-      go(info?.note?.type === "project" && !embedded ? `/proyecto/${encodeURI(res.path)}` : `/nota/${encodeURI(res.path)}`);
+      go(`${info?.note?.type === "project" ? "/proyecto" : "/nota"}/${res.path}`);
       return;
     }
     const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
@@ -613,9 +674,11 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
   };
 
   const trash = async () => {
-    if (!(await askConfirm({ title: "¿Mover esta nota a la papelera?", body: "Va a la papelera de Kioku (.kioku/trash); se puede recuperar desde ahí.", confirm: "Mover a la papelera", danger: true }))) return;
+    const ok = await trashNote(path, info?.note?.title ?? path, guard, say);
+    if (!ok) return;
+    handledRef.current = true;
     s.current.dirty = false;
-    await api("POST", "/api/note/delete", { path });
+    clearTimeout(s.current.timer);
     go("/hoy");
   };
 
@@ -743,7 +806,7 @@ function DesktopNoteView({ path, rev, go, embedded }: { path: string; rev: numbe
           <ul class="plain">
             {(info?.outgoing ?? []).map((o) => (
               <li key={o.target}>
-                {o.path ? <a href={`#/nota/${encodeURI(o.path)}`}>{o.title ?? o.target}</a> : <span class="broken" title="No existe todavía">{o.target}</span>}
+                {o.path ? <a href={`#/nota/${encodeRoute(o.path)}`}>{o.title ?? o.target}</a> : <span class="broken" title="No existe todavía">{o.target}</span>}
               </li>
             ))}
           </ul>
@@ -767,7 +830,7 @@ function LinkList({ title, empty, items, go }: { title: string; empty: string; i
       <ul class="plain">
         {items.map((b) => (
           <li key={b.path}>
-            <a href={`#/nota/${encodeURI(b.path)}`} onClick={(e) => { e.preventDefault(); go(`/nota/${b.path}`); }}>{b.title}</a>
+            <a href={`#/nota/${encodeRoute(b.path)}`} onClick={(e) => { e.preventDefault(); go(`/nota/${b.path}`); }}>{b.title}</a>
             {b.context && <div class="ctx">{b.context}</div>}
           </li>
         ))}

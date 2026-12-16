@@ -19,7 +19,7 @@ import { enableDemoMode, handleDemoApi, isDemoMode, onDemoChange, resetDemoState
 import { askConfirm, askText } from "./dialogs.tsx";
 import { WorkspaceDialog } from "./workspace-dialog.tsx";
 import { CaptureOverlay } from "./capture-overlay.tsx";
-import { useApi, useMedia, useRevision, useRoute } from "./hooks.ts";
+import { useApi, useMedia, useRevision, useRoute, encodeRoute } from "./hooks.ts";
 import { GraphView } from "./graph.tsx";
 import { DemoBar, LandingView } from "./landing.tsx";
 import { extractKey } from "./pairing.ts";
@@ -94,7 +94,7 @@ const SECTION_OF: Record<string, string> = { bandeja: "/notas", nota: "/notas", 
 /** Entradas de navegación que ve quien usa la interfaz (`MOBILE_HIDDEN` lista las que el móvil no tiene). */
 const visibleNav = () => NAV.filter((n) => !(isMobile() && MOBILE_HIDDEN.has(n.route)));
 
-const enc = (p: string) => encodeURI(p);
+const enc = (p: string) => encodeRoute(p);
 const localToday = () => new Date().toLocaleDateString("sv"); // YYYY-MM-DD en hora local
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -297,7 +297,7 @@ function App() {
     case "asistente": view = arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} />; break;
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
     case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route}><ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView></SettingsView>; break;
-    case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} />; break;
+    case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} />; break;
     default: view = <TodayScreen onCreateTask={() => setOverlay("capture-task")} rev={rev} go={setRoute} guard={guard} say={say} openItem={openItem} item={item} />;
   }
   const activeRoute = head ? SECTION_OF[head] ?? `/${head}` : "/hoy";
@@ -747,7 +747,7 @@ function ProjectView({ path, rev, go, say, guard, focus, onContext, openItem, it
         </div>
       </div>
       <h2 class="sec">Nota del proyecto</h2>
-      <div class="embedded"><NoteView key={path} path={path} rev={rev} go={go} embedded /></div>
+      <div class="embedded"><NoteView key={path} path={path} rev={rev} go={go} say={say} guard={guard} embedded /></div>
     </div>
   );
 }

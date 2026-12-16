@@ -94,7 +94,7 @@ export const UNTITLED = "Sin título";
 
 export function isUntitledPath(path: string): boolean {
   const base = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-  return new RegExp(`^${UNTITLED}(?: \\d+)?$`).test(base);
+  return new RegExp(`^${UNTITLED}(?:[ -]\\d+| \\(\\d+\\))?$`).test(base);
 }
 
 /** Primera línea con texto, sin marcas de markdown ni caracteres prohibidos en un nombre de archivo; máx. 60. */

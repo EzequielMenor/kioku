@@ -737,7 +737,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
     const entry = entries.find((e) => e.path === rel);
     if (!entry) throw new ApiError(404, "Nota no encontrada");
     if (String(payload.hash ?? "") !== entry.hash) {
-      throw new ApiError(409, "La nota ha cambiado desde que se abrió");
+      throw new ApiError(409, "La nota ha cambiado desde que se abrió", "conflict");
     }
     if (entry.type === "block" || entry.type === "area") {
       throw new ApiError(400, "Las actividades y áreas se renombran desde el Calendario");
@@ -764,7 +764,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       return { path: rel, title: entry.title, hash: entry.hash, moved: false } as T;
     }
     if (destRel !== rel && st.files[destRel]) {
-      throw new ApiError(409, `Ya existe una nota en ${destRel}`);
+      throw new ApiError(409, `Ya existe una nota en ${destRel}`, "exists");
     }
     let nextText = entry.text;
     if (!entry.fmError && titleChanged) {

@@ -95,11 +95,11 @@ export function submitMutation(input: MutationInput): Promise<void> {
   return serial(input.path, async () => { const r = await ensure(); requireDurable(r.durable); await r.mutations.add(input); await refresh(); void flushMutations(); });
 }
 /** Borra una nota desde el móvil: entra en la cola offline y se envía como operación idempotente. */
-export function deleteNote(path: string): Promise<void> {
+export function deleteNote(path: string, knownHash?: string): Promise<void> {
   return serial(path, async () => {
     const r = await ensure(); requireDurable(r.durable);
     const draft = await r.mutations.draft(path);
-    let baseHash = draft?.baseHash;
+    let baseHash = knownHash ?? draft?.baseHash;
     if (!baseHash) baseHash = (await r.store.getNote(path))?.hash;
     if (!baseHash) {
       const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
@@ -125,7 +125,7 @@ export async function setTaskStatus(path: string, status: TaskStatus, snapshot?:
   });
 }
 let mutationAttempt = 0, mutationTimer = 0;
-async function flushMutations(): Promise<void> {
+async function flushMutations(): Promise<{ stopped: boolean; operations: StoredMutation[] }> {
   const r = await ensure();
   clearTimeout(mutationTimer);
   const result = await r.mutations.flush(sendMobileOperation);
@@ -139,6 +139,15 @@ async function flushMutations(): Promise<void> {
   await refresh();
   if (result.stopped) mutationTimer = window.setTimeout(() => void flushMutations(), backoffMs(mutationAttempt++));
   else mutationAttempt = 0;
+  return { stopped: result.stopped, operations };
+}
+
+/** Intenta vaciar la cola de ediciones y devuelve las operaciones de una nota: si ya están aplicadas se puede nombrar. */
+export async function flushEditsFor(path: string): Promise<StoredMutation[]> {
+  let r = await flushMutations();
+  // Otra cola ya podía estar enviando sin la última edición: si no se paró por falta de red, se reintenta una vez.
+  if (!r.stopped && r.operations.some((o) => o.body.path === path && o.state === "pending")) r = await flushMutations();
+  return r.operations.filter((o) => o.body.path === path);
 }
 
 const postCapture = (text: string, opId: string) => api<CaptureResult>("POST", "/api/capture", { text }, { "x-kioku-op": opId });
