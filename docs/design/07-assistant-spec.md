@@ -114,3 +114,12 @@ Sin red, cuota agotada, sesión de Hermes caducada, timeout o jaula no disponibl
 - Límite de **5 notas** por consulta antes de exigir propuesta: confirmado.
 - **Sin carpetas excluidas por defecto**; la opción `exclude` de `.kioku/assistant.json` sigue disponible para el usuario.
 - Respuestas **siempre en español** (fijado en `SOUL.md`).
+
+## 15. Internet, transparencia y adjuntos (2026-12-16)
+Diseño completo: `docs/superpowers/specs/2026-12-16-kio-internet-transparente-design.md`. Sustituye a lo dicho arriba sobre la falta de internet con el motor nativo.
+- **Alcance**: Kioku + internet. Kio no controla el equipo ni lee carpetas.
+- **Internet** (`src/assistant/web.ts`): `web_search` (Firecrawl sin clave y Tavily de reserva; con clave propia, solo Tavily o Brave) y `read_web_page`. Solo http(s) públicos, comprobado en cada redirección y contra la IP a la que se conecta. Solo abre direcciones vistas tal cual en tu mensaje, en resultados, en páginas leídas, en adjuntos o en notas. Lo que escribe Kio queda apuntado en `.kioku/kio-links.json` (`src/assistant/links.ts`): de esas notas solo se abren los enlaces que ya eran legítimos, para que no pueda componer una dirección con texto de tus notas y releerla después. Las rutinas que crea Kio siguen la misma regla. Tras leer internet, esa petición no toca las rutinas ni la memoria permanente. Ni el móvil ni el ordenado automático lo usan. Se apaga en Gestión del asistente → Internet; solo se usan claves de buscador pegadas ahí.
+- **Límite conocido**: las palabras de búsqueda las elige el modelo y salen del equipo; van acotadas en longitud y siempre se ven en los pasos. Además, si renombras a mano una nota escrita por Kio, sus enlaces pasan a contar como tuyos.
+- **Transparencia**: cada respuesta guarda pasos, razonamiento (si el proveedor lo envía), tokens, modelo y duración. El porcentaje de contexto solo aparece si se conoce la ventana del modelo. Hermes da pasos, pero no razonamiento ni tokens.
+- **Modelo desde el chat**: la credencial limitada del compañero elige entre proveedores ya configurados, sin claves ni direcciones nuevas; pasar de local a remoto pide confirmación.
+- **Adjuntos** (`src/assistant/attachments.ts`): texto, PDF e imágenes de hasta 20 MB en `.kioku/attachments/`, 30 días (24 h si no se envían). PDF y OCR los resuelve el binario de la app (`--extract-text`), en local.
