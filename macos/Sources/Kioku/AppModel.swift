@@ -17,6 +17,8 @@ final class AppModel: ObservableObject {
     /// Propuestas con «Confirmar: aplicar» armado (borrar, mover o reemplazar piden dos pulsaciones).
     @Published var confirming: Set<String> = []
     @Published var panelOpen = false
+    /// Escribiendo en el chat: Kio mira hacia el cuadro.
+    var typing = false
 
     /// Avisos para el resto de la app (ventanas, menú) cuando cambia algo del daemon.
     var onStoreChange: () -> Void = {}

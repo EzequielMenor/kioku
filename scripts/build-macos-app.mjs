@@ -95,6 +95,8 @@ try {
       (icon ? '<key>CFBundleIconFile</key><string>Kioku</string>' : "") +
       '<key>LSMinimumSystemVersion</key><string>13.0</string><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/>' +
       '<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>' +
+      // Menú Servicios de cualquier app: pasar a Kio el texto seleccionado sin pedir permiso de Accesibilidad.
+      '<key>NSServices</key><array><dict><key>NSMenuItem</key><dict><key>default</key><string>Preguntar a Kio</string></dict><key>NSMessage</key><string>askKio</string><key>NSPortName</key><string>Kioku</string><key>NSSendTypes</key><array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array></dict></array>' +
       // Solo habla con el daemon y con Ollama en 127.0.0.1 por http.
       '<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>' +
       '</dict></plist>\n');

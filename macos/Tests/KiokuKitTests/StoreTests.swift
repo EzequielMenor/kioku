@@ -34,9 +34,18 @@ final class FakeAPI: KiokuAPI {
             conversation = ["id": "c2", "messages": [[String: Any]]()]
             completion(.success(JSON(any: ["id": "c2"])))
         case ("POST", let p) where p.hasPrefix("/api/proposals/"): completion(.success(JSON(any: ["status": "applied"])))
+        case ("POST", "/api/assistant/model/select"):
+            let remote = body?["provider"] as? String != "ollama"
+            if remote && body?["confirmRemote"] as? Bool != true { completion(.success(JSON(any: ["needsConfirm": true]))) }
+            else { completion(.success(JSON(any: ["needsConfirm": false, "engine": ["provider": body?["provider"] ?? "", "model": body?["model"] ?? "", "local": !remote]]))) }
         case ("POST", _): completion(.success(.object([:])))
         default: completion(.failure(KiokuError("404", status: 404)))
         }
+    }
+
+    var uploads: [(Data, [String: String], (Result<JSON, KiokuError>) -> Void)] = []
+    func upload(_ path: String, data: Data, headers: [String: String], completion: @escaping (Result<JSON, KiokuError>) -> Void) {
+        uploads.append((data, headers, completion))
     }
 
     func posted(_ path: String) -> [[String: Any]?] { calls.filter { $0.0 == "POST" && $0.1 == path }.map { $0.2 } }

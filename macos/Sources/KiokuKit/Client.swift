@@ -8,6 +8,8 @@ import FoundationNetworking
 public protocol KiokuAPI: AnyObject {
     func request(_ method: String, _ path: String, body: [String: Any]?, timeout: TimeInterval,
                  completion: @escaping (Result<JSON, KiokuError>) -> Void)
+    /// Pasa un archivo a Kio en crudo; `headers` lleva el nombre y, si es una selección, su tipo.
+    func upload(_ path: String, data: Data, headers: [String: String], completion: @escaping (Result<JSON, KiokuError>) -> Void)
 }
 
 public extension KiokuAPI {
@@ -129,6 +131,22 @@ public final class KiokuClient: KiokuAPI {
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.httpBody = try? JSONSerialization.data(withJSONObject: body ?? [:])
         }
+        run(req, completion)
+    }
+
+    public func upload(_ path: String, data: Data, headers: [String: String], completion: @escaping (Result<JSON, KiokuError>) -> Void) {
+        // Reconocer el texto de un PDF escaneado puede llevar un rato.
+        switch prepare("POST", path, timeout: 120) {
+        case .failure(let e): completion(.failure(e))
+        case .success(var req):
+            req.setValue("application/octet-stream", forHTTPHeaderField: "content-type")
+            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+            req.httpBody = data
+            run(req, completion)
+        }
+    }
+
+    private func run(_ req: URLRequest, _ completion: @escaping (Result<JSON, KiokuError>) -> Void) {
         session.dataTask(with: req) { data, response, error in
             let result: Result<JSON, KiokuError>
             if let error {

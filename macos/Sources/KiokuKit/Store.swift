@@ -15,11 +15,14 @@ public struct Agent: Equatable {
     public var label: String? = nil
     public var busy = false
     public var awaiting: [String] = []
+    /// A qué se dedica mientras trabaja (search, web, read, write): mueve su gesto.
+    public var activity: String? = nil
     public init() {}
     public init(_ j: JSON) {
         state = j["state"].string ?? "idle"
         label = j["label"].string
         busy = j["busy"].bool
+        activity = j["activity"].string
         awaiting = j["awaiting"].array.compactMap { $0.string }
     }
 }
@@ -62,6 +65,7 @@ public struct ActionRecord: Equatable, Identifiable {
     public let id: String
     public let summary: String
     public let undone: Bool
+    public let sessionId: String?
 }
 
 public struct ProposalOp: Equatable {
@@ -87,20 +91,39 @@ public struct Message: Equatable, Identifiable {
     public let reads: [String]
     public let actions: [ActionRecord]
     public let proposals: [Proposal]
+    public let steps: [Step]
+    public let thinking: String?
+    public let usage: Usage?
+    public let model: String?
+    public let ms: Int?
+    public let attachments: [Attachment]
 
     public init(_ j: JSON) {
+        steps = j["steps"].array.compactMap(Step.init)
+        thinking = j["thinking"].string
+        usage = Usage(j["usage"])
+        model = j["model"].string
+        ms = j["ms"].int
+        attachments = j["attachments"].array.compactMap(Attachment.init)
         id = j["id"].string ?? UUID().uuidString
         role = j["role"].string == "assistant" ? "assistant" : "user"
         text = j["text"].string ?? ""
         error = j["error"].bool
         reads = j["reads"].array.compactMap { $0.string }
         actions = j["actions"].array.compactMap { a in
-            a["id"].string.map { ActionRecord(id: $0, summary: a["summary"].string ?? "", undone: a["undone"].string != nil || a["undone"].bool) }
+            a["id"].string.map { ActionRecord(id: $0, summary: a["summary"].string ?? "", undone: a["undone"].string != nil || a["undone"].bool, sessionId: a["sessionId"].string) }
         }
         proposals = j["proposals"].array.compactMap { p in
             p["id"].string.map { Proposal(id: $0, title: p["title"].string ?? "", rationale: p["rationale"].string ?? "",
                                           status: p["status"].string ?? "", ops: p["ops"].array.map { ProposalOp(raw: $0) }) }
         }
+    }
+
+    /// Trabajo que se puede deshacer de una vez: dos o más cambios vivos de la misma consulta.
+    public var undoableJob: (session: String, count: Int)? {
+        let live = actions.filter { !$0.undone }
+        guard live.count > 1, let s = live[0].sessionId, live.allSatisfy({ $0.sessionId == s }) else { return nil }
+        return (s, live.count)
     }
 
     /// «Leyó 2 notas: A, B»
@@ -142,6 +165,15 @@ public func faceState(agent: Agent, quiet: Bool, connected: Bool = true) -> Stri
     return agent.state
 }
 
+/// Un archivo o una selección añadidos al mensaje que aún no se ha enviado.
+public struct PendingAttachment: Equatable, Identifiable {
+    public let id: UUID
+    public let name: String
+    public let selection: Bool
+    /// Identificador en el daemon; nil mientras se lee.
+    public var ref: Attachment?
+}
+
 /// Espejo de lo que tiene el daemon, sin nada propio: mismo contrato que `web/src/companion-store.ts` y
 /// `companion/overlay/store.py` (carga por HTTP y cambios por el flujo de eventos `assistant.*`).
 @MainActor
@@ -157,6 +189,16 @@ public final class CompanionStore {
     public private(set) var messages: [Message] = []
     public private(set) var streaming = ""
     private var messageEpoch = 0
+    /// Trabajo en curso: pasos, razonamiento y uso que van llegando.
+    public private(set) var steps: [Step] = []
+    public private(set) var thinking = ""
+    public private(set) var usage: Usage? = nil
+    public private(set) var startedAt: Date? = nil
+    public private(set) var pending: [PendingAttachment] = []
+    public private(set) var models: ModelOptions? = nil
+    public private(set) var loadingModels = false
+    /// Cambio a un modelo remoto que espera tu visto bueno.
+    public private(set) var confirmRemote: ModelOptions.Choice? = nil
     public private(set) var sending = false
     public private(set) var problem: String? = nil
 
@@ -171,6 +213,21 @@ public final class CompanionStore {
 
     public var faceState: String { KiokuKit.faceState(agent: agent, quiet: companion.quiet, connected: connected) }
     public var busy: Bool { agent.busy || sending }
+    /// Lo que ocupa la conversación: lo de ahora o, si no, lo de la última respuesta que lo dijo.
+    public var currentUsage: Usage? { usage ?? messages.last(where: { $0.role == "assistant" })?.usage }
+    public var reading: Bool { pending.contains { $0.ref == nil } }
+
+    private func clearLive() { streaming = ""; steps = []; thinking = ""; usage = nil; startedAt = nil }
+
+    private func adoptLive(_ j: JSON) {
+        guard !j.isNull, j["conversation"].string == conversation else { return }
+        steps = j["steps"].array.compactMap(Step.init)
+        thinking = j["thinking"].string ?? ""
+        usage = Usage(j["usage"])
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        startedAt = j["startedAt"].string.flatMap { f.date(from: $0) }
+    }
 
     // ───────── carga ─────────
 
@@ -181,7 +238,9 @@ public final class CompanionStore {
             // Si mientras tanto llegó un mensaje por eventos, esta copia ya es vieja: se vuelve a pedir.
             if epoch != self.messageEpoch { self.loadConversation(done); return }
             if case .success(let c) = r {
-                self.conversation = c["id"].string ?? ""
+                let id = c["id"].string ?? ""
+                if id != self.conversation { self.clearLive() }
+                self.conversation = id
                 self.messages = c["messages"].array.map(Message.init)
                 self.streaming = ""
                 self.changed()
@@ -208,6 +267,8 @@ public final class CompanionStore {
                         self.agent = s["agent"].isNull ? Agent() : Agent(s["agent"])
                         self.companion = s["companion"].isNull ? CompanionView() : CompanionView(s["companion"])
                         self.engine = EngineInfo(s["engine"])
+                        self.clearLive()
+                        self.adoptLive(s["live"])
                         self.problem = nil
                         self.changed()
                         done(true)
@@ -229,7 +290,7 @@ public final class CompanionStore {
         } else if was || !ready {
             // Sin daemon no hay consulta en curso que valga: nada de «Pensando…» colgado.
             connected = false
-            streaming = ""
+            clearLive()
             sending = false
             agent.busy = false
             agent.state = "idle"
@@ -243,7 +304,7 @@ public final class CompanionStore {
         case "assistant.state":
             guard !e["agent"].isNull else { return }
             agent = Agent(e["agent"])
-            if !agent.busy { streaming = "" }
+            if !agent.busy { clearLive() } else if startedAt == nil { startedAt = Date() }
             changed()
         case "assistant.companion":
             guard !e["companion"].isNull else { return }
@@ -254,13 +315,31 @@ public final class CompanionStore {
             guard e["conversation"].string == conversation else { return }
             streaming = e["reset"].bool ? "" : streaming + (e["text"].string ?? "")
             changed()
+        case "assistant.step":
+            guard e["conversation"].string == conversation, let s = Step(e["step"]) else { return }
+            if let i = steps.firstIndex(where: { $0.id == s.id }) { steps[i] = s } else { steps.append(s) }
+            // Lo que dijo antes de usar una herramienta era un comentario de paso, no la respuesta.
+            if s.status == "running" { streaming = "" }
+            changed()
+        case "assistant.thinking":
+            guard e["conversation"].string == conversation else { return }
+            thinking = String((thinking + (e["text"].string ?? "")).suffix(20_000))
+            changed()
+        case "assistant.usage":
+            guard e["conversation"].string == conversation else { return }
+            usage = Usage(e["usage"])
+            changed()
+        case "assistant.engine":
+            engine = EngineInfo(e["engine"])
+            models = nil
+            changed()
         case "assistant.message":
             guard e["conversation"].string == conversation, !e["message"].isNull else { return }
             let m = Message(e["message"])
             if messages.contains(where: { $0.id == m.id }) { return }
             messages.append(m)
             messageEpoch += 1
-            if m.role == "assistant" { streaming = "" } else { sending = false }
+            if m.role == "assistant" { clearLive() } else { sending = false; startedAt = Date() }
             changed()
         case "proposals", "note", "delete":
             // Una propuesta se resolvió o una acción se deshizo: los botones de los mensajes deben reflejarlo.
@@ -284,17 +363,23 @@ public final class CompanionStore {
 
     public func send(_ text: String) {
         let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !m.isEmpty, !sending else { return }
+        let files = pending.compactMap { $0.ref?.id }
+        guard !m.isEmpty || !files.isEmpty, !sending, !reading else { return }
+        let sent = pending
+        pending = []
         sending = true
         problem = nil
         changed()
         // Una consulta puede tardar minutos (modelo local): el progreso llega por eventos, no por esta respuesta.
         // Kio puede trabajar hasta 20 min en un encargo: el cliente espera un poco más que el daemon.
-        api.post("/api/assistant/ask", ["message": m, "surface": "desktop"], timeout: 1260) { [weak self] r in
+        api.post("/api/assistant/ask", ["message": m, "surface": "desktop", "attachments": files], timeout: 1260) { [weak self] r in
             guard let self else { return }
             if case .failure(let e) = r {
                 // Los fallos de una consulta ya abierta llegan como mensaje de la conversación; aquí solo los previos.
-                if !self.messages.contains(where: { $0.error && $0.text == e.message }) { self.problem = e.message }
+                if !self.messages.contains(where: { $0.error && $0.text == e.message }) {
+                    self.problem = e.message
+                    self.pending = sent + self.pending  // no llegó a salir: los adjuntos no se pierden
+                }
             }
             self.sending = false
             self.changed()
@@ -325,6 +410,79 @@ public final class CompanionStore {
     }
 
     public func undo(_ actionId: String) { attempt("POST", "/api/assistant/undo", ["id": actionId]) { [weak self] _ in self?.loadConversation() } }
+
+    /// Deshace de una vez todo lo que cambió una respuesta.
+    public func undoJob(_ session: String) { attempt("POST", "/api/assistant/undo-job", ["sessionId": session]) { [weak self] _ in self?.loadConversation() } }
+
+    // ───────── pasarle información ─────────
+
+    public static let maxAttachments = 6
+
+    public func attach(_ data: Data, name: String, selection: Bool = false) {
+        // Una selección nueva sustituye a la anterior.
+        if selection, let old = pending.first(where: \.selection) { detach(old.id) }
+        guard pending.count < Self.maxAttachments else { report("Como mucho \(Self.maxAttachments) adjuntos por mensaje"); return }
+        guard data.count <= 20_000_000 else { report("«\(name)» es demasiado grande (máximo 20 MB)"); return }
+        let item = PendingAttachment(id: UUID(), name: name, selection: selection, ref: nil)
+        pending.append(item)
+        problem = nil
+        changed()
+        var headers = ["x-file-name": name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""]
+        if selection { headers["x-kind"] = "selection" }
+        api.upload("/api/assistant/attachments", data: data, headers: headers) { [weak self] r in
+            guard let self else { return }
+            let at = self.pending.firstIndex { $0.id == item.id }
+            switch r {
+            case .success(let j):
+                guard let ref = Attachment(j) else { return }
+                if let at { self.pending[at].ref = ref } else { self.discard(ref.id) }  // quitado mientras se leía
+            case .failure(let e):
+                if let at { self.pending.remove(at: at); self.problem = "«\(name)»: \(e.message)" }
+            }
+            self.changed()
+        }
+    }
+
+    public func detach(_ id: UUID) {
+        guard let i = pending.firstIndex(where: { $0.id == id }) else { return }
+        let gone = pending.remove(at: i)
+        if let ref = gone.ref { discard(ref.id) }
+        changed()
+    }
+
+    /// Una selección que no llegaste a enviar no se queda esperando a la próxima vez.
+    public func dropSelection() { if let s = pending.first(where: \.selection) { detach(s.id) } }
+
+    private func discard(_ id: String) { api.post("/api/assistant/attachments/discard", ["id": id]) { _ in } }
+
+    // ───────── modelo ─────────
+
+    public func loadModels() {
+        guard !loadingModels else { return }
+        loadingModels = true
+        changed()
+        api.get("/api/assistant/model/options", timeout: 30) { [weak self] r in
+            guard let self else { return }
+            self.loadingModels = false
+            switch r {
+            case .success(let j): self.models = ModelOptions(j)
+            case .failure(let e): self.problem = e.message
+            }
+            self.changed()
+        }
+    }
+
+    /// Cambia el modelo de los próximos mensajes. De tu equipo a uno remoto, el daemon pide confirmarlo antes.
+    public func selectModel(_ c: ModelOptions.Choice, confirmed: Bool = false) {
+        attempt("POST", "/api/assistant/model/select", ["provider": c.provider, "model": c.model, "confirmRemote": confirmed]) { [weak self] j in
+            guard let self else { return }
+            self.confirmRemote = j["needsConfirm"].bool ? c : nil
+            if !j["needsConfirm"].bool { self.engine = EngineInfo(j["engine"]) ?? self.engine; self.models = nil }
+            self.changed()
+        }
+    }
+
+    public func cancelRemote() { confirmRemote = nil; changed() }
 
     /// Aplica o descarta una propuesta (`what`: apply | reject).
     public func decide(_ proposalId: String, _ what: String) {

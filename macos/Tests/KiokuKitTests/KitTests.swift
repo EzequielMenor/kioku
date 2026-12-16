@@ -102,7 +102,7 @@ final class FaceTests: XCTestCase {
     func testQuietIsStillAndIdleBreathesSlowly() throws {
         let face = Face(spec: try spec())
         XCTAssertTrue(face.animated)
-        XCTAssertEqual(face.interval, 0.08, accuracy: 0.001)
+        XCTAssertEqual(face.interval, 0.1, accuracy: 0.001)
         face.set("quiet", t: 0)
         XCTAssertFalse(face.animated)
         face.set("thinking", t: 0)

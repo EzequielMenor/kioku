@@ -135,12 +135,22 @@ final class KioView: NSView {
     private var dragging = false
     private var timer: Timer? = nil
     private var awakeUntil = 0.0
+    /// Sigue el cursor cercano y se duerme. La cara de la cabecera, no.
+    var watches = true
+    /// Punto de la pantalla al que mirar antes que al cursor (el cuadro donde escribes).
+    var focus: () -> NSPoint? = { nil }
+    var onFiles: (NSPasteboard) -> Void = { _ in }
+    private var base = (state: "idle", activity: nil as String?)
+    private var lastUse = KioView.now
+    private var offering = false
+    static let dozeAfter = 600.0
 
     init(face: Face) {
         self.face = face
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = .clear
+        registerForDraggedTypes(Incoming.types)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -149,14 +159,50 @@ final class KioView: NSView {
 
     static var now: Double { ProcessInfo.processInfo.systemUptime }
 
-    func setState(_ s: String) {
-        if face.set(s, t: KioView.now) { wake() }
+    func setState(_ s: String, activity: String? = nil) {
+        if s != "idle" { lastUse = KioView.now }
+        base = (s, activity)
+        apply()
+    }
+
+    private func apply() {
+        let asleep = watches && base.state == "idle" && KioView.now - lastUse > Self.dozeAfter
+        if face.set(base.state, activity: asleep ? "doze" : base.activity, t: KioView.now) { wake() }
+    }
+
+    /// Alguien le hace caso: se despierta.
+    private func stir() { lastUse = KioView.now; apply() }
+
+    /// Mira el cuadro donde escribes o, si no, el cursor cuando anda cerca.
+    private func look() {
+        guard watches, let w = window, !face.reducedMotion else { return }
+        let c = NSPoint(x: w.frame.midX, y: w.frame.midY), mouse = NSEvent.mouseLocation
+        let reach = charSize * 4.5, d = hypot(mouse.x - c.x, mouse.y - c.y)
+        if d < charSize * 0.6 { stir() }
+        let target = focus() ?? (d < reach ? mouse : nil)
+        face.interest = offering ? 1 : d < charSize * 0.55 && face.gesture == nil ? 0.6 : 0
+        guard let t = target, face.gesture != "doze" else { face.gaze = nil; return }
+        let dx = t.x - c.x, dy = t.y - c.y, n = max(charSize * 1.2, hypot(dx, dy))
+        face.gaze = (dx / n, -dy / n)
     }
 
     /// Repinta con la cadencia del estado; tras un cambio sigue un momento aunque esté quieto (para la transición).
     func wake() {
         awakeUntil = KioView.now + 1.2
-        schedule()
+        if seen { schedule() }
+    }
+
+    /// Con la ventana cerrada, oculta o tapada del todo no se pinta nada; al volver a verse, sigue.
+    private var seen: Bool { window?.occlusionState.contains(.visible) ?? false }
+    private var watching: NSObjectProtocol?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let w = watching { NotificationCenter.default.removeObserver(w); watching = nil }
+        guard let window else { stop(); return }
+        watching = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { guard let self else { return }; if self.seen { self.wake() } else { self.stop() } }
+        }
+        wake()
     }
 
     private func schedule() {
@@ -167,6 +213,8 @@ final class KioView: NSView {
     }
 
     @objc private func tick() {
+        look()
+        apply()
         needsDisplay = true
         if !face.animated && KioView.now > awakeUntil { timer?.invalidate(); timer = nil; return }
         if let t = timer, abs(t.timeInterval - face.interval) > 0.001 { schedule() }
@@ -199,16 +247,32 @@ final class KioView: NSView {
         guard let start = downAt else { return }
         let cur = NSEvent.mouseLocation
         let dx = cur.x - start.x, dy = -(cur.y - start.y)  // a coordenadas con y hacia abajo
-        if !dragging && Geometry.isDrag(dx: dx, dy: dy) { dragging = true; onDragStart() }
+        if !dragging && Geometry.isDrag(dx: dx, dy: dy) { dragging = true; stir(); face.held = true; wake(); onDragStart() }
         if dragging { onDrag(dx, dy) }
     }
 
     override func mouseUp(with event: NSEvent) {
         defer { downAt = nil; dragging = false }
-        if dragging { onDragEnd() } else if downAt != nil { onClick() }
+        if dragging { face.land(t: KioView.now); wake(); onDragEnd() } else if downAt != nil { onClick() }
     }
 
     override func rightMouseDown(with event: NSEvent) { onRightClick() }
+
+    // Un archivo encima de Kio: lo mira con interés y, si lo sueltas, abre el chat con él.
+    private func offer(_ on: Bool) { offering = on; if on { stir() }; face.interest = on ? 1 : 0; wake() }
+    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation {
+        guard watches, Incoming.accepts(i.draggingPasteboard) else { return [] }
+        offer(true)
+        return .copy
+    }
+    override func draggingUpdated(_ i: NSDraggingInfo) -> NSDragOperation { offering ? .copy : [] }
+    override func draggingExited(_ i: NSDraggingInfo?) { offer(false) }
+    override func performDragOperation(_ i: NSDraggingInfo) -> Bool {
+        offer(false)
+        guard Incoming.accepts(i.draggingPasteboard) else { return false }
+        onFiles(i.draggingPasteboard)
+        return true
+    }
 }
 
 /// El aviso corto que asoma junto a Kio con el panel cerrado (solo si hay algo que atender).
@@ -332,7 +396,7 @@ final class KioController {
     func update() {
         let s = model.store
         let show = s.companion.mode != "hidden" && !s.companion.webForeground
-        view.setState(s.faceState)
+        view.setState(s.faceState, activity: s.agent.activity)
         view.toolTip = s.connected ? "\(KioText.name) · \(model.statusText)" : "\(KioText.name) · sin conexión con Kioku (se reconecta solo)"
         place()
         if show != visible {

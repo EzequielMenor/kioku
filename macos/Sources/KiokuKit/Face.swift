@@ -29,6 +29,8 @@ public struct CharacterSpec {
     public let ease: Double
     public let palettes: [String: [String: String]]
     public let states: [String: State]
+    /// Variantes de «pensando» según la actividad, y «doze» (dormido).
+    public let gestures: [String: State]
 
     public init(json j: JSON) throws {
         guard let states = j["states"].object, !states.isEmpty else { throw KiokuError("character.json sin estados") }
@@ -44,13 +46,13 @@ public struct CharacterSpec {
         blinkDuration = j["blink"]["duration"].double ?? 0.14
         ease = j["ease"].double ?? 9
         palettes = (j["palette"].object ?? [:]).mapValues { ($0.object ?? [:]).compactMapValues { $0.string } }
-        var out: [String: State] = [:]
-        for (name, s) in states {
-            out[name] = State(open: s["open"].double ?? 1, arc: s["arc"].double ?? 0, tilt: s["tilt"].double ?? 0, raise: s["raise"].double ?? 0,
+        func read(_ s: JSON) -> State {
+            State(open: s["open"].double ?? 1, arc: s["arc"].double ?? 0, tilt: s["tilt"].double ?? 0, raise: s["raise"].double ?? 0,
                               look: (s["look"][0].double ?? 0, s["look"][1].double ?? 0), motion: s["motion"].string ?? "none",
                               badge: s["badge"].string, tone: s["tone"].string ?? "accent", body: s["body"].string ?? "accent", blink: s["blink"].bool)
         }
-        self.states = out
+        self.states = states.mapValues(read)
+        gestures = (j["gestures"].object ?? [:]).mapValues(read)
     }
 
     public init(contentsOf url: URL) throws {
@@ -70,6 +72,8 @@ public func kioMotion(_ name: String, t: Double, since: Double) -> (dx: Double, 
     case "breathe": return (0, 0, 1, 1 + 0.014 * sin(t * 1.7))
     case "lean": return (0, -0.02, 1.03, 1.03 + 0.008 * sin(t * 3))
     case "orbit": return (0, 0.006 * sin(t * 2.4), 1, 1)
+    case "scribble": return (0.008 * sin(t * 11), 0.006 * sin(t * 5), 1, 1)
+    case "doze": return (0, 0, 1 + 0.012 * sin(t * 0.9), 1 - 0.03 + 0.022 * sin(t * 0.9))
     case "talk": return (0, -0.012 * abs(sin(t * 7)), 1, 1)
     case "nudge":
         let p = tau.truncatingRemainder(dividingBy: 2.6) / 0.36
@@ -77,6 +81,20 @@ public func kioMotion(_ name: String, t: Double, since: Double) -> (dx: Double, 
     case "bounce": return (0, -0.13 * abs(sin(tau * 8)) * exp(-tau * 2.6), 1, 1)
     case "shake": return (0.06 * sin(tau * 38) * exp(-tau * 4.5), 0, 1, 1)
     default: return (0, 0, 1, 1)
+    }
+}
+
+/// Hacia dónde miran los ojos en los movimientos que los mueven (-1…1); nil si el movimiento no los mueve.
+public func kioEyes(_ name: String, t: Double, look: (Double, Double)) -> (Double, Double)? {
+    switch name {
+    case "orbit": return (cos(t * 2.4) * 0.6, -0.55 + sin(t * 2.4) * 0.3)
+    case "scan": return (0.85 * sin(t * 2.2), look.1)
+    case "lines":
+        // Recorre un renglón y vuelve rápido al principio del siguiente.
+        let p = (t * 0.8).truncatingRemainder(dividingBy: 1)
+        return (p < 0.82 ? -0.7 + 1.4 * p / 0.82 : 0.7 - 1.4 * (p - 0.82) / 0.18, look.1)
+    case "scribble": return (look.0 + 0.25 * sin(t * 5), look.1)
+    default: return nil
     }
 }
 
@@ -108,6 +126,16 @@ public final class Face {
     private var nextBlink: Double
     private var blinkAt = -1.0
     private let random: () -> Double
+    private var sp: CharacterSpec.State { spec.gestures[gesture ?? ""] ?? spec.states[state] ?? spec.states["idle"]! }
+    /// Variante en uso: la actividad mientras piensa, o dormido.
+    public private(set) var gesture: String? = nil
+    /// Punto al que mira (-1…1 en cada eje) cuando descansa o escucha: el cursor cercano o lo que escribes.
+    public var gaze: (x: Double, y: Double)? = nil
+    /// Interés: el ratón encima o un archivo acercándose. 0…1.
+    public var interest = 0.0
+    /// Lo llevas cogido: se estira.
+    public var held = false
+    private var landedAt = -10.0
 
     public init(spec: CharacterSpec, theme: String = "dark", reducedMotion: Bool = false, random: @escaping () -> Double = { Double.random(in: 0..<1) }) {
         self.spec = spec
@@ -117,22 +145,37 @@ public final class Face {
         nextBlink = 2 + random() * 2
     }
 
+    /// Lo sueltas: aterriza con un pequeño rebote.
+    public func land(t: Double) { held = false; landedAt = t }
+
     @discardableResult
-    public func set(_ newState: String, t: Double) -> Bool {
-        guard newState != state, spec.states[newState] != nil else { return false }
+    public func set(_ newState: String, activity: String? = nil, t: Double) -> Bool {
+        guard spec.states[newState] != nil else { return false }
+        let g = (newState == "thinking" && activity != "doze") || (newState == "idle" && activity == "doze") ? activity.flatMap { spec.gestures[$0] == nil ? nil : $0 } : nil
+        guard newState != state || g != gesture else { return false }
+        gesture = g
         state = newState
         since = t
         return true
     }
 
     /// ¿Necesita fotogramas continuos? En concentración se queda quieto.
-    public var animated: Bool { !reducedMotion && (spec.states[state]?.motion ?? "none") != "none" }
-    /// Cadencia de repintado: el reposo respira despacio; los estados activos, fluido.
-    public var interval: TimeInterval { state == "idle" ? 0.08 : 0.033 }
+    public var animated: Bool { !reducedMotion && sp.motion != "none" }
+    /// Cadencia de repintado: dormido, casi nada; en reposo, despacio salvo que parpadee o se mueva; trabajando, fluido.
+    public var interval: TimeInterval {
+        if gesture == "doze" { return settled ? 0.25 : 0.033 }
+        return state == "idle" && settled && blinkAt < 0 ? 0.1 : 0.033
+    }
+    /// La pose ya llegó a su sitio y no hay rebote en marcha.
+    private var settled = true
 
     public func frame(size S: Double, t: Double) -> FaceFrame {
-        let sp = spec.states[state] ?? spec.states["idle"]!
-        let target: [String: Double] = ["open": sp.open, "arc": sp.arc, "tilt": sp.tilt, "raise": sp.raise, "lookX": sp.look.0, "lookY": sp.look.1]
+        let sp = self.sp
+        // Solo mira a su alrededor cuando no está ocupado en otra cosa.
+        let free = gesture == nil && ["idle", "listening", "awaiting_confirmation"].contains(state) && !reducedMotion
+        let look = free ? gaze ?? sp.look : sp.look
+        let keen = free ? interest : 0
+        let target: [String: Double] = ["open": sp.open + 0.16 * keen, "arc": sp.arc, "tilt": sp.tilt, "raise": sp.raise, "lookX": look.0, "lookY": look.1, "stretch": held && !reducedMotion ? 1 : 0]
         let targetMix = spec.color(sp.body, theme: theme)
         let dt = last > 0 ? min(0.1, max(0, t - last)) : 0
         last = t
@@ -146,6 +189,7 @@ public final class Face {
             mix = RGB(m.r + (targetMix.r - m.r) * k, m.g + (targetMix.g - m.g) * k, m.b + (targetMix.b - m.b) * k)
         }
         let p = pose!
+        settled = t - landedAt > 1 && target.allSatisfy { abs((p[$0.key] ?? $0.value) - $0.value) < 0.01 }
 
         var lid = 1.0
         if sp.blink && !reducedMotion {
@@ -166,10 +210,15 @@ public final class Face {
         let mo = reducedMotion ? (dx: 0.0, dy: 0.0, sx: 1.0, sy: 1.0) : kioMotion(sp.motion, t: t, since: since)
         var lookX = p["lookX"]!, lookY = p["lookY"]!, open = p["open"]!
         if !reducedMotion {
-            if sp.motion == "orbit" { lookX = cos(t * 2.4) * 0.6; lookY = -0.55 + sin(t * 2.4) * 0.3 }
+            if let eyes = kioEyes(sp.motion, t: t, look: (lookX, lookY)) { (lookX, lookY) = eyes }
             if sp.motion == "talk" { open *= 1 + 0.1 * sin(t * 9) }
-            if sp.motion == "breathe" { lookX += 0.35 * sin(t * 0.37) * max(0, sin(t * 0.11)) }
+            if sp.motion == "breathe" && gaze == nil { lookX += 0.35 * sin(t * 0.37) * max(0, sin(t * 0.11)) }
         }
+
+        // Cogido se estira; al soltarlo se aplasta y rebota una vez.
+        let hold = p["stretch"] ?? 0
+        let since = t - landedAt
+        let squash = reducedMotion || since > 1 ? 0 : 0.12 * exp(-since * 6) * cos(since * 18)
 
         let inset = S * spec.inset
         let side = S - inset * 2
@@ -181,7 +230,7 @@ public final class Face {
             let ey = cy - (s == 1 ? p["raise"]! * S : 0)
             return FaceFrame.Eye(cx: cx, cy: ey, w: ew, h: eh, rotation: s * p["tilt"]!, arc: p["arc"]! > 0.5)
         }
-        return FaceFrame(size: S, body: mix!, ink: spec.color("ink", theme: theme), dx: mo.dx, dy: mo.dy, sx: mo.sx, sy: mo.sy,
+        return FaceFrame(size: S, body: mix!, ink: spec.color("ink", theme: theme), dx: mo.dx, dy: mo.dy, sx: mo.sx * (1 - 0.07 * hold + squash), sy: mo.sy * (1 + 0.1 * hold - squash),
                          inset: inset, side: side, cornerRadius: side * spec.radius, eyes: eyes, eyeLineWidth: S * 0.055,
                          badge: sp.badge, badgeTone: spec.color(sp.tone, theme: theme), badgeTime: reducedMotion ? 0.3 : t)
     }

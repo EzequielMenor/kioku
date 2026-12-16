@@ -55,6 +55,8 @@ struct PanelActions {
     var close: () -> Void
     var hideKio: () -> Void
     var openKioku: () -> Void
+    var openMemory: () -> Void
+    var openNote: (String) -> Void
 }
 
 struct ConversationView: View {
@@ -64,6 +66,10 @@ struct ConversationView: View {
     @State private var text = ""
     @State private var lastListening: TimeInterval = 0
     @State private var focusToken = 0
+    @State private var picking = false
+    /// Respuesta con «Deshacer todo» armado (pide una segunda pulsación).
+    @State private var undoing: String? = nil
+    let spec: CharacterSpec
 
     private var pal: Palette { Palette.of(scheme) }
     private var s: CompanionStore { model.store }
@@ -72,46 +78,48 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(pal.line).frame(height: 1)
-            messages
+            messages.overlay(alignment: .bottom) {
+                if picking { ModelPickerView(model: model, pal: pal, open: $picking).padding(8) }
+            }
             Rectangle().fill(pal.line).frame(height: 1)
-            composer
+            Composer(model: model, pal: pal, focusToken: focusToken, picking: $picking,
+                     onEscape: { if picking { picking = false } else { actions.close() } }, text: $text, onSend: send, onTyping: listening)
         }
+        .environment(\.openURL, OpenURLAction { url in
+            if url.scheme == RichText.noteScheme { actions.openNote(url.path.isEmpty ? String(url.absoluteString.dropFirst(RichText.noteScheme.count + 1)).removingPercentEncoding ?? "" : url.path); return .handled }
+            return ["http", "https"].contains(url.scheme ?? "") ? .systemAction : .discarded
+        })
         .foregroundColor(pal.fg)
         .font(.system(size: 13.5))
         .background(RoundedRectangle(cornerRadius: 12).fill(pal.surface))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(pal.line2, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .onChange(of: model.panelOpen) { open in if open { focusToken += 1 } else { listening(false) } }
+        .onChange(of: model.panelOpen) { open in if open { focusToken += 1 } else { listening(false); picking = false; s.cancelRemote() } }
+        .onChange(of: picking) { open in if !open { focusToken += 1 } }
     }
 
     // ───────── cabecera ─────────
 
     private var header: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(KioText.name).font(.system(size: 15, weight: .bold))
-                    if let chip = model.modelChip {
-                        Text(chip.text)
-                            .font(.system(size: 10.5))
-                            .foregroundColor(chip.local ? pal.fg2 : pal.bad)
-                            .padding(.horizontal, 8).padding(.vertical, 1)
-                            .overlay(Capsule().stroke(chip.local ? pal.line2 : pal.bad, lineWidth: 1))
-                            .help(chip.local ? "El modelo corre en tus equipos: tus notas no salen de ellos" : "Proveedor remoto: el texto de las notas que lea sale de tu equipo")
-                    }
-                }
-                Text(model.statusText).font(.system(size: 11.5)).foregroundColor(pal.muted).lineLimit(1)
-            }
+        HStack(spacing: 7) {
+            MiniFace(spec: spec, state: s.faceState, activity: s.agent.activity, theme: scheme == .dark ? "dark" : "light")
+                .frame(width: Geometry.box(24), height: Geometry.box(24)).allowsHitTesting(false).accessibilityHidden(true)
+            Text(KioText.name).font(.system(size: 14, weight: .bold))
+            Text(model.statusText).font(.system(size: 12)).foregroundColor(pal.muted).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 4)
-            iconButton("plus", "Nueva conversación", enabled: s.connected && !s.busy) { s.newConversation() }
-            iconButton("circle.lefthalf.filled", s.companion.mode == "focus" ? "Salir de concentración" : "Modo concentración", on: s.companion.mode == "focus") {
-                s.setMode(s.companion.mode == "focus" ? "active" : "focus")
-            }
-            iconButton("arrow.up.left.and.arrow.down.right", "Abrir la conversación completa en Kioku") { actions.openKioku() }
-            iconButton("chevron.down", "Ocultar a Kio (vuelve desde el menú de Kioku)") { actions.hideKio() }
+            iconButton("square.and.pencil", "Nueva conversación", enabled: s.connected && !s.busy) { s.newConversation(); focusToken += 1 }
+            Menu {
+                Toggle("Modo concentración", isOn: Binding(get: { s.companion.mode == "focus" }, set: { s.setMode($0 ? "focus" : "active") }))
+                Button("Abrir en Kioku") { actions.openKioku() }
+                Button("Lo que sabe de ti") { actions.openMemory() }
+                Divider()
+                Button("Ocultar a Kio") { actions.hideKio() }
+            } label: { Image(systemName: "ellipsis").frame(width: 16, height: 16) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).foregroundColor(pal.fg2).frame(width: 28)
+                .help("Más opciones").accessibilityLabel("Más opciones")
             iconButton("xmark", "Cerrar (Esc)") { actions.close() }
         }
-        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
+        .padding(.leading, 8).padding(.trailing, 8).padding(.vertical, 5)
         .background(pal.raised)
     }
 
@@ -131,8 +139,7 @@ struct ConversationView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     notices
                     if model.acknowledged && s.messages.isEmpty && !s.busy {
-                        Text("Pregúntame por tus notas, tareas o proyectos, o pídeme que cree o actualice algo.")
-                            .font(.system(size: 12.5)).foregroundColor(pal.muted)
+                        suggestions
                     }
                     ForEach(s.messages) { m in bubble(m) }
                     if s.busy { live }
@@ -146,6 +153,22 @@ struct ConversationView: View {
         }
     }
 
+    private var suggestions: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(["¿Qué hago hoy?", "Ordena lo que tengo sin organizar", "Busca en internet y guárdame una nota sobre…"], id: \.self) { t in
+                Button {
+                    // La que queda abierta se termina de escribir; las demás se envían tal cual.
+                    if t.hasSuffix("…") { text = String(t.dropLast()) + " "; focusToken += 1 } else { s.send(t) }
+                } label: {
+                    Text(t).font(.system(size: 13)).foregroundColor(pal.fg2)
+                        .padding(.horizontal, 11).padding(.vertical, 6)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(pal.line2, lineWidth: 1)).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(!model.canSend)
+            }
+            Text("También puedes pegarme o arrastrarme archivos e imágenes.").font(.system(size: 11.5)).foregroundColor(pal.muted)
+        }
+    }
+
     @ViewBuilder private var notices: some View {
         if !s.connected {
             notice(s.problem ?? "Sin conexión con Kioku. Se reconectará solo cuando el daemon vuelva.", bad: true)
@@ -154,8 +177,7 @@ struct ConversationView: View {
             if let p = s.problem { notice(p, bad: true, action: ("Vale", { s.dismissProblem() })) }
         }
         if !model.acknowledged {
-            let where_ = model.modelChip.map { " (\($0.text.replacingOccurrences(of: " · ", with: ": ")))" } ?? ""
-            notice("Para responder, \(KioText.name) lee las notas que necesita con las herramientas de Kioku y envía ese texto al modelo configurado\(where_). Lo pequeño lo hace solo, con Deshacer; borrar, mover o tocar muchas notas te lo propone antes.",
+            notice("Para responder, \(KioText.name) lee las notas que necesita y envía ese texto a tu modelo\(s.engine.flatMap { e in e.model.map { " (\($0), \(e.local ? "en tus equipos" : "remoto"))" } } ?? ""). Puede buscar en internet: siempre ves qué busca. Lo que cambia se puede deshacer, y borrar te lo pregunta antes.",
                    action: ("Entendido", { model.acknowledge(); focusToken += 1 }))
         }
     }
@@ -173,10 +195,21 @@ struct ConversationView: View {
 
     private func bubble(_ m: Message) -> some View {
         let user = m.role == "user"
-        let content = VStack(alignment: .leading, spacing: 4) {
-            Text(m.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                .foregroundColor(m.error ? pal.bad : pal.fg)
-            if let reads = m.readsText { Text(reads).font(.system(size: 11.5)).foregroundColor(pal.muted) }
+        let content = VStack(alignment: .leading, spacing: 5) {
+            if !user, !m.steps.isEmpty || m.thinking != nil || m.usage != nil {
+                StepsView(steps: m.steps, thinking: m.thinking ?? "", pal: pal, title: Trace.summary(steps: m.steps.count, ms: m.ms, usage: m.usage), live: false, model: m.model)
+            }
+            if user || m.error {
+                Text(m.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).foregroundColor(m.error ? pal.bad : pal.fg)
+            } else {
+                RichText(text: m.text, pal: pal, paths: m.reads + m.steps.compactMap(\.path))
+            }
+            ForEach(m.attachments) { a in
+                Label(a.name, systemImage: AttachmentIcon.name(a.kind)).font(.system(size: 11.5)).foregroundColor(pal.fg2).lineLimit(1)
+            }
+            SourcesView(steps: m.steps, pal: pal)
+            // Las respuestas antiguas no guardan pasos: al menos, qué notas leyó.
+            if m.steps.isEmpty, let reads = m.readsText { Text(reads).font(.system(size: 11.5)).foregroundColor(pal.muted) }
             ForEach(m.actions) { a in
                 VStack(spacing: 0) {
                     Rectangle().fill(pal.line).frame(height: 1).padding(.bottom, 6)
@@ -187,6 +220,11 @@ struct ConversationView: View {
                             .buttonStyle(KioButtonStyle(kind: .mini, pal: pal)).disabled(a.undone)
                     }
                 }.padding(.top, 3)
+            }
+            if let job = m.undoableJob {
+                Button(undoing == m.id ? "Confirmar: deshacer \(job.count) cambios" : "Deshacer todo (\(job.count))") {
+                    if undoing == m.id { undoing = nil; s.undoJob(job.session) } else { undoing = m.id }
+                }.buttonStyle(KioButtonStyle(kind: .mini, pal: pal)).disabled(s.busy).padding(.top, 2)
             }
             ForEach(m.proposals) { p in proposal(p) }
         }
@@ -233,44 +271,22 @@ struct ConversationView: View {
     }
 
     private var live: some View {
-        HStack(spacing: 0) {
-            Text(s.streaming.isEmpty ? "···  \(s.agent.label ?? "Pensando…")" : "\(s.streaming) ▍")
-                .foregroundColor(pal.fg2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 11).padding(.vertical, 8)
-                .background(BubbleShape(tl: 10, tr: 10, br: 10, bl: 2).fill(pal.raised))
-                .overlay(BubbleShape(tl: 10, tr: 10, br: 10, bl: 2).stroke(pal.line, lineWidth: 1))
-            Spacer(minLength: 8)
+        VStack(alignment: .leading, spacing: 8) {
+            TimelineView(.periodic(from: .now, by: 1)) { t in
+                let secs = s.startedAt.map { max(0, t.date.timeIntervalSince($0)) } ?? 0
+                StepsView(steps: s.steps, thinking: s.thinking, pal: pal, title: "Trabajando · \(Trace.duration(Int(secs * 1000)))", live: true)
+            }
+            if !s.streaming.isEmpty { RichText(text: s.streaming + " ▍", pal: pal) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 2)
     }
 
     // ───────── escribir ─────────
 
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            ZStack(alignment: .topLeading) {
-                ComposerField(text: $text, enabled: model.acknowledged && s.connected, focusToken: focusToken,
-                              textColor: NSColor(pal.fg), caretColor: NSColor(pal.accent),
-                              onSubmit: send, onEscape: actions.close, onChange: { listening(!$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) })
-                    .frame(minHeight: 22, maxHeight: 110)
-                if text.isEmpty {
-                    Text(model.acknowledged ? "Escribe a Kio…  (Enter envía)" : "Acepta el aviso para empezar")
-                        .foregroundColor(pal.muted).padding(.leading, 5).padding(.top, 2).allowsHitTesting(false)
-                }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 8).fill(pal.raised))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(pal.line2, lineWidth: 1))
-            Button(s.agent.busy ? "Detener" : "Enviar") { s.agent.busy ? s.cancel() : send() }
-                .buttonStyle(KioButtonStyle(kind: s.agent.busy ? .normal : .primary, pal: pal))
-                .disabled(!(s.agent.busy || (model.canSend && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
-        }
-        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 10)
-    }
-
     private func send() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, model.canSend else { return }
+        guard !t.isEmpty || !s.pending.isEmpty, model.canSend, !s.reading else { return }
         text = ""
         listening(false)
         s.send(t)
@@ -278,6 +294,7 @@ struct ConversationView: View {
 
     /// El agente «escucha» mientras escribes. Se limita para no mandar una petición por tecla.
     private func listening(_ active: Bool) {
+        if model.typing != active { model.typing = active }
         let now = ProcessInfo.processInfo.systemUptime
         if active && now - lastListening < 2.5 { return }
         if !active && lastListening == 0 { return }
@@ -286,78 +303,15 @@ struct ConversationView: View {
     }
 }
 
-/// Cuadro de texto: Enter envía, Mayús+Enter salta de línea, Esc cierra el panel.
-struct ComposerField: NSViewRepresentable {
-    @Binding var text: String
-    var enabled: Bool
-    var focusToken: Int
-    var textColor: NSColor
-    var caretColor: NSColor
-    var onSubmit: () -> Void
-    var onEscape: () -> Void
-    var onChange: (String) -> Void
-
-    final class SubmitTextView: NSTextView {
-        var onSubmit: () -> Void = {}
-        var onEscape: () -> Void = {}
-        override func keyDown(with event: NSEvent) {
-            let enter = event.keyCode == 36 || event.keyCode == 76
-            if enter && !event.modifierFlags.contains(.shift) && !hasMarkedText() { onSubmit(); return }
-            if event.keyCode == 53 { onEscape(); return }
-            super.keyDown(with: event)
-        }
-    }
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var parent: ComposerField
-        var lastToken = -1
-        init(_ p: ComposerField) { parent = p }
-        func textDidChange(_ n: Notification) {
-            guard let tv = n.object as? NSTextView else { return }
-            parent.text = tv.string
-            parent.onChange(tv.string)
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.borderType = .noBorder
-        let tv = SubmitTextView()
-        tv.delegate = context.coordinator
-        tv.isRichText = false
-        tv.allowsUndo = true
-        tv.drawsBackground = false
-        tv.font = .systemFont(ofSize: 13.5)
-        tv.textContainerInset = NSSize(width: 0, height: 2)
-        tv.isVerticallyResizable = true
-        tv.isHorizontallyResizable = false
-        tv.autoresizingMask = [.width]
-        tv.textContainer?.widthTracksTextView = true
-        tv.isAutomaticQuoteSubstitutionEnabled = false
-        tv.setAccessibilityLabel("Mensaje para Kio")
-        scroll.documentView = tv
-        return scroll
-    }
-
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.parent = self
-        guard let tv = scroll.documentView as? SubmitTextView else { return }
-        if tv.string != text { tv.string = text }
-        tv.isEditable = enabled
-        tv.isSelectable = enabled
-        tv.textColor = textColor
-        tv.insertionPointColor = caretColor
-        tv.onSubmit = onSubmit
-        tv.onEscape = onEscape
-        if context.coordinator.lastToken != focusToken {
-            context.coordinator.lastToken = focusToken
-            DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
-        }
+/// Panel que acepta archivos soltados en cualquier parte.
+final class DropHostingView<V: View>: NSHostingView<V> {
+    var onDrop: (NSPasteboard) -> Void = { _ in }
+    override func draggingEntered(_ i: NSDraggingInfo) -> NSDragOperation { Incoming.accepts(i.draggingPasteboard) ? .copy : [] }
+    override func draggingUpdated(_ i: NSDraggingInfo) -> NSDragOperation { Incoming.accepts(i.draggingPasteboard) ? .copy : [] }
+    override func performDragOperation(_ i: NSDraggingInfo) -> Bool {
+        guard Incoming.accepts(i.draggingPasteboard) else { return false }
+        onDrop(i.draggingPasteboard)
+        return true
     }
 }
 
@@ -366,14 +320,16 @@ struct ComposerField: NSViewRepresentable {
 final class ConversationController {
     let model: AppModel
     let panel: FloatingPanel
-    private let host: NSHostingView<ConversationView>
+    private let host: DropHostingView<ConversationView>
 
-    init(model: AppModel, actions: PanelActions) {
+    init(model: AppModel, spec: CharacterSpec, actions: PanelActions) {
         self.model = model
         let p = FloatingPanel(size: NSSize(width: Geometry.panelW, height: Geometry.panelH), allowsKey: true)
         p.hasShadow = true
         p.becomesKeyOnlyIfNeeded = false
-        let h = NSHostingView(rootView: ConversationView(model: model, actions: actions))
+        let h = DropHostingView(rootView: ConversationView(model: model, actions: actions, spec: spec))
+        h.onDrop = { [weak model] pb in if let model, model.acknowledged { Incoming.take(pb, into: model.store) } }
+        h.registerForDraggedTypes(Incoming.types)
         p.contentView = h
         panel = p
         host = h
@@ -389,13 +345,15 @@ final class ConversationController {
         panel.setFrame(kio.appKitRect(x: p.x, y: p.y, w: size.w, h: size.h), display: true)
         model.panelOpen = true
         panel.orderFrontRegardless()
-        panel.makeKey()
+        // En una prueba a mano (`KIOKU_MAC_SMOKE_QUIET`) no se le quita el teclado a quien usa el Mac.
+        if ProcessInfo.processInfo.environment["KIOKU_MAC_SMOKE_QUIET"] == nil { panel.makeKey() }
     }
 
     func reposition(near kio: KioController) { if isOpen { open(near: kio) } }
 
     func close() {
         model.panelOpen = false
+        model.store.dropSelection()
         panel.orderOut(nil)
     }
 }

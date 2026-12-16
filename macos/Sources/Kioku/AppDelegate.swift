@@ -45,11 +45,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let spec = loadSpec()
         kio = KioController(model: model, spec: spec)
-        conversation = ConversationController(model: model, actions: PanelActions(
+        conversation = ConversationController(model: model, spec: spec, actions: PanelActions(
             close: { [weak self] in self?.closePanel() },
             hideKio: { [weak self] in self?.closePanel(); self?.model.store.setMode("hidden") },
-            openKioku: { [weak self] in self?.closePanel(); self?.showWorkspace(route: "/asistente") }
+            openKioku: { [weak self] in self?.closePanel(); self?.showWorkspace(route: "/asistente") },
+            openMemory: { [weak self] in self?.closePanel(); self?.showWorkspace(route: "/asistente/memoria") },
+            openNote: { [weak self] path in self?.showWorkspace(route: "/nota/" + path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }.joined(separator: "/")) }
         ))
+        kio.view.focus = { [weak self] in
+            guard let self, self.model.typing, self.conversation.isOpen else { return nil }
+            let f = self.conversation.panel.frame
+            return NSPoint(x: f.midX, y: f.minY + 50)
+        }
+        kio.view.onFiles = { [weak self] pb in
+            guard let self else { return }
+            if self.model.acknowledged { Incoming.take(pb, into: self.model.store) }
+            if !self.conversation.isOpen { self.openPanel() }
+        }
         kio.onClick = { [weak self] in self?.togglePanel() }
         kio.onMoved = { [weak self] in guard let self else { return }; self.conversation.reposition(near: self.kio) }
 
@@ -64,7 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         kio.update()
         buildMainMenu()
         buildStatusItem()
-        hotKey = HotKey { [weak self] in self?.togglePanel() }
+        hotKey = HotKey { [weak self] in self?.hotKeyPressed() }
+        NSApp.servicesProvider = self
         smoke = SmokeDriver(app: self)
 
         // Primer vistazo: si falta lo imprescindible, la configuración; si no, y la abriste tú, la ventana de Kioku.
@@ -121,6 +134,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Oculto o con Kioku delante: el panel se va con él.
         if conversation.isOpen && !kio.visible { closePanel() }
         statusItem?.button?.toolTip = "Kioku · \(model.statusText)"
+    }
+
+    /// ⌥⌘K: abre el chat con lo que tengas seleccionado en la app de delante, como una etiqueta que puedes quitar.
+    private func hotKeyPressed() {
+        if conversation.isOpen { closePanel(); return }
+        let selection = model.acknowledged ? SelectionReader.read() : nil  // antes de abrir: después, la de delante es esta
+        openPanel()
+        if let selection { model.store.attach(Data(selection.text.utf8), name: "Selección de \(selection.app)", selection: true) }
+        else { SelectionReader.askOnce() }
+    }
+
+    /// Menú Servicios → «Preguntar a Kio»: lo mismo sin permiso de Accesibilidad.
+    @objc func askKio(_ pb: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        guard let text = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+        let app = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0.localizedName }
+        if !conversation.isOpen { openPanel() }
+        if model.acknowledged { model.store.attach(Data(text.prefix(SelectionReader.maxChars).utf8), name: app.map { "Selección de \($0)" } ?? "Texto seleccionado", selection: true) }
     }
 
     func togglePanel() { conversation.isOpen ? closePanel() : openPanel() }

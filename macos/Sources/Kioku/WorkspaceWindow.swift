@@ -99,6 +99,15 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         return nil
     }
 
+    /// «Adjuntar» en la web: WKWebView no abre ningún selector de archivos por su cuenta.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = parameters.allowsMultipleSelection
+        p.canChooseDirectories = false
+        guard let w = webView.window else { completionHandler(nil); return }
+        p.beginSheetModal(for: w) { r in completionHandler(r == .OK ? p.urls : nil) }
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         onProblem("No pude abrir Kioku: \(error.localizedDescription)")
     }

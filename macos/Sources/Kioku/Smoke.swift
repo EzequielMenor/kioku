@@ -42,6 +42,14 @@ final class SmokeDriver {
         case "close": app.closePanel()
         case "ack": m.acknowledge()
         case "send": m.store.send(c["text"].string ?? "")
+        case "attach": Incoming.add([URL(fileURLWithPath: c["path"].string ?? "")], into: m.store)
+        case "selection": m.store.attach(Data((c["text"].string ?? "").utf8), name: c["name"].string ?? "Selección de Safari", selection: true)
+        case "models": m.store.loadModels()
+        case "selectModel": m.store.selectModel(.init(provider: c["provider"].string ?? "", model: c["model"].string ?? "", local: false), confirmed: c["confirm"].bool)
+        case "cancel": m.store.cancel()
+        case "undoJob":
+            if let j = m.store.messages.compactMap(\.undoableJob).last { m.store.undoJob(j.session); result = "undoJob \(j.count)" } else { result = "no job" }
+        case "appearance": NSApp.appearance = NSAppearance(named: c["name"].string == "light" ? .aqua : .darkAqua)
         case "decide":
             if let p = m.store.messages.flatMap(\.proposals).first(where: \.pending) {
                 m.decide(p, c["what"].string ?? "apply")
@@ -102,6 +110,8 @@ final class SmokeDriver {
             "panelOpen": app.conversation.isOpen, "panelFrame": rect(app.conversation.panel.frame), "panelIsKey": app.conversation.panel.isKeyWindow,
             "appActive": NSApp.isActive, "activationPolicy": NSApp.activationPolicy().rawValue,
             "peekVisible": app.kio.peek.isVisible, "peekText": opt(app.kio.peekText),
+            "steps": s.steps.map { "\($0.status): \($0.label)" }, "thinking": s.thinking.count, "pendingAttachments": s.pending.map { $0.ref?.kind ?? "reading" },
+            "models": opt(s.models.map { $0.groups.map { "\($0.provider):\($0.models.count)" } }), "confirmRemote": opt(s.confirmRemote?.model), "gesture": opt(app.kio.view.face.gesture),
             "messages": s.messages.count, "lastAssistant": opt(s.messages.last(where: { $0.role == "assistant" })?.text),
             "pendingProposals": s.messages.flatMap(\.proposals).filter(\.pending).count,
             "undoable": s.messages.flatMap(\.actions).filter { !$0.undone }.count,

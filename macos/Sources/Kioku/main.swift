@@ -25,6 +25,17 @@ if let i = CommandLine.arguments.firstIndex(of: "--render-menubar"), i + 1 < Com
     }
 }
 
+// `Kioku --extract-text ARCHIVO pdf|image`: texto de lo que le pasas a Kio, para el daemon. Sale 3 si el PDF tiene contraseña.
+if let i = CommandLine.arguments.firstIndex(of: "--extract-text") {
+    guard i + 2 < CommandLine.arguments.count else { exit(1) }
+    do {
+        FileHandle.standardOutput.write(try TextExtractor.run(URL(fileURLWithPath: CommandLine.arguments[i + 1]), kind: CommandLine.arguments[i + 2]))
+        exit(0)
+    } catch {
+        exit((error as? TextExtractor.Failure)?.code ?? 1)
+    }
+}
+
 // Kioku para macOS. Arranca como app de la barra de menús (sin icono en el Dock hasta abrir una ventana).
 let app = NSApplication.shared
 let delegate = AppDelegate()
