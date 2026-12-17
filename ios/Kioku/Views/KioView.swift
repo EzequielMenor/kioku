@@ -54,7 +54,7 @@ struct KioView: View {
                 ScrollView {
                     if model.messages.isEmpty {
                         VStack(spacing: 20) {
-                            KioMark(state: model.busy ? "thinking" : "idle").frame(width: 76, height: 76).padding(.top, 40)
+                            KioMark(state: model.busy ? "thinking" : "idle", interactive: true).frame(width: 76, height: 76).padding(.top, 40)
                             Text(model.attachedPath == nil ? "¿En qué te ayudo?" : "¿Qué quieres saber de esta nota?")
                                 .font(.system(.title, design: .serif, weight: .semibold))
                                 .multilineTextAlignment(.center)

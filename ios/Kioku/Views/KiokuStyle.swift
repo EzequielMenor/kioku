@@ -29,33 +29,53 @@ extension EnvironmentValues {
 /// Kio. Con el Mac emparejado se ve como se eligió en el escritorio (mismo diseño, forma y color, en 3D si es el
 /// Clásico) y algo animado; si aún no se sabe, no hay conexión o la página no carga, el sello en reposo de
 /// companion/character.json. Solo se anima mientras está visible. `state`: «idle», «thinking»…
+/// `interactive`: se le puede tocar (la cabeza sigue al dedo y reacciona al soltar). Solo donde no hay un botón debajo:
+/// un Kio tocable se queda con los toques.
 struct KioMark: View {
     @Environment(\.kioLook) private var looks
+    var state = "idle"
+    var interactive = false
+
+    var body: some View {
+        if let looks {
+            LiveKioMark(looks: looks, state: state, interactive: interactive)
+        } else {
+            SealMark().accessibilityHidden(true)
+        }
+    }
+}
+
+/// Aparte de `KioMark` para que observe al modelo: el diseño llega después de que se pinte la pantalla, y sin observarlo
+/// los Kio que ya estaban a la vista (Hoy, la captura rápida) se quedaban con el sello.
+private struct LiveKioMark: View {
+    @ObservedObject var looks: KioLookModel
+    let state: String
+    let interactive: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var webReady = false
-    var state = "idle"
 
     var body: some View {
         ZStack {
             SealMark().opacity(webReady ? 0 : 1)
-            if phase == .active, let looks, let look = looks.look, let url = looks.pageURL {
-                KioWebFace(url: url, look: look, state: state, animated: !reduceMotion && look.animation, ready: $webReady)
+            if phase == .active, let look = looks.look, let url = looks.pageURL {
+                KioWebFace(url: url, look: look, state: state, animated: !reduceMotion && look.animation, interactive: interactive, ready: $webReady)
             }
         }
         .accessibilityHidden(true)
         .onChange(of: phase) { _, now in if now != .active { webReady = false } }
-        .onChange(of: looks?.look) { _, _ in webReady = false }
+        .onChange(of: looks.look) { _, _ in webReady = false }
     }
 }
 
-/// La página de Kio dentro de un WKWebView transparente: solo ve esa página del Mac emparejado, no recibe toques y no
-/// guarda nada. Hasta que está pintada, `ready` sigue en falso y se ve el sello.
+/// La página de Kio dentro de un WKWebView transparente: solo ve esa página del Mac emparejado, no recibe toques salvo
+/// que sea `interactive`, y no guarda nada. Hasta que está pintada, `ready` sigue en falso y se ve el sello.
 private struct KioWebFace: UIViewRepresentable {
     let url: URL
     let look: KioLook
     let state: String
     let animated: Bool
+    let interactive: Bool
     @Binding var ready: Bool
     @Environment(\.colorScheme) private var scheme
 
@@ -70,7 +90,8 @@ private struct KioWebFace: UIViewRepresentable {
         web.backgroundColor = .clear
         web.scrollView.backgroundColor = .clear
         web.scrollView.isScrollEnabled = false
-        web.isUserInteractionEnabled = false
+        web.isUserInteractionEnabled = interactive
+        web.isMultipleTouchEnabled = false
         web.navigationDelegate = context.coordinator
         context.coordinator.web = web
         web.load(URLRequest(url: url))
@@ -78,6 +99,7 @@ private struct KioWebFace: UIViewRepresentable {
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {
+        web.isUserInteractionEnabled = interactive
         context.coordinator.onReady = { ready = true }
         context.coordinator.apply(look: look, state: state, animated: animated, theme: scheme == .dark ? "dark" : "light")
     }
@@ -127,7 +149,10 @@ private struct KioWebFace: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any], body["ready"] as? Bool == true else { return }
+            guard let body = message.body as? [String: Any] else { return }
+            // Le han tocado: un golpecito de vibración suave.
+            if body["tap"] as? Bool == true { UIImpactFeedbackGenerator(style: .light).impactOccurred(); return }
+            guard body["ready"] as? Bool == true else { return }
             pageReady = true
             push()
         }

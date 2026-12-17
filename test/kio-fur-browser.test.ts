@@ -123,3 +123,35 @@ test("el móvil muestra el Kio que se eligió en el escritorio, y con el interru
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
+
+test("kio-float (WebView del Mac y del iPhone): tocar a Kio le hace reaccionar un momento y vuelve a su estado", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const { root, cleanup } = tmpVault();
+  const j = await Kioku.open({ root });
+  const key = "a".repeat(64);
+  const server = await startServer(j, { port: 0, webDir: WEB, key });
+  const profile = mkdtempSync(path.join(tmpdir(), "kioku-float-"));
+  let page: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    page = await launch(profile);
+    const p = page;
+    await p.send("Emulation.setDeviceMetricsOverride", { width: 200, height: 200, deviceScaleFactor: 2, mobile: false });
+    await p.send("Page.navigate", { url: `${server.url}/kio-float.html` });
+    await until(() => p.ev<boolean>(`!!window.kioFloat`), "página de Kio");
+    await p.ev(`window.kioFloat.configure({ appearance: "star", animation: true, theme: "dark" }); window.kioFloat.set("idle", null)`);
+    await sleep(300);
+    assert.equal(await p.ev<string | undefined>(`document.getElementById("kio").dataset.reaction`), undefined);
+    for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: 140, y: 60, button: "left", clickCount: 1 });
+    assert.equal(await p.ev<string>(`document.getElementById("kio").dataset.reaction`), "success", "reacciona al soltar");
+    // Una orden de Swift mientras reacciona no la pisa: el estado nuevo se aplica al terminar.
+    await p.ev(`window.kioFloat.set("thinking", null)`);
+    await until(() => p.ev<boolean>(`document.getElementById("kio").dataset.reaction === undefined`), "vuelve a su estado", 4000);
+    for (const type of ["mousePressed", "mouseReleased"]) await p.send("Input.dispatchMouseEvent", { type, x: 60, y: 140, button: "left", clickCount: 1 });
+    assert.equal(await p.ev<string>(`document.getElementById("kio").dataset.reaction`), "awaiting_confirmation", "la segunda vez, otra reacción");
+  } finally {
+    await page?.close();
+    await server.close();
+    j.close();
+    cleanup();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
