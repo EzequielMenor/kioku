@@ -13,8 +13,10 @@ struct NoteView: View {
     @EnvironmentObject private var navigator: NoteNavigator
     @EnvironmentObject private var outbox: OutboxModel
     @EnvironmentObject private var workspace: WorkspaceRouter
+    @Environment(\.scenePhase) private var scenePhase
     @State private var missingTarget: String?
     @State private var resolveError: KiokuError?
+    @State private var toggleError: String?
     @State private var editSession: NoteEditSession?
     @State private var confirmTrash = false
     @Environment(\.dismiss) private var dismiss
@@ -73,7 +75,30 @@ struct NoteView: View {
         .onChange(of: outbox.appliedCount) { _, _ in
             if model.output != nil { Task { await model.load() } }
         }
+        .onChange(of: outbox.changes) { old, new in
+            guard model.output != nil else { return }
+            let path = model.route.path
+            let before = old.filter { $0.path == path && $0.kind != .capture }.map { "\($0.opId):\($0.state.rawValue)" }
+            let after = new.filter { $0.path == path && $0.kind != .capture }.map { "\($0.opId):\($0.state.rawValue)" }
+            guard before != after else { return }
+            let terminal = new.contains { change in
+                change.path == path && [.conflict, .stale, .applied].contains(change.state)
+            }
+            if terminal { Task { await model.load() } }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, model.output != nil { Task { await model.load() } }
+        }
         .task { await model.load() }
+        // Mientras la nota está abierta sin editar, pregunta de vez en cuando para enterarse de cambios hechos en otro sitio.
+        // Cada 15 s y solo con la app delante: suficiente para ver lo que cambies en el Mac sin gastar batería.
+        .task(id: editSession == nil && scenePhase == .active) {
+            guard editSession == nil, scenePhase == .active else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                if model.output != nil { await model.load() }
+            }
+        }
         // Los enlaces de una nota solo pueden ser: otra nota (wikilink) o una página web http(s). Todo lo demás se ignora.
         .environment(\.openURL, OpenURLAction { url in
             switch LinkPolicy.route(for: url) {
@@ -93,6 +118,11 @@ struct NoteView: View {
             Button("Entendido", role: .cancel) {}
         } message: {
             Text(resolveError?.advice ?? "")
+        }
+        .alert("No se pudo guardar el cambio", isPresented: Binding(get: { toggleError != nil }, set: { if !$0 { toggleError = nil } })) {
+            Button("Entendido", role: .cancel) {}
+        } message: {
+            Text(toggleError ?? "")
         }
         .confirmationDialog("¿Mover «\(model.output?.title ?? NoteName.title(fromPath: model.route.path))» a la papelera?", isPresented: $confirmTrash, titleVisibility: .visible) {
             Button("Mover a la papelera", role: .destructive) { trashNote() }
@@ -124,7 +154,11 @@ struct NoteView: View {
                 if visibleBlocks.isEmpty {
                     Text("Esta nota está vacía.").foregroundStyle(.secondary)
                 } else {
-                    MarkdownView(blocks: visibleBlocks)
+                    let canToggle = note.writable && ChangeQueue.isHash(pending?.baseHash ?? note.hash ?? "")
+                        && pending?.kind != .task && !hasPendingDelete
+                    MarkdownView(blocks: visibleBlocks, onToggleTask: canToggle ? { ordinal in
+                        toggleTask(ordinal, in: note, pending: pending)
+                    } : nil)
                 }
                 if !note.backlinks.isEmpty { backlinks(note.backlinks) }
             }
@@ -139,6 +173,25 @@ struct NoteView: View {
         guard let note = model.output else { return }
         Task {
             if await outbox.trash(path: model.route.path, title: note.title) { dismiss() }
+        }
+    }
+
+    /// Marcar o desmarcar una casilla desde la lectura se guarda como una edición normal en la cola.
+    private func toggleTask(_ ordinal: Int, in note: NoteContent, pending: PendingChange?) {
+        let baseText = pending?.text ?? note.text
+        guard let edit = Markdown.toggleTask(in: baseText, ordinal: ordinal) else { return }
+        let baseHash = pending?.baseHash ?? note.hash ?? ""
+        let title = note.title
+        let path = model.route.path
+        Task {
+            do {
+                try await outbox.enqueueEdit(path: path, title: title, text: edit.text,
+                                             baseHash: baseHash, expectedPendingID: pending?.opId)
+            } catch ChangeQueue.QueueError.refused(let reason) {
+                toggleError = reason
+            } catch {
+                toggleError = "El cambio no se ha podido guardar en este iPhone. Inténtalo de nuevo."
+            }
         }
     }
 

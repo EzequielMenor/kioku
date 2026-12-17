@@ -1,21 +1,27 @@
 import SwiftUI
 import UIKit
 
-/// Nota manual real: el único alta manual que conserva el iPhone. Necesita conexión y no pasa por la cola.
+/// Nota manual real: usa el mismo editor con estilo en vivo y la misma barra de formato que «Editar»,
+/// con el campo de título arriba. Necesita conexión y no pasa por la cola.
 struct NoteCreateSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.drafts) private var drafts
     private let creator: CreationClient
     private let onCreated: (String) -> Void
 
     @State private var title = ""
     @State private var bodyText = ""
+    @State private var selection = NSRange(location: 0, length: 0)
     @State private var saving = false
     @State private var unknownDraft: String?
     @State private var error: String?
     @State private var confirmDiscard = false
-    @FocusState private var focused: Field?
+    @State private var recoveredDraft = false
+    @State private var didRestoreDraft = false
+    @StateObject private var editor = MarkdownEditorController()
+    @FocusState private var titleFocused: Bool
 
-    private enum Field: Hashable { case title, body }
+    private let draftKey = DraftStore.Key.newNote
 
     init(creator: CreationClient, onCreated: @escaping (String) -> Void) {
         self.creator = creator
@@ -40,64 +46,88 @@ struct NoteCreateSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 0) {
+                if recoveredDraft {
+                    RecoveredDraftBanner { discardRecoveredDraft() }
+                        .padding(.horizontal, 22)
+                        .padding(.top, 8)
+                }
+                VStack(alignment: .leading, spacing: 0) {
                     TextField("Título de la nota", text: $title)
                         .font(.system(.title2, design: .serif, weight: .semibold))
                         .padding(.vertical, 8)
-                        .focused($focused, equals: .title)
+                        .focused($titleFocused)
                         .submitLabel(.next)
-                        .onSubmit { focused = .body }
+                        .onSubmit { editor.focus() }
+                        .disabled(saving)
                     Divider()
-                    ZStack(alignment: .topLeading) {
-                        TextEditor(text: $bodyText)
-                            .focused($focused, equals: .body)
-                            .font(.body)
-                            .scrollContentBackground(.hidden)
-                            .frame(minHeight: 210)
-                            .accessibilityLabel("Texto de la nota")
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, recoveredDraft ? 0 : 8)
+                MarkdownTextView(text: $bodyText, selection: $selection, isEditable: !saving,
+                                 controller: editor, autoFocus: false)
+                    .overlay(alignment: .topLeading) {
                         if bodyText.isEmpty {
                             Text("Escribe aquí (opcional)")
                                 .foregroundStyle(.secondary)
-                                .padding(.top, 8)
-                                .padding(.leading, 5)
+                                .padding(.top, 12)
+                                .padding(.leading, 13)
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
                     }
-                }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
-                .disabled(saving)
+                    .padding(.horizontal, 12)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom, spacing: 0) { status }
             .background(Color.kiokuPage.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    status
+                    MarkdownFormatBar(apply: { apply($0) }, onHeading: { applyHeading(level: $0) })
+                }
+            }
             .navigationTitle("Nueva nota")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancelar") {
-                        if !hasDraft { dismiss() }
-                        else { confirmDiscard = true }
+                        if !hasDraft {
+                            drafts?.clear(draftKey)
+                            dismiss()
+                        } else {
+                            confirmDiscard = true
+                        }
                     }
                     .disabled(saving)
                 }
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItemGroup(placement: .confirmationAction) {
+                    Button { editor.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .disabled(!editor.canUndo || saving)
+                        .accessibilityLabel("Deshacer")
+                    Button { editor.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                        .disabled(!editor.canRedo || saving)
+                        .accessibilityLabel("Rehacer")
                     Button(saving ? "Guardando…" : "Guardar") { Task { await save() } }
                         .fontWeight(.semibold)
                         .disabled(!canSave)
                 }
             }
             .confirmationDialog("¿Descartar el borrador?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                Button("Descartar", role: .destructive) { dismiss() }
+                Button("Descartar", role: .destructive) {
+                    drafts?.clear(draftKey)
+                    title = ""
+                    bodyText = ""
+                    dismiss()
+                }
                 Button("Seguir escribiendo", role: .cancel) {}
             }
         }
         .task {
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-            focused = .title
+            titleFocused = true
         }
+        .onAppear { restoreDraftIfNeeded() }
+        .onChange(of: bodyText) { _, _ in persistDraft() }
+        .onChange(of: title) { _, _ in persistDraft() }
     }
 
     @ViewBuilder private var status: some View {
@@ -125,6 +155,54 @@ struct NoteCreateSheet: View {
         .disabled(saving)
     }
 
+    private func apply(_ format: MarkdownFormat) {
+        guard !saving else { return }
+        let edit = MarkdownFormatter.apply(format, to: bodyText, selection: selection)
+        bodyText = edit.text
+        selection = edit.selection
+    }
+
+    private func applyHeading(level: Int) {
+        guard !saving else { return }
+        let edit = MarkdownFormatter.applyHeading(level: level, to: bodyText, selection: selection)
+        bodyText = edit.text
+        selection = edit.selection
+    }
+
+    private func restoreDraftIfNeeded() {
+        guard !didRestoreDraft else { return }
+        didRestoreDraft = true
+        guard let draft = drafts?.draft(draftKey) else { return }
+        let storedTitle = draft.context["title"] ?? ""
+        if !storedTitle.isEmpty || !draft.text.isEmpty {
+            title = storedTitle
+            bodyText = draft.text
+            selection = NSRange(location: (draft.text as NSString).length, length: 0)
+            recoveredDraft = true
+        } else {
+            drafts?.clear(draftKey)
+        }
+    }
+
+    private func persistDraft() {
+        guard didRestoreDraft, !saving else { return }
+        if !hasDraft {
+            drafts?.clear(draftKey)
+            if recoveredDraft { recoveredDraft = false }
+        } else {
+            let context = trimmedTitle.isEmpty ? [:] : ["title": title]
+            drafts?.save(bodyText, for: draftKey, context: context)
+        }
+    }
+
+    private func discardRecoveredDraft() {
+        title = ""
+        bodyText = ""
+        selection = NSRange(location: 0, length: 0)
+        recoveredDraft = false
+        drafts?.clear(draftKey)
+    }
+
     private func save() async {
         guard canSave else { return }
         saving = true
@@ -132,6 +210,7 @@ struct NoteCreateSheet: View {
         do {
             let path = try await creator.createNote(title: trimmedTitle, body: bodyText)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
+            drafts?.clear(draftKey)
             onCreated(path)
             title = ""
             bodyText = ""

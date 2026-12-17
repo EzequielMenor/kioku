@@ -7,7 +7,35 @@ enum Markdown {
     static let maxDepth = 6
 
     static func parse(_ text: String) -> [MarkdownBlock] {
-        parseBlocks(lines(of: stripFrontmatter(text)), depth: 0)
+        var blocks = parseBlocks(lines(of: stripFrontmatter(text)), depth: 0)
+        var next = 0
+        assignTaskIndices(&blocks, next: &next)
+        return blocks
+    }
+
+    /// Numera las casillas en el orden en que se leen (padres antes que hijos), para poder marcarlas desde la lectura.
+    private static func assignTaskIndices(_ blocks: inout [MarkdownBlock], next: inout Int) {
+        for index in blocks.indices {
+            switch blocks[index] {
+            case .list(let ordered, let start, var items):
+                for itemIndex in items.indices {
+                    if items[itemIndex].task != nil {
+                        items[itemIndex].taskIndex = next
+                        next += 1
+                    }
+                    assignTaskIndices(&items[itemIndex].children, next: &next)
+                }
+                blocks[index] = .list(ordered: ordered, start: start, items: items)
+            case .quote(var inner):
+                assignTaskIndices(&inner, next: &next)
+                blocks[index] = .quote(inner)
+            case .callout(let kind, let title, var body):
+                assignTaskIndices(&body, next: &next)
+                blocks[index] = .callout(kind: kind, title: title, body: body)
+            default:
+                break
+            }
+        }
     }
 
     /// Quita el bloque `---` … `---` del principio. Si no está cerrado, no se toca nada.
@@ -165,6 +193,77 @@ enum Markdown {
     }
 
     // MARK: listas
+
+    /// Cambia la casilla que ocupa la posición `ordinal` entre las casillas de la nota (en el orden en que se leen).
+    static func toggleTask(in text: String, ordinal: Int) -> MarkdownEdit? {
+        guard ordinal >= 0 else { return nil }
+        let ns = text as NSString
+        var seen = 0
+        var lineStart = 0
+        while lineStart <= ns.length {
+            let search = NSRange(location: lineStart, length: ns.length - lineStart)
+            let newline = ns.range(of: "\n", options: [], range: search)
+            let lineEnd = newline.location == NSNotFound ? ns.length : newline.location
+            let line = ns.substring(with: NSRange(location: lineStart, length: lineEnd - lineStart))
+            if let marker = taskBracket(in: line) {
+                if seen == ordinal {
+                    let range = NSRange(location: lineStart + marker.location, length: 3)
+                    let updated = ns.replacingCharacters(in: range, with: marker.checked ? "[ ]" : "[x]")
+                    return MarkdownEdit(text: updated, selection: NSRange(location: 0, length: 0))
+                }
+                seen += 1
+            }
+            if newline.location == NSNotFound { break }
+            lineStart = lineEnd + 1
+        }
+        return nil
+    }
+
+    /// Posición y estado del `[ ]`/`[x]` de una línea que es casilla (también dentro de cita, lista anidada u ordenada).
+    private static func taskBracket(in line: String) -> (location: Int, checked: Bool)? {
+        var index = line.startIndex
+        let end = line.endIndex
+        var consumed = 0
+        func skipSpaces() {
+            while index < end, line[index] == " " || line[index] == "\t" {
+                index = line.index(after: index)
+                consumed += 1
+            }
+        }
+        skipSpaces()
+        while index < end, line[index] == ">" {
+            index = line.index(after: index)
+            consumed += 1
+            if index < end, line[index] == " " {
+                index = line.index(after: index)
+                consumed += 1
+            }
+            skipSpaces()
+        }
+        guard index < end else { return nil }
+        if "-*+".contains(line[index]) {
+            index = line.index(after: index)
+            consumed += 1
+            guard index < end, line[index] == " " || line[index] == "\t" else { return nil }
+            skipSpaces()
+        } else {
+            var digits = 0
+            while index < end, line[index].isASCII, line[index].isNumber {
+                index = line.index(after: index)
+                digits += 1
+                consumed += 1
+            }
+            guard (1...9).contains(digits), index < end, line[index] == "." || line[index] == ")" else { return nil }
+            index = line.index(after: index)
+            consumed += 1
+            guard index < end, line[index] == " " || line[index] == "\t" else { return nil }
+            skipSpaces()
+        }
+        let rest = line[index...]
+        if rest.hasPrefix("[ ] ") || rest == "[ ]" { return (consumed, false) }
+        if rest.hasPrefix("[x] ") || rest == "[x]" || rest.hasPrefix("[X] ") || rest == "[X]" { return (consumed, true) }
+        return nil
+    }
 
     private struct ListMarker { let indent: Int; let ordered: Bool; let number: Int; let contentStart: Int; let text: String }
 

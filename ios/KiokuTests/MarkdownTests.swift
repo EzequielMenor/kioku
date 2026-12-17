@@ -217,6 +217,79 @@ final class MarkdownTests: XCTestCase {
         XCTAssertTrue(InlineParser.plain(parts).contains("<img src="))
     }
 
+    // MARK: estilo en vivo (opción A) y casillas
+
+    func testLiveLinesClassifyAndHideMarksOutsideCursorLine() {
+        let text = "# Título\n**Marta** y *Ana* y `código` y [[Casa]]\n- [ ] Leche\n- Pan\n> Cita\n1. Uno"
+        let lines = LiveMarkdown.parse(text)
+        XCTAssertEqual(lines.count, 6)
+        XCTAssertEqual(lines[0].kind, .heading(1))
+        XCTAssertEqual(lines[1].kind, .paragraph)
+        XCTAssertEqual(lines[2].kind, .todo(checked: false))
+        XCTAssertEqual(lines[3].kind, .bullet)
+        XCTAssertEqual(lines[4].kind, .quote)
+        XCTAssertEqual(lines[5].kind, .ordered(1))
+        let ns = text as NSString
+        let hiddenFirstLine = LiveMarkdown.hiddenRanges(in: text, revealRange: NSRange(location: 2, length: 0))
+        XCTAssertEqual(hiddenFirstLine.map { ns.substring(with: $0) },
+                       ["**", "**", "*", "*", "`", "`", "[[", "]]", "- [ ] ", "- ", "> ", "1. "])
+
+        let line1Start = (lines[1].range.location)
+        let hiddenSecondLine = LiveMarkdown.hiddenRanges(in: text, revealRange: NSRange(location: line1Start + 2, length: 0))
+        XCTAssertEqual(hiddenSecondLine.map { ns.substring(with: $0) }, ["# ", "- [ ] ", "- ", "> ", "1. "])
+
+        // La negrita se aplica solo a su contenido, no a las marcas.
+        let styled = LiveMarkdown.parse("**Marta**")
+        XCTAssertEqual(styled[0].spans, [LiveMarkdown.StyleSpan(range: NSRange(location: 2, length: 5), kind: .strong)])
+        XCTAssertEqual(styled[0].markers.map { ("**Marta**" as NSString).substring(with: $0) }, ["**", "**"])
+    }
+
+    func testLiveCheckboxToggleInLine() {
+        let text = "- [ ] Leche\n- [x] Pan"
+        let checked = LiveMarkdown.toggleCheckbox(in: text, lineIndex: 0, selection: NSRange(location: 2, length: 0))
+        XCTAssertEqual(checked?.text, "- [x] Leche\n- [x] Pan")
+        let unchecked = LiveMarkdown.toggleCheckbox(in: text, lineIndex: 1, selection: NSRange(location: 0, length: 0))
+        XCTAssertEqual(unchecked?.text, "- [ ] Leche\n- [ ] Pan")
+        XCTAssertNil(LiveMarkdown.toggleCheckbox(in: "- Pan", lineIndex: 0, selection: NSRange(location: 0, length: 0)))
+    }
+
+    func testTaskIndicesAndReadingToggleFollowSourceOrder() {
+        let text = "- [ ] Leche\n- [x] Pan\n  - [ ] Sal\n1. [ ] Aceite\n> - [ ] Cita"
+        let blocks = Markdown.parse(text)
+        func firstList(_ blocks: [MarkdownBlock]) -> [MarkdownListItem] {
+            for block in blocks {
+                if case .list(_, _, let items) = block { return items }
+                if case .quote(let inner) = block { return firstList(inner) }
+            }
+            return []
+        }
+        let items = firstList(blocks)
+        XCTAssertEqual(items.map(\.taskIndex), [0, 1])
+        guard case .list(_, _, let children) = items[1].children.first else { return XCTFail("\(items[1].children)") }
+        XCTAssertEqual(children.first?.taskIndex, 2)
+        guard case .list(_, _, let ordered) = blocks.first(where: { if case .list(true, _, _) = $0 { return true }; return false }),
+              let orderedItem = ordered.first else { return XCTFail("falta la lista numerada: \(blocks)") }
+        XCTAssertEqual(orderedItem.taskIndex, 3)
+        XCTAssertEqual(firstList(Array(blocks.suffix(1))).first?.taskIndex, 4)
+
+        XCTAssertEqual(Markdown.toggleTask(in: text, ordinal: 0)?.text,
+                       "- [x] Leche\n- [x] Pan\n  - [ ] Sal\n1. [ ] Aceite\n> - [ ] Cita")
+        XCTAssertEqual(Markdown.toggleTask(in: text, ordinal: 1)?.text,
+                       "- [ ] Leche\n- [ ] Pan\n  - [ ] Sal\n1. [ ] Aceite\n> - [ ] Cita")
+        XCTAssertEqual(Markdown.toggleTask(in: text, ordinal: 2)?.text,
+                       "- [ ] Leche\n- [x] Pan\n  - [x] Sal\n1. [ ] Aceite\n> - [ ] Cita")
+        XCTAssertEqual(Markdown.toggleTask(in: text, ordinal: 3)?.text,
+                       "- [ ] Leche\n- [x] Pan\n  - [ ] Sal\n1. [x] Aceite\n> - [ ] Cita")
+        XCTAssertEqual(Markdown.toggleTask(in: text, ordinal: 4)?.text,
+                       "- [ ] Leche\n- [x] Pan\n  - [ ] Sal\n1. [ ] Aceite\n> - [x] Cita")
+        XCTAssertNil(Markdown.toggleTask(in: text, ordinal: 5))
+
+        // Respeta el frontmatter de la nota al marcar una casilla desde la lectura.
+        let withFrontmatter = "---\ntype: note\n---\n- [ ] Leche"
+        XCTAssertEqual(Markdown.toggleTask(in: withFrontmatter, ordinal: 0)?.text,
+                       "---\ntype: note\n---\n- [x] Leche")
+    }
+
     // MARK: robustez
 
     func testHostileInputsTerminate() {

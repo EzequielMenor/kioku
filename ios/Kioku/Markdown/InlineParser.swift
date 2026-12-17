@@ -292,3 +292,167 @@ struct InlineParser {
         return ((i + 1)..<close, destination, k + 1)
     }
 }
+
+/// Un tramo con formato en línea, con sus marcas y su contenido (rangos en UTF-16 sobre el texto completo).
+struct InlineFormatSpan: Equatable {
+    enum Kind: Equatable { case strong, emphasis, code, wikilink }
+    let kind: Kind
+    let fullRange: NSRange
+    let openRange: NSRange
+    let closeRange: NSRange
+    let contentRange: NSRange
+}
+
+/// Busca las marcas en línea de un texto (negrita, cursiva, código y enlaces [[…]]) con sus rangos,
+/// para que el editor pueda ocultarlas fuera de la línea del cursor sin cambiar el texto guardado.
+enum InlineSpanScanner {
+    static func spans(in text: String) -> [InlineFormatSpan] {
+        let chars = Array(text)
+        var offsets = [Int](repeating: 0, count: chars.count + 1)
+        var total = 0
+        for (index, char) in chars.enumerated() {
+            total += String(char).utf16.count
+            offsets[index + 1] = total
+        }
+        var result: [InlineFormatSpan] = []
+        scan(chars, offsets, 0, chars.count, depth: 0, out: &result)
+        return result
+    }
+
+    private static func scan(_ chars: [Character], _ offsets: [Int], _ start: Int, _ end: Int, depth: Int, out: inout [InlineFormatSpan]) {
+        guard depth < InlineParser.maxDepth else { return }
+        var i = start
+        while i < end {
+            let c = chars[i]
+            switch c {
+            case "\\":
+                i += i + 1 < end ? 2 : 1
+            case "`":
+                var run = 0
+                while i + run < end, chars[i + run] == "`" { run += 1 }
+                if let close = closingBackticks(chars, from: i + run, run: run, end: end) {
+                    out.append(span(.code, offsets, openStart: i, openEnd: i + run,
+                                    contentStart: i + run, contentEnd: close, closeStart: close, closeEnd: close + run))
+                    // También se miran formatos puestos dentro del código: el botón debe poder quitarlos.
+                    scan(chars, offsets, i + run, close, depth: depth + 1, out: &out)
+                    i = close + run
+                } else {
+                    i += run
+                }
+            case "[":
+                if i + 1 < end, chars[i + 1] == "[" {
+                    if let wiki = wikilink(chars, from: i, end: end) {
+                        out.append(span(.wikilink, offsets, openStart: i, openEnd: wiki.contentStart,
+                                        contentStart: wiki.contentStart, contentEnd: wiki.contentEnd,
+                                        closeStart: wiki.closeStart, closeEnd: wiki.closeEnd))
+                        // Un formato aplicado dentro del texto visible del enlace también se debe poder quitar.
+                        scan(chars, offsets, wiki.contentStart, wiki.contentEnd, depth: depth + 1, out: &out)
+                        i = wiki.next
+                    } else {
+                        i += 1
+                    }
+                } else {
+                    i += 1
+                }
+            case "*", "_":
+                var run = 0
+                while i + run < end, chars[i + run] == c { run += 1 }
+                let n = min(run, 3)
+                if n < run {
+                    i += run
+                    continue
+                }
+                let after = i + n
+                guard after < end, !chars[after].isWhitespace else { i += run; continue }
+                if c == "_", i > 0, chars[i - 1].isLetter || chars[i - 1].isNumber { i += run; continue }
+                guard let close = closingEmphasis(chars, marker: c, from: after, run: n, end: end, depth: depth) else {
+                    i += run
+                    continue
+                }
+                switch n {
+                case 1:
+                    out.append(span(.emphasis, offsets, openStart: i, openEnd: i + 1,
+                                    contentStart: i + 1, contentEnd: close, closeStart: close, closeEnd: close + 1))
+                case 2:
+                    out.append(span(.strong, offsets, openStart: i, openEnd: i + 2,
+                                    contentStart: i + 2, contentEnd: close, closeStart: close, closeEnd: close + 2))
+                default:
+                    // ***x***: negrita por fuera y cursiva por dentro, como en InlineParser.
+                    out.append(span(.strong, offsets, openStart: i, openEnd: i + 2,
+                                    contentStart: i + 2, contentEnd: close + 1, closeStart: close + 1, closeEnd: close + 3))
+                    out.append(span(.emphasis, offsets, openStart: i + 2, openEnd: i + 3,
+                                    contentStart: i + 3, contentEnd: close, closeStart: close, closeEnd: close + 1))
+                }
+                scan(chars, offsets, after, close, depth: depth + 1, out: &out)
+                i = close + n
+            default:
+                i += 1
+            }
+        }
+    }
+
+    private static func span(_ kind: InlineFormatSpan.Kind, _ offsets: [Int],
+                             openStart: Int, openEnd: Int, contentStart: Int, contentEnd: Int,
+                             closeStart: Int, closeEnd: Int) -> InlineFormatSpan {
+        let open = NSRange(location: offsets[openStart], length: offsets[openEnd] - offsets[openStart])
+        let content = NSRange(location: offsets[contentStart], length: offsets[contentEnd] - offsets[contentStart])
+        let close = NSRange(location: offsets[closeStart], length: offsets[closeEnd] - offsets[closeStart])
+        return InlineFormatSpan(kind: kind, fullRange: NSRange(location: open.location, length: NSMaxRange(close) - open.location),
+                                openRange: open, closeRange: close, contentRange: content)
+    }
+
+    private static func closingBackticks(_ chars: [Character], from: Int, run: Int, end: Int) -> Int? {
+        var j = from
+        while j < end {
+            if chars[j] == "`" {
+                var n = 0
+                while j + n < end, chars[j + n] == "`" { n += 1 }
+                if n == run { return j }
+                j += n
+            } else {
+                j += 1
+            }
+        }
+        return nil
+    }
+
+    private static func closingEmphasis(_ chars: [Character], marker: Character, from: Int, run: Int, end: Int, depth: Int) -> Int? {
+        var j = from
+        while j < end {
+            let d = chars[j]
+            if d == "\\" { j += 2; continue }
+            if d == "`" {
+                var ticks = 0
+                while j + ticks < end, chars[j + ticks] == "`" { ticks += 1 }
+                j = closingBackticks(chars, from: j + ticks, run: ticks, end: end).map { $0 + ticks } ?? (j + ticks)
+                continue
+            }
+            if d == marker {
+                var len = 0
+                while j + len < end, chars[j + len] == marker { len += 1 }
+                let canClose = j > from && !chars[j - 1].isWhitespace
+                    && (marker != "_" || j + len >= end || !(chars[j + len].isLetter || chars[j + len].isNumber))
+                if len == run, canClose { return j }
+                j += len
+                continue
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func wikilink(_ chars: [Character], from i: Int, end: Int) -> (contentStart: Int, contentEnd: Int, closeStart: Int, closeEnd: Int, next: Int)? {
+        var j = i + 2
+        while j + 1 < end {
+            if chars[j] == "\n" { return nil }
+            if chars[j] == "[" { return nil }
+            if chars[j] == "]", chars[j + 1] == "]" {
+                let inner = chars[(i + 2)..<j]
+                guard !inner.isEmpty, inner.count <= 300 else { return nil }
+                return (i + 2, j, j, j + 2, j + 2)
+            }
+            j += 1
+        }
+        return nil
+    }
+}

@@ -1,13 +1,15 @@
 import SwiftUI
 
 /// Pinta bloques de Markdown con texto nativo. Los enlaces se resuelven en el `openURL` del entorno (ver `NoteView`).
+/// Si `onToggleTask` no es nil, las casillas se pueden marcar y desmarcar con un toque (índice de la casilla en la nota).
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
+    var onToggleTask: ((Int) -> Void)? = nil
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block)
+                MarkdownBlockView(block: block, onToggleTask: onToggleTask)
             }
         }
     }
@@ -15,6 +17,7 @@ struct MarkdownView: View {
 
 private struct MarkdownBlockView: View {
     let block: MarkdownBlock
+    let onToggleTask: ((Int) -> Void)?
     @ScaledMetric(relativeTo: .body) private var markerWidth: CGFloat = 22
 
     var body: some View {
@@ -39,7 +42,7 @@ private struct MarkdownBlockView: View {
             HStack(alignment: .top, spacing: 10) {
                 Rectangle().fill(Color.accentColor.opacity(0.6)).frame(width: 3).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(inner.enumerated()), id: \.offset) { _, child in MarkdownBlockView(block: child) }
+                    ForEach(Array(inner.enumerated()), id: \.offset) { _, child in MarkdownBlockView(block: child, onToggleTask: onToggleTask) }
                 }
                 .foregroundStyle(.secondary)
             }
@@ -51,7 +54,7 @@ private struct MarkdownBlockView: View {
                     Image(systemName: Self.calloutIcon(kind))
                 }
                 .foregroundStyle(Color.accentColor)
-                ForEach(Array(body.enumerated()), id: \.offset) { _, child in MarkdownBlockView(block: child) }
+                ForEach(Array(body.enumerated()), id: \.offset) { _, child in MarkdownBlockView(block: child, onToggleTask: onToggleTask) }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -86,10 +89,23 @@ private struct MarkdownBlockView: View {
     private func listItem(_ item: MarkdownListItem, marker: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             if let checked = item.task {
-                Image(systemName: checked ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(checked ? Color.accentColor : .secondary)
-                    .frame(width: markerWidth)
+                if let index = item.taskIndex, let toggle = onToggleTask {
+                    Button { toggle(index) } label: {
+                        Image(systemName: checked ? "checkmark.square.fill" : "square")
+                            .font(.title3)
+                            .foregroundStyle(checked ? Color.accentColor : .secondary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
                     .accessibilityLabel(checked ? "Casilla marcada" : "Casilla sin marcar")
+                    .accessibilityHint("Toca para marcarla o desmarcarla")
+                } else {
+                    Image(systemName: checked ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(checked ? Color.accentColor : .secondary)
+                        .frame(width: markerWidth)
+                        .accessibilityLabel(checked ? "Casilla marcada" : "Casilla sin marcar")
+                }
             } else {
                 Text(marker).monospacedDigit().frame(minWidth: markerWidth, alignment: .trailing).accessibilityHidden(true)
             }
@@ -99,7 +115,9 @@ private struct MarkdownBlockView: View {
                         .strikethrough(item.task == true)
                         .foregroundStyle(item.task == true ? .secondary : .primary)
                 }
-                ForEach(Array(item.children.enumerated()), id: \.offset) { _, child in MarkdownBlockView(block: child) }
+                ForEach(Array(item.children.enumerated()), id: \.offset) { _, child in
+                    MarkdownBlockView(block: child, onToggleTask: onToggleTask)
+                }
             }
         }
     }
