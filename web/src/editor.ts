@@ -1,12 +1,13 @@
 // Editor Markdown (CodeMirror 6). Edita el CUERPO; el frontmatter se conserva intacto aparte.
 import { acceptCompletion, autocompletion, closeBrackets, startCompletion, type CompletionContext } from "@codemirror/autocomplete";
-import { filterSlashCommands, matchSlashTrigger, toggleInlineWrap } from "./editor-commands.ts";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { applyFormat, enterInMarkup, filterSlashCommands, matchSlashTrigger, type FormatKind } from "./editor-commands.ts";
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { Annotation, EditorState, RangeSetBuilder } from "@codemirror/state";
-import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, placeholder, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { Annotation, EditorState, Prec, RangeSetBuilder } from "@codemirror/state";
+import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, placeholder, ViewPlugin, WidgetType, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
+import type { SyntaxNode } from "@lezer/common";
 import { api } from "./api.ts";
 
 const FM_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
@@ -32,6 +33,7 @@ const highlight = HighlightStyle.define([
 const wikiMark = Decoration.mark({ class: "cm-wikilink" });
 const tagMark = Decoration.mark({ class: "cm-hashtag" });
 const doneLine = Decoration.line({ class: "cm-task-done" });
+const quoteLine = Decoration.line({ class: "cm-quote-line" });
 
 const WIKI = /!?\[\[[^\]\n]+\]\]/g;
 const TAG = /(?<![\p{L}\p{N}_/&#])#[\p{L}\p{N}_/-]*\p{L}[\p{L}\p{N}_/-]*/gu;
@@ -77,6 +79,156 @@ const doneLines = ViewPlugin.fromClass(
         }
       }
       return b.finish();
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+/** Casilla de la nota como casilla de verdad: un clic la marca o desmarca. */
+class TaskWidget extends WidgetType {
+  readonly pos: number;
+  readonly checked: boolean;
+  constructor(pos: number, checked: boolean) { super(); this.pos = pos; this.checked = checked; }
+  eq(other: WidgetType): boolean {
+    return other instanceof TaskWidget && other.pos === this.pos && other.checked === this.checked;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-task-widget";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.className = "cm-task-box";
+    input.checked = this.checked;
+    input.setAttribute("aria-label", "Casilla de la nota");
+    input.addEventListener("mousedown", (e) => e.preventDefault());
+    input.addEventListener("click", (e) => {
+      e.preventDefault();
+      const next = !this.checked;
+      input.checked = next;
+      view.dispatch({ changes: { from: this.pos, to: this.pos + 3, insert: next ? "[x]" : "[ ]" } });
+    });
+    wrap.appendChild(input);
+    return wrap;
+  }
+}
+
+class BulletWidget extends WidgetType {
+  eq(other: WidgetType): boolean { return other instanceof BulletWidget; }
+  toDOM(): HTMLElement {
+    const dot = document.createElement("span");
+    dot.className = "cm-list-bullet";
+    dot.textContent = "•";
+    dot.setAttribute("aria-hidden", "true");
+    return dot;
+  }
+}
+
+/**
+ * Opción «Sin símbolos»: las marcas se esconden con decoraciones de reemplazo y se ve la nota formateada;
+ * en la línea del cursor se muestran en gris claro para poder editarlas.
+ */
+function buildPreview(view: EditorView): DecorationSet {
+  const state = view.state;
+  const activeLines = new Set<number>();
+  for (const r of state.selection.ranges) {
+    const a = state.doc.lineAt(r.from).number;
+    const b = state.doc.lineAt(r.to).number;
+    for (let n = a; n <= b; n++) activeLines.add(n);
+    if (r.empty) activeLines.add(state.doc.lineAt(r.head).number);
+  }
+  const items: { from: number; to: number; value: Decoration }[] = [];
+  const codeLines = new Set<number>();
+  const tree = syntaxTree(state);
+  for (const { from, to } of view.visibleRanges) {
+    tree.iterate({
+      from,
+      to,
+      enter(n) {
+        if (n.name === "FencedCode" || n.name === "CodeBlock") {
+          const a = state.doc.lineAt(n.from).number;
+          const b = state.doc.lineAt(Math.max(n.from, n.to - 1)).number;
+          for (let i = a; i <= b; i++) codeLines.add(i);
+          return false;
+        }
+        if (activeLines.has(state.doc.lineAt(n.from).number)) return;
+        if (n.name === "HeaderMark") {
+          let end = n.to;
+          while (end < state.doc.length) {
+            const ch = state.doc.sliceString(end, end + 1);
+            if (ch !== " " && ch !== "\t") break;
+            end++;
+          }
+          if (end > n.from) items.push({ from: n.from, to: end, value: Decoration.replace({}) });
+        } else if (n.name === "EmphasisMark" || n.name === "StrikethroughMark") {
+          items.push({ from: n.from, to: n.to, value: Decoration.replace({}) });
+        } else if (n.name === "CodeMark") {
+          if (n.node.parent?.name === "InlineCode") items.push({ from: n.from, to: n.to, value: Decoration.replace({}) });
+        }
+      },
+    });
+  }
+  for (const { from, to } of view.visibleRanges) {
+    let pos = from;
+    while (pos <= to) {
+      const line = state.doc.lineAt(pos);
+      if (line.from > to) break;
+      if (!codeLines.has(line.number)) {
+        const quote = /^([ \t]*)>[ \t]?/.exec(line.text);
+        if (quote) {
+          items.push({ from: line.from, to: line.from, value: quoteLine });
+          if (!activeLines.has(line.number)) {
+            items.push({ from: line.from + quote[1].length, to: line.from + quote[0].length, value: Decoration.replace({}) });
+          }
+        }
+        if (!activeLines.has(line.number)) {
+          const task = /^([ \t]*)([-*+])([ \t]+)\[([ xX])\][ \t]*/.exec(line.text);
+          if (task) {
+            const start = line.from + task[1].length;
+            const end = line.from + task[0].length;
+            const markerPos = start + task[2].length + task[3].length;
+            items.push({ from: start, to: end, value: Decoration.replace({ widget: new TaskWidget(markerPos, task[4].toLowerCase() === "x") }) });
+          } else {
+            const bullet = /^([ \t]*)([-*+])([ \t]+)/.exec(line.text);
+            if (bullet) {
+              items.push({
+                from: line.from + bullet[1].length,
+                to: line.from + bullet[0].length,
+                value: Decoration.replace({ widget: new BulletWidget() }),
+              });
+            }
+          }
+          for (const m of line.text.matchAll(WIKI)) {
+            const start = line.from + m.index!;
+            const openLen = m[0].startsWith("!") ? 3 : 2;
+            const end = start + m[0].length;
+            items.push({ from: start, to: start + openLen, value: Decoration.replace({}) });
+            items.push({ from: end - 2, to: end, value: Decoration.replace({}) });
+          }
+        }
+      }
+      if (line.to >= state.doc.length) break;
+      pos = line.to + 1;
+    }
+  }
+  items.sort((a, b) => a.from - b.from || a.to - b.to);
+  const kept: typeof items = [];
+  let lastEnd = -1;
+  for (const it of items) {
+    if (it.to > it.from) {
+      if (it.from < lastEnd) continue;
+      lastEnd = it.to;
+    }
+    kept.push(it);
+  }
+  return Decoration.set(kept, true);
+}
+
+const livePreview = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) { this.decorations = buildPreview(view); }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.viewportChanged || u.selectionSet) this.decorations = buildPreview(u.view);
     }
   },
   { decorations: (v) => v.decorations },
@@ -128,16 +280,47 @@ function slashCompletions(ctx: CompletionContext) {
   };
 }
 
-function wrapCommand(marker: string) {
+function formatCommand(kind: FormatKind) {
   return (view: EditorView): boolean => {
     const sel = view.state.selection.main;
-    const res = toggleInlineWrap(view.state.doc.toString(), sel.from, sel.to, marker);
+    const res = applyFormat(view.state.doc.toString(), sel.from, sel.to, kind);
     view.dispatch({
       changes: { from: res.from, to: res.to, insert: res.insert },
       selection: { anchor: res.anchor, head: res.head },
+      scrollIntoView: true,
     });
     return true;
   };
+}
+
+/** Intro sigue listas, casillas, numeradas y citas; en una vacía quita la marca y sale. */
+function enterCommand(view: EditorView): boolean {
+  const { head, empty } = view.state.selection.main;
+  if (!empty) return false;
+  let inCode = false;
+  let node: SyntaxNode | null = syntaxTree(view.state).resolveInner(head, -1);
+  while (node) {
+    if (node.name === "FencedCode" || node.name === "CodeBlock") { inCode = true; break; }
+    node = node.parent;
+  }
+  if (inCode) return false;
+  const line = view.state.doc.lineAt(head);
+  const res = enterInMarkup(line.text);
+  if (!res) return false;
+  const lead = /^[ \t]*(?:[-*+](?:[ \t]+\[[ xX]\])?|\d+[.)]|>)[ \t]*/.exec(line.text)?.[0].length ?? 0;
+  if (head - line.from < lead) return false;
+  if (res.exit) {
+    view.dispatch({ changes: { from: line.from, to: line.to, insert: "" }, selection: { anchor: line.from }, userEvent: "input" });
+    return true;
+  }
+  const insert = res.insert ?? "\n";
+  view.dispatch({
+    changes: { from: head, to: head, insert },
+    selection: { anchor: head + insert.length },
+    scrollIntoView: true,
+    userEvent: "input",
+  });
+  return true;
 }
 
 export interface EditorHandle {
@@ -145,6 +328,9 @@ export interface EditorHandle {
   setBody(body: string): void;
   focus(): void;
   destroy(): void;
+  format(kind: FormatKind): void;
+  undo(): void;
+  redo(): void;
 }
 
 const diskUpdate = Annotation.define<boolean>();
@@ -179,12 +365,15 @@ export function createEditor(
     state: EditorState.create({
       doc: initial,
       extensions: [
-        placeholder(hooks.placeholder ?? "Escribe aquí…  / atajos y formato · [[ enlaza otra nota · - [ ] crea una tarea"), history(), drawSelection(), closeBrackets(), EditorView.lineWrapping,
-        markdown(), syntaxHighlighting(highlight), decorate, doneLines,
+        placeholder(hooks.placeholder ?? "Escribe aquí…"), history(), drawSelection(), closeBrackets(), EditorView.lineWrapping,
+        markdown(), syntaxHighlighting(highlight), decorate, doneLines, livePreview,
         autocompletion({ override: [linkCompletions, slashCompletions], icons: false, interactionDelay: 0 }),
+        Prec.highest(keymap.of([
+          { key: "Enter", run: enterCommand },
+        ])),
         keymap.of([
-          { key: "Mod-b", run: wrapCommand("**") },
-          { key: "Mod-i", run: wrapCommand("*") },
+          { key: "Mod-b", run: formatCommand("bold") },
+          { key: "Mod-i", run: formatCommand("italic") },
           { key: "Mod-Enter", run: activate },
           { key: "Mod-s", run: () => { hooks.onSave(); return true; } },
           { key: "Tab", run: acceptCompletion },
@@ -214,5 +403,11 @@ export function createEditor(
     }),
     focus: () => view.focus(),
     destroy: () => view.destroy(),
+    format: (kind) => {
+      formatCommand(kind)(view);
+      view.focus();
+    },
+    undo: () => { undo(view); view.focus(); },
+    redo: () => { redo(view); view.focus(); },
   };
 }

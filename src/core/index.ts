@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { hashText, type Vault } from "./vault.ts";
-import { normKey, parseNote, type Frontmatter } from "./markdown.ts";
+import { normKey, parseNote, plainMarkdown, type Frontmatter } from "./markdown.ts";
 
 const SCHEMA_VERSION = 2;
 
@@ -118,17 +118,10 @@ const STOPWORDS = new Set(("a al algo algún alguna algunas algunos ante como c�
 
 /** Vista previa de una nota para listas: texto plano de las primeras líneas, sin el título repetido. Máximo 140 caracteres. */
 export function excerptOf(body: string, title: string): string {
-  const text = body
+  const lines = body
     .split("\n")
-    .filter((l, i) => !(i < 3 && /^#\s/.test(l) && normKey(l.replace(/^#+\s*/, "")) === normKey(title)))
-    .map((l) => l.replace(/^\s*(?:[-+*]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "").replace(/^\s*#+\s*/, ""))
-    .join(" ")
-    .replace(/!?\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
-    .replace(/!?\[\[([^\]]+)\]\]/g, "$1")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[*_`~>]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .filter((l, i) => !(i < 3 && /^#\s/.test(l) && normKey(plainMarkdown(l.replace(/^#+\s*/, ""))) === normKey(title)));
+  const text = plainMarkdown(lines.join("\n"));
   return text.length > 140 ? text.slice(0, 139).trimEnd() + "…" : text;
 }
 
@@ -538,7 +531,7 @@ export class Index {
            WHERE notes_fts MATCH ?${pathFilter} ORDER BY rank LIMIT ?`,
         )
         .all(colFilter + match, ...(paths ? [paths] : []), limit) as { path: string; title: string; type: NoteType; snip: string; rank: number }[];
-      return rows.map((r) => ({ path: r.path, title: r.title, type: r.type, snippet: r.snip, kind: "content", score: -r.rank }));
+      return rows.map((r) => ({ path: r.path, title: r.title, type: r.type, snippet: plainMarkdown(r.snip), kind: "content", score: -r.rank }));
     } catch {
       return [];
     }
@@ -560,8 +553,8 @@ export class Index {
       // Sin palabras útiles («C++», «de la») solo cuenta el título que lo contiene tal cual.
       const s = meaningful.length ? fuzzyScore(qk, t.key) : t.key.includes(qk) ? 1 : 0;
       if (s > 0) {
-        const body = (this.db.prepare("SELECT substr(body,1,140) b FROM notes WHERE path=?").get(t.path) as { b: string }).b;
-        out.set(t.path, { path: t.path, title: t.title, type: t.type, snippet: body.replace(/\s+/g, " ").trim(), kind: "title", score: 1000 + s });
+        const body = plainMarkdown((this.db.prepare("SELECT substr(body,1,1000) b FROM notes WHERE path=?").get(t.path) as { b: string }).b);
+        out.set(t.path, { path: t.path, title: t.title, type: t.type, snippet: body.length > 140 ? body.slice(0, 139).trimEnd() + "…" : body, kind: "title", score: 1000 + s });
       }
     }
     if (!meaningful.length) return [...out.values()].sort((a, b) => b.score - a.score).slice(0, limit);

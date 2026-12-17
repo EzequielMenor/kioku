@@ -2,6 +2,7 @@ import { Fragment } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "./api.ts";
 import { createEditor, splitNote, type EditorHandle } from "./editor.ts";
+import { toggleTaskInBody, type FormatKind } from "./editor-commands.ts";
 import { useApi, encodeRoute } from "./hooks.ts";
 import type { NoteInfo, TaskStatus } from "./types.ts";
 import { priorityLabel } from "./priority.ts";
@@ -201,6 +202,52 @@ export function NoteView(props: ViewProps) {
   return isMobile() ? <MobileNoteView key={props.path} {...props} /> : <DesktopNoteView key={props.path} {...props} />;
 }
 
+/** Barra de formato visible encima del texto: con nombre, sin símbolos raros, y atajo correcto en Mac. */
+function FormatBar({ onFormat, onUndo, onRedo }: { onFormat(kind: FormatKind): void; onUndo(): void; onRedo(): void }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const mod = (key: string) => (MOD === "⌘" ? `⌘${key}` : `Ctrl+${key}`);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    addEventListener("pointerdown", onDown);
+    return () => removeEventListener("pointerdown", onDown);
+  }, [open]);
+  const keep = (e: Event) => e.preventDefault();
+  const pick = (kind: FormatKind) => { onFormat(kind); setOpen(false); };
+  const btn = (kind: FormatKind, label: string, title: string, extra?: string) => (
+    <button type="button" class="format-btn" title={title} onMouseDown={keep} onClick={() => onFormat(kind)}>
+      <span>{label}</span>{extra && <kbd>{extra}</kbd>}
+    </button>
+  );
+  return (
+    <div class="format-bar" role="toolbar" aria-label="Formato de la nota">
+      <div class="format-menu-wrap" ref={wrap}>
+        <button type="button" class="format-btn format-heading" aria-haspopup="menu" aria-expanded={open} title="Título: elige tamaño" onMouseDown={keep} onClick={() => setOpen(!open)}>
+          <span>Título</span><span aria-hidden="true">▾</span>
+        </button>
+        {open && (
+          <div class="format-menu" role="menu" aria-label="Tamaño del título">
+            <button type="button" role="menuitem" onMouseDown={keep} onClick={() => pick("h1")}>Título</button>
+            <button type="button" role="menuitem" onMouseDown={keep} onClick={() => pick("h2")}>Subtítulo</button>
+            <button type="button" role="menuitem" onMouseDown={keep} onClick={() => pick("h3")}>Apartado</button>
+            <button type="button" role="menuitem" onMouseDown={keep} onClick={() => pick("plain")}>Texto normal</button>
+          </div>
+        )}
+      </div>
+      {btn("bold", "Negrita", `Negrita (${mod("B")})`, mod("B"))}
+      {btn("italic", "Cursiva", `Cursiva (${mod("I")})`, mod("I"))}
+      {btn("bullet", "Lista", "Lista con viñetas")}
+      {btn("todo", "Casilla", "Lista con casillas para marcar")}
+      {btn("quote", "Cita", "Cita")}
+      {btn("link", "Enlace", "Enlazar otra nota")}
+      <span class="format-sep" aria-hidden="true" />
+      <button type="button" class="format-btn" title={`Deshacer (${mod("Z")})`} onMouseDown={keep} onClick={onUndo}>Deshacer</button>
+      <button type="button" class="format-btn" title={MOD === "⌘" ? "Rehacer (⇧⌘Z)" : "Rehacer (Ctrl+Shift+Z)"} onMouseDown={keep} onClick={onRedo}>Rehacer</button>
+    </div>
+  );
+}
+
 function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId, canEdit, clean, onClean }: {
   editing: boolean; onEdit(): void; panelOpen: boolean; onPanel(): void; panelId: string;
   canEdit: boolean; clean: boolean; onClean(): void;
@@ -223,6 +270,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorHandle | null>(null);
   const flush = useRef<(() => void) | null>(null);
+  const toggleReadingRef = useRef<((line: number, checked: boolean) => void) | null>(null);
   const [info, setInfo] = useState<NoteInfo | null>(null);
   const [reading, setReading] = useState("");
   const [writable, setWritable] = useState(false);
@@ -283,6 +331,20 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
         ...(isUntitledPath(path) ? { placeholder: "Empieza a escribir: la primera línea será el título de la nota" } : {}) });
       if (isUntitledPath(path)) editor.focus();
       editorRef.current = editor;
+      const toggleReading = (line: number, checked: boolean) => {
+        const cur = splitNote(latest);
+        const body = toggleTaskInBody(cur.body, line, checked);
+        if (body === cur.body) return;
+        latest = cur.fm + body;
+        generation++;
+        const version = generation;
+        if (!dead) setLabel("Guardando en el dispositivo…");
+        void persistDraft(path, latest, hash).then(() => { if (!dead && generation === version) setLabel("Guardado en el dispositivo"); }, showError);
+        clearTimeout(timer); timer = window.setTimeout(enqueue, 800);
+        editor?.setBody(body);
+        setReading(body);
+      };
+      toggleReadingRef.current = toggleReading;
       setReading(draftParts.body);
       if (draft && !operations.some(o => o.body.path === path && o.state !== "applied" && o.body.text === draft.text)) { generation = 1; enqueue(); }
       void api("POST", "/api/note/open", { path }).catch(() => {});
@@ -306,7 +368,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
       const hashAtLeave = hash;
       const saving = !deletingRef.current && ed ? enqueue() : Promise.resolve(true);
       if (autoName) void saving.then((ok) => { if (ok) return finishUntitledMobile(path, body, hashAtLeave); }).catch(() => { /* la cola conserva el texto */ });
-      dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); editor?.destroy(); editorRef.current = null; flush.current = null;
+      dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); editor?.destroy(); editorRef.current = null; toggleReadingRef.current = null; flush.current = null;
     };
   }, [path]);
   const toggleEditing = () => {
@@ -354,7 +416,12 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     {message && <div class="banner warn" role="alert">{message}</div>}
     {label === "Conflicto" && <div class="banner warn">El original se conservó. Revisa la copia y resuelve el conflicto en Más.</div>}
     {n && (n.type === "task" || n.type === "capture" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
-    {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} />}
+    {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} onToggleTask={writable ? (line, checked) => toggleReadingRef.current?.(line, checked) : undefined} />}
+    {editing && writable && <FormatBar
+      onFormat={(kind) => editorRef.current?.format(kind)}
+      onUndo={() => editorRef.current?.undo()}
+      onRedo={() => editorRef.current?.redo()}
+    />}
     <div class="editor" ref={host} hidden={!editing} />
   </div></div>;
 }
@@ -593,6 +660,20 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     setInfo(d);
   };
 
+  const toggleReadingTask = (line: number, checked: boolean) => {
+    const c = s.current;
+    const ed = c.editor;
+    if (!ed) return;
+    const body = toggleTaskInBody(ed.getBody(), line, checked);
+    if (body === ed.getBody()) return;
+    ed.setBody(body);
+    setReading(body);
+    c.dirty = true;
+    mark("dirty");
+    clearTimeout(c.timer);
+    void save();
+  };
+
   const trash = async () => {
     if (!writable) return;
     const ok = await trashNote(path, info?.note?.title ?? path, guard, say);
@@ -636,7 +717,12 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
         )}
         {n?.fmError && <div class="banner warn">El frontmatter YAML de esta nota es inválido; Kioku no lo modificará.</div>}
         {n && !isUntitledPath(path) && (n.type === "capture" || n.type === "task" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
-        {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} />}
+        {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} onToggleTask={writable ? toggleReadingTask : undefined} />}
+        {editing && writable && <FormatBar
+          onFormat={(kind) => s.current.editor?.format(kind)}
+          onUndo={() => s.current.editor?.undo()}
+          onRedo={() => s.current.editor?.redo()}
+        />}
         <div class="editor" ref={host} hidden={!editing} />
         {editing && writable && <div class="hint" aria-hidden="true"><kbd>/</kbd> formato · <kbd>[[</kbd> enlazar · <kbd>{MOD} ↵</kbd> abrir enlace o marcar casilla</div>}
       </div>

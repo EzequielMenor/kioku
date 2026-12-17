@@ -40,7 +40,7 @@ function safeUrl(url: string, image = false): string | undefined {
   } catch { /* Enlaces relativos a la bóveda se resuelven por separado. */ }
 }
 
-function renderNote(body: string, follow: (target: string) => void): ComponentChildren {
+function renderNote(body: string, follow: (target: string) => void, onToggleTask?: (line: number, checked: boolean) => void): ComponentChildren {
   const root = parser.parse(body).topNode;
   const text = (node: MarkdownNode) => body.slice(node.from, node.to);
   const labelKey = (label: string) => label.replace(/^\[|\]$/g, "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -105,7 +105,12 @@ function renderNote(body: string, follow: (target: string) => void): ComponentCh
       case "OrderedList": return <ol start={Number.parseInt(text(node), 10)}>{blocks(node)}</ol>;
       case "ListItem": return <li>{blocks(node)}</li>;
       case "Task": return <span class="note-check">{inline(node)}</span>;
-      case "TaskMarker": return <input type="checkbox" checked={/x/i.test(text(node))} disabled aria-label="Casilla de la nota" />;
+      case "TaskMarker": {
+        const checked = /x/i.test(text(node));
+        if (!onToggleTask) return <input type="checkbox" checked={checked} disabled aria-label="Casilla de la nota" />;
+        const lineIndex = body.slice(0, node.from).split("\n").length - 1;
+        return <input type="checkbox" checked={checked} onChange={(e) => onToggleTask(lineIndex, e.currentTarget.checked)} aria-label="Casilla de la nota" />;
+      }
       case "FencedCode": case "CodeBlock": return <pre><code>{node.getChildren("CodeText").map(text).join("\n")}</code></pre>;
       case "InlineCode": {
         const [open, close] = node.getChildren("CodeMark");
@@ -157,7 +162,7 @@ export async function followNoteTarget(target: string, go: (route: string) => vo
   }
 }
 
-export function NoteMarkdown({ body, go }: { body: string; go(route: string): void }) {
+export function NoteMarkdown({ body, go, onToggleTask }: { body: string; go(route: string): void; onToggleTask?(line: number, checked: boolean): void }) {
   const article = useRef<HTMLElement>(null);
   const rendered = useMemo(() => renderNote(body, async (target) => {
     if (target.startsWith("#")) {
@@ -169,6 +174,6 @@ export function NoteMarkdown({ body, go }: { body: string; go(route: string): vo
       return;
     }
     await followNoteTarget(target, go);
-  }), [body, go]);
+  }, onToggleTask), [body, go, onToggleTask]);
   return <article ref={article} class="note-reading" aria-label="Contenido de la nota">{body.trim() ? rendered : <p class="muted">Nota vacía.</p>}</article>;
 }

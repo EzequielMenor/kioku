@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  parseNote, extractLinks, extractTags, setFrontmatter, renameFrontmatterKey, sectionItems, appendToSection, slugify, splitFrontmatter,
+  parseNote, extractLinks, extractTags, setFrontmatter, renameFrontmatterKey, sectionItems, appendToSection, slugify, splitFrontmatter, plainMarkdown,
 } from "../src/core/markdown.ts";
 
 test("extractLinks: alias, ancla, bloque, embed y código ignorado", () => {
@@ -20,13 +20,26 @@ test("extractTags: soporta acentos y anidadas; ignora #123, encabezados y códig
   assert.deepEqual(t.sort(), ["diseño", "proy/kioku"]);
 });
 
-test("parseNote: título por frontmatter > H1 > nombre; relaciones en frontmatter cuentan como enlaces", () => {
+test("parseNote: título por frontmatter o nombre del archivo; el primer H1 ya no cambia el nombre", () => {
   const n = parseNote('---\ntype: task\nproject: "[[Kioku]]"\ntags: [a, b]\n---\n# Hola\n[[X]] #c', "Tareas/foo.md");
-  assert.equal(n.title, "Hola");
+  assert.equal(n.title, "foo");
   assert.equal(n.frontmatter.type, "task");
   assert.deepEqual(n.links.map((l) => l.target).sort(), ["Kioku", "X"]);
   assert.deepEqual(n.tags.sort(), ["a", "b", "c"]);
   assert.equal(parseNote("sin nada", "Notas/mi-nota.md").title, "mi-nota");
+  // fm.title manda sobre el nombre del archivo y sobre cualquier H1 del cuerpo
+  const conTitle = parseNote("---\ntitle: Receta de tortilla\ntype: note\n---\n# Ingredientes\n\nHuevos\n", "Notas/receta.md");
+  assert.equal(conTitle.title, "Receta de tortilla");
+  // los encabezados internos se guardan sin marcas inline
+  assert.equal(conTitle.headings[0].text, "Ingredientes");
+  assert.equal(parseNote("# **Acta** de la `reunión` y [[Pan]]\n", "Acta de reunión.md").headings[0].text, "Acta de la reunión y Pan");
+});
+
+test("plainMarkdown: quita marcas de Markdown de títulos, listas y extractos sin tocar el texto", () => {
+  assert.equal(plainMarkdown("## Los **romanos** llegaron"), "Los romanos llegaron");
+  assert.equal(plainMarkdown("- [ ] Leche\n- [x] Huevos\n- Pan"), "Leche Huevos Pan");
+  assert.equal(plainMarkdown("# Historia de España\n> Ver [[Pan]] y [web](https://x.test) `código`"), "Historia de España Ver Pan y web código");
+  assert.equal(plainMarkdown("A «Canción» **fuerte**"), "A «Canción» fuerte", "conserva las comillas de resaltado del buscador");
 });
 
 test("parseNote: YAML inválido no rompe y se marca", () => {

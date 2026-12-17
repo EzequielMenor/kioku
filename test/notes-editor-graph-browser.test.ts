@@ -122,7 +122,8 @@ test("navegador · nota: renombrar título, .md y carpeta, escribir sin distracc
     await t.p.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
     await t.p.send("Input.insertText", { text: "Sección\n\n" });
     const bodyNow = await t.p.ev<string>(`document.querySelector(".cm-content")?.textContent ?? ""`);
-    assert.match(bodyNow, /# Sección/, `contenido real en CM6 (tip="${tipText}"): ${JSON.stringify(bodyNow)}`);
+    assert.match(bodyNow, /Sección/, `contenido visible en CM6 sin marcas (tip="${tipText}"): ${JSON.stringify(bodyNow)}`);
+    assert.equal(await t.p.ev<string>(`document.querySelector(".cm-content .tok-h1")?.textContent ?? ""`), "Sección", "título aplicado en el editor");
     await t.p.ev(`document.querySelector(".note-actions button").click()`);
     await until(() => t.p.ev<boolean>(`document.querySelector(".note-reading h1")?.textContent.trim() === "Sección"`), "vista de lectura actualizada al salir del editor");
 
@@ -152,6 +153,91 @@ test("navegador · nota: renombrar título, .md y carpeta, escribir sin distracc
     // Verifica que la nota que enlazaba recibió el wikilink actualizado en disco
     const refAfter = readFileSync(path.join(t.root, "Recursos/Recurso Enlazado.md"), "utf8");
     assert.match(refAfter, /\[\[nota-maestra\]\]|\[\[Notas\/Guias\/nota-maestra\]\]/);
+  } finally { await t.done(); }
+});
+
+test("navegador · escribir notas sin símbolos: barra de formato, casillas al leer y nombre estable", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openDesktop("/notas");
+  try {
+    await t.j.createNote({ title: "Receta de tortilla", body: "# Ingredientes\n\n- [ ] Leche\n**Huevos**\n" });
+    await t.j.createNote({ title: "Nota sin simbolos", body: "Hola mundo\n" });
+    await t.p.ev(`location.hash = "#/nota/Notas/Receta%20de%20tortilla.md"`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading")`), "nota en lectura");
+    // El nombre de la nota no cambia aunque dentro empiece por otro H1
+    assert.equal(await t.p.ev<string>(`document.querySelector(".note-title")?.textContent ?? ""`), "Receta de tortilla");
+    assert.equal(await t.p.ev<boolean>(`!!document.querySelector(".note-reading input[type=checkbox]:not(:disabled)")`), true, "casilla de lectura pulsable");
+
+    // Marcar una casilla desde la lectura se guarda
+    await t.p.ev(`document.querySelector(".note-reading input[type=checkbox]").click()`);
+    await until(() => readFileSync(path.join(t.root, "Notas/Receta de tortilla.md"), "utf8").includes("- [x] Leche"), "casilla marcada y guardada al leer");
+    assert.equal(await t.p.ev<boolean>(`document.querySelector(".note-reading input[type=checkbox]").checked`), true);
+
+    // Editar: barra visible, opción sin símbolos y atajos del sistema
+    await t.p.ev(`document.querySelector(".note-actions .primary").click()`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".format-bar") && !!document.querySelector(".cm-content")`), "barra de formato al editar");
+    const labels = await t.p.ev<string[]>(`[...document.querySelectorAll(".format-bar button")].map((b) => b.textContent ?? "")`);
+    for (const nombre of ["Título", "Negrita", "Cursiva", "Lista", "Casilla", "Cita", "Enlace", "Deshacer", "Rehacer"]) {
+      assert.ok(labels.some((l) => l.includes(nombre)), `botón ${nombre} en la barra: ${labels.join(" | ")}`);
+    }
+    const mac = await t.p.ev<boolean>(`/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)`);
+    const boldTitle = await t.p.ev<string>(`[...document.querySelectorAll(".format-bar button")].find((b) => b.textContent.includes("Negrita")).title`);
+    assert.match(boldTitle, mac ? /⌘B/ : /Ctrl\+B/);
+    await t.p.ev(`[...document.querySelectorAll(".format-bar button")].find((b) => b.textContent.includes("Título")).click()`);
+    await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".format-menu button")].length === 4`), "menú de títulos");
+    assert.deepEqual(await t.p.ev<string[]>(`[...document.querySelectorAll(".format-menu button")].map((b) => b.textContent)`), ["Título", "Subtítulo", "Apartado", "Texto normal"]);
+    await t.p.ev(`document.querySelector(".format-menu button").click()`);
+
+    // Fuera de la línea del cursor las marcas están ocultas; la casilla es una casilla y la negrita se ve aplicada
+    const texts = await t.p.ev<string[]>(`[...document.querySelectorAll(".cm-content .cm-line")].map((l) => l.textContent ?? "")`);
+    assert.ok(!texts.some((l) => l.includes("**") || l.includes("[ ]")), `sin marcas visibles: ${JSON.stringify(texts)}`);
+    assert.equal(await t.p.ev<number>(`document.querySelectorAll(".cm-content .cm-task-box").length`), 1);
+    const boldWeight = await t.p.ev<number>(`(() => {
+      const els = [...document.querySelectorAll(".cm-content span, .cm-content div")];
+      const s = els.find((el) => el.textContent === "Huevos" && Number(getComputedStyle(el).fontWeight) >= 600);
+      return s ? Number(getComputedStyle(s).fontWeight) : 0;
+    })()`);
+    assert.ok(boldWeight >= 600, `negrita aplicada en el editor (${boldWeight})`);
+
+    // Un clic en la casilla del editor la desmarca y se guarda
+    await t.p.ev(`document.querySelector(".cm-content .cm-task-box").click()`);
+    const recetaRaw = () => readFileSync(path.join(t.root, "Notas/Receta de tortilla.md"), "utf8");
+    await until(() => recetaRaw().includes("- [ ] Leche") && !recetaRaw().includes("- [x] Leche"), "casilla desmarcada desde el editor");
+    await t.p.ev(`document.querySelector(".note-actions button").click()`);
+
+    // Nota nueva para probar Casilla, Intro que continúa y sale, y Lista sobre una casilla
+    await t.p.ev(`location.hash = "#/nota/Notas/Nota%20sin%20simbolos.md"`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading") && document.querySelector(".note-reading")?.textContent.includes("Hola mundo")`), "segunda nota en lectura");
+    await t.p.ev(`document.querySelector(".note-actions .primary").click()`);
+    await until(() => t.p.ev<boolean>(`document.activeElement?.classList.contains("cm-content")`), "editor enfocado");
+    await t.p.ev(`[...document.querySelectorAll(".format-bar button")].find((b) => b.textContent.includes("Casilla")).click()`);
+    await until(() => t.p.ev<boolean>(`document.querySelector(".cm-content")?.textContent.includes("Hola mundo")`), "texto tras aplicar casilla");
+    const key = async (name: string, windowsVirtualKeyCode: number, code = name) => {
+      await t.p.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code, windowsVirtualKeyCode });
+      await t.p.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code, windowsVirtualKeyCode });
+    };
+    await key("End", 35);
+    await key("Enter", 13);
+    await t.p.send("Input.insertText", { text: "Pan" });
+    await key("Enter", 13);
+    await key("Enter", 13);
+    await until(() => {
+      const raw = readFileSync(path.join(t.root, "Notas/Nota sin simbolos.md"), "utf8");
+      return raw.includes("- [ ] Hola mundo") && raw.includes("- [ ] Pan");
+    }, "casillas continuadas con Intro y salida en vacío");
+    // Subir a la casilla de Pan y pulsar Lista: queda una viñeta limpia, sin [ ]
+    await key("ArrowUp", 38);
+    await t.p.ev(`[...document.querySelectorAll(".format-bar button")].find((b) => b.textContent.includes("Lista") && !b.textContent.includes("Cursiva")).click()`);
+    await until(() => readFileSync(path.join(t.root, "Notas/Nota sin simbolos.md"), "utf8").includes("- Pan"), "Lista sobre casilla deja viñeta limpia");
+    const finalRaw = readFileSync(path.join(t.root, "Notas/Nota sin simbolos.md"), "utf8");
+    assert.equal(finalRaw.includes("[ ] Pan"), false, finalRaw);
+
+    // Volver a la lista de notas: el nombre es el elegido, sin marcas
+    await t.p.ev(`document.querySelector(".note-actions button").click()`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading")`), "lectura de vuelta");
+    await t.p.ev(`location.hash = "#/notas"`);
+    await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".rows a")].some((a) => a.textContent === "Receta de tortilla")`), "lista con el nombre original");
+    const rowText = await t.p.ev<string>(`[...document.querySelectorAll(".rows li")].find((li) => li.textContent.includes("Receta de tortilla"))?.textContent ?? ""`);
+    assert.equal(/[#*]|\[\[|\]\]|- \[[ xX]\]/.test(rowText), false, `fila sin marcas: ${rowText}`);
   } finally { await t.done(); }
 });
 

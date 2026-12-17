@@ -85,12 +85,35 @@ export function extractTags(body: string): string[] {
   return [...set];
 }
 
+/** Texto plano de un trozo de Markdown: sin #, **, [[ ]], enlaces, citas ni casillas. Conserva « » del buscador. */
+export function plainMarkdown(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/!?\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+    .replace(/!?\[\[([^\]]+)\]\]/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .split("\n")
+    .map((line) => line
+      .replace(/^[ \t]{0,3}#{1,6}[ \t]+/, "")
+      .replace(/^[ \t]{0,3}>[ \t]?/, "")
+      .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, "")
+      .replace(/(^|\s)#{1,6}[ \t]+/g, "$1")
+      .replace(/(^|\s)-[ \t]+\[[ xX]\][ \t]+/g, "$1"))
+    .join(" ")
+    .replace(/[\[\]]/g, "")
+    .replace(/[`*~]/g, "")
+    .replace(/(^|\s)>+/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function extractHeadings(body: string): Heading[] {
   const out: Heading[] = [];
-  const lines = stripCode(body).split("\n");
+  // Solo los bloques de código esconden encabezados; el código en línea de un título se conserva como texto.
+  const lines = body.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, (m) => m.replace(/[^\n]/g, " ")).split("\n");
   lines.forEach((l, i) => {
     const m = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(l);
-    if (m) out.push({ level: m[1].length, text: m[2].trim(), line: i });
+    if (m) out.push({ level: m[1].length, text: plainMarkdown(m[2].trim()), line: i });
   });
   return out;
 }
@@ -117,7 +140,6 @@ export function parseNote(text: string, fileName: string): ParsedNote {
   const { fmText, body } = splitFrontmatter(text);
   const { fm, error } = parseYaml(fmText);
   const headings = extractHeadings(body);
-  const h1 = headings.find((h) => h.level === 1)?.text;
   const fmTitle = typeof fm.title === "string" && fm.title.trim() ? fm.title.trim() : null;
   const base = fileName.replace(/\.md$/i, "").split("/").pop() ?? fileName;
   const tags = [...new Set([...asStringList(fm.tags), ...extractTags(body)])];
@@ -132,7 +154,8 @@ export function parseNote(text: string, fileName: string): ParsedNote {
     frontmatter: fm,
     frontmatterError: error,
     body,
-    title: fmTitle ?? h1 ?? base,
+    // El nombre lo elige la persona (fm.title o nombre de archivo); un H1 del cuerpo no lo sustituye.
+    title: fmTitle ?? base,
     links: [...extractLinks(body), ...fmLinks],
     tags,
     headings,

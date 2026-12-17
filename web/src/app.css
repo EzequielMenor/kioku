@@ -314,10 +314,24 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .note-reading pre { padding: 10px 14px; border-radius: 6px; background: var(--raised); overflow: auto; }
 .note-reading pre code { border: 0; padding: 0; }
 .note-reading img { max-width: 100%; height: auto; }
-.note-check input { margin-inline-end: 4px; vertical-align: middle; }
+.note-check input { margin-inline-end: 4px; vertical-align: middle; accent-color: var(--accent); }
+.note-check input:not(:disabled) { cursor: pointer; width: 18px; height: 18px; }
 .note-table { overflow-x: auto; }
 .note-table table { border-collapse: collapse; }
 .note-table th, .note-table td { border: 1px solid var(--line2); padding: 5px 10px; text-align: start; }
+
+/* Barra de formato encima del texto: botones con nombre y atajo del sistema. */
+.format-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin: 0 0 10px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.format-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--fg2); font-size: 13px; white-space: nowrap; cursor: pointer; }
+.format-btn:hover, .format-btn[aria-expanded="true"] { background: var(--hover); color: var(--fg); border-color: var(--line); }
+.format-btn kbd { padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 11px; }
+.format-btn kbd::before { content: "· "; }
+.format-sep { width: 1px; align-self: stretch; margin: 3px 4px; background: var(--line); }
+.format-menu-wrap { position: relative; }
+.format-menu { position: absolute; top: calc(100% + 5px); left: 0; z-index: 20; min-width: 154px; display: flex; flex-direction: column; padding: 4px; background: var(--raised); border: 1px solid var(--line2); border-radius: 8px; box-shadow: var(--shadow); }
+.format-menu button { padding: 6px 10px; border: 0; border-radius: 5px; background: none; color: var(--fg); font-size: 13px; text-align: start; cursor: pointer; }
+.format-menu button:hover, .format-menu button:focus-visible { background: var(--hover); }
+.note-layout.clean .format-bar { display: none; }
 
 /* Editor */
 .cm-editor { font-size: 16px; line-height: 1.75; background: transparent; color: var(--fg); }
@@ -332,10 +346,14 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .cm-placeholder { color: var(--muted) !important; }
 .tok-h1 { font-size: 1.6em; font-weight: 600; line-height: 1.3; letter-spacing: 0; } .tok-h2 { font-size: 1.3em; font-weight: 600; letter-spacing: 0; } .tok-h3 { font-size: 1.12em; font-weight: 600; } .tok-h4 { font-weight: 650; }
 .tok-link, .tok-url { color: var(--accent); } .tok-code { font-size: .88em; background: var(--raised); border-radius: 4px; }
-.tok-quote { color: var(--fg2); font-style: italic; } .tok-mark { color: var(--muted); }
+.tok-quote { color: var(--fg2); font-style: italic; } .tok-mark { color: var(--muted); opacity: .78; }
 .cm-wikilink { color: var(--accent); background: var(--accent-soft); border-radius: 4px; padding: 0 2px; }
 .cm-hashtag { color: var(--good); }
 .cm-task-done { color: var(--muted); text-decoration: line-through; }
+.cm-task-widget { display: inline-flex; align-items: center; vertical-align: middle; margin-inline-end: 5px; }
+.cm-task-box { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
+.cm-list-bullet { display: inline-block; min-width: 1.05em; color: var(--muted); }
+.cm-quote-line { border-inline-start: 3px solid var(--line2); padding-inline-start: 12px !important; color: var(--fg2); }
 .cm-tooltip { background: var(--raised) !important; border: 1px solid var(--line2) !important; border-radius: 6px; box-shadow: var(--shadow); overflow: hidden; color: var(--fg); }
 .cm-tooltip.cm-tooltip-autocomplete > ul { font-family: var(--sans) !important; font-size: 13.5px; min-width: 240px; max-height: 290px !important; }
 .cm-tooltip-autocomplete ul li { display: flex !important; justify-content: space-between; align-items: center; gap: 16px; padding: 6px 12px !important; }
@@ -650,6 +668,8 @@ button.subtle:hover { color: var(--fg); background: var(--hover); }
   .note-head .save { margin-left: auto; font-size: 12px; color: var(--muted); }
   .note-status { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; color: var(--fg2); }
   .editor .cm-editor { min-height: 40vh; }
+  .format-bar { flex-wrap: nowrap; overflow-x: auto; }
+  .format-btn { flex: none; }
 }
 @media (max-width: 720px) { .pills .pill { justify-content: flex-start; } }
 @media (max-width: 720px) {
