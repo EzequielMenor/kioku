@@ -174,15 +174,21 @@ struct MiniFace: NSViewRepresentable {
     let theme: String
     let appearance: String
     let animation: Bool
+    /// Forma y color del bot de pelo y de dónde cargarlo: sin ellos, el Clásico se vería con su PNG (la esfera azul),
+    /// que no encaja con el que el usuario eligió.
+    var paths: KiokuPaths? = nil
+    var furShape = "sphere"
+    var furColor = "#1183FF"
     func makeNSView(context: Context) -> KioView {
         let v = KioView(face: Face(spec: spec, theme: theme, reducedMotion: Appearance.reduceMotion))
         v.charSize = 24
         v.watches = false
+        if let paths { v.fur = FurFace(paths: paths) }
         return v
     }
     func updateNSView(_ v: KioView, context: Context) {
         v.face.theme = theme
-        v.setAppearance(appearance, animation: animation)
+        v.setAppearance(appearance, animation: animation, furShape: furShape, furColor: furColor)
         v.setState(state, activity: activity)
         v.wake()
     }

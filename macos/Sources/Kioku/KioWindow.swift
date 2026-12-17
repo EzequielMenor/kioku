@@ -650,7 +650,12 @@ enum KioPainter {
 /// La vista de Kio: dibuja, recibe solo los clics sobre su cuerpo y gestiona clic, arrastre y clic derecho.
 final class KioView: NSView {
     let face: Face
-    var charSize: Double = Geometry.char
+    var charSize: Double = Geometry.char { didSet { if charSize != oldValue { layoutFur() } } }
+    /// El bot 3D del Clásico (solo el Kio flotante lo usa; las caras pequeñas de la cabecera siguen con el PNG).
+    var fur: FurFace? {
+        didSet { fur?.onLive = { [weak self] _ in self?.needsDisplay = true } }
+    }
+    private var furConfig = FurFace.Config()
     var onClick: () -> Void = {}
     var onRightClick: () -> Void = {}
     var onDragStart: () -> Void = {}
@@ -690,18 +695,46 @@ final class KioView: NSView {
         apply()
     }
 
-    func setAppearance(_ appearance: String, animation: Bool) {
+    func setAppearance(_ appearance: String, animation: Bool, furShape: String = "sphere", furColor: String = "#1183FF") {
         let reduced = !animation || Appearance.reduceMotion
-        guard face.appearance != appearance || face.reducedMotion != reduced else { return }
-        face.appearance = appearance
-        face.reducedMotion = reduced
-        needsDisplay = true
-        wake()
+        furConfig = FurFace.Config(appearance: appearance, animation: animation, shape: furShape, color: furColor, theme: face.theme)
+        if face.appearance != appearance || face.reducedMotion != reduced {
+            face.appearance = appearance
+            face.reducedMotion = reduced
+            needsDisplay = true
+            wake()
+        }
+        syncFur()
     }
 
+    /// El bot 3D solo existe mientras el diseño es el Clásico, Kio se ve y hay quien lo aloje; si no, se libera.
+    private func syncFur() {
+        guard let fur else { return }
+        if face.usesFur, seen {
+            fur.attach(to: self, frame: furFrame)
+            fur.configure(furConfig)
+            fur.set(base.state, activity: asleep ? "doze" : base.activity)
+        } else {
+            fur.detach()
+            needsDisplay = true
+        }
+    }
+
+    /// Cambió el tema del sistema: la página pinta con la paleta del tema.
+    func refreshFur() {
+        furConfig.theme = face.theme
+        if face.usesFur { fur?.configure(furConfig) }
+    }
+
+    private var furFrame: NSRect { let p = Geometry.pad(charSize); return NSRect(x: p, y: p, width: charSize, height: charSize) }
+    private func layoutFur() { if let fur, fur.web.superview === self { fur.web.frame = furFrame } }
+    private var furLive: Bool { face.usesFur && (fur?.live ?? false) }
+    private var asleep: Bool { watches && base.state == "idle" && KioView.now - lastUse > Self.dozeAfter }
+
     private func apply() {
-        let asleep = watches && base.state == "idle" && KioView.now - lastUse > Self.dozeAfter
-        if face.set(base.state, activity: asleep ? "doze" : base.activity, t: KioView.now) { wake() }
+        let sleeping = asleep
+        if face.set(base.state, activity: sleeping ? "doze" : base.activity, t: KioView.now) { wake() }
+        if furLive || fur?.web.superview === self { fur?.set(base.state, activity: sleeping ? "doze" : base.activity) }
     }
 
     /// Alguien le hace caso: se despierta.
@@ -715,15 +748,16 @@ final class KioView: NSView {
         if d < charSize * 0.6 { stir() }
         let target = focus() ?? (d < reach ? mouse : nil)
         face.interest = offering ? 1 : d < charSize * 0.55 && face.gesture == nil ? 0.6 : 0
-        guard let t = target, face.gesture != "doze" else { face.gaze = nil; return }
+        guard let t = target, face.gesture != "doze" else { face.gaze = nil; fur?.look(nil, interest: face.interest); return }
         let dx = t.x - c.x, dy = t.y - c.y, n = max(charSize * 1.2, hypot(dx, dy))
         face.gaze = (dx / n, -dy / n)
+        fur?.look(face.gaze, interest: face.interest)
     }
 
     /// Repinta con la cadencia del estado; tras un cambio sigue un momento aunque esté quieto (para la transición).
     func wake() {
         awakeUntil = KioView.now + 1.2
-        if seen { schedule() }
+        if seen { schedule(); fur?.pause(false) }
     }
 
     /// Con la ventana cerrada, oculta o tapada del todo no se pinta nada; al volver a verse, sigue.
@@ -734,9 +768,13 @@ final class KioView: NSView {
         if let w = watching { NotificationCenter.default.removeObserver(w); watching = nil }
         guard let window else { stop(); return }
         watching = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { guard let self else { return }; if self.seen { self.wake() } else { self.stop() } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.seen { self.wake(); self.syncFur() } else { self.stop(); self.fur?.detach(); self.needsDisplay = true }
+            }
         }
         wake()
+        syncFur()
     }
 
     private func schedule() {
@@ -749,15 +787,15 @@ final class KioView: NSView {
     @objc private func tick() {
         look()
         apply()
-        needsDisplay = true
+        if !furLive { needsDisplay = true }
         if !face.animated && KioView.now > awakeUntil { timer?.invalidate(); timer = nil; return }
         if let t = timer, abs(t.timeInterval - face.interval) > 0.001 { schedule() }
     }
 
-    func stop() { timer?.invalidate(); timer = nil }
+    func stop() { timer?.invalidate(); timer = nil; fur?.pause(true) }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard !furLive, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let p = Geometry.pad(charSize)
         ctx.translateBy(x: p, y: p)
         KioPainter.draw(face.frame(size: charSize, t: KioView.now), in: ctx)
@@ -856,6 +894,7 @@ final class KioController {
     init(model: AppModel, spec: CharacterSpec) {
         self.model = model
         let kioView = KioView(face: Face(spec: spec, theme: Appearance.theme, reducedMotion: Appearance.reduceMotion))
+        kioView.fur = FurFace(paths: model.paths)
         let b = Geometry.box(Geometry.charSize(model.store.companion.size))
         let kioPanel = FloatingPanel(size: NSSize(width: b, height: b))
         kioPanel.contentView = kioView
@@ -892,6 +931,7 @@ final class KioController {
             Task { @MainActor in
                 guard let self else { return }
                 self.view.face.theme = Appearance.theme
+                self.view.refreshFur()
                 self.view.wake()
             }
         }
@@ -962,7 +1002,7 @@ final class KioController {
     func update() {
         let s = model.store
         let show = s.companion.mode != "hidden" && !s.companion.webForeground
-        view.setAppearance(s.companion.appearance, animation: s.companion.animation)
+        view.setAppearance(s.companion.appearance, animation: s.companion.animation, furShape: s.companion.furShape, furColor: s.companion.furColor)
         view.setState(s.faceState, activity: s.agent.activity)
         view.toolTip = s.connected ? "\(KioText.name) · \(model.statusText)" : "\(KioText.name) · sin conexión con Kioku (se reconecta solo)"
         place()

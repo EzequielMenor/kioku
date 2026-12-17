@@ -32,6 +32,9 @@ public struct CompanionView: Equatable {
     public var appearance = "classic"
     public var animation = true
     public var size = "medium"
+    /// Forma y color del bot de pelo (el Clásico).
+    public var furShape = "sphere"
+    public var furColor = "#1183FF"
     public var conversation = ""
     public var overlay: (x: Int, y: Int)? = nil
     public var quiet = false
@@ -43,6 +46,8 @@ public struct CompanionView: Equatable {
         appearance = j["appearance"].string ?? "classic"
         animation = j["animation"].isNull || j["animation"].bool
         size = j["size"].string ?? "medium"
+        furShape = j["furShape"].string ?? "sphere"
+        furColor = j["furColor"].string ?? "#1183FF"
         conversation = j["conversation"].string ?? ""
         if let x = j["overlay"]["x"].int, let y = j["overlay"]["y"].int { overlay = (x, y) }
         quiet = j["quiet"].bool
@@ -51,7 +56,7 @@ public struct CompanionView: Equatable {
     }
     public static func == (a: CompanionView, b: CompanionView) -> Bool {
         a.mode == b.mode && a.appearance == b.appearance && a.animation == b.animation && a.size == b.size
-            && a.conversation == b.conversation && a.overlay?.x == b.overlay?.x && a.overlay?.y == b.overlay?.y
+            && a.furShape == b.furShape && a.furColor == b.furColor && a.conversation == b.conversation && a.overlay?.x == b.overlay?.x && a.overlay?.y == b.overlay?.y
             && a.quiet == b.quiet && a.focusSession == b.focusSession && a.webForeground == b.webForeground
     }
 }

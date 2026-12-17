@@ -9,8 +9,20 @@ const out = path.join(root, "dist", "web");
 mkdirSync(out, { recursive: true });
 
 const watch = process.argv.includes("--dev");
+// El Kio «Clásico» (bot 3D de pelo, web/src/bot-fury.ts) lleva three.js (~600 KB). Va en su propio fichero,
+// dist/web/bot-fury.js, que companion-face.ts pide con `import()` la primera vez que hace falta: la app no lo
+// descarga hasta entonces. Aquí el import se deja tal cual, apuntando a ese fichero.
+const furSeparate = {
+  name: "bot-fury-aparte",
+  setup(b) { b.onResolve({ filter: /(^|\/)bot-fury\.ts$/ }, () => ({ path: "/bot-fury.js", external: true })); },
+};
 await build({
-  entryPoints: { app: path.join(root, "web/src/app.tsx"), quick: path.join(root, "web/src/quick.tsx") },
+  entryPoints: {
+    app: path.join(root, "web/src/app.tsx"),
+    quick: path.join(root, "web/src/quick.tsx"),
+    // Kio flotante de la app de Mac (WKWebView transparente), ver web/src/kio-float.ts
+    "kio-float": path.join(root, "web/src/kio-float.ts"),
+  },
   outdir: out,
   bundle: true,
   minify: !watch,
@@ -20,9 +32,21 @@ await build({
   jsx: "automatic",
   jsxImportSource: "preact",
   legalComments: "none",
+  plugins: [furSeparate],
   logLevel: "info",
 });
-for (const f of ["index.html", "quick.html", "manifest.webmanifest"]) copyFileSync(path.join(root, "web", f), path.join(out, f));
+await build({
+  entryPoints: { "bot-fury": path.join(root, "web/src/bot-fury.ts") },
+  outdir: out,
+  bundle: true,
+  minify: !watch,
+  sourcemap: watch ? "inline" : false,
+  target: ["chrome120"],
+  format: "esm",
+  legalComments: "none",
+  logLevel: "info",
+});
+for (const f of ["index.html", "quick.html", "kio-float.html", "manifest.webmanifest"]) copyFileSync(path.join(root, "web", f), path.join(out, f));
 cpSync(path.join(root, "web", "icons"), path.join(out, "icons"), { recursive: true });
 // Service worker: el id del build (hash de lo que cambia entre versiones) nombra su caché de shell,
 // de modo que cada despliegue estrena caché y borra la anterior al activarse.
@@ -36,10 +60,11 @@ const listing = (dir, prefix) => {
   return files.sort();
 };
 const iconFiles = listing("icons", "/icons/");
-const precache = ["/", "/index.html", "/app.js", "/app.css", "/manifest.webmanifest", ...iconFiles];
+const precache = ["/", "/index.html", "/app.js", "/bot-fury.js", "/app.css", "/manifest.webmanifest", ...iconFiles];
 const buildId = createHash("sha256")
   .update([
     "app.js",
+    "bot-fury.js",
     "app.css",
     "index.html",
     ...iconFiles.map((f) => f.slice(1)),
@@ -57,4 +82,4 @@ await build({
   logLevel: "warning",
 });
 const size = (f) => (statSync(path.join(out, f)).size / 1024).toFixed(0) + " KB";
-console.log(`dist/web listo → app.js ${size("app.js")}, quick.js ${size("quick.js")}, sw.js (build ${buildId})`);
+console.log(`dist/web listo → app.js ${size("app.js")}, bot-fury.js ${size("bot-fury.js")}, quick.js ${size("quick.js")}, sw.js (build ${buildId})`);

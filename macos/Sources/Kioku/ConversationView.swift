@@ -103,7 +103,8 @@ struct ConversationView: View {
     private var header: some View {
         HStack(spacing: 7) {
             MiniFace(spec: spec, state: s.faceState, activity: s.agent.activity, theme: scheme == .dark ? "dark" : "light",
-                     appearance: s.companion.appearance, animation: s.companion.animation)
+                     appearance: s.companion.appearance, animation: s.companion.animation,
+                     paths: model.paths, furShape: s.companion.furShape, furColor: s.companion.furColor)
                 .frame(width: Geometry.box(24), height: Geometry.box(24)).allowsHitTesting(false).accessibilityHidden(true)
             Text(KioText.name).font(.system(size: 14, weight: .bold))
             Text(model.statusText).font(.system(size: 12)).foregroundColor(pal.muted).lineLimit(1).truncationMode(.middle)

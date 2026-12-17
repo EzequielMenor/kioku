@@ -8,13 +8,13 @@
 .kio-customization-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin: 12px 0 16px; }
 .kio-animate, .kio-preview-state, .kio-size { display: flex; align-items: center; gap: 8px; }
 .kio-designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--kio-card-min, 140px), 100%), 1fr)); gap: 10px; min-width: 0; border: 0; margin: 0; padding: 0; }
-.kio-design { position: relative; display: grid; place-items: center; gap: 6px; min-height: 132px; padding: 12px 8px 10px; cursor: pointer; border: 1px solid var(--line); border-radius: 10px; background: radial-gradient(ellipse at 50% 34%, var(--surface), var(--raised) 82%); }
-.kio-design input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
-.kio-design:hover { background: var(--hover); border-color: var(--line2); }
-.kio-design:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
-.kio-design:has(:checked)::after { content: ""; position: absolute; inset: 9px 9px auto auto; width: 7px; height: 4px; border: solid var(--accent); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
-.kio-design:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.kio-design span { font-size: 13px; font-weight: 600; }
+.kio-design, .kio-shape { position: relative; display: grid; place-items: center; gap: 6px; min-height: 132px; padding: 12px 8px 10px; cursor: pointer; border: 1px solid var(--line); border-radius: 10px; background: radial-gradient(ellipse at 50% 34%, var(--surface), var(--raised) 82%); }
+.kio-design input, .kio-shape input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.kio-design:hover, .kio-shape:hover { background: var(--hover); border-color: var(--line2); }
+.kio-design:has(:checked), .kio-shape:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.kio-design:has(:checked)::after, .kio-shape:has(:checked)::after { content: ""; position: absolute; inset: 9px 9px auto auto; width: 7px; height: 4px; border: solid var(--accent); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+.kio-design:has(:focus-visible), .kio-shape:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.kio-design span, .kio-shape span { font-size: 13px; font-weight: 600; }
 .kio.quiet:not(.open) .kio-button { opacity: .55; filter: none; }
 .kio.quiet:not(.open) .kio-button:hover { opacity: 1; }
 
@@ -124,3 +124,15 @@
 .kio-mem-actions button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .kio-mem-edit form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
 .kio-mem-edit input { flex: 1; min-width: 200px; }
+
+/* Formas y colores del Clásico (bot 3D de pelo) */
+.kio-fur { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+.kio-fur h3 { margin: 0; font-size: 15px; }
+.kio-fur-colors { display: flex; flex-wrap: wrap; gap: 8px; border: 0; margin: 0; padding: 0; }
+.kio-swatch { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; cursor: pointer; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--raised); }
+.kio-swatch input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.kio-swatch i { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .25); background: conic-gradient(#f55, #fc5, #5d7, #5cf, #86f, #f5c, #f55); }
+.kio-swatch i.on { background-image: none; }
+.kio-swatch:hover { background: var(--hover); border-color: var(--line2); }
+.kio-swatch:has(:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.kio-swatch:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }

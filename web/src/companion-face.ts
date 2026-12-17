@@ -12,6 +12,7 @@ import {
   type KioEffect,
   type KioIdleStyle,
 } from "../../src/assistant/kio-appearance.ts";
+import type { FurBot } from "./bot-fury.ts";
 
 export type FaceState = keyof typeof spec.states;
 export type Palette = { accent: string; ink: string; good: string; bad: string; warn: string; muted: string; paper: string };
@@ -297,10 +298,26 @@ function getIcon(id: KioAppearance, onReady: () => void): IconEntry | null {
   return entry;
 }
 
-export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; reducedMotion?: boolean; appearance?: KioAppearance; preview?: boolean }): Face {
+// Las apariencias con `fur` (el Clásico) se pintan en vivo con el bot 3D de pelo. Lleva three.js, así que es un
+// fichero aparte (`dist/web/bot-fury.js`, ver scripts/build-web.mjs) que solo se pide la primera vez que hace falta.
+let furModule: Promise<typeof import("./bot-fury.ts")> | null = null;
+function loadFur(): Promise<typeof import("./bot-fury.ts")> {
+  furModule ??= import("./bot-fury.ts").catch((e: unknown) => { furModule = null; throw e; });
+  return furModule;
+}
+
+/** ¿Hay bot 3D en este navegador? (WebGL por GPU y el fichero cargable). Para decidir si se ofrecen sus formas y colores. */
+export function furSupported(): Promise<boolean> {
+  if (typeof document === "undefined") return Promise.resolve(false);
+  return loadFur().then((m) => m.warmFur(), () => false);
+}
+
+/** `fur`: forma y color elegidos para el bot de pelo; solo cuentan en los diseños que lo usan (el Clásico). */
+export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; reducedMotion?: boolean; appearance?: KioAppearance; preview?: boolean; fur?: { shape?: string; color?: string } }): Face {
   const ctx = canvas.getContext("2d")!;
   const appearanceId: KioAppearance = isKioAppearance(o.appearance) ? o.appearance : DEFAULT_KIO_APPEARANCE;
   const design = KIO_DESIGNS[appearanceId];
+  const furConfig = design.fur ? { ...design.fur, ...(o.fur?.shape ? { shape: o.fur.shape } : {}), ...(o.fur?.color ? { color: o.fur.color } : {}) } : undefined;
   let state: FaceState = "idle";
   let gesture: string | null = null;
   let gaze: [number, number] | null = null;
@@ -322,6 +339,33 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
   const iconEntry = getIcon(appearanceId, () => {
     if (!disposed) draw();
   });
+
+  // Bot 3D en vivo (si la apariencia lo pide y hay WebGL). Hasta que llega, o si falla, se usa el PNG. No se mira
+  // `disposed` al crearlo: `stop()` también se llama al ocultar la pestaña y el mismo Face sigue vivo al volver.
+  let bot: FurBot | null = null;
+  let frameDt = 0;
+  // `data-render` dice cómo se está pintando: «png» (carga o sin WebGL) o «fur» (el bot 3D en vivo).
+  if (furConfig) canvas.dataset.render = "png"; else delete canvas.dataset.render;
+  if (furConfig && typeof document !== "undefined") {
+    void loadFur().then(async (m) => {
+      if (!(await m.warmFur(furConfig.shape))) return; // sin GPU de verdad: se queda con el PNG
+      bot = m.createFurBot({ ...furConfig, still: !!o.reducedMotion });
+      if (bot && !disposed) draw();
+    }).catch(() => { /* sin el fichero o sin WebGL se queda con el PNG */ });
+  }
+
+  /** Un fotograma del bot 3D con la mirada y los ojos que pide el estado; null si no hay bot o ya no hay WebGL. */
+  function furFrame(S: number, t: number, sp: StateSpec, curPose: Pose): CanvasImageSource | null {
+    if (!bot) return null;
+    // Sin el vistazo lento de reposo del dibujo vectorial: mantendría la cabeza en movimiento continuo y obligaría a
+    // repintar la escena 3D todo el rato. En reposo solo se repinta cuando parpadea o cuando algo la mueve.
+    let lx = curPose.lookX, ly = curPose.lookY;
+    if (!o.reducedMotion) [lx, ly] = eyeMotion(sp.motion, t, [lx, ly]) ?? [lx, ly];
+    // Los ojos están pintados en el pelo: no pueden ser un arco, así que «contento» (arc) se queda en ojos entornados.
+    bot.pose({ x: lx, y: ly, open: curPose.arc > 0.5 ? 0.3 : curPose.open, blinks: sp.blink });
+    bot.tick(o.reducedMotion ? 10 : frameDt); // quieto: los muelles saltan ya a su sitio
+    return bot.frame(S * 0.94);
+  }
 
   function roundRect(x: number, y: number, w: number, h: number, r: number): void {
     const rr = Math.min(r, w / 2, h / 2);
@@ -935,7 +979,8 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     }
   }
 
-  function drawIllustrated(S: number, t: number, pal: Palette, sp: StateSpec, curPose: Pose, img: HTMLImageElement): void {
+  /** `live`: `img` es el bot 3D en vivo, que ya vuelve la cabeza hacia donde mira (no hace falta ladear toda la imagen). */
+  function drawIllustrated(S: number, t: number, pal: Palette, sp: StateSpec, curPose: Pose, img: CanvasImageSource, live = false): void {
     const glowHex = design.glow ?? design.accent ?? pal.accent;
     const glowRgb = hex(glowHex);
     const idleStyle: KioIdleStyle = design.idleStyle ?? "bounce";
@@ -963,9 +1008,11 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     // Reactividad al cursor/escritura cuando está libre.
     let gazeDx = 0, gazeDy = 0, gazeRot = 0, perk = 1;
     if (!reduced && !gesture && (state === "idle" || state === "listening" || state === "awaiting_confirmation")) {
-      gazeDx = curPose.lookX * 0.034;
-      gazeDy = curPose.lookY * 0.024;
-      gazeRot = curPose.lookX * 0.075;
+      if (!live) {
+        gazeDx = curPose.lookX * 0.034;
+        gazeDy = curPose.lookY * 0.024;
+        gazeRot = curPose.lookX * 0.075;
+      }
       if (state === "idle") perk = 1 + 0.04 * interest;
     }
 
@@ -1026,6 +1073,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     ctx.translate(cx, cy);
     ctx.rotate(im.rot + gazeRot);
     ctx.scale((im.sx + slimeWobble) * perk * expandScale, (im.sy - slimeWobble) * perk * expandScale);
+    if (live) ctx.imageSmoothingQuality = "high"; // el fotograma 3D se reduce desde 64–256 px
     ctx.drawImage(img, -iconBox / 2, -iconBox / 2, iconBox, iconBox);
 
     // Reflejo diagonal suave en reposo para estilos "glint".
@@ -1191,6 +1239,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     }
     const dt = last ? Math.min(0.1, Math.max(0, t - last)) : 0;
     last = t;
+    frameDt = dt;
     const targetSpread = design.expand ? EXPANSION[state] ?? 0.9 : 1;
     spread = !pose || o.reducedMotion ? targetSpread : spread + (targetSpread - spread) * (1 - Math.exp(-spec.ease * dt));
     if (!pose || o.reducedMotion) pose = target;
@@ -1206,7 +1255,10 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, S, S);
-    if (iconEntry?.ready) drawIllustrated(S, t, pal, sp, pose, iconEntry.img);
+    const live = furFrame(S, t, sp, pose);
+    if (furConfig) { const how = live ? "fur" : "png"; if (canvas.dataset.render !== how) canvas.dataset.render = how; }
+    if (live) drawIllustrated(S, t, pal, sp, pose, live, true);
+    else if (iconEntry?.ready) drawIllustrated(S, t, pal, sp, pose, iconEntry.img);
     else drawVector(S, t, pal, sp, pose);
   }
 
@@ -1215,7 +1267,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
   let wait = 0;
   const idleGap = () => {
     if (state === "quiet") return 400;
-    if (!settled || blinkAt >= 0) return 0;
+    if (!settled || blinkAt >= 0 || bot?.busy) return 0;
     if (gesture === "doze" || lastBurstActive) return 33;
     if (state === "idle") return 55;
     return 0;

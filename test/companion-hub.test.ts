@@ -178,6 +178,38 @@ test("apariencia de Kio: código válido, tamaño, animación y modo se guardan 
   } finally { await s.done(); }
 });
 
+test("forma y color del bot de pelo: valores válidos, guardados en mayúsculas y rechazo del resto", async () => {
+  const s = await setup();
+  try {
+    const route = "/api/assistant/companion";
+    const original = (await s.call("GET", route)).json;
+    assert.deepEqual([original.furShape, original.furColor], ["sphere", "#1183FF"]);
+    const ok = await s.call("POST", route, { furShape: "clover", furColor: "#ff329e" });
+    assert.equal(ok.status, 200);
+    assert.deepEqual([ok.json.furShape, ok.json.furColor], ["clover", "#FF329E"]);
+    for (const patch of [{ furShape: "cube" }, { furShape: "constructor" }, { furColor: "rojo" }, { furColor: "#fff" }, { furColor: "url(x)" }, { furColor: 3 }]) {
+      assert.equal((await s.call("POST", route, patch)).status, 400, JSON.stringify(patch));
+    }
+    const saved = JSON.parse((await s.j.vault.readInternal("companion.json"))!);
+    assert.deepEqual([saved.furShape, saved.furColor], ["clover", "#FF329E"]);
+    assert.deepEqual((await s.call("GET", route)).json.furShape, "clover", "los rechazos no cambian lo guardado");
+  } finally { await s.done(); }
+});
+
+test("el móvil ve cómo dibujar a Kio (diseño, forma y color) y nada más del compañero", async () => {
+  const s = await setup();
+  try {
+    const { loadOrCreateMobileKey } = await import("../src/server/key.ts");
+    const mob = s.as(loadOrCreateMobileKey(s.root));
+    await s.call("POST", "/api/assistant/companion", { appearance: "classic", furShape: "clover", furColor: "#a9aeb6", mode: "focus", overlay: { x: 10, y: 20 } });
+    const look = await mob("GET", "/api/kio-look");
+    assert.equal(look.status, 200);
+    assert.deepEqual(look.json, { appearance: "classic", animation: true, size: "medium", furShape: "clover", furColor: "#A9AEB6" });
+    assert.equal((await mob("POST", "/api/kio-look", { furShape: "pill" })).status, 403, "el móvil no lo cambia");
+    assert.equal((await s.call("GET", "/api/kio-look")).json.furShape, "clover");
+  } finally { await s.done(); }
+});
+
 test("contexto de la vista: viaja solo la ruta validada; lo excluido del asistente no se menciona", async () => {
   let seen: AskInput | null = null;
   const engine: AssistantEngine = { available: async () => ({ ok: true }), ask: async (i) => { seen = i; return { answer: "ok" }; } };

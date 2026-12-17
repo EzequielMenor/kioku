@@ -33,23 +33,29 @@ const STATE_TEXT: Record<FaceState, string> = {
   awaiting_confirmation: "Espera tu decisión", success: "Hecho", error: "Algo falló", quiet: "En concentración",
 };
 
+/** Forma y color del bot de pelo según los ajustes (compartidos o locales). */
+export const furOf = (o: { furShape?: string; furColor?: string }) => ({ shape: o.furShape, color: o.furColor });
+
 /** El personaje. Se anima solo mientras está a la vista y respeta «reducir movimiento». */
 const DOZE_MS = 45_000;
 
 /** `watches`: sigue el cursor y se duerme (el Kio flotante; los de las cabeceras, no). */
-export function KioFace({ state, size, activity = null, watches = false, appearance = DEFAULT_KIO_APPEARANCE, animation = true, preview = false }: {
+export function KioFace({ state, size, activity = null, watches = false, appearance = DEFAULT_KIO_APPEARANCE, animation = true, preview = false, fur }: {
   state: FaceState; size: number; activity?: string | null; watches?: boolean; appearance?: KioAppearance; animation?: boolean; preview?: boolean;
+  /** Forma y color del bot de pelo (el Clásico); los demás diseños lo ignoran. */
+  fur?: { shape?: string; color?: string };
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const face = useRef<Face | null>(null);
   const [asleep, setAsleep] = useState(false);
+  const furShape = fur?.shape, furColor = fur?.color;
   const pose = useRef({ state, activity });
   pose.current = { state, activity: asleep && state === "idle" ? "doze" : activity };
   useEffect(() => {
     const preference = matchMedia("(prefers-reduced-motion: reduce)");
     const reset = () => {
       face.current?.stop();
-      const f = createFace(ref.current!, { palette: themePalette, reducedMotion: !animation || preference.matches, appearance, preview });
+      const f = createFace(ref.current!, { palette: themePalette, reducedMotion: !animation || preference.matches, appearance, preview, fur: { shape: furShape, color: furColor } });
       face.current = f;
       f.set(pose.current.state, pose.current.activity);
       if (!document.hidden) f.start();
@@ -63,7 +69,7 @@ export function KioFace({ state, size, activity = null, watches = false, appeara
       preference.removeEventListener("change", reset);
       face.current?.stop();
     };
-  }, [appearance, animation, preview]);
+  }, [appearance, animation, preview, furShape, furColor]);
   // Dormido tras un rato sin que nadie le haga caso; cualquier cosa cerca o un cambio de estado lo despierta.
   useEffect(() => { face.current?.set(pose.current.state, pose.current.activity); }, [state, activity, asleep]);
   useEffect(() => { face.current?.draw(); }, [size]);
@@ -177,7 +183,7 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
       {peek && <button class="kio-peek" onClick={() => setOpen(true)}>{label}</button>}
       <button class="kio-button" aria-label={`${CHARACTER_NAME}, tu compañero: ${label}. ${open ? "Cerrar" : "Abrir"} el panel`} aria-expanded={open} {...dropKio} title={`${CHARACTER_NAME} · ${label}  (.)`} onClick={() => setOpen(!open)}>
         <KioFace state={fs} size={faceSize} activity={s.agent.activity}
-          appearance={s.companion.appearance} animation={s.companion.animation} watches />
+          appearance={s.companion.appearance} animation={s.companion.animation} fur={furOf(s.companion)} watches />
       </button>
     </div>
   );

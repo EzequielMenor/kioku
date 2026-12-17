@@ -3,7 +3,8 @@
     "label": "Clásico",
     "glow": "#6BA3FF",
     "idleStyle": "bounce",
-    "effect": "wink"
+    "effect": "wink",
+    "fur": { "shape": "sphere", "color": "#1183FF" }
   },
   "robot": {
     "label": "Robot",

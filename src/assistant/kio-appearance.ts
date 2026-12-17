@@ -31,12 +31,37 @@ export interface KioDesign {
   hideBody?: boolean;
   eyes?: { w?: number; h?: number; y?: number; gap?: number; brow?: string; art?: KioDecal[]; iris?: KioDecal[] };
   expand?: boolean;
+  /**
+   * Solo web: en vez del PNG, se pinta en vivo el bot 3D de pelo (`web/src/bot-fury.ts`). `shape` es una de las formas
+   * de `FURY_SHAPES` y `color` cualquier color CSS. El PNG sigue haciendo falta: es lo que se ve mientras carga o sin
+   * WebGL, y lo único que usan el Mac y Linux.
+   */
+  fur?: { shape?: string; color?: string };
   behind?: KioDecal[];
   details?: KioDecal[];
   signals?: KioDecal[];
 }
 
 export const KIO_DESIGNS = designs as Record<KioAppearance, KioDesign>;
+
+// ── El bot de pelo (Clásico): formas y colores que se pueden elegir ───────────────────────────────────────────────
+// Viven aquí y no en `web/src/bot-fury.ts` para que el daemon valide la elección sin cargar three.js.
+export const FURY_SHAPES = ["sphere", "dodeca", "icosa", "squircle", "pill", "arch", "drop", "triangle", "cloud", "clover"] as const;
+export type FuryShape = (typeof FURY_SHAPES)[number];
+export const FURY_SHAPE_LABELS: Record<FuryShape, string> = {
+  sphere: "Esfera", dodeca: "Dodecaedro", icosa: "Icosaedro", squircle: "Cojín", pill: "Píldora",
+  arch: "Arco", drop: "Gota", triangle: "Triángulo", cloud: "Nube", clover: "Trébol",
+};
+/** Gris de gato y luego la paleta de StackD. */
+export const FURY_COLORS = ["#A9AEB6", "#04CA73", "#1183FF", "#FE9903", "#01BCA7", "#FF329E"] as const;
+export const FURY_COLOR_LABELS: Record<(typeof FURY_COLORS)[number], string> = {
+  "#A9AEB6": "Gris", "#04CA73": "Verde", "#1183FF": "Azul", "#FE9903": "Naranja", "#01BCA7": "Turquesa", "#FF329E": "Rosa",
+};
+export const DEFAULT_FURY_SHAPE: FuryShape = "sphere";
+export const DEFAULT_FURY_COLOR = "#1183FF";
+export const isFuryShape = (v: unknown): v is FuryShape => typeof v === "string" && (FURY_SHAPES as readonly string[]).includes(v);
+/** Color elegido: `#RRGGBB` (el selector de color del navegador lo da así). */
+export const isFuryColor = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
 
 export type KioSize = "small" | "medium" | "large" | "xlarge";
 export const DEFAULT_KIO_SIZE: KioSize = "medium";

@@ -118,6 +118,18 @@ final class FaceTests: XCTestCase {
         XCTAssertEqual(face.frame(size: 64, t: 3).eyes.map(\.cx), staticFrame.eyes.map(\.cx))
     }
 
+    func testOnlyTheClassicUsesTheFurBot() throws {
+        let designs = repoRoot.appendingPathComponent("src/assistant/kio-appearances.json")
+        let face = Face(spec: try CharacterSpec(contentsOf: characterURL, designsAt: designs), random: { 0.5 })
+        XCTAssertTrue(face.usesFur, "el Clásico se pinta con el bot 3D (Kio flotante y web)")
+        for other in ["robot", "star", "owl", "dragon", "cat"] {
+            face.appearance = other
+            XCTAssertFalse(face.usesFur, other)
+        }
+        face.appearance = "no-existe"
+        XCTAssertFalse(face.usesFur)
+    }
+
     func testDesignedEyesVaryAcrossSkinsAndKeepTheirGaze() throws {
         let designs = repoRoot.appendingPathComponent("src/assistant/kio-appearances.json")
         let face = Face(spec: try CharacterSpec(contentsOf: characterURL, designsAt: designs), random: { 0.5 })
@@ -274,6 +286,10 @@ final class StreamTests: XCTestCase {
     func testCompanionViewDecodesSizeWithMediumFallback() {
         XCTAssertEqual(CompanionView(JSON.parse(#"{"size":"xlarge"}"#)!).size, "xlarge")
         XCTAssertEqual(CompanionView(JSON.parse(#"{}"#)!).size, "medium")
+        let fur = CompanionView(JSON.parse(##"{"furShape":"clover","furColor":"#FF329E"}"##)!)
+        XCTAssertEqual([fur.furShape, fur.furColor], ["clover", "#FF329E"])
+        XCTAssertEqual([CompanionView().furShape, CompanionView().furColor], ["sphere", "#1183FF"], "sin elegir, la esfera azul")
+        XCTAssertNotEqual(fur, CompanionView(), "cambiar la forma o el color cuenta como cambio")
     }
 
     func testOllamaModelMatching() {

@@ -17,8 +17,9 @@ export async function until<T>(fn: () => Promise<T> | T, what: string, ms = 8000
   }
 }
 
-export async function launch(profile: string) {
-  const proc: ChildProcess = spawn(CHROMIUM, ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
+/** `gpu`: deja a Chromium usar la GPU (por defecto no, y entonces no hay WebGL acelerado: solo para lo que lo necesite). */
+export async function launch(profile: string, o: { gpu?: boolean } = {}) {
+  const proc: ChildProcess = spawn(CHROMIUM, ["--headless=new", ...(o.gpu ? [] : ["--disable-gpu"]), "--no-first-run", "--disable-extensions", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
   const port = await until(() => { const f = path.join(profile, "DevToolsActivePort"); return existsSync(f) ? readFileSync(f, "utf8").split("\n")[0] : null; }, "Chromium arrancó");
   const target = await until(async () => ((await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[]).find((x) => x.type === "page"), "hay una página");
   const ws = new WebSocket(target.webSocketDebuggerUrl);

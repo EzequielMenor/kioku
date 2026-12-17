@@ -22,9 +22,12 @@ Un diseño de Kio son **dos piezas con el mismo identificador** (`owl`, `robot`�
 | Lo mismo en Kio flotante del Mac (CoreGraphics) | `macos/Sources/Kioku/KioWindow.swift` y `macos/Sources/KiokuKit/Face.swift` |
 | Lo mismo en el compañero de Linux (Cairo) | `companion/overlay/face.py` |
 | Galería y tamaño configurable (`small`, `medium`, `large`, `xlarge`) en Ajustes → Kio | `web/src/kio-appearance-settings.tsx` |
-| Pruebas | `test/kio-icons.test.ts` y `test/kio-appearance-browser.test.ts` |
+| Bot 3D de pelo del Clásico (three.js) y su regeneración del PNG | `web/src/bot-fury.ts` y `scripts/render-kio-fur.mjs` |
+| Forma y color del Clásico: lista de formas y colores, y su panel en Ajustes → Kio | `FURY_SHAPES` / `FURY_COLORS` en `src/assistant/kio-appearance.ts` y `web/src/kio-appearance-settings.tsx` |
+| Kio flotante del Mac con el bot 3D (WKWebView transparente) | `web/src/kio-float.ts`, `web/kio-float.html` y `macos/Sources/Kioku/KioFur.swift` |
+| Pruebas | `test/kio-icons.test.ts`, `test/kio-appearance-browser.test.ts`, `test/bot-fury.test.ts` y `test/kio-fur-browser.test.ts` |
 
-Las tres plataformas leen **el mismo JSON y los mismos PNG**. No copies los diseños a otro sitio.
+Las tres plataformas leen **el mismo JSON y los mismos PNG**. No copies los diseños a otro sitio. La única excepción es el 3D en vivo del Clásico (ver [El Clásico: bot 3D de pelo](#el-clásico-bot-3d-de-pelo)), que existe en la web y en el Kio flotante del Mac, pero no en Linux.
 
 ## Pasos para añadir un diseño
 
@@ -85,6 +88,25 @@ Si quieres un respaldo propio, cada forma es un objeto `{ "kind", "color", "p", 
 
 `shade` añade un degradado vertical desde `color` hasta `shade`. Las capas se pintan en este orden: `behind`, después el cuerpo (`shell`, o el cuadrado redondeado definido por `inset` y `radius`, salvo con `hideBody`), después `details`, los ojos (`eyes`) y las `signals`. Las `signals` parpadean más rápido cuanto más ocupado está Kio. `expand: true` hace que las formas exteriores se abran al pensar y se cierren en silencio.
 
+## El Clásico: bot 3D de pelo
+
+El diseño `classic` (el de por defecto) es el bot de pelo corto de StackD, un sólido 3D con una capa de pelo como la de un gato. En la web **no se pinta el PNG**: se renderiza en vivo con three.js y WebGL, y `companion-face.ts` lo trata como a cualquier otro icono (lo mueve, lo escala y le añade aura, destellos y efectos según el estado). Se activa con `fur` en su entrada del JSON:
+
+```json
+"classic": { "label": "Clásico", "glow": "#6BA3FF", "idleStyle": "bounce", "effect": "wink",
+             "fur": { "shape": "sphere", "color": "#1183FF" } }
+```
+
+- `shape`: una de las formas de `FURY_SHAPES` en `web/src/bot-fury.ts` (`sphere`, `dodeca`, `icosa`, `squircle`, `pill`, `arch`, `drop`, `triangle`, `cloud`, `clover`). `color`: cualquier color CSS.
+- **Qué hace el bot según el estado**: sigue con la cabeza el cursor y lo que escribes (los mismos datos de mirada que el resto de diseños), parpadea solo mientras el estado lo permite, abre más los ojos al escuchar, los entorna al estar contento (no puede ser un arco: los ojos están pintados en el pelo) y los cierra al dormirse. Mirando al frente se queda quieto y no gasta GPU: solo se repinta al parpadear o al moverse, y a lo sumo ~30 veces por segundo.
+- **Un solo contexto WebGL** compartido por todos los Kio de la página; cada uno guarda solo su estado y recibe un fotograma 2D ya pintado.
+- **Va en un fichero aparte**: three.js pesa ~550 KB, así que `scripts/build-web.mjs` lo empaqueta en `dist/web/bot-fury.js` y `companion-face.ts` lo pide con `import()` la primera vez que hace falta. `app.js` no lo lleva. El service worker lo precachea.
+- **Sin GPU de verdad** (WebGL por software, medio segundo por fotograma) o si el fichero no llega, no hay bot 3D y se pinta `classic.png`. `data-render="png" | "fur"` en el `<canvas>` dice cuál de los dos se ve.
+- **El PNG sigue haciendo falta**: es el respaldo de la web y del Mac (sin GPU o mientras carga) y lo único que usa Linux, que lo anima como a cualquier otro diseño. Debe ser un fotograma exacto del bot, así que **no se dibuja a mano**: si cambias el bot, su color o su forma, regéneralo con `npm run build:web` y `KIOKU_CHROMIUM=/ruta/a/chromium node scripts/render-kio-fur.mjs` (hace falta un Chromium con GPU).
+- **Forma y color a elegir**: al elegir el Clásico en Ajustes → Kio salen las 10 formas (cada una en 3D, con el color actual) y 6 colores más un selector libre. Se guardan como `furShape` y `furColor` en `companion.json` (daemon, compartidos con el Mac) o en `localStorage` (`kio.furShape`, `kio.furColor`, móvil y demo). Los **ojos no se eligen**: el bot los trae pintados en el pelo y cada forma coloca los suyos. Sin 3D (sin GPU) el panel no se ofrece y se explica por qué, porque todas las formas serían el PNG de la esfera. El PNG de respaldo es siempre el de la esfera azul.
+- **Kio flotante del Mac**: `KioView` aloja un `FurFace` (`KioFur.swift`): un `WKWebView` transparente del tamaño del personaje que carga `kio-float.html` del daemon local y pinta con el mismo `createFace()` que la web. Swift sigue decidiendo el estado, la mirada y el sueño y se los manda por `window.kioFloat`; los clics, el arrastre y los archivos soltados siguen en la vista nativa (el WebView nunca recibe el ratón y reenvía los arrastres). La página avisa con `render: "fur" | "png"`: hasta que es «fur», o si no hay GPU, la vista nativa dibuja el PNG. El WebView solo existe mientras el diseño es el Clásico y Kio se ve. Las caras pequeñas de la cabecera del panel siguen con el PNG.
+- Para otro personaje con pelo basta una entrada nueva con su `fur`, su PNG regenerado con el mismo script (`node scripts/render-kio-fur.mjs <id>`) y actualizar el recuento de `test/kio-icons.test.ts`; `test/bot-fury.test.ts` hoy exige que `classic` sea el único con `fur`.
+
 ## Comprobar antes de entregar
 
 - [ ] `web/icons/kio/<id>.png`: 256 × 256, fondo transparente y diseño original.
@@ -92,3 +114,4 @@ Si quieres un respaldo propio, cada forma es un objeto `{ "kind", "color", "p", 
 - [ ] El recuento de `test/kio-icons.test.ts` está actualizado.
 - [ ] `npm run build:web`, `npm test` y `npm run typecheck` en verde.
 - [ ] Revisado en Ajustes → Kio, en tema claro y oscuro, en todos los estados de la vista previa.
+- [ ] Si tiene `fur`: el PNG se ha regenerado con `scripts/render-kio-fur.mjs` (no a mano).

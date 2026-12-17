@@ -28,7 +28,10 @@ public struct KioDesign: Decodable {
         let brow: String?
         let art, iris: [KioDecal]?
     }
+    /// Solo web y Mac: el Clásico se pinta con el bot 3D de pelo (forma y color por defecto aquí; el usuario elige los suyos).
+    struct Fur: Decodable { let shape, color: String? }
     let accent, ink, glow, idleStyle, effect: String?
+    let fur: Fur?
     let inset, radius: Double?
     let expand: Bool?
     let shell: KioDecal?
@@ -290,6 +293,8 @@ public final class Face {
     private var mix: RGB? = nil
     private var last = 0.0
     private var design: KioDesign? { spec.designs[appearance] }
+    /// ¿Este diseño se pinta (en la web y en el Kio flotante del Mac) con el bot 3D de pelo? Aquí queda su PNG de respaldo.
+    public var usesFur: Bool { design?.fur != nil }
     public var bodyInset: Double { design?.inset ?? spec.inset }
     public var bodyRadius: Double { design?.radius ?? spec.radius }
     private static let expansion = ["listening": 1.03, "thinking": 1.12, "responding": 1.06, "quiet": 0.79]

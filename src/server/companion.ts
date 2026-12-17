@@ -11,7 +11,7 @@ import { MOBILE_PROPOSAL_PREFIX, type AssistantSession } from "../assistant/sess
 import type { UndoRecord, UndoStore } from "../assistant/undo.ts";
 import type { Kioku } from "../core/kioku.ts";
 import type { Proposal } from "../core/proposals.ts";
-import { DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE, isKioAppearance, isKioSize, type KioAppearance, type KioSize } from "../assistant/kio-appearance.ts";
+import { DEFAULT_FURY_COLOR, DEFAULT_FURY_SHAPE, DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE, isFuryColor, isFuryShape, isKioAppearance, isKioSize, type FuryShape, type KioAppearance, type KioSize } from "../assistant/kio-appearance.ts";
 
 /** `active`: presente · `focus`: modo concentración (mínimo, sin animación ni avisos) · `hidden`: oculto. */
 export type CompanionMode = "active" | "focus" | "hidden";
@@ -22,6 +22,9 @@ export interface CompanionSettings {
   appearance: KioAppearance;
   animation: boolean;
   size: KioSize;
+  /** Forma y color del bot de pelo (solo los usa el Clásico). */
+  furShape: FuryShape;
+  furColor: string;
   /** Conversación activa, compartida por todas las interfaces. */
   conversation: string;
   /** Posición del personaje de escritorio: márgenes en píxeles desde la esquina inferior derecha. */
@@ -165,6 +168,8 @@ export class CompanionHub {
       appearance: isKioAppearance(raw.appearance) ? raw.appearance : DEFAULT_KIO_APPEARANCE,
       animation: raw.animation !== false,
       size: isKioSize(raw.size) ? raw.size : DEFAULT_KIO_SIZE,
+      furShape: isFuryShape(raw.furShape) ? raw.furShape : DEFAULT_FURY_SHAPE,
+      furColor: isFuryColor(raw.furColor) ? raw.furColor.toUpperCase() : DEFAULT_FURY_COLOR,
       conversation: isConversationId(raw.conversation) ? raw.conversation : newConversationId(),
       overlay: o && Number.isFinite(o.x) && Number.isFinite(o.y) ? { x: clampPx(o.x), y: clampPx(o.y) } : null,
     };
@@ -200,6 +205,14 @@ export class CompanionHub {
     if (patch.size !== undefined) {
       if (!isKioSize(patch.size)) throw new AssistantError("invalid", "Tamaño de Kio no válido");
       s.size = patch.size;
+    }
+    if (patch.furShape !== undefined) {
+      if (!isFuryShape(patch.furShape)) throw new AssistantError("invalid", "Forma de Kio no válida");
+      s.furShape = patch.furShape;
+    }
+    if (patch.furColor !== undefined) {
+      if (!isFuryColor(patch.furColor)) throw new AssistantError("invalid", "El color de Kio debe ser #RRGGBB");
+      s.furColor = patch.furColor.toUpperCase();
     }
     if (patch.conversation !== undefined) {
       if (!isConversationId(patch.conversation)) throw new AssistantError("invalid", "Conversación no válida");
