@@ -301,6 +301,8 @@ function getIcon(id: KioAppearance, onReady: () => void): IconEntry | null {
 // Las apariencias con `fur` (el Clásico) se pintan en vivo con el bot 3D de pelo. Lleva three.js, así que es un
 // fichero aparte (`dist/web/bot-fury.js`, ver scripts/build-web.mjs) que solo se pide la primera vez que hace falta.
 let furModule: Promise<typeof import("./bot-fury.ts")> | null = null;
+/** Formas ya preparadas (cuerpo, WebGL y shader): un Kio nuevo del mismo cuerpo (al cambiar de pestaña) arranca ya en 3D. */
+const furWarm = new Map<string, typeof import("./bot-fury.ts")>();
 function loadFur(): Promise<typeof import("./bot-fury.ts")> {
   furModule ??= import("./bot-fury.ts").catch((e: unknown) => { furModule = null; throw e; });
   return furModule;
@@ -348,12 +350,16 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
   // un Kio que no es el tuyo un momento antes del bueno. Si no llega (sin GPU, sin fichero, o tarda), se pinta el PNG.
   let furPending = !!furConfig && typeof document !== "undefined";
   const giveUp = () => { if (furPending && !bot) { furPending = false; if (!disposed) draw(); } };
+  // Si ya se preparó antes (otra pestaña, otro Kio de la página) se crea al momento, sin pasar ni un fotograma en blanco.
+  const warm = furConfig ? furWarm.get(furConfig.shape ?? "sphere") : undefined;
+  if (warm && furConfig) { bot = warm.createFurBot({ ...furConfig, still: !!o.reducedMotion }); if (bot) furPending = false; }
   if (furPending) window.setTimeout(giveUp, 4000);
   // `data-render` dice cómo se está pintando: «png» (carga o sin WebGL) o «fur» (el bot 3D en vivo).
   if (furConfig) canvas.dataset.render = "png"; else delete canvas.dataset.render;
-  if (furConfig && typeof document !== "undefined") {
+  if (furConfig && !bot && typeof document !== "undefined") {
     void loadFur().then(async (m) => {
       if (!(await m.warmFur(furConfig.shape))) return giveUp(); // sin GPU de verdad: se queda con el PNG
+      furWarm.set(furConfig.shape ?? "sphere", m);
       bot = m.createFurBot({ ...furConfig, still: !!o.reducedMotion });
       if (!bot) return giveUp();
       furPending = false;

@@ -68,8 +68,22 @@ final class FurFace: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         loadIfNeeded()
     }
 
+    private var releaseTimer: Timer?
+
+    /// Al ocultarse Kio (Kioku en primer plano, otra pantalla…) la página se queda cargada y en pausa, para que al volver
+    /// esté al instante; solo se libera si pasa un rato largo oculto.
+    func releaseLater(after seconds: TimeInterval = 600) {
+        releaseTimer?.invalidate()
+        releaseTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.detach() }
+        }
+    }
+
+    func cancelRelease() { releaseTimer?.invalidate(); releaseTimer = nil }
+
     /// La quita y libera la página (cuando el diseño ya no es el Clásico o Kio se oculta).
     func detach() {
+        cancelRelease()
         guard web.superview != nil || port != nil else { return }
         web.removeFromSuperview()
         web.stopLoading()

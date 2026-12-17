@@ -707,17 +707,18 @@ final class KioView: NSView {
         syncFur()
     }
 
-    /// El bot 3D solo existe mientras el diseño es el Clásico, Kio se ve y hay quien lo aloje; si no, se libera.
+    /// El bot 3D se crea al ver el Clásico y se libera si el diseño cambia o pasa un rato largo oculto.
     private func syncFur() {
         guard let fur else { return }
         if face.usesFur, seen {
             fur.attach(to: self, frame: furFrame)
             fur.configure(furConfig)
             fur.set(base.state, activity: asleep ? "doze" : base.activity)
-        } else {
+        } else if !face.usesFur {
             fur.detach()
             needsDisplay = true
         }
+        // Oculto pero aún Clásico: la página sigue cargada en pausa (ver `releaseLater`) para volver al instante.
     }
 
     /// Cambió el tema del sistema: la página pinta con la paleta del tema.
@@ -770,7 +771,7 @@ final class KioView: NSView {
         watching = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.seen { self.wake(); self.syncFur() } else { self.stop(); self.fur?.detach(); self.needsDisplay = true }
+                if self.seen { self.fur?.cancelRelease(); self.wake(); self.syncFur() } else { self.stop(); self.fur?.releaseLater() }
             }
         }
         wake()
