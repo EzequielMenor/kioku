@@ -52,6 +52,7 @@ struct MainTabView: View {
     @StateObject private var kio: KioModel
     @StateObject private var kioLook: KioLookModel
     @StateObject private var library: LibraryModel
+    @StateObject private var drafts: DraftStore
     @StateObject private var synced: SyncedReader
     @StateObject private var outbox: OutboxModel
     @StateObject private var today: TodayModel
@@ -68,6 +69,7 @@ struct MainTabView: View {
         self.connection = connection
         // Réplica de lectura y cola de cambios comparten el almacén seguro de esta vinculación (su propio directorio).
         let files = localData.makeFiles(storageID: connection.storageID)
+        _drafts = StateObject(wrappedValue: DraftStore(files: files))
         let replica = ReplicaStore(files: files)
         let reader = SyncedReader(connection: model, replica: replica)
         let assistant = KioModel(connection: model)
@@ -157,6 +159,7 @@ struct MainTabView: View {
         .environmentObject(outbox)
         .environmentObject(workspace)
         .environment(\.kioLook, kioLook)
+        .environment(\.drafts, drafts)
         .task { await kioLook.refresh() }
         // La comprobación de la conexión vive aquí, no en Ajustes: así un acceso retirado se detecta aunque no abras esa pestaña.
         .task { await model.checkConnection() }
