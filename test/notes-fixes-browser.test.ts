@@ -43,7 +43,7 @@ async function openMobile() {
   };
 }
 
-test("navegador · notas: renombrar con espacios/acentos/% y desde proyecto no codifica dos veces", { skip: browserSkip, timeout: 60_000 }, async () => {
+test("navegador · notas: renombrar con espacios/acentos/% no codifica dos veces y la nota de un proyecto es de consulta", { skip: browserSkip, timeout: 60_000 }, async () => {
   const t = await openDesktop();
   try {
     await until(() => t.p.ev<boolean>(`!![...document.querySelectorAll(".rows a")].find((a) => a.textContent === "Destino Prueba")`), "lista de notas");
@@ -64,25 +64,10 @@ test("navegador · notas: renombrar con espacios/acentos/% y desde proyecto no c
     assert.equal(await t.p.ev<boolean>(`(document.body.textContent ?? "").includes("No existe")`), false);
     assert.equal(existsSync(path.join(t.root, "Notas/Destino Renombrado.md")), true);
 
-    // Renombra a un nombre con «%» desde la página de un proyecto: se queda en /proyecto con la ruta nueva.
-    const projPath = "Proyectos/Proyecto Prueba.md";
-    await t.p.ev(`location.hash = "#/proyecto/" + ${JSON.stringify(projPath.split("/").map(encodeURIComponent).join("/"))}`);
-    await until(() => t.p.ev<boolean>(`!!document.querySelector(".embedded .note-layout")`), "proyecto con nota embebida");
-    await until(() => t.p.ev<boolean>(`!!document.querySelector('.embedded button.row-more[aria-label="Opciones de la nota"]')`), "opciones de la nota");
-    await t.p.ev(`document.querySelector('.embedded button.row-more[aria-label="Opciones de la nota"]').click()`);
-    await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".pop-list button")].some((b) => b.textContent.includes("Renombrar o mover"))`), "menú de la nota embebida");
-    await t.p.ev(`[...document.querySelectorAll(".pop-list button")].find((b) => b.textContent.includes("Renombrar o mover")).click()`);
-    await until(() => t.p.ev<boolean>(`!!document.querySelector('form[aria-label="Renombrar o mover nota"]')`), "modal embebido");
-    await t.p.ev(`(() => {
-      const input = document.querySelector('form[aria-label="Renombrar o mover nota"] input');
-      input.value = "Proyecto Nuevo";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    })()`);
-    await t.p.ev(`document.querySelector('form[aria-label="Renombrar o mover nota"] button[type="submit"]').click()`);
-    await until(() => t.p.ev<boolean>(`location.hash.startsWith("#/proyecto/") && decodeURIComponent(location.hash).endsWith("/proyecto/Proyectos/Proyecto Nuevo.md") && !!document.querySelector(".embedded .note-layout")`), "proyecto renombrado sigue en /proyecto");
-    assert.equal(await t.p.ev<boolean>(`document.querySelector("main h1")?.textContent === "Proyecto Nuevo"`), true);
-    assert.equal(await t.p.ev<boolean>(`(document.body.textContent ?? "").includes("No existe")`), false);
-    assert.equal(existsSync(path.join(t.root, "Proyectos/Proyecto Nuevo.md")), true);
+    // La nota de un proyecto se consulta dentro de su página: los cambios se piden a Kio.
+    await t.p.ev(`location.hash = "#/proyecto/Proyectos/Proyecto%20Prueba.md"`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".embedded .note-reading")`), "proyecto con nota embebida");
+    assert.equal(await t.p.ev(`document.querySelectorAll("main form, .embedded .note-edit, .embedded .row-more").length`), 0);
 
     // Un nombre externo con «%» y «#» se abre desde su URL codificada una sola vez.
     const weird = "Notas/100% #1.md";

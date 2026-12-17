@@ -62,7 +62,9 @@ final class ChangeTransportTests: XCTestCase {
         XCTAssertNil(request.url?.query)
         XCTAssertFalse(request.url!.absoluteString.contains(credential))
         let json = try bodyJSON(request)
-        XCTAssertEqual(json as? [String: String], ["text": "Comprar pan / leche"])
+        XCTAssertEqual(Set(json.keys), ["text", "natural"])
+        XCTAssertEqual(json["text"] as? String, "Comprar pan / leche")
+        XCTAssertEqual(json["natural"] as? Bool, true)
         XCTAssertFalse(String(decoding: request.httpBody!, as: UTF8.self).contains(credential))
     }
 
@@ -214,7 +216,7 @@ final class ChangeTransportTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "x-kioku-op"), "00000000-0000-0000-0000-00000000000a")
         XCTAssertEqual(request.value(forHTTPHeaderField: "x-kioku-key"), credential)
         XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
-        XCTAssertEqual(StubURLProtocol.bodies.first, Data(#"{"text":"idea"}"#.utf8))
+        XCTAssertEqual(StubURLProtocol.bodies.first, Data(#"{"natural":true,"text":"idea"}"#.utf8))
     }
 
     func testRealSessionBlocksRedirectsOnWrites() async {

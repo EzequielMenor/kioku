@@ -23,9 +23,9 @@ export class CaptureQueue {
     this.newId = newId;
   }
 
-  async add(text: string, opId?: string): Promise<QueuedCapture> {
+  async add(text: string, opId?: string, natural?: true): Promise<QueuedCapture> {
     this.last = Math.max(Date.now(), this.last + 1);
-    const c: QueuedCapture = { opId: opId ?? this.newId(), text, createdAt: this.last, state: "pending" };
+    const c: QueuedCapture = { opId: opId ?? this.newId(), text, natural, createdAt: this.last, state: "pending" };
     await this.store.putCapture(c);
     return c;
   }

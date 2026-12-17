@@ -79,7 +79,7 @@ test("bases (móvil 390 px): el tablero queda en una columna y no desborda la p�
   } finally { await t.done(); }
 });
 
-test("calendario (móvil): detalle sin editar/borrar, área y mover visibles, año al cruzar de año y fecha nativa", { skip: browserSkip, timeout: 60_000 }, async () => {
+test("calendario (móvil): detalle de consulta, filtro de área, año al cruzar de año y fecha nativa", { skip: browserSkip, timeout: 60_000 }, async () => {
   const today = localDate(new Date());
   const tomorrow = addDays(today, 1);
   const files = {
@@ -99,15 +99,18 @@ test("calendario (móvil): detalle sin editar/borrar, área y mover visibles, a�
     await until(() => t.p.ev<boolean>(`!![...document.querySelectorAll(".cal-ev")].find((b) => /Bloque de prueba/.test(b.textContent))`), "vuelve el bloque de hoy");
     await t.p.ev(`[...document.querySelectorAll(".cal-ev")].find((b) => /Bloque de prueba/.test(b.textContent)).click()`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".cal-sheet")`), "hoja de detalle");
-    const d = await t.p.ev<{ text: string; buttons: string[]; edit: boolean; area: boolean }>(`(() => {
+    const d = await t.p.ev<{ text: string; controls: string[] }>(`(() => {
       const sheet = document.querySelector(".cal-sheet");
-      return { text: sheet.textContent, buttons: [...sheet.querySelectorAll("button")].map((b) => b.textContent.trim()), edit: !!sheet.querySelector(".cal-edit"), area: !!sheet.querySelector(".cal-area-mobile") };
+      return { text: sheet.textContent, controls: [...sheet.querySelectorAll("button,input,select,textarea,form")].map((b) => b.textContent.trim()) };
     })()`);
-    assert.equal(d.edit, false, "sin formulario de edición en el móvil");
-    assert.equal(d.area, true, "sí se puede cambiar el área");
-    assert.match(d.text, /se editan en el ordenador/);
-    for (const b of ["Guardar área", "Terminar bloque", "← Un día antes", "Un día después →", "Duplicar", "Cerrar"]) assert.ok(d.buttons.includes(b), `falta «${b}»: ${d.buttons.join(", ")}`);
-    assert.ok(!d.buttons.includes("Borrar"), "sin borrar en el móvil");
-    assert.ok(!d.buttons.includes("Guardar cambios"), "sin guardar cambios de edición en el móvil");
+    assert.deepEqual(d.controls, ["Cerrar"]);
+    assert.match(d.text, /Sin área/);
+    assert.match(d.text, /09:30–10:45 · 1 h 15 min/);
+    assert.match(d.text, /Captura rápida/);
+    await t.p.ev(`document.querySelector(".cal-sheet button").click()`);
+    await t.p.ev(`[...document.querySelectorAll('[aria-label="Filtrar por área"] button')].find(b => b.textContent.includes("Estudio")).click()`);
+    await until(() => t.p.ev<boolean>(`!document.querySelector(".cal-ev")`), "sin actividades del área Estudio");
+    await t.p.ev(`document.querySelector('[aria-label="Filtrar por área"] button').click()`);
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".cal-ev").length === 2`), "vuelven las dos actividades");
   } finally { await t.done(); }
 });

@@ -26,7 +26,7 @@ const DEMO_TOUR: { title: string; badge: string; desc: string; route: string }[]
   {
     title: "Calendario de bloques y huecos",
     badge: "Día y Semana",
-    desc: "Planifica bloques de trabajo y eventos sobre notas Markdown. Terminar un bloque y completar una tarea son acciones independientes.",
+    desc: "Consulta las citas y los bloques de trabajo que organiza Kio. Mira qué tienes hoy y dónde te queda tiempo libre.",
     route: "/calendario",
   },
   {
@@ -42,9 +42,9 @@ const DEMO_TOUR: { title: string; badge: string; desc: string; route: string }[]
     route: "/grafo",
   },
   {
-    title: "Asistente y Propuestas con hash",
-    badge: "Cero cambios silenciosos",
-    desc: "Todo cambio estructural pasa por propuestas verificadas por hash. Lo automático tiene siempre botón Deshacer.",
+    title: "Kio y sus propuestas",
+    badge: "Cambios reversibles",
+    desc: "Cuéntale a Kio lo que necesitas en Captura rápida. Puedes deshacer sus cambios y revisar las propuestas de borrado.",
     route: "/propuestas",
   },
 ];
@@ -206,8 +206,8 @@ export function LandingView({
           <div class="eyebrow">Demo 100 % funcional en el navegador</div>
           <h2>Haz clic en cualquier módulo para probarlo con datos de ejemplo</h2>
           <p class="muted">
-            En la demo puedes crear tareas, editar notas en CodeMirror 6, arrastrar tarjetas en el tablero Kanban, programar bloques en el
-            calendario y aprobar propuestas. Tus pruebas se guardan en tu propio navegador sin afectar a otros visitantes.
+            En la demo puedes escribir notas, probar la captura rápida y explorar el calendario, las tareas y los proyectos.
+            Los datos de prueba se guardan en tu navegador. Para que Kio los organice necesitas configurar un modelo en tu instalación.
           </p>
           <div class="landing-grid">
             {DEMO_TOUR.map((item) => (

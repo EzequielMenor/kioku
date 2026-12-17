@@ -191,12 +191,6 @@ struct ItemSheet: View {
                 }
                 Section("Opciones") {
                     Button { openNote() } label: { Label("Abrir nota", systemImage: "doc.text") }
-                    if let task = shownTask {
-                        Button { toggle(task) } label: {
-                            Label(closed(task) ? "Marcar como por hacer" : "Marcar como hecha",
-                                  systemImage: closed(task) ? "circle" : "checkmark.circle")
-                        }
-                    }
                     Button { askKio() } label: { Label("Preguntar a Kio", systemImage: "sparkles") }
                     Button(role: .destructive) { confirmTrash = true } label: {
                         Label("Mover a la papelera", systemImage: "trash")
@@ -214,12 +208,7 @@ struct ItemSheet: View {
             Text("Va a la papelera de Kioku; podrás recuperarla desde el Mac.")
         }
         .privacyShield()
-        .task(id: "\(shownTask?.path ?? "")|\(shownTask?.status.rawValue ?? "")|\(outbox.repaintGeneration)") {
-            if let task = shownTask { await outbox.rowAppeared(task) }
-        }
     }
-
-    private func closed(_ task: TaskItem) -> Bool { task.status == .done || task.status == .dropped }
 
     private func openNote() {
         navigator.open(item.path)
@@ -234,12 +223,6 @@ struct ItemSheet: View {
     private func trashItem() {
         Task {
             if await outbox.trash(path: item.path, title: item.title) { dismiss() }
-        }
-    }
-
-    private func toggle(_ task: TaskItem) {
-        Task {
-            if await outbox.toggle(task) != nil { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         }
     }
 }

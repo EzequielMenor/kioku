@@ -3,6 +3,7 @@ import SwiftUI
 struct TasksView: View {
     @ObservedObject var model: TasksModel
     @EnvironmentObject private var outbox: OutboxModel
+    @EnvironmentObject private var workspace: WorkspaceRouter
     @Environment(\.scenePhase) private var scenePhase
     @State private var searchPresented = false
 
@@ -18,7 +19,7 @@ struct TasksView: View {
         }
         .navigationTitle("Tareas")
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !searchPresented { CaptureButton(kind: .task) }
+            if !searchPresented { captureButton }
         }
         .searchable(text: $model.filter, isPresented: $searchPresented, prompt: "Filtrar tareas")
         .toolbar {
@@ -32,6 +33,10 @@ struct TasksView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, model.open != nil { Task { await model.load() } }
         }
+    }
+
+    private var captureButton: some View {
+        CaptureButton(title: "Captura rápida", systemImage: "square.and.pencil") { workspace.capture = .quickCapture }
     }
 
     private var list: some View {
@@ -82,7 +87,7 @@ struct TasksView: View {
             ContentUnavailableView {
                 Label("Sin tareas", systemImage: "checklist")
             } description: {
-                Text(model.showCompleted ? "No hay tareas pendientes ni completadas." : "Pulsa «Nueva tarea» para crear una.")
+                Text(model.showCompleted ? "No hay tareas pendientes ni completadas." : "Cuéntale a Kio en «Captura rápida» lo que tienes pendiente.")
             }
             .listRowBackground(Color.clear)
         }

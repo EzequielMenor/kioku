@@ -621,16 +621,17 @@ test("formulario de tarea: el título basta; fecha, estimación y proyecto se va
 
 const src = (f: string) => readFileSync(path.join(import.meta.dirname, "..", "web", "src", f), "utf8");
 
-test("Calendario ofrece tareas dentro de la actividad y mantiene el movimiento de actividades", () => {
+test("Calendario solo consulta: sin enlazar tareas, editar ni mover; conserva detalles y navegación", () => {
   const ui = src("calendar.tsx"), grid = src("calendar-grid.tsx");
   assert.doesNotMatch(ui, /aria-label="Tareas pendientes"/);
   assert.doesNotMatch(ui, /\/api\/task\/(create|update)/);
-  assert.match(ui, /<TaskLinker/);
-  assert.match(ui, /\/api\/calendar\/link/);
-  assert.match(ui, /onCompleteTask=\{\(p\) => void completeTask\(p\)\}/);
-  assert.equal((ui.match(/\/api\/task\/status/g) ?? []).length, 1);
-  assert.match(ui, /draggable=\{scope === "semana"\}/);
-  assert.match(grid, /onPointerDown=\{down\}/);
-  assert.doesNotMatch(ui, /offline\/(runtime|store|queue)/);
+  assert.doesNotMatch(ui, /TaskLinker|\/api\/calendar\/link|\/api\/calendar\/update|\/api\/calendar\/move|onCompleteTask/);
+  assert.doesNotMatch(ui, /draggable=|onDrag|onDrop|onPointer/);
+  assert.doesNotMatch(grid, /onPointerDown|onPointerMove|onPointerUp|onCreate|onChange|draggable/);
+  assert.doesNotMatch(ui + grid, /offline\/(runtime|store|queue)|"POST"|<form\b/);
+  assert.match(ui, /<DayGrid/);
+  assert.match(ui, /Filtrar por área/);
+  assert.match(ui, /Captura rápida/);
+  assert.match(grid, /cal-ev/);
   assert.doesNotMatch(ui, /type="number"[^>]*\bstep=/);
 });

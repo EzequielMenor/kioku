@@ -3,31 +3,41 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import "./typography.css";
 import "./quick.css";
 import { api } from "./api.ts";
-import { hasCaptureContent } from "../../src/core/capture.ts";
-import type { CaptureResult, SearchHit } from "./types.ts";
+import { useOffline } from "./offline/runtime.ts";
+import { isMobile } from "./role.ts";
+import { isDemoMode } from "./demo/engine.ts";
+import {
+  acknowledgePrivacy, fetchAssistantEngine, privacyAcknowledged, privacyGate, sendNatural,
+  type AssistantEngineInfo,
+} from "./capture-flow.ts";
 
-const HINTS: [string, string][] = [
-  ["t", "tarea  !mañana  @proyecto  p1"], ["d", "decisión  @proyecto"], ["n", "nota"], ["/", "buscar"], ["a:", "preguntar al asistente"],
-];
-
+/** Ventana rápida: una sola entrada natural que habla con Kio o guarda la captura literal. */
 function Quick() {
   const [text, setText] = useState("");
   const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
-  const [hits, setHits] = useState<SearchHit[]>([]);
-  const [sel, setSel] = useState(0);
-  const [asking, setAsking] = useState(false);
+  const [reply, setReply] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [acked, setAcked] = useState(() => privacyAcknowledged());
+  const [engine, setEngine] = useState<AssistantEngineInfo | null>(null);
+  const [engineChecked, setEngineChecked] = useState(false);
+  const [privacyBlocked, setPrivacyBlocked] = useState(false);
+  const sending = useRef(false);
+  const conversation = useRef<string | undefined>(undefined);
+  const retryOp = useRef<{ text: string; opId: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const mobile = isMobile();
+  const offline = useOffline();
+  const demo = isDemoMode();
+  const isOnline = () => !mobile || (offline.online && (typeof navigator === "undefined" || navigator.onLine !== false));
+  const offlineMobile = mobile && !(offline.online && (typeof navigator === "undefined" || navigator.onLine !== false));
 
-  const reset = () => { setText(""); setMsg(null); setHits([]); setSel(0); };
-
-  /** Oculta la ventana: el daemon conmuta el workspace especial; si sigue visible, se cierra. */
+  const reset = () => { setText(""); setMsg(null); setReply(false); };
   const hide = async () => {
     reset();
     try { await api("POST", "/api/desktop/quick/hide", {}); } catch { /* sin daemon de escritorio */ }
     setTimeout(() => { if (document.visibilityState === "visible" && document.hasFocus()) window.close(); }, 250);
   };
 
-  // Cada vez que la ventana vuelve a mostrarse: limpia y enfoca.
   useEffect(() => {
     const refocus = () => { if (document.visibilityState === "visible") { reset(); input.current?.focus(); } };
     document.addEventListener("visibilitychange", refocus);
@@ -36,83 +46,101 @@ function Quick() {
     return () => document.removeEventListener("visibilitychange", refocus);
   }, []);
 
-  const searching = text.startsWith("/");
   useEffect(() => {
-    if (!searching) { setHits([]); return; }
-    const q = text.slice(1).trim();
-    if (q.length < 1) { setHits([]); return; }
+    if (acked || demo || offlineMobile) return;
     let dead = false;
-    const id = setTimeout(() => {
-      api<SearchHit[]>("GET", `/api/search?q=${encodeURIComponent(q)}&limit=6`).then((h) => { if (!dead) { setHits(h); setSel(0); } }, () => {});
-    }, 80);
-    return () => { dead = true; clearTimeout(id); };
-  }, [text]);
+    void fetchAssistantEngine().then((info) => {
+      if (dead) return;
+      setEngine(info);
+      setEngineChecked(true);
+    });
+    return () => { dead = true; };
+  }, [acked, demo, offlineMobile]);
 
-  const openHit = async (h: SearchHit) => {
-    const route = h.type === "project" ? `/proyecto/${h.path}` : `/nota/${h.path}`;
-    await api("POST", "/api/desktop/open", { route }).catch(() => {});
-    void hide();
-  };
-
-  /** `a: <pregunta>` (con dos puntos, para no confundirlo con capturas como «a las 5 llamar»): respuesta corta del asistente sin salir de la ventana rápida. */
-  const ask = async (message: string) => {
-    setAsking(true);
-    setMsg({ t: "Pensando…" });
-    try {
-      const r = await api<{ answer: string }>("POST", "/api/assistant/ask", { message, conversation: "quick" });
-      const a = r.answer.trim();
-      setMsg({ t: a.length > 320 ? `${a.slice(0, 320)}… (sigue en el Asistente)` : a });
-      setText("");
-    } catch (e) {
-      setMsg({ t: (e as Error).message, err: true });
-    } finally {
-      setAsking(false);
-    }
+  const privacyNotice = !acked && (privacyBlocked || (engineChecked && privacyGate(engine)));
+  const origin = engine?.origin?.replace(/^https?:\/\//, "") ?? "un servidor que Kioku no reconoce como tuyo";
+  const acceptPrivacy = () => {
+    acknowledgePrivacy();
+    setAcked(true);
+    setPrivacyBlocked(false);
+    input.current?.focus();
   };
 
   const submit = async () => {
-    if (asking) return;
-    const q = /^a:\s*(.+)$/s.exec(text.trim());
-    if (q) { await ask(q[1]); return; }
-    if (searching) { if (hits[sel]) await openHit(hits[sel]); return; }
-    if (!hasCaptureContent(text)) return;
+    const value = text.trim();
+    if (!value || sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setMsg(null);
     try {
-      const r = await api<CaptureResult>("POST", "/api/capture", { text });
-      setText("");
-      setMsg({ t: r.message + (r.warnings.length ? ` · ${r.warnings.join("; ")}` : "") + (r.parked ? " · aparcado hasta terminar el foco" : "") });
-      setTimeout(() => void hide(), r.warnings.length ? 1800 : 650);
+      const onlineNow = isOnline();
+      if (!demo && !(mobile && !onlineNow) && !privacyAcknowledged() && engine?.local !== true) {
+        let info = engine;
+        if (!engineChecked) {
+          info = await fetchAssistantEngine();
+          setEngine(info);
+          setEngineChecked(true);
+        }
+        if (privacyGate(info)) {
+          setPrivacyBlocked(true);
+          input.current?.focus();
+          return;
+        }
+      }
+      const previous = retryOp.current;
+      const outcome = await sendNatural(value, {
+        conversation: conversation.current,
+        opId: previous?.text === value ? previous.opId : undefined,
+        online: onlineNow,
+      });
+      if (outcome.kind === "assistant") {
+        conversation.current = outcome.conversation ?? conversation.current;
+        retryOp.current = null;
+        setPrivacyBlocked(false);
+        setText("");
+        setReply(true);
+        setMsg({ t: outcome.answer.length > 320 ? `${outcome.answer.slice(0, 320)}…` : outcome.answer });
+        input.current?.focus();
+      } else if (outcome.kind === "saved" || outcome.kind === "queued") {
+        retryOp.current = null;
+        setText("");
+        setMsg({ t: outcome.message });
+        const delay = outcome.kind === "queued" || outcome.result.warnings.length ? 1800 : 650;
+        setTimeout(() => void hide(), delay);
+      } else {
+        if (outcome.retryOpId) retryOp.current = { text: value, opId: outcome.retryOpId };
+        setMsg({ t: outcome.error, err: true });
+      }
     } catch (e) {
-      setMsg({ t: (e as Error).message, err: true });
+      setMsg({ t: e instanceof Error ? e.message : String(e), err: true });
+    } finally {
+      sending.current = false;
+      setBusy(false);
     }
   };
 
   const onKey = (e: KeyboardEvent) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); void hide(); }
     else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); void api("POST", "/api/desktop/open", { route: "/hoy" }).then(hide); }
     else if (e.key === "Enter") { e.preventDefault(); void submit(); }
-    else if (searching && e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(hits.length - 1, s + 1)); }
-    else if (searching && e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(0, s - 1)); }
   };
 
-  const prefix = text.split(/\s/, 1)[0];
-  const active = HINTS.find(([k]) => k === prefix || (k === "/" && searching));
   return (
     <div class="q">
       <input ref={input} class="qi" autofocus spellcheck={false} autocomplete="off"
-        placeholder="Captura una idea…   t tarea · d decisión · n nota · / buscar"
-        value={text} onInput={(e) => { setText(e.currentTarget.value); setMsg(null); }} onKeyDown={onKey} aria-label="Captura rápida" />
-      {searching && (
-        <ul class="qh">
-          {hits.map((h, i) => (
-            <li key={h.path} class={i === sel ? "sel" : ""} onMouseEnter={() => setSel(i)} onClick={() => void openHit(h)}>
-              <span>{h.title}</span><span class="qt">{h.type}</span>
-            </li>
-          ))}
-          {hits.length === 0 && text.length > 1 && <li class="none">Sin resultados</li>}
-        </ul>
+        placeholder={reply ? "Sigue hablando con Kio…" : "Pídele algo a Kio o escribe lo que quieras guardar…"}
+        value={text} readOnly={busy} aria-label="Captura rápida"
+        onInput={(e) => { setText(e.currentTarget.value); if (msg?.err) setMsg(null); }}
+        onKeyDown={onKey} />
+      {privacyNotice && (
+        <div class="qprivacy" role="status">
+          <span>Kio envía el texto de las notas que lee a <b>{origin}</b> para responder.</span>
+          <button type="button" disabled={busy} onClick={acceptPrivacy}>Entendido</button>
+        </div>
       )}
-      <div class={`qf ${msg?.err ? "err" : ""}`}>
-        {msg ? msg.t : active ? <><b>{active[0]}</b> {active[1]}</> : <span>Enter guarda en Bandeja · Esc cierra</span>}
+      <div class={`qf ${msg?.err ? "err" : ""}`} role={msg?.err ? "alert" : "status"} aria-live="polite">
+        {msg ? msg.t : reply ? "Enter responde · Esc cierra" : "Enter envía · Esc cierra"}
       </div>
     </div>
   );

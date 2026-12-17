@@ -1,0 +1,16 @@
+/* Captura rápida natural: un solo campo, respuesta de Kio y aviso de privacidad. Usa tokens de app.css. */
+.capture-form { display: flex; flex-direction: column; }
+.capture-input { resize: vertical; min-height: 76px; max-height: 34vh; line-height: 1.45; font-family: inherit; }
+.capture-dialog .small { margin: 8px 0 14px; }
+.capture-reply { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; max-height: 30vh; overflow: auto; }
+.capture-reply .eyebrow { display: block; margin-bottom: 4px; }
+.capture-reply p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.capture-privacy { background: var(--surface); border: 1px solid var(--line2); border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; }
+.capture-privacy p { margin: 0 0 8px; font-size: 13px; color: var(--fg2); }
+.capture-privacy button { min-height: 36px; }
+@media (max-width: 720px) {
+  .capture-dialog { padding: 16px; }
+  .capture-dialog .row.end button { min-height: 44px; }
+  .capture-dialog .row.end .primary { flex: 1; }
+  .capture-input { font-size: 16px; }
+}

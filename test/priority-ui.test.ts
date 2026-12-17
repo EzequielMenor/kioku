@@ -14,19 +14,13 @@ test("prioridades existentes se muestran con nombres en lista, tabla y tablero",
   }
 });
 
-test("nota: selector de un toque con nombres y opción sin prioridad, guardado numérico existente", () => {
-  const component = src("priority.tsx");
-  assert.match(component, /aria-pressed/);
-  assert.match(component, /Sin prioridad/);
-  assert.match(component, /onClick/);
-  const note = src("note-view.tsx");
-  assert.match(note, /<PrioritySelector/);
-  assert.match(note, /setProp\(\{ priority:/);
-  assert.doesNotMatch(note, /<option value="[123]">p[123]/);
+test("la prioridad se consulta por nombre, sin selector de edición", () => {
+  const views = src("note-view.tsx") + src("item-panel.tsx");
+  assert.match(views, /priorityLabel\(/);
+  assert.doesNotMatch(views, /<PrioritySelector|setProp\(\{ priority:/);
 });
 
-test("captura rápida conserva el atajo y orden de tareas conserva prioridad numérica", () => {
-  assert.match(src("quick.tsx"), /@proyecto  p1/);
+test("el orden de tareas conserva la prioridad numérica", () => {
   assert.match(src("task-groups.ts"), /\(a\.priority \?\? 9\) - \(b\.priority \?\? 9\)/);
   assert.match(src("task-views.tsx"), /\(a\.priority \?\? 9\) - \(b\.priority \?\? 9\)/);
 });

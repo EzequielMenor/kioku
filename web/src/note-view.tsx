@@ -1,20 +1,17 @@
-import { Popover } from "./popover.tsx";
-import { RowMenu } from "./row-menu.tsx";
-import { isMobile } from "./role.ts";
 import { Fragment } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "./api.ts";
 import { createEditor, splitNote, type EditorHandle } from "./editor.ts";
 import { useApi, encodeRoute } from "./hooks.ts";
-import type { NoteInfo } from "./types.ts";
-import { parseValue } from "./cell-values.ts";
-import { PrioritySelector } from "./priority.tsx";
+import type { NoteInfo, TaskStatus } from "./types.ts";
+import { priorityLabel } from "./priority.ts";
+import { taskStatusLabel } from "./task-views.tsx";
+import { RowMenu } from "./row-menu.tsx";
+import { isMobile } from "./role.ts";
 
-import { loadMutations, persistDraft, readDraft, setTaskStatus, submitMutation, deleteNote as deleteOffline, flushEditsFor } from "./offline/runtime.ts";
+import { loadMutations, persistDraft, readDraft, submitMutation, deleteNote as deleteOffline, flushEditsFor } from "./offline/runtime.ts";
 import { trashNote, type TrashGuard, type TrashSay } from "./trash.ts";
-import { parseNote } from "../../src/core/markdown.ts";
-import { materializeTask, reconcileTaskAcknowledgement } from "./offline/mobile-editing.ts";
-import type { StoredMutation, TaskStatus } from "./offline/store.ts";
+import type { StoredMutation } from "./offline/store.ts";
 import { isUntitledPath, titleFromBody, needsTitleHeading } from "./notes-model.ts";
 import { sendToKio } from "./assistant.tsx";
 import { MOD } from "./keys.ts";
@@ -27,10 +24,18 @@ const SAVE_LABEL: Record<SaveState, string> = {
   saved: "Guardado", dirty: "Sin guardar…", saving: "Guardando…", conflict: "Conflicto", error: "Error al guardar",
 };
 
-// Claves que el panel nunca ofrece como propiedades libres: son del sistema o ya tienen su control propio.
+// Se escriben a mano las notas, los recursos y el diario; tareas, proyectos y lo demás se consulta y lo cambia Kio.
+const WRITABLE_TYPES = new Set(["note", "resource", "journal"]);
+
+function canWriteNote(info: NoteInfo, path: string): boolean {
+  return isUntitledPath(path) || WRITABLE_TYPES.has(info.note?.type ?? "");
+}
+
+// Claves que el panel no enseña como propiedades libres: son del sistema o ya tienen su sitio.
 const SYSTEM_PROPS = new Set(["id", "type", "created", "title", "tags", "aliases", "icon", "parked", "done_at"]);
 const TYPED_PROPS: Record<string, string[]> = { task: ["status", "due", "priority", "project"], project: ["status"] };
-const NOTE_ICONS = ["", "📝", "💡", "📚", "⚙️", "🧠", "🎯", "🌱", "🔍", "⭐"] as const;
+const isScalar = (v: unknown) => ["string", "number", "boolean"].includes(typeof v) || v instanceof Date;
+const asText = (v: unknown) => (Array.isArray(v) ? v.join(", ") : v === null || v === undefined ? "" : String(v));
 
 function splitPathParts(rel: string): { folder: string; base: string } {
   const norm = rel.replace(/\\/g, "/");
@@ -181,134 +186,29 @@ function RenameModal({
   );
 }
 
-function ChipListEditor({
-  items, prefix = "", placeholder, ariaLabel, onSave,
-}: {
-  items: string[];
-  prefix?: string;
-  placeholder: string;
-  ariaLabel: string;
-  onSave(next: string[] | null): Promise<void>;
-}) {
-  const [draft, setDraft] = useState("");
-  const add = () => {
-    let val = draft.trim();
-    if (!val) return;
-    if (prefix === "#") val = val.replace(/^#+/, "").replace(/\s+/g, "-");
-    if (!val || items.includes(val)) { setDraft(""); return; }
-    void onSave([...items, val]).then(() => setDraft(""));
-  };
-  const remove = (item: string) => {
-    const next = items.filter((x) => x !== item);
-    void onSave(next.length ? next : null);
-  };
-  return (
-    <div class="chip-editor">
-      {items.length > 0 && (
-        <div class="tagrow">
-          {items.map((it) => (
-            <span class="chip chip-rm" key={it}>
-              {prefix}{it}
-              <button type="button" class="chip-x" aria-label={`Quitar ${prefix}${it}`} onClick={() => remove(it)}>×</button>
-            </span>
-          ))}
-        </div>
-      )}
-      <div class="inline-add">
-        <input
-          value={draft}
-          aria-label={ariaLabel}
-          placeholder={placeholder}
-          onInput={(e) => setDraft(e.currentTarget.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }}
-        />
-        <button type="button" onClick={add} disabled={!draft.trim()}>+</button>
-      </div>
-    </div>
-  );
-}
-
-const isScalar = (v: unknown) => ["string", "number", "boolean"].includes(typeof v) || v instanceof Date;
-const asText = (v: unknown) => (Array.isArray(v) ? v.join(", ") : v === null || v === undefined ? "" : String(v));
-function ExtraProps({ fm, type, setProp }: { fm: Record<string, unknown>; type: string; setProp(p: Record<string, unknown>): Promise<void> }) {
-  const skip = new Set(TYPED_PROPS[type] ?? []);
-  const keys = Object.keys(fm).filter((k) => !SYSTEM_PROPS.has(k) && !skip.has(k));
-  const structured = keys.filter((k) => typeof fm[k] === "object" && fm[k] !== null && !Array.isArray(fm[k]) && !(fm[k] instanceof Date));
-  const editable = keys.filter((k) => !structured.includes(k));
-  return (
-    <>
-      {editable.map((k) => {
-        const v = fm[k];
-        const aria = `Propiedad ${k}`;
-        return (
-          <Fragment key={k}>
-            <dt title={k}>{k}</dt>
-            <dd>
-              {typeof v === "boolean"
-                ? <input type="checkbox" checked={v} aria-label={aria} onChange={(e) => void setProp({ [k]: e.currentTarget.checked })} />
-                : typeof v === "number"
-                  ? <input type="number" defaultValue={String(v)} key={String(v)} aria-label={aria} onChange={(e) => void setProp({ [k]: e.currentTarget.value === "" ? null : Number(e.currentTarget.value) })} />
-                  : typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)
-                    ? <input type="date" value={v} aria-label={aria} onChange={(e) => void setProp({ [k]: e.currentTarget.value || null })} />
-                    : Array.isArray(v) && !v.every(isScalar)
-                      ? <span class="muted">{asText(v)}</span>
-                      : <input defaultValue={asText(v)} key={asText(v)} aria-label={aria} placeholder={Array.isArray(v) ? "a, b, c" : ""}
-                          onBlur={(e) => {
-                            const raw = e.currentTarget.value;
-                            if (raw === asText(v)) return;
-                            void setProp({ [k]: Array.isArray(v) ? raw.split(",").map((x) => x.trim()).filter(Boolean) : parseValue(raw) });
-                          }}
-                          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />}
-            </dd>
-          </Fragment>
-        );
-      })}
-      {structured.length > 0 && <><dt>Definición</dt><dd class="muted small">{structured.join(", ")} (edita el texto de la nota)</dd></>}
-    </>
-  );
-}
-
-/** Añadir una propiedad propia: nombre y valor en su propia línea, para que no se corten en el panel. */
-function AddProp({ setProp }: { setProp(p: Record<string, unknown>): Promise<void> }) {
-  const [name, setName] = useState("");
-  const [value, setValue] = useState("");
-  const add = () => {
-    const k = name.trim();
-    if (!k || SYSTEM_PROPS.has(k) || value.trim() === "") return;
-    void setProp({ [k]: parseValue(value) }).then(() => { setName(""); setValue(""); });
-  };
-  return (
-    <div class="addprop" role="group" aria-label="Nueva propiedad">
-      <input placeholder="Nombre (p. ej. autor)" value={name} onInput={(e) => setName(e.currentTarget.value)} aria-label="Nombre de la nueva propiedad" />
-      <input placeholder="Valor" value={value} onInput={(e) => setValue(e.currentTarget.value)} aria-label="Valor de la nueva propiedad"
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} />
-      <button disabled={!name.trim() || !value.trim()} onClick={add} aria-label="Añadir propiedad">Añadir propiedad</button>
-    </div>
-  );
-}
-
 /** Carpeta de la nota para la cabecera, sin «.md» ni barras: «Notas › Temas». La ruta completa queda en el título emergente. */
 function folderCrumb(path: string): string {
   const parts = path.split("/").slice(0, -1);
   return parts.length ? parts.join(" › ") : "Raíz";
 }
 
-const TASK_STATUS = ["todo", "doing", "done", "dropped"];
-const STATUS_LABEL: Record<string, string> = { todo: "Pendiente", doing: "En curso", done: "Hecha", dropped: "Descartada" };
-const PROJECT_STATUS = ["active", "paused", "done", "someday"];
 const PROJECT_LABEL: Record<string, string> = { active: "Activo", paused: "En pausa", done: "Terminado", someday: "Algún día" };
 export const TYPE_LABEL: Record<string, string> = { note: "Nota", resource: "Recurso", project: "Proyecto", task: "Tarea", capture: "Captura", journal: "Diario", area: "Área", block: "Bloque", event: "Evento", database: "Base de datos" };
 
-export function NoteView(props: { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean }) {
+type ViewProps = { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean };
+
+export function NoteView(props: ViewProps) {
   return isMobile() ? <MobileNoteView key={props.path} {...props} /> : <DesktopNoteView key={props.path} {...props} />;
 }
 
-function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId }: {
+function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId, canEdit, clean, onClean }: {
   editing: boolean; onEdit(): void; panelOpen: boolean; onPanel(): void; panelId: string;
+  canEdit: boolean; clean: boolean; onClean(): void;
 }) {
   const panelLabel = panelOpen ? "Ocultar panel" : "Mostrar panel";
   return <div class="note-actions">
-    <button type="button" class={editing ? "" : "primary"} onClick={onEdit}>{editing ? "Ver nota" : "Editar"}</button>
+    {canEdit && <button type="button" class={`note-edit ${editing ? "" : "primary"}`} onClick={onEdit}>{editing ? "Ver nota" : "Editar"}</button>}
+    {canEdit && editing && <button type="button" class="clean-toggle" aria-pressed={clean} onClick={onClean}>{clean ? "Mostrar menús" : "Sin distracciones"}</button>}
     <button type="button" class="note-panel-toggle" aria-label={panelLabel} title={panelLabel} aria-expanded={panelOpen} aria-controls={panelId} onClick={onPanel}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="5" width="18" height="14" rx="2" />
@@ -319,18 +219,23 @@ function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId }: {
   </div>;
 }
 
-function MobileNoteView({ path, go, embedded, say, guard }: { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean }) {
+function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorHandle | null>(null);
   const flush = useRef<(() => void) | null>(null);
   const [info, setInfo] = useState<NoteInfo | null>(null);
   const [reading, setReading] = useState("");
+  const [writable, setWritable] = useState(false);
   const [editing, setEditing] = useState(() => isUntitledPath(path));
+  const [clean, setClean] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const panelId = useId();
   const [label, setLabel] = useState("Cargando…");
   const [message, setMessage] = useState("");
-  const [status, setStatus] = useState("todo");
+  const [renaming, setRenaming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deletingRef = useRef(false);
+  const renamedRef = useRef(false);
   useEffect(() => {
     let dead = false, timer = 0, generation = 0, queued = 0;
     let editor: EditorHandle | null = null, fm = "", hash = "", latest = "";
@@ -358,42 +263,33 @@ function MobileNoteView({ path, go, embedded, say, guard }: { path: string; rev:
       const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
       const draft = await readDraft(path);
       if (dead || !host.current) return;
+      const canWrite = canWriteNote(d, path);
+      const parts = splitNote(d.text);
+      setInfo(d);
+      setReading(parts.body);
+      setWritable(canWrite);
+      if (!canWrite) {
+        setEditing(false);
+        setLabel("Solo lectura");
+        void api("POST", "/api/note/open", { path }).catch(() => {});
+        return;
+      }
       const text = draft?.text ?? d.text;
-      const parts = splitNote(text); fm = parts.fm; hash = draft?.baseHash ?? d.hash; latest = text;
-      const parsed = parseNote(text, path);
-      setStatus(String(parsed.frontmatter.status ?? "todo"));
+      const draftParts = splitNote(text); fm = draftParts.fm; hash = draft?.baseHash ?? d.hash; latest = text;
       const operations = await loadMutations();
       if (dead || !host.current) return;
       setLabel(operations.some(o => o.body.path === path && o.state === "conflict") ? "Conflicto" : draft ? "Pendiente de sincronizar" : "Guardado");
-      editor = createEditor(host.current, parts.body, { onChange: change, onSave: enqueue, onFollow: target => void followNoteTarget(target, go),
+      editor = createEditor(host.current, draftParts.body, { onChange: change, onSave: enqueue, onFollow: target => void followNoteTarget(target, go),
         ...(isUntitledPath(path) ? { placeholder: "Empieza a escribir: la primera línea será el título de la nota" } : {}) });
       if (isUntitledPath(path)) editor.focus();
       editorRef.current = editor;
-      setReading(parts.body);
-      setInfo(d);
+      setReading(draftParts.body);
       if (draft && !operations.some(o => o.body.path === path && o.state !== "applied" && o.body.text === draft.text)) { generation = 1; enqueue(); }
       void api("POST", "/api/note/open", { path }).catch(() => {});
     })().catch(showError);
-    const onTask = async (e: Event) => {
-      const value = (e as CustomEvent<TaskStatus>).detail;
-      try {
-        clearTimeout(timer);
-        if (generation && generation !== queued) enqueue();
-        if (!editor) return;
-        latest = materializeTask(fm + editor.getBody(), path, value);
-        fm = splitNote(latest).fm;
-        if (!dead) { setStatus(value); setLabel("Guardando en el dispositivo…"); }
-        await setTaskStatus(path, value, { text: latest, baseHash: hash });
-        if (!dead) setLabel("Pendiente de sincronizar");
-      } catch (err) { showError(err); }
-    };
     const onMutations = (e: Event) => {
       const operations = (e as CustomEvent<StoredMutation[]>).detail.filter(o => o.body.path === path);
       for (const op of operations) if (op.state === "applied" && op.result && op.body.baseHash === hash) {
-        if (op.body.kind === "task" && op.result.text) {
-          latest = reconcileTaskAcknowledgement(fm + (editor?.getBody() ?? splitNote(latest).body), op.result.text, op.body.status);
-          fm = splitNote(latest).fm;
-        }
         hash = op.result.hash;
         if (generation > queued) void persistDraft(path, latest, hash).catch(showError);
       }
@@ -403,8 +299,6 @@ function MobileNoteView({ path, go, embedded, say, guard }: { path: string; rev:
       else if (queued === generation) setLabel("Guardado");
     };
     window.addEventListener("kioku:mutations", onMutations);
-    host.current?.addEventListener("kioku-task-status", onTask);
-    const node = host.current;
     return () => {
       const ed = editor;
       const autoName = !deletingRef.current && !renamedRef.current && isUntitledPath(path) && !!ed;
@@ -412,10 +306,11 @@ function MobileNoteView({ path, go, embedded, say, guard }: { path: string; rev:
       const hashAtLeave = hash;
       const saving = !deletingRef.current && ed ? enqueue() : Promise.resolve(true);
       if (autoName) void saving.then((ok) => { if (ok) return finishUntitledMobile(path, body, hashAtLeave); }).catch(() => { /* la cola conserva el texto */ });
-      dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); node?.removeEventListener("kioku-task-status", onTask); editor?.destroy(); editorRef.current = null; flush.current = null;
+      dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); editor?.destroy(); editorRef.current = null; flush.current = null;
     };
   }, [path]);
   const toggleEditing = () => {
+    if (!writable) return;
     if (editing) {
       setReading(editorRef.current?.getBody() ?? reading);
       flush.current?.();
@@ -423,15 +318,11 @@ function MobileNoteView({ path, go, embedded, say, guard }: { path: string; rev:
     setEditing(!editing);
   };
   const n = info?.note;
-  const [renaming, setRenaming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const deletingRef = useRef(false);
-  const renamedRef = useRef(false);
-  const canRename = !!n && n.type !== "block" && n.type !== "area";
+  const canRename = writable && !!n && n.type !== "block" && n.type !== "area";
   const mobileIcon = typeof n?.fm.icon === "string" && n.fm.icon ? n.fm.icon : "";
   const back = () => { if (history.length > 1) history.back(); else go("/hoy"); };
   const trashMobile = async () => {
-    if (deleting || !n) return;
+    if (deleting || !n || !writable) return;
     deletingRef.current = true;
     setDeleting(true);
     const ok = await trashNote(path, n.title || path, guard, say);
@@ -439,6 +330,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: { path: string; rev:
     go("/hoy");
   };
   const handleMobileRename = async (payload: { title?: string; fileName?: string; folder?: string }) => {
+    if (!writable) throw new Error("Esta nota es de solo lectura");
     if (!navigator.onLine) throw new Error("Renombrar requiere conexión con el portátil");
     const pending = await loadMutations();
     if (pending.some((o) => o.body.path === path && o.state !== "applied") || label.includes("Guardando") || label.includes("Pendiente")) {
@@ -451,19 +343,18 @@ function MobileNoteView({ path, go, embedded, say, guard }: { path: string; rev:
     const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     setInfo(fresh);
   };
-  return <div class="note-layout"><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}{n && <button type="button" class="link small danger-link mobile-trash" disabled={deleting} onClick={() => void trashMobile()}>Borrar</button>}</div><div class="save" title={message}>{label}</div>
-    {info && <NoteActions editing={editing} onEdit={toggleEditing} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
+  return <div class={`note-layout ${clean && editing && writable ? "clean" : ""}`}><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{!writable && info && <span class="chip">Solo lectura</span>}{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}{writable && n && <button type="button" class="link small danger-link mobile-trash" disabled={deleting} onClick={() => void trashMobile()}>Borrar</button>}</div>{writable && <div class="save" title={message}>{label}</div>}
+    {info && <NoteActions editing={editing && writable} onEdit={toggleEditing} canEdit={writable} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
     </header>
-    <aside id={panelId} class="note-side" hidden={!panelOpen} aria-label="Panel de la nota">
+    <aside id={panelId} class="note-side" hidden={!panelOpen || (clean && editing && writable)} aria-label="Panel de la nota">
       {n && <KioNoteActions path={path} go={go} beforeAsk={async () => { flush.current?.(); }} />}
       <LinkList title="Enlaces entrantes" empty="Nadie enlaza aquí todavía." items={info?.backlinks ?? []} go={go} />
     </aside>
-    {renaming && n && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleMobileRename} />}
+    {renaming && n && writable && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleMobileRename} />}
     {message && <div class="banner warn" role="alert">{message}</div>}
     {label === "Conflicto" && <div class="banner warn">El original se conservó. Revisa la copia y resuelve el conflicto en Más.</div>}
     {n && (n.type === "task" || n.type === "capture" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
-    {n?.type === "task" && <label class="note-status">Estado <select value={status} onChange={e => host.current?.dispatchEvent(new CustomEvent("kioku-task-status", { detail: e.currentTarget.value }))}>{TASK_STATUS.map(x => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}</select></label>}
-    {!editing && info && <NoteMarkdown body={reading} go={go} />}
+    {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} />}
     <div class="editor" ref={host} hidden={!editing} />
   </div></div>;
 }
@@ -498,20 +389,35 @@ function KioNoteActions({ path, go, beforeAsk }: { path: string; go(route: strin
   );
 }
 
-function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean }) {
+function ReadOnlyProps({ fm, type }: { fm: Record<string, unknown>; type: string }) {
+  const skip = new Set(TYPED_PROPS[type] ?? []);
+  const keys = Object.keys(fm).filter((k) => !SYSTEM_PROPS.has(k) && !skip.has(k));
+  const structured = keys.filter((k) => typeof fm[k] === "object" && fm[k] !== null && !Array.isArray(fm[k]) && !(fm[k] instanceof Date));
+  const plain = keys.filter((k) => !structured.includes(k));
+  return (
+    <>
+      {plain.map((k) => (
+        <Fragment key={k}><dt title={k}>{k}</dt><dd class={isScalar(fm[k]) ? "" : "muted"}>{asText(fm[k]) || "—"}</dd></Fragment>
+      ))}
+      {structured.length > 0 && <><dt>Definición</dt><dd class="muted small">{structured.join(", ")}</dd></>}
+    </>
+  );
+}
+
+function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const s = useRef({ fm: "", hash: "", dirty: false, timer: 0, saving: false, savePromise: null as Promise<void> | null, sent: "", editor: null as EditorHandle | null });
   const [state, setState] = useState<SaveState>("saved");
   const [msg, setMsg] = useState("");
   const [info, setInfo] = useState<NoteInfo | null>(null);
   const [reading, setReading] = useState("");
+  const [writable, setWritable] = useState(false);
   const [editing, setEditing] = useState(() => isUntitledPath(path));
+  const [clean, setClean] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const panelId = useId();
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
-  const [iconsOpen, setIconsOpen] = useState(false);
-  const iconBtn = useRef<HTMLButtonElement>(null);
   const handledRef = useRef(false);
 
   const mark = (st: SaveState, m = "") => { setState(st); setMsg(m); };
@@ -549,6 +455,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
   };
 
   const toggleEditing = () => {
+    if (!writable) return;
     const c = s.current;
     if (editing) {
       setReading(c.editor?.getBody() ?? reading);
@@ -587,19 +494,26 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
     } catch { /* si falla, la nota se queda como «Sin título»: no se pierde nada */ }
   };
 
-  // Crear el editor al abrir la nota; guardar pendiente y destruirlo al salir.
+  // Crear el editor solo en notas escribibles; guardar pendiente y destruirlo al salir.
   useEffect(() => {
     let dead = false;
     const c = s.current;
     c.editor = null; c.dirty = false; c.hash = ""; c.fm = ""; c.saving = false; c.savePromise = null;
-    setLoadErr(null); setInfo(null); mark("saved");
+    setLoadErr(null); mark("saved"); setWritable(false);
     api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`).then(
       (d) => {
         if (dead || !host.current) return;
-        const { fm, body } = splitNote(d.text);
-        c.fm = fm; c.hash = d.hash;
-        setReading(body);
         setInfo(d);
+        const { fm, body } = splitNote(d.text);
+        setReading(body);
+        const canWrite = canWriteNote(d, path);
+        setWritable(canWrite);
+        if (!canWrite) {
+          setEditing(false);
+          void api("POST", "/api/note/open", { path }).catch(() => {});
+          return;
+        }
+        c.fm = fm; c.hash = d.hash;
         c.editor = createEditor(host.current, body, {
           onChange: () => { c.dirty = true; mark("dirty"); clearTimeout(c.timer); c.timer = window.setTimeout(() => void save(), 800); },
           onSave: () => void save(),
@@ -637,8 +551,12 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
   const { data: fresh } = useApi<NoteInfo>(`/api/note?path=${encodeURIComponent(path)}`, rev);
   useEffect(() => {
     const c = s.current;
-    if (!fresh || !c.editor || fresh.path !== path) return;
+    if (!fresh || fresh.path !== path) return;
     setInfo(fresh);
+    if (!c.editor) {
+      if (!writable) setReading(splitNote(fresh.text).body);
+      return;
+    }
     if (fresh.hash === c.hash) return;
     if (!c.dirty && !c.saving) {
       const { fm, body } = splitNote(fresh.text);
@@ -650,19 +568,8 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
     }
   }, [fresh]);
 
-  const setProp = async (props: Record<string, unknown>) => {
-    if (s.current.dirty) await save();
-    await api("POST", "/api/note/props", { path, props });
-    await reloadFromDiskKeepEditor();
-  };
-  const reloadFromDiskKeepEditor = async () => {
-    const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
-    s.current.fm = splitNote(d.text).fm;
-    s.current.hash = d.hash;
-    setInfo(d);
-  };
-
   const handleRename = async (payload: { title?: string; fileName?: string; folder?: string }) => {
+    if (!writable) throw new Error("Esta nota es de solo lectura");
     if (s.current.dirty) await save();
     const res = await api<{ path: string; title: string; hash: string }>("POST", "/api/note/rename", {
       path,
@@ -687,6 +594,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
   };
 
   const trash = async () => {
+    if (!writable) return;
     const ok = await trashNote(path, info?.note?.title ?? path, guard, say);
     if (!ok) return;
     handledRef.current = true;
@@ -698,43 +606,28 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
   if (loadErr) return <div class="empty">No se pudo abrir la nota: {loadErr}</div>;
   const n = info?.note;
   const fm = n?.fm ?? {};
-  const canRename = !!n && n.type !== "block" && n.type !== "area";
-  const curIcon = typeof fm.icon === "string" ? fm.icon : "";
   const aliases = Array.isArray(fm.aliases) ? fm.aliases.map(String) : [];
+  const canRename = writable && !!n && n.type !== "block" && n.type !== "area";
   return (
-    <div class="note-layout">
+    <div class={`note-layout ${clean && editing && writable ? "clean" : ""}`}>
       <div class="note-main">
         <header class="note-head">
           <div class="note-head-left">
-            {n && !n.fmError && (
-              <button type="button" ref={iconBtn} class={`icon-pick ${curIcon ? "set" : ""}`} aria-expanded={iconsOpen} title={curIcon ? "Cambiar icono" : "Añadir icono"} onClick={() => setIconsOpen(!iconsOpen)}>
-                {curIcon || <span class="icon-add">☺︎ Icono</span>}
-              </button>
-            )}
-            {iconsOpen && (
-              <Popover anchor={iconBtn.current} label="Icono de la nota" onClose={() => setIconsOpen(false)}>
-                <div class="icon-grid" role="group" aria-label="Icono de la nota">
-                  {NOTE_ICONS.map((ic) => (
-                    <button key={ic || "none"} type="button" class={`icon-opt ${curIcon === ic ? "on" : ""}`} title={ic ? `Usar ${ic}` : "Sin icono"}
-                      onClick={() => { setIconsOpen(false); void setProp({ icon: ic || null }); }}>{ic || "×"}</button>
-                  ))}
-                </div>
-              </Popover>
-            )}
             <div class="crumbs" title={path}>{folderCrumb(path)}</div>
           </div>
           <div class="note-head-right">
-            <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>
-            {info && <NoteActions editing={editing} onEdit={toggleEditing} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
-            {n && <RowMenu label="Opciones de la nota" items={[
+            {writable && <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>}
+            {!writable && info && <span class="chip">Solo lectura</span>}
+            {info && <NoteActions editing={editing && writable} onEdit={toggleEditing} canEdit={writable} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
+            {n && writable && <RowMenu label="Opciones de la nota" items={[
               canRename && { label: "Renombrar o mover", icon: "edit", run: () => setRenaming(true) },
               { label: "Ver en el grafo", icon: "graph", run: () => go(`/grafo/${path}`) },
               !embedded && { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trash() },
             ]} />}
           </div>
         </header>
-        {renaming && n && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleRename} />}
-        {state === "conflict" && (
+        {renaming && n && writable && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleRename} />}
+        {state === "conflict" && writable && (
           <div class="banner warn" role="alert">
             <span>{msg || "El archivo cambió fuera de Kioku."}</span>
             <button onClick={() => void reloadFromDisk()}>Cargar versión del disco</button>
@@ -743,75 +636,38 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: { path: string
         )}
         {n?.fmError && <div class="banner warn">El frontmatter YAML de esta nota es inválido; Kioku no lo modificará.</div>}
         {n && !isUntitledPath(path) && (n.type === "capture" || n.type === "task" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
-        {!editing && info && <NoteMarkdown body={reading} go={go} />}
+        {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} />}
         <div class="editor" ref={host} hidden={!editing} />
-        {editing && <div class="hint" aria-hidden="true"><kbd>/</kbd> formato · <kbd>[[</kbd> enlazar · <kbd>{MOD} ↵</kbd> abrir enlace o marcar casilla</div>}
+        {editing && writable && <div class="hint" aria-hidden="true"><kbd>/</kbd> formato · <kbd>[[</kbd> enlazar · <kbd>{MOD} ↵</kbd> abrir enlace o marcar casilla</div>}
       </div>
-      <aside id={panelId} class="note-side" hidden={!panelOpen} aria-label="Panel de la nota">
+      <aside id={panelId} class="note-side" hidden={!panelOpen || (clean && editing && writable)} aria-label="Panel de la nota">
         {n && (
           <section>
             <h3>Propiedades</h3>
-            <dl class="props">
+            {!writable && <p class="muted small">Solo consulta. Pídele a Kio que cambie esta nota si lo necesitas.</p>}
+            <dl class="props ro-props">
               <dt>Tipo</dt>
-              <dd>
-                {(n.type === "note" || n.type === "resource") && !n.fmError ? (
-                  <select aria-label="Tipo de nota" value={n.type} onChange={(e) => void setProp({ type: e.currentTarget.value })}>
-                    <option value="note">Nota</option>
-                    <option value="resource">Recurso</option>
-                  </select>
-                ) : TYPE_LABEL[n.type] ?? n.type}
-              </dd>
+              <dd>{TYPE_LABEL[n.type] ?? n.type}</dd>
               {n.type === "task" && (
                 <>
-                  <dt>Estado</dt>
-                  <dd><select value={String(fm.status ?? "todo")} onChange={(e) => void setProp({ status: e.currentTarget.value, ...(e.currentTarget.value === "done" ? {} : { done_at: null }) })}>
-                    {TASK_STATUS.map((x) => <option key={x} value={x}>{STATUS_LABEL[x]}</option>)}
-                  </select></dd>
-                  <dt>Fecha</dt>
-                  <dd><input type="date" value={String(fm.due ?? "")} onChange={(e) => void setProp({ due: e.currentTarget.value || null })} /></dd>
-                  <dt>Prioridad</dt>
-                  <dd><PrioritySelector value={fm.priority} onChange={(priority) => void setProp({ priority: priority })} /></dd>
-                  <dt>Proyecto</dt><dd>{String(fm.project ?? "—")}</dd>
+                  <dt>Estado</dt><dd>{taskStatusLabel((fm.status ?? "todo") as TaskStatus)}</dd>
+                  <dt>Fecha</dt><dd>{fm.due ? String(fm.due) : "—"}</dd>
+                  <dt>Prioridad</dt><dd>{priorityLabel(fm.priority != null ? Number(fm.priority) : null) || "—"}</dd>
+                  <dt>Proyecto</dt><dd>{fm.project ? String(fm.project) : "—"}</dd>
                 </>
               )}
               {n.type === "project" && (
-                <>
-                  <dt>Estado</dt>
-                  <dd><select value={String(fm.status ?? "active")} onChange={(e) => void setProp({ status: e.currentTarget.value })}>
-                    {PROJECT_STATUS.map((x) => <option key={x} value={x}>{PROJECT_LABEL[x]}</option>)}
-                  </select></dd>
-                </>
+                <><dt>Estado</dt><dd>{PROJECT_LABEL[String(fm.status ?? "active")] ?? String(fm.status ?? "active")}</dd></>
               )}
-              <ExtraProps fm={fm} type={n.type} setProp={setProp} />
-              {!n.fmError && (
-                <>
-                  <dt>Etiquetas</dt>
-                  <dd>
-                    <ChipListEditor
-                      items={n.tags}
-                      prefix="#"
-                      placeholder="+ etiqueta"
-                      ariaLabel="Añadir etiqueta"
-                      onSave={(tags) => setProp({ tags })}
-                    />
-                  </dd>
-                </>
-              )}
-              {n.fmError && n.tags.length > 0 && (<><dt>Etiquetas</dt><dd class="tagrow">{n.tags.map((t) => <span class="chip" key={t}>#{t}</span>)}</dd></>)}
+              <ReadOnlyProps fm={fm} type={n.type} />
+              <dt>Etiquetas</dt>
+              <dd>{n.tags.length > 0 ? <span class="tagrow">{n.tags.map((t) => <span class="chip" key={t}>#{t}</span>)}</span> : <span class="muted">—</span>}</dd>
+              {aliases.length > 0 && <><dt>Alias</dt><dd class="tagrow">{aliases.map((a) => <span class="chip" key={a}>{a}</span>)}</dd></>}
             </dl>
-            {!n.fmError && (
-              <details class="more-props">
-                <summary>Más opciones</summary>
-                <label class="more-label">Alias<span class="muted small"> · otros nombres para [[enlazar]] esta nota</span></label>
-                <ChipListEditor items={aliases} placeholder="+ alias" ariaLabel="Añadir alias" onSave={(next) => setProp({ aliases: next })} />
-                <label class="more-label">Propiedad nueva</label>
-                <AddProp setProp={setProp} />
-              </details>
-            )}
             {n.type === "project" && !embedded && <button class="link" onClick={() => go(`/proyecto/${path}`)}>Abrir panel del proyecto →</button>}
           </section>
         )}
-        <KioNoteActions path={path} go={go} beforeAsk={async () => { if (s.current.dirty) await save(); }} />
+        <KioNoteActions path={path} go={go} beforeAsk={async () => { if (writable && s.current.dirty) await save(); }} />
         <LinkList title="Enlaces entrantes" empty="Nadie enlaza aquí todavía." items={info?.backlinks ?? []} go={go} />
         <section>
           <h3>Enlaces salientes</h3>

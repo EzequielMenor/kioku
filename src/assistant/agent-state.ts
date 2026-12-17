@@ -34,6 +34,8 @@ export function toolLabel(tool: string, path?: string | null, args: { query?: un
   if (tool === "list_tasks") return "Revisando tus tareas…";
   if (tool === "list_notes") return "Listando tus notas…";
   if (tool === "list_events") return "Mirando tu calendario…";
+  if (tool === "update_event") return "Actualizando tu calendario…";
+  if (tool === "complete_event") return "Terminando el bloque…";
   if (tool === "list_databases" || tool === "query_database") return "Consultando tus bases de datos…";
   if (tool === "related_notes") return `Buscando notas relacionadas con${p || " una nota"}…`;
   if (tool === "neighbors") return `Mirando los enlaces de${p || " una nota"}…`;

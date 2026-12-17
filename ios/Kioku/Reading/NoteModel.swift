@@ -31,6 +31,8 @@ struct NoteContent: Equatable {
     let properties: [NoteProperty]
     let backlinks: [NoteData.Link]
     let outgoing: [NoteData.Outgoing]
+    /// Notas, recursos y diario se escriben a mano; tareas, proyectos y lo demás se consulta y lo cambia Kio.
+    let writable: Bool
 
     init(_ data: NoteData) {
         path = data.path
@@ -46,6 +48,7 @@ struct NoteContent: Equatable {
         properties = Self.properties(from: data.info)
         backlinks = data.backlinks
         outgoing = data.outgoing
+        writable = data.info?.type.map { ["note", "resource", "journal"].contains($0) } ?? true
     }
 
     private static let preferred = ["status", "due", "priority", "project", "area", "type"]

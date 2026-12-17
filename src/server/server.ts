@@ -1,5 +1,7 @@
 // Daemon HTTP local (solo 127.0.0.1). API JSON + SSE + estáticos de la UI.
 import { Organizer, organizePrompt } from "./organizer.ts";
+import { Initiative, INITIATIVE_CHAT } from "./initiative.ts";
+import { desktopChannel } from "./notifier.ts";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { promises as fs } from "node:fs";
@@ -72,6 +74,7 @@ function schemaRequest(body: Record<string, unknown>): { path: string; op: Schem
 
 const MEMORY_DIR = "hermes/memories";
 const MOBILE_ISOLATION_REASON = "El asistente aún no está disponible desde el móvil: su motor no mantiene separados la memoria y las conversaciones del móvil y las del portátil. Úsalo en el portátil.";
+const CAPTURE_CONTEXT = "[Captura rápida] Organiza lo que te dicte el usuario sin pedirle elegir un tipo. Distingue preguntas, ideas, tareas, citas, decisiones, proyectos y registros en bases. Si hay varias cosas, atiéndelas todas. Para cambios busca el elemento antes de editarlo; si hay varios candidatos pregunta cuál. Comprueba la agenda antes de reservar tiempo. Respeta las notas escritas por el usuario: no cambies su texto sin petición explícita. Confirma brevemente solo lo que se haya hecho.";
 
 /** Ruta relativa a memories/ validada: sin `..`, sin absolutas, sin ocultos. */
 function memoryRel(v: unknown): string {
@@ -156,6 +159,7 @@ export interface ServerHandle {
   assistantTools: AssistantTools;
   /** Conversación, estado y ajustes compartidos por el personaje integrado y el de escritorio. */
   companion: CompanionHub;
+  initiative: Initiative;
   /** Clave que exige toda ruta /api salvo las del asistente (token de sesión) y /api/health. */
   key: string;
   close(): Promise<void>;
@@ -165,7 +169,7 @@ export interface ServerHandle {
 export function adminRoute(p: string, q: URLSearchParams): boolean {
   const under = (base: string) => p === base || p.startsWith(base + "/");
   return under("/api/devices") || under("/api/connections") || under("/api/update") || under("/api/assistant/model") || under("/api/assistant/web") || under("/api/desktop") || under("/api/assistant/routines")
-    || (p === "/api/assistant/models" && q.has("provider"));
+    || under("/api/assistant/initiative") || (p === "/api/assistant/models" && q.has("provider"));
 }
 
 export async function startServer(
@@ -197,6 +201,7 @@ export async function startServer(
     organize?: boolean;
     /** El planificador de rutinas de Kio corre solo (el daemon real lo activa; las pruebas lo lanzan a mano). */
     routines?: boolean;
+    initiative?: { now(): Date; notify(text: string): Promise<void> };
   },
 ): Promise<ServerHandle> {
   const devices = new Devices(j.vault.root);
@@ -212,7 +217,10 @@ export async function startServer(
   const organizer = opts.assistant && opts.organize ? new Organizer({
     pending: () => j.inbox().filter((n) => !isExcludedPath(n.path, exclude)).map((n) => ({ path: n.path, mtime: n.mtime })),
     ready: async () => (await opts.assistant!.engine.available().catch(() => ({ ok: false }))).ok,
-    idle: () => !hub.agent.snapshot().busy,
+    idle: () => {
+      const agent = hub.agent.snapshot();
+      return !agent.busy && agent.state !== "listening";
+    },
     organize: async (paths) => {
       await loadExclude();
       const sess = sessions.open("full", "", "routine"); // tarea automática sobre capturas no fiables: no puede programar rutinas
@@ -276,6 +284,34 @@ export async function startServer(
     }
   };
   const loadExclude = async () => { exclude.splice(0, exclude.length, ...(await readAssistantExclude())); };
+  const initiative = new Initiative({
+    j, chats: hub.conversations,
+    now: opts.initiative?.now ?? (() => new Date()),
+    idle: () => {
+      const agent = hub.agent.snapshot();
+      return !agent.busy && agent.state !== "listening";
+    },
+    quiet: async () => (await hub.view()).quiet,
+    excluded: async () => {
+      const hidden = await readAssistantExclude();
+      return [...hidden, ...hiddenCalendarPaths(j, hidden)];
+    },
+    ready: async () => !!opts.assistant && (await opts.assistant.engine.available()).ok,
+    compose: async (message, signal) => {
+      const session = sessions.open("full", "", "initiative");
+      session.internet = false;
+      try {
+        await j.log.record("ai.initiative", null, { sessionId: session.id });
+        const { answer } = await opts.assistant!.engine.ask({
+          message, signal, session, conversation: INITIATIVE_CHAT, daemonUrl: `http://127.0.0.1:${boundPort}`,
+        });
+        return answer;
+      } finally { sessions.close(session.id); }
+    },
+    notify: opts.initiative?.notify ?? ((body) => desktopChannel().send({
+      id: INITIATIVE_CHAT, kind: "digest", title: "Kioku", body, paths: [],
+    })),
+  });
   /**
    * Privacidad de una consulta del móvil, releída del disco cada vez y SIN tocar la lista compartida del escritorio:
    * assistant.json + mobile.json + actividades de calendario ocultas. `scope` cambia también al ocultarse una actividad.
@@ -506,6 +542,12 @@ export async function startServer(
       switch (p) {
         case "/api/health": return send(res, 200, { ok: true });
         case "/api/session": return send(res, 200, companion ? { role: "companion" } : { role, admin: role === "full" && admin });
+        // Cómo se dibuja a Kio (diseño, forma y color del bot): lo único del compañero que el móvil necesita para
+        // mostrar el mismo que el usuario eligió en el escritorio. Nada de modo, posición ni conversación.
+        case "/api/kio-look": {
+          const c = await hub.settings();
+          return send(res, 200, { appearance: c.appearance, animation: c.animation, size: c.size, furShape: c.furShape, furColor: c.furColor });
+        }
         case "/api/assistant/state": {
           const engine = opts.assistant ? await opts.assistant.engine.describe?.().catch(() => null) ?? null : null;
           return send(res, 200, { ...(await hub.state()), engine });
@@ -582,12 +624,19 @@ export async function startServer(
             legacyHermes: await j.memory.unconvertedHermes(j.vault.root),
           });
         }
+        case "/api/assistant/initiative": {
+          const view = await initiative.view();
+          if (!q.has("settings")) return send(res, 200, view);
+          const available = !!opts.routines && !!opts.assistant && await opts.assistant.engine.available().then((a) => a.ok, () => false);
+          return send(res, 200, { ...view, available });
+        }
         case "/api/assistant/routines": {
           if (role === "mobile") throw new HttpError(404, "No existe");
           return send(res, 200, (await routines.list()).map((r) => ({ ...r, when: describeSchedule(r.schedule) })));
         }
         case "/api/assistant/tools/list": {
           const sess = bearer(req);
+          if (sess.origin === "initiative") return send(res, 200, []);
           const online = sess.role === "full" && sess.internet && await web.enabled();
           return send(res, 200, assistantTools.specs().filter((t) => (online || !WEB_TOOLS.has(t.name)) && (sess.role === "full" || !MEMORY_TOOLS.has(t.name))));
         }
@@ -732,7 +781,7 @@ export async function startServer(
         case "/api/capture": {
           const text = str(body.text, "text");
           const projectPath = body.projectPath === undefined || body.projectPath === null ? undefined : userPath(body.projectPath);
-          const run = () => j.capture(text, { projectPath });
+          const run = () => j.capture(text, { projectPath, natural: body.natural === true });
           const op = req.headers["x-kioku-op"];
           if (op === undefined) return send(res, 200, await run());
           let id: string;
@@ -923,6 +972,7 @@ export async function startServer(
         case "/api/desktop/quick/hide": { await opts.onQuickHide?.(); return send(res, 200, { ok: true }); }
         case "/api/assistant/tools/call": {
           const sess = bearer(req);
+          if (sess.origin === "initiative") return send(res, 200, { isError: true, text: "Las sugerencias no usan herramientas" });
           if (sess.role === "mobile") {
             if (!stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
             // Privacidad del móvil en CADA llamada (releída ahora), sin tocar la lista compartida del escritorio.
@@ -942,7 +992,7 @@ export async function startServer(
         }
         case "/api/assistant/memory/context": {
           const sess = bearer(req);
-          if (sess.role !== "full") return send(res, 200, { text: "" });
+          if (sess.role !== "full" || sess.origin === "initiative") return send(res, 200, { text: "" });
           const query = typeof body.query === "string" ? body.query : "";
           return send(res, 200, { text: j.memory.contextFor(query).text });
         }
@@ -983,6 +1033,11 @@ export async function startServer(
           if (!seen) throw new HttpError(404, "No existe");
           return send(res, 200, mobileAction(await undo.undo(id), []));
         }
+        case "/api/assistant/initiative": {
+          if (typeof body.enabled === "boolean") await initiative.configure({ enabled: body.enabled });
+          else await initiative.configure({ dismiss: str(body.dismiss, "dismiss") });
+          return send(res, 200, await initiative.view());
+        }
         case "/api/assistant/routines":
         case "/api/assistant/routines/update":
         case "/api/assistant/routines/delete":
@@ -1017,7 +1072,7 @@ export async function startServer(
           catch (e) { if (e instanceof AssistantError) throw new HttpError(400, e.message); throw e; }
         }
         case "/api/assistant/companion": {
-          try { return send(res, 200, await hub.update({ mode: body.mode, overlay: body.overlay, appearance: body.appearance, animation: body.animation, size: body.size })); }
+          try { return send(res, 200, await hub.update({ mode: body.mode, overlay: body.overlay, appearance: body.appearance, animation: body.animation, size: body.size, furShape: body.furShape, furColor: body.furColor })); }
           catch (e) { if (e instanceof AssistantError) throw new HttpError(400, e.message); throw e; }
         }
         case "/api/assistant/companion/presence": {
@@ -1025,21 +1080,26 @@ export async function startServer(
           return send(res, 200, { ok: true });
         }
         case "/api/assistant/organize": {
-          if (!organizer) throw new HttpError(503, "Kio no está ordenando ahora mismo. Puedes ordenar las capturas a mano.");
+          if (!organizer) throw new HttpError(503, "Kio no está ordenando ahora mismo. Tus capturas siguen en «Sin organizar».");
           return send(res, 200, { organized: (await organizer.tick({ now: true })).length });
         }
         case "/api/assistant/attachments/discard": await attachments.discard(str(body.id, "id")); return send(res, 200, { ok: true });
         case "/api/assistant/ask": {
-          if (!opts.assistant) throw new HttpError(503, "El asistente no está configurado");
+          const capture = body.surface === "capture";
+          // Solo antes de iniciar el turno: un error posterior podría ocurrir tras una escritura.
+          const unavailable = (error: string) => send(res, 503, { error, ...(capture ? { code: "capture_unavailable" } : {}) });
+          if (!opts.assistant) return unavailable("El asistente no está configurado");
+          if (capture && j.focusState().active) return unavailable("Captura aplazada hasta terminar el foco");
           organizer?.noteUserActivity();
           const mobile = role === "mobile";
           const withFiles = !mobile && Array.isArray(body.attachments) && body.attachments.length > 0;
           const message = withFiles && !String(body.message ?? "").trim() ? "Mira lo que te adjunto y dime lo importante." : str(body.message, "message").trim();
           if (!message) throw new HttpError(400, "Escribe un mensaje");
+          if (mobile && !opts.assistant.engine.isolatesMobile) return unavailable(MOBILE_ISOLATION_REASON);
+          const avail = await opts.assistant.engine.available();
+          if (!avail.ok) return unavailable(avail.reason ?? "El asistente no está disponible");
           if (!mobile) {
             // Escritorio (Kioku o el compañero): la conversación y el estado viven en el daemon y los comparten todas las interfaces.
-            const avail = await opts.assistant.engine.available();
-            if (!avail.ok) throw new HttpError(503, avail.reason ?? "El asistente no está disponible");
             await loadExclude();
             const files = await attachments.take(body.attachments).catch(badRequest);
             const sess = sessions.open("full", "", admin ? "user" : "computer");
@@ -1048,9 +1108,13 @@ export async function startServer(
             openUrls(sess, turn.conversation, urlsIn([message, ...files.map((f) => f.head)].join("\n")));
             try {
               await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length });
+              const prior = turn.conversation === INITIATIVE_CHAT ? (await hub.conversations.get(INITIATIVE_CHAT))?.messages.at(-2) : null;
+              const suggestion = prior?.surface === "initiative" && prior.role === "assistant"
+                ? `[Tu sugerencia anterior, solo como contexto] ${prior.text}` : undefined;
               const { answer } = await opts.assistant.engine.ask({
                 message, conversation: turn.conversation, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
-                context: hub.contextLine(body.context, exclude), attachments: files, onEvent: turn.onEvent, signal: turn.signal,
+                context: [capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(body.context, exclude)].filter(Boolean).join("\n") || undefined,
+                attachments: files, onEvent: turn.onEvent, signal: turn.signal,
               });
               const { message: stored } = await turn.done(answer);
               await journal.record({ sessionId: sess.id, request: message, hidden: await journalHidden() }).catch(() => undefined);
@@ -1064,10 +1128,6 @@ export async function startServer(
               sessions.close(sess.id);
             }
           }
-          // Fail-closed: el móvil solo pregunta si el motor mantiene separados la memoria y el estado de ese rol.
-          if (!opts.assistant.engine.isolatesMobile) throw new HttpError(503, MOBILE_ISOLATION_REASON);
-          const avail = await opts.assistant.engine.available();
-          if (!avail.ok) throw new HttpError(503, avail.reason ?? "El asistente no está disponible");
           const scope = await mobileScope();
           const sess = sessions.open("mobile", scope.scope);
           askedWith.set(sess, presentedKey(req.headers) ?? "");
@@ -1088,6 +1148,7 @@ export async function startServer(
             await hub.conversations.append(conversationId, { role: "user", text: message, surface: "mobile" });
             const { answer } = await opts.assistant.engine.ask({
               message, conversation: conversationId,
+              context: capture ? [CAPTURE_CONTEXT, hub.contextLine(body.context, scope.exclude)].filter(Boolean).join("\n") : undefined,
               session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: stream?.event, signal: stream?.signal,
             });
             const mine = (await undo.list(200)).filter((a) => a.sessionId === sess.id).reverse();
@@ -1225,8 +1286,9 @@ export async function startServer(
   port = boundPort;
   organizer?.start();
   if (opts.routines) routineRunner?.start();
+  if (opts.routines && opts.assistant) initiative.start();
   return {
-    port, url: `http://127.0.0.1:${port}`, sessions, assistantTools, key, companion: hub,
+    port, url: `http://127.0.0.1:${port}`, sessions, assistantTools, key, companion: hub, initiative,
     close: () => new Promise((resolve) => {
       unsubUpdates();
       if (!opts.updates) updates.close();
@@ -1234,6 +1296,7 @@ export async function startServer(
       hub.close();
       organizer?.stop();
       routineRunner?.stop();
+      initiative.stop();
       for (const c of sseClients.keys()) c.end();
       server.close(() => resolve());
       server.closeAllConnections();

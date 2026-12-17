@@ -53,21 +53,20 @@ test("«Preguntar a Kio»: deja el borrador con la ruta, se entrega una sola vez
   assert.doesNotMatch(src("kio-draft.ts"), /api|send/);
 });
 
-test("la ficha guarda solo el campo cambiado sobre la versión reciente, y lo borrado pasa por la papelera con confirmación", () => {
+test("la ficha permite consultar, iniciar foco o preguntar a Kio, sin cambiar el elemento", () => {
   const panel = src("item-panel.tsx");
-  assert.match(panel, /hash: fresh\.hash, \.\.\.patch/);
-  assert.match(panel, /queue\.current = queue\.current\.then/, "de uno en uno");
-  assert.match(panel, /trashNote\(/);
-  assert.doesNotMatch(panel, /\/api\/note\/delete/);
+  assert.match(panel, /Empezar foco/);
+  assert.match(panel, /Preguntar a Kio/);
+  assert.doesNotMatch(panel, /<input|<textarea|<select|trashNote|POST/);
 });
 
 test("las filas no repiten «Borrar»: lo secundario vive en el menú «⋯»", () => {
-  for (const f of ["app.tsx", "task-views.tsx", "db-views.tsx"]) {
+  for (const f of ["app.tsx", "task-views.tsx"]) {
     assert.doesNotMatch(src(f), />Borrar<\/button>/, f);
     assert.match(src(f), /<RowMenu/, f);
   }
   const board = src("task-views.tsx");
-  assert.match(board, /Mover a «\$\{s\.label\}»/, "el tablero se maneja también sin arrastrar");
+  assert.doesNotMatch(board, /Mover a |onDrag|onDrop|draggable|<select/);
 });
 
 test("desktop.css solo cambia el aspecto en pantallas anchas: fuera del corte no hay reglas de piezas que ya existían", () => {

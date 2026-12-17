@@ -49,6 +49,16 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         w.makeKeyAndOrderFront(nil)
     }
 
+    /// «Captura rápida»: abre su diálogo sin mover a la página de donde esté.
+    func capture() {
+        guard window != nil, webView?.url != nil else { show(route: "/captura"); return }
+        show()
+        webView.map { web in
+            window?.makeFirstResponder(web)
+            web.evaluateJavaScript("window.dispatchEvent(new Event('kioku:capture'))")
+        }
+    }
+
     private func makeWindow() -> NSWindow {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()

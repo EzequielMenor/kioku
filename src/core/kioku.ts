@@ -777,7 +777,7 @@ export class Kioku {
 
   /* ---------------- captura (Quick) ---------------- */
 
-  async capture(input: string, opts: { projectPath?: string | null } = {}): Promise<CaptureResult> {
+  async capture(input: string, opts: { projectPath?: string | null; natural?: boolean } = {}): Promise<CaptureResult> {
     if (!input.trim()) throw new VaultError("invalid", "Nada que capturar");
     let explicitProject: NoteRow | null = null;
     if (opts.projectPath !== undefined && opts.projectPath !== null) {
@@ -787,7 +787,7 @@ export class Kioku {
       explicitProject = project;
     }
     const today = this.today_();
-    const p = parseCapture(input, today);
+    const p = parseCapture(input, today, opts.natural);
     if (!p.title) throw new VaultError("invalid", "Nada que capturar");
     const focus = this.focusState();
     const parkedId = focus.active ? focus.id! : null;

@@ -1,4 +1,4 @@
-// La hoja de un evento en un Chromium real: la hora cabe en su campo y, en el móvil, la hoja se desplaza sin arrastrar lo de detrás.
+// La hoja de un evento en un Chromium real: solo consulta (sin formularios ni edición) y, en el móvil, se desplaza sin arrastrar lo de detrás.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -11,7 +11,7 @@ import { tmpVault } from "./helpers.ts";
 
 const KEY = "d".repeat(64);
 
-async function openEditSheet(device: "mobile" | "desktop") {
+async function openDetailSheet(device: "mobile" | "desktop") {
   const { root, cleanup } = tmpVault();
   const j = await Kioku.open({ root });
   const today = new Date().toLocaleDateString("sv");
@@ -24,25 +24,46 @@ async function openEditSheet(device: "mobile" | "desktop") {
   await p.send("Page.navigate", { url: `${srv.url}/?k=${KEY}#/calendario` });
   await until(() => p.ev<boolean>(`!!document.querySelector(".cal")`), "calendario");
   await until(() => p.ev<boolean>(`(() => { const b = [...document.querySelectorAll("button, a, [role=button]")].find((e) => /Evento de prueba/.test(e.textContent)); if (b) b.click(); return !!document.querySelector(".cal-sheet"); })()`), "hoja del evento");
-  await until(() => p.ev<boolean>(`(() => { const b = [...document.querySelectorAll(".cal-sheet button")].find((e) => e.textContent.trim() === "Editar"); if (b) b.click(); return !!document.querySelector(".cal-sheet .cal-dt input[type=text]"); })()`), "formulario de edición");
-  await sleep(200);
+  await sleep(100);
   return { p, done: async () => { await p.close(); await srv.close(); j.close(); cleanup(); } };
 }
 
 for (const device of ["desktop", "mobile"] as const) {
-  test(`hoja del evento (${device}): la hora de 24 h se ve entera en su campo`, { skip: browserSkip, timeout: 60_000 }, async () => {
-    const t = await openEditSheet(device);
+  test(`hoja del evento (${device}): detalle de consulta sin formularios ni edición`, { skip: browserSkip, timeout: 60_000 }, async () => {
+    const t = await openDetailSheet(device);
     try {
-      const m = await t.p.ev<{ clientW: number; scrollW: number }[]>(`[...document.querySelectorAll(".cal-sheet .cal-dt input[type=text]")].map((i) => ({ clientW: i.clientWidth, scrollW: i.scrollWidth }))`);
-      assert.ok(m.length >= 2, "inicio y fin");
-      for (const x of m) assert.ok(x.scrollW <= x.clientW, `el texto (${x.scrollW}px) cabe en el campo (${x.clientW}px)`);
+      const d = await t.p.ev<{ text: string; buttons: string[]; fields: number; forms: number; editable: number }>(`(() => {
+        const sheet = document.querySelector(".cal-sheet");
+        return {
+          text: sheet.textContent,
+          buttons: [...sheet.querySelectorAll("button")].map((b) => b.textContent.trim()),
+          fields: sheet.querySelectorAll("input,select,textarea").length,
+          forms: sheet.querySelectorAll("form").length,
+          editable: sheet.querySelectorAll("[contenteditable=true],[draggable=true]").length,
+        };
+      })()`);
+      assert.deepEqual(d.buttons, ["Cerrar"], "solo se puede cerrar la hoja");
+      assert.equal(d.fields, 0, "sin campos de edición");
+      assert.equal(d.forms, 0, "sin formularios");
+      assert.equal(d.editable, 0, "sin controles editables ni arrastre");
+      assert.match(d.text, /Evento de prueba/);
+      assert.match(d.text, /Sin área/);
+      assert.match(d.text, /10:00–11:00 · 1 h/);
+      assert.match(d.text, /Captura rápida/);
+      await t.p.ev(`document.querySelector(".cal-sheet button").click()`);
+      await until(() => t.p.ev<boolean>(`!document.querySelector(".cal-sheet")`), "hoja cerrada");
+      assert.equal(await t.p.ev<string>("location.hash"), "#/calendario", "cerrar no navega ni escribe");
+      assert.equal(await t.p.ev(`document.querySelectorAll(".cal .cal-ev").length > 0`), true, "el calendario sigue mostrando la actividad");
     } finally { await t.done(); }
   });
 }
 
 test("hoja del evento (móvil): se desplaza sin arrastrar lo de detrás y llega hasta el final", { skip: browserSkip, timeout: 60_000 }, async () => {
-  const t = await openEditSheet("mobile");
+  const t = await openDetailSheet("mobile");
   try {
+    // Pantalla baja a propósito para que la hoja tenga que desplazarse hasta el último control.
+    await t.p.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 260, deviceScaleFactor: 3, mobile: true });
+    await sleep(200);
     const s = await t.p.ev<{ overscroll: string; main: string; root: string; scrollable: boolean; reaches: boolean }>(`(() => {
       const m = document.querySelector(".cal-sheet");
       const last = [...m.querySelectorAll("button")].pop();

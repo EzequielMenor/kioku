@@ -7,6 +7,27 @@ enum KioClientError: Error, Equatable {
     case unavailable
 }
 
+/// Resultado de una petición de captura natural a Kio. Separa lo que con seguridad no llegó a ejecutarse
+/// (`offline`, `captureUnavailable`) de lo que pudo actuar antes de fallar (`timedOut`, `uncertain`).
+enum CaptureAskFailure: Error, Equatable {
+    /// La petición no salió del iPhone (sin red, DNS, conexión rechazada o TLS): es seguro guardar tal cual.
+    case offline
+    /// El Mac respondió 503 con `code: "capture_unavailable"` antes de iniciar el turno: es seguro guardar tal cual.
+    case captureUnavailable
+    /// 503 sin el código de captura (servidor antiguo u otro motivo): no se supone que pueda repetirse a ciegas.
+    case unavailable
+    /// 409: la privacidad de la bóveda cambió a mitad de la consulta y el Mac descartó la respuesta.
+    case privacyChanged
+    case timedOut
+    case messageTooLarge
+    case revoked
+    case redirected
+    case invalid
+    case rejected(String)
+    /// La petición salió y no se sabe si Kio llegó a actuar: nunca se reintenta ni se guarda como literal sola.
+    case uncertain
+}
+
 enum KioProgress {
     case status(String)
     case delta(String)
@@ -88,6 +109,81 @@ extension KiokuClient {
         let label: String?
         let text: String?
         let status: Int?
+    }
+
+    private struct CaptureBody: Encodable {
+        let message: String
+        let conversation: String
+        let surface: String
+    }
+
+    private struct CaptureErrorBody: Decodable {
+        let code: String?
+        let error: String?
+    }
+
+    /// Captura natural: un único POST `/api/assistant/ask` con `surface: "capture"`.
+    /// No se reintenta ni se sigue una redirección; los fallos previos al turno se distinguen de los inciertos.
+    func askCapture(message raw: String, conversation: String, connection: StoredConnection, token: SessionToken) async throws -> KioReply {
+        let message = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty, message.count <= OutboxModel.maxCaptureLength else { throw CaptureAskFailure.invalid }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let body = try? encoder.encode(CaptureBody(message: message, conversation: conversation, surface: "capture")),
+              body.count <= Self.maxAssistantRequestBytes else { throw CaptureAskFailure.invalid }
+        let request = assistantPost("/api/assistant/ask", body: body, connection: connection, timeout: Self.assistantResponseTimeout)
+
+        let data: Data
+        let response: HTTPURLResponse
+        do {
+            (data, response) = try await transport.send(request, token: token)
+        } catch is SessionToken.Ended {
+            throw CancellationError()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError {
+            switch error.code {
+            case .cancelled:
+                throw CancellationError()
+            case .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
+                 .dataNotAllowed, .internationalRoamingOff, .secureConnectionFailed, .serverCertificateUntrusted,
+                 .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+                 .clientCertificateRejected, .clientCertificateRequired, .appTransportSecurityRequiresSecureConnection:
+                throw CaptureAskFailure.offline
+            case .timedOut:
+                throw CaptureAskFailure.timedOut
+            case .httpTooManyRedirects:
+                throw CaptureAskFailure.redirected
+            default:
+                throw CaptureAskFailure.uncertain
+            }
+        } catch {
+            throw CaptureAskFailure.uncertain
+        }
+        if (300..<400).contains(response.statusCode) { throw CaptureAskFailure.redirected }
+        if let sent = request.url?.host, let got = response.url?.host, sent != got { throw CaptureAskFailure.redirected }
+        guard data.count <= KiokuEndpoint.maxResponseBytes else { throw CaptureAskFailure.uncertain }
+        switch response.statusCode {
+        case 200:
+            guard let reply = try? JSONDecoder().decode(KioReply.self, from: data) else { throw CaptureAskFailure.uncertain }
+            return reply
+        case 401:
+            throw CaptureAskFailure.revoked
+        case 409:
+            throw CaptureAskFailure.privacyChanged
+        case 413:
+            throw CaptureAskFailure.messageTooLarge
+        case 503:
+            let failure = try? JSONDecoder().decode(CaptureErrorBody.self, from: data)
+            if failure?.code == "capture_unavailable" { throw CaptureAskFailure.captureUnavailable }
+            throw CaptureAskFailure.unavailable
+        case 504:
+            throw CaptureAskFailure.timedOut
+        case 400...499:
+            throw CaptureAskFailure.rejected(Self.serverMessage(in: data) ?? "El Mac no ha aceptado la captura.")
+        default:
+            throw CaptureAskFailure.uncertain
+        }
     }
 
     /// Solicitudes del asistente móvil. Sin redirecciones, reintentos ni cola local.

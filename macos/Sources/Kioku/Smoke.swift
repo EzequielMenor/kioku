@@ -59,6 +59,7 @@ final class SmokeDriver {
             if let a = m.store.messages.flatMap(\.actions).first(where: { !$0.undone }) { m.store.undo(a.id); result = "undo \(a.id)" } else { result = "no action" }
         case "mode": m.store.setMode(c["mode"].string ?? "active")
         case "workspace": app.showWorkspace(route: c["route"].string)
+        case "capture": app.workspace.capture()
         case "closeWorkspace": app.workspace.window?.performClose(nil)
         case "setup": app.showSetup()
         case "closeSetup": app.setupWindow?.performClose(nil)

@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { soulText, type AskInput, type AssistantEngine, type EngineEvent, type EngineInfo } from "./engine.ts";
+import { INITIATIVE_ROLE, soulText, type AskInput, type AssistantEngine, type EngineEvent, type EngineInfo } from "./engine.ts";
 import { FIXED_BASE, ModelConfigError, isTrustedHost, resolveModelSettings, resolveProviderSecrets, type ModelSettings } from "./model-config.ts";
 import type { AssistantSession } from "./session.ts";
 import type { Usage } from "./steps.ts";
@@ -550,6 +550,13 @@ export class NativeEngine implements AssistantEngine {
     try { cfg = await this.settings(); }
     catch (e) { if (e instanceof ModelConfigError) throw new Error(e.message); throw e; }
 
+    if (i.session.origin === "initiative") {
+      // Solo los datos seleccionados: sin historial, herramientas ni el resumen habitual del espacio.
+      const result = await this.complete(cfg, [
+        { role: "system", content: INITIATIVE_ROLE }, { role: "user", content: i.message },
+      ], undefined, Date.now() + 60_000, i, false);
+      return { answer: result.toolCalls.length ? "SILENCIO" : stripThinking(result.content).trim() };
+    }
     const dir = this.stateDir(i.session);
     const sessionFile = path.join(dir, "sessions", `${createHash("sha256").update(i.conversation).digest("hex").slice(0, 32)}.json`);
     let history: { role: "user" | "assistant"; content: string }[] = [];

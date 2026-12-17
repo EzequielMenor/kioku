@@ -71,6 +71,19 @@ const parse = (r: { text: string }) => JSON.parse(r.text);
 
 // ───────── S3: el móvil habla con el asistente y la privacidad viaja con la sesión ─────────
 
+test("captura móvil: el contexto solo identifica la nota abierta si es visible para el móvil y para Kio", async () => {
+  const s = await setup({ assistantExclude: ["Tareas/"], script: async (i) => i.context ?? "" });
+  try {
+    const capture = async (path: string) => (await s.call("POST", "/api/assistant/ask", {
+      message: "Ordena esto", surface: "capture", context: { path, route: `/nota/${path}` },
+    })).json.answer;
+    assert.match(await capture("Notas/Publica.md"), /Notas\/Publica.md/);
+    assert.doesNotMatch(await capture("Privado/Secreto.md"), /Privado|Secreto/);
+    assert.doesNotMatch(await capture("Tareas/Tarea publica.md"), /Tareas\/Tarea publica/);
+    assert.notEqual((await s.call("GET", "/api/assistant/initiative")).status, 200);
+  } finally { await s.done(); }
+});
+
 test("móvil: preguntar al asistente funciona y la consulta se identifica como móvil", async () => {
   const s = await setup({ script: async (_i, tool) => { await tool("read_note", { path: "Notas/Publica.md" }); return "Hay una nota pública."; } });
   try {

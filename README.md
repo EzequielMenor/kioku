@@ -25,15 +25,15 @@ Kioku está pensado para quien ya tiene (o quiere tener) sus notas en ficheros y
 | *«Trabajando, me desvío.»* | Las **sesiones de foco** fijan lo que haces; lo que se te ocurre va a la **Bandeja** sin cambiar de contexto. |
 | *«Vuelvo tras unos días y no recuerdo dónde iba.»* | La tarjeta **Retomar** de cada proyecto: dónde lo dejaste, qué decidiste y qué falta. |
 
-Además trae **bases de datos** (tabla, tablero y lista sobre tus propias notas), un **grafo** de enlaces y un **asistente** de IA que organiza por ti, pero nunca hace nada destructivo sin que lo apruebes.
+En **Captura rápida** le cuentas a Kio lo que quieres guardar o cambiar. Kio organiza tus tareas, citas, proyectos y bases de datos. Para escribir por tu cuenta, abre **Notas → Nueva nota**; con **Sin distracciones** queda solo el texto.
 
 ### Principios
 
 - **Tus datos son ficheros.** Markdown con frontmatter YAML en una carpeta. Se leen y se editan con cualquier editor (incluido Obsidian).
 - **El índice es desechable.** Una base SQLite derivada que puedes borrar: se reconstruye sola desde los ficheros.
 - **Local por defecto.** El servidor solo escucha en `127.0.0.1`. Sin cuentas, sin telemetría, sin nube obligatoria.
-- **La IA propone, tú decides.** Todo cambio que no sea pequeño y reversible pasa por una propuesta con su diff.
-- **Sin estado opaco.** Lo que «sabe» el asistente está en ficheros de texto que puedes leer y borrar.
+- **Control de los cambios.** Puedes deshacer lo que ha hecho Kio y revisar las propuestas de borrado antes de aprobarlas.
+- **Memoria visible.** Puedes consultar, corregir y borrar lo que Kio recuerda de ti.
 
 ## Capturas
 
@@ -47,8 +47,7 @@ Además trae **bases de datos** (tabla, tablero y lista sobre tus propias notas)
     <td colspan="2"><img src="docs/img/kio-apariencias.png" alt="Ajustes de Kio con la galería de 31 apariencias ilustradas"><br><sub><b>Apariencias de Kio.</b> 31 personajes ilustrados en <i>Ajustes → Kio</i> (robot, búho, dragón, panda, cohete…). Kio sigue con la mirada lo que escribes, piensa entre motas que orbitan, late al responder, se duerme tras un rato sin actividad y cada personaje tiene su propio efecto (lluvia, fuego, burbujas, música…). La elección se comparte entre la web, el Mac y Linux, y respeta «reducir movimiento». ¿Quieres crear uno? Sigue <a href="docs/kio-appearances.md">la guía de apariencias</a>.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/img/papelera.png" alt="Papelera con una nota borrada y el botón Restaurar"><br><sub><b>Papelera.</b> Borrar desde notas, tareas, proyectos y bases manda todo a <code>.kioku/trash</code>; desde aquí se restaura a su carpeta original.</sub></td>
-    <td width="50%"><img src="docs/img/tarea-formulario.png" alt="Formulario de nueva tarea con campos y selectores de la misma altura"><br><sub><b>Formularios coherentes.</b> Selectores, fechas y campos de texto miden lo mismo en toda la app, también en macOS e iOS.</sub></td>
+    <td colspan="2"><img src="docs/img/papelera.png" alt="Papelera con una nota borrada y el botón Restaurar"><br><sub><b>Papelera.</b> Recupera elementos borrados en su carpeta original.</sub></td>
   </tr>
 </table>
 
@@ -56,8 +55,8 @@ Además trae **bases de datos** (tabla, tablero y lista sobre tus propias notas)
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/bases-tabla.png" alt="Base de datos en vista Tabla con el panel de filtros, orden y columnas"><br><sub><b>Bases · Tabla</b> con propiedades tipadas editables en la celda, y filtros, orden y agrupación por vista.</sub></td>
-    <td width="50%"><img src="docs/img/bases-tablero.png" alt="Base de datos en vista Tablero agrupada por estado"><br><sub><b>Bases · Tablero</b>: arrastra tarjetas entre columnas y se reescribe la propiedad.</sub></td>
+    <td width="50%"><img src="docs/img/bases-tabla.png" alt="Base de datos en vista Tabla con el panel de filtros, orden y columnas"><br><sub><b>Bases · Tabla</b> con propiedades tipadas, filtros, orden y agrupación por vista.</sub></td>
+    <td width="50%"><img src="docs/img/bases-tablero.png" alt="Base de datos en vista Tablero agrupada por estado"><br><sub><b>Bases · Tablero</b>: consulta las tarjetas agrupadas por estado.</sub></td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/img/grafo.png" alt="Grafo de conocimiento de notas y libros"><br><sub><b>Grafo</b> de enlaces entre notas, recursos y proyectos.</sub></td>
@@ -200,38 +199,29 @@ kioku service uninstall
 
 ### Captura: escribir sin pensar dónde va
 
-Pulsa tu atajo (o `c` dentro del Workspace) y escribe. El **prefijo** decide qué se crea; sin prefijo, va a la **Bandeja** para clasificarla después.
+Pulsa **Captura rápida** o `c` fuera de un editor. Escribe como hablarías con Kio, sin elegir un tipo ni aprender prefijos:
 
-| Escribes | Resultado |
+| Escribes | Qué le pides a Kio |
 |---|---|
-| `t Llamar a Ana !mañana @Tesis p1` | Tarea con fecha (`!hoy`, `!mañana`, `!viernes`…), proyecto (`@`) y prioridad (`p1`–`p3`) |
-| `d Usar Markdown para el blog @[Rediseño web]` | Decisión anotada en el proyecto (si el nombre tiene espacios, entre corchetes) |
-| `n Resumen de la reunión` | Nota |
-| `/ presupuesto` | Búsqueda |
-| `a: ¿qué hago hoy?` | Pregunta al asistente |
-| *cualquier otra cosa* | Captura en la Bandeja |
+| «Mañana tengo que llamar a Ana por la tesis, es urgente» | Crear una tarea con fecha, proyecto y prioridad |
+| «Pasa la clase de fotografía del jueves a las seis» | Buscar y mover la cita conservando su duración |
+| «Ya he terminado el libro que tenía en lectura» | Actualizar la base o preguntarte cuál si hay varios |
+| «¿Qué huecos tengo mañana?» | Consultar la agenda |
 
-Lo mismo desde la terminal, sin abrir ventana: `kioku add "t Llamar a Ana !mañana @Tesis p1"`.
+Si Kio no está disponible antes de empezar, el texto queda en **Sin organizar**. Las capturas hechas durante el foco esperan a que termines. Si una respuesta se corta después de empezar, comprueba **Kio → Actividad** antes de repetir el encargo.
 
 ### El flujo diario
 
 1. **Hoy** (`g h`): la tarjeta *Siguiente paso* sugiere una tarea y explica por qué. `Empezar foco` la activa.
 2. **Foco**: mientras dura, lo que captures queda aparcado en la Bandeja para después. Termina con `kioku focus end -m "dónde lo dejas"` (o `--done`).
 3. **Retomar**: al volver a un proyecto verás *Lo dejaste en / Decidiste / Falta*.
-4. **Bandeja** (`g b`): convierte las capturas en tarea o nota con un clic, o deja que las clasifique el asistente.
+4. **Sin organizar** (`g b`): consulta las capturas pendientes. Con el organizador activo y un modelo disponible, Kio las clasifica cuando está libre.
 
 ### Bases de datos
 
-Entra en **Bases** (`g d`) para reunir notas como filas de una tabla. Eliges de dónde salen (una carpeta, un tipo de nota o etiquetas) y obtienes:
+En **Bases** (`g d`) puedes consultar tablas, tableros, listas y seguimientos. Para crear una colección o cambiar sus datos, usa Captura rápida: «Crea una biblioteca con título, autor y estado. Agrúpala por estado».
 
-- **Propiedades tipadas:** texto, número, fecha, casilla, selección, selección múltiple, URL y relación. El tipo se deduce de los valores o lo fijas tú.
-- **Estructura editable desde la tabla** (escritorio): el botón **+** de la última columna añade una propiedad; el menú de cada cabecera renombra, cambia el tipo, ordena, oculta o borra la propiedad. Si el cambio reescribe notas se pide confirmación y después puedes **Deshacer**. En el móvil la estructura es de solo lectura.
-- **Opciones con color:** en las propiedades de selección editas las opciones (renombrar, reordenar, borrar y, en la selección simple, color de una paleta de 8; la multiselección no pinta colores). La celda es un chip de color con un selector que filtra y ofrece **Crear «…»** cuando lo escrito no existe.
-- **Tres vistas:** Tabla, Tablero (arrastrar y soltar entre columnas) y Lista.
-- **Filtros, orden, agrupación y columnas**, y **vistas guardadas** por base.
-- **Plantillas** para empezar: vacía, tareas, proyectos y libros.
-
-Todo es Markdown: la base es `Bases/<Nombre>.md`, las filas son notas normales y cada celda es una propiedad de su frontmatter. Por eso también se ven y se editan en Obsidian o con cualquier editor. Cada nota muestra y edita sus propiedades en el panel lateral.
+Todo es Markdown: la base es `Bases/<Nombre>.md`, las filas son notas y cada celda es una propiedad de su frontmatter.
 
 ```yaml
 # Bases/Libros.md
@@ -272,17 +262,23 @@ kioku restore ~/respaldo.tar.gz ~/carpeta-nueva
 
 ## Asistente
 
-Es opcional y la forma más cómoda de organizar el espacio: pídele que clasifique la Bandeja, que revise enlaces rotos o que te diga qué hacer hoy. Se abre en la pestaña **Asistente** (`g a`), con `kioku ask "…"` o con `a:` en Quick.
+Kio organiza el espacio desde Captura rápida. Para conversar más despacio, abre **Kio** (`g a`) o usa `kioku ask "…"` en la terminal.
 
 - **Motor:** dos, detrás de un mismo asistente. Con un modelo local ([Ollama](docs/assistant-local.md) o cualquier endpoint compatible con OpenAI) Kioku habla con él directamente y tus notas no salen de tus equipos; con Codex (por defecto) u otras APIs lo atiende [Hermes Agent](https://github.com/NousResearch/hermes-agent) en una jaula (`bwrap` en Linux; [Docker en Mac](docs/assistant-macos.md), pendiente de validación real en macOS). [Proveedor y modelo son configurables](docs/assistant-models.md). `kioku assistant status` te dice qué motor, proveedor y modelo están activos y si están listos.
 - **Kio, tu compañero:** el asistente tiene cara. Flota dentro de Kioku (tecla `.`) y también sobre tu escritorio: en Hyprland/Omarchy con `kioku companion`, y en macOS con [Kioku.app](docs/macos.md). Es el mismo agente en los dos sitios: misma conversación, mismo estado, mismos modos (visible, concentración, oculto). [Guía del compañero](docs/companion.md).
 - **Centro de Kioku:** organiza y ayuda a pensar; responde preguntas generales sin leer notas innecesariamente y no reescribe tus notas sin petición explícita. Los cambios críticos requieren propuestas que tú apruebas.
 - **Desde el móvil:** [Más → Asistente](docs/assistant-mobile.md), con el ordenador encendido, sin suspensión y accesible por la conexión emparejada. Puede proponer cambios y pedir aprobación allí mismo; no hay chat sin conexión ni cola de preguntas. Su memoria y conversaciones no comparten datos privados del escritorio.
-- **Qué hace solo:** lo pequeño y reversible (clasificar capturas, consultar tus bases, añadirles filas). Cada acción queda con un botón **Deshacer** (`kioku assistant actions` · `kioku assistant undo <id>`).
-- **Qué te pide aprobar:** borrar, mover o tocar más de 5 notas, o escribir contenido externo, se convierte en una **propuesta** con diff (`kioku proposals`).
-- **Qué ve:** solo lo que lee a través de las herramientas de Kioku; nunca monta tu bóveda. Puedes excluir carpetas en `.kioku/assistant.json`: `{"exclude": ["Privado/"]}`. `Notas/Importado/` es de solo lectura para él.
-- **Calendario:** puede ver tu agenda (`list_events`: «¿qué tengo mañana?») y apuntar eventos o bloques (`create_event`: «dentista el jueves de 17 a 18»); crear un evento es reversible con **Deshacer**. Solo el portátil usa el asistente; el móvil no.
-- **Qué recuerda:** texto plano en `.kioku/hermes/` (pantalla *Memoria*); puedes borrarlo.
+- **Qué hace solo:** aplica cambios reversibles y deja un registro con **Deshacer** (`kioku assistant actions` · `kioku assistant undo <id>`).
+- **Qué te pide aprobar:** borrados y contenido que se carga automáticamente, como imágenes o HTML, pasan por **Propuestas** (`kioku proposals`).
+- **Qué ve:** usa las herramientas de Kioku; nunca monta tu bóveda. Puedes excluir carpetas en `.kioku/assistant.json`: `{"exclude": ["Privado/"]}`.
+- **Calendario:** consulta, crea, mueve y renombra citas y bloques. Terminar un bloque no completa su tarea vinculada.
+- **Qué recuerda:** consulta y edita los recuerdos en *Memoria*. Se guardan en `.kioku/memory.db`.
+
+### Cuando Kio te escribe primero
+
+En el ordenador principal, activa **Kio → Rutinas → Dejar que Kio me escriba**. Con el servicio de Kioku y el modelo disponibles, Kio puede sugerirte cómo preparar una cita que empieza en 15–60 minutos o retomar un objetivo o interés de los últimos 14 días. Usa el modelo configurado, que puede ser remoto. No ejecuta acciones al redactar la sugerencia.
+
+El mensaje aparece en **Hoy**. Puedes responder o descartarlo. El aviso de escritorio no muestra el contenido. Kio deja al menos cuatro horas entre intentos, con un máximo de dos al día entre las 8:00 y las 21:00, y respeta el foco y el modo concentración. Los avisos de tareas y eventos se configuran aparte.
 
 > El texto de las notas que el asistente lee **se envía al proveedor del modelo**. Cada consulta queda registrada con las notas leídas. Si no quieres eso, no lo actives: el resto de Kioku funciona sin él.
 
@@ -318,7 +314,7 @@ Ajustes opcionales en `.kioku/notifications.json`: `{"desktop": true, "eventLead
 
 ## Kioku en el móvil (iPhone / iPad)
 
-Kioku es una app web: el móvil la abre desde tu portátil a través de [Tailscale](https://tailscale.com) (una VPN privada entre tus dispositivos; no se abre ningún puerto a Internet). Sirve para **leer, repasar y apuntar** fuera de casa; lo demás (asistente, propuestas, foco, borrar, bases) sigue siendo cosa del portátil. **Sin conexión (0.6):** la app instalada guarda una copia de tus notas (todo menos las carpetas privadas): Hoy, Tareas, Proyectos, Bandeja y Notas se abren sin red con la marca «sincronizado hace X», se puede abrir y buscar una nota, y lo que captures queda pendiente y se envía solo, **una vez**, al abrir la app con red (iOS no deja sincronizar en segundo plano). **Edición y tareas (0.7):** los borradores y cambios de estado se guardan en IndexedDB antes del envío. Si la nota cambió en el portátil, se conserva el original y se crea una copia de conflicto. En «Más» puedes revisar la copia y confirmar el descarte de cambios locales; no se sobrescribe automáticamente. Si el almacenamiento persistente no está disponible, estas escrituras se rechazan. Crear notas y editar otras propiedades sin conexión no está incluido.
+Puedes abrir la web de Kioku desde tu portátil a través de [Tailscale](https://tailscale.com), una VPN privada entre tus dispositivos. Con conexión, puedes hablar con Kio desde el móvil. Sin red, la web instalada permite consultar la copia local, buscar notas y dejar capturas pendientes. Se envían una vez al volver a abrir la app con red. Si una nota cambió en el portátil mientras editabas un borrador, Kioku conserva el original y crea una copia de conflicto.
 
 1. Instala [Tailscale](https://tailscale.com) en el ordenador y en el móvil (misma cuenta) y activa HTTPS en tu tailnet. En Linux, si Tailscale pide permiso para configurarse sin `root`, ejecuta una vez `sudo tailscale set --operator=$USER`.
 2. Abre **Ajustes → Conexiones y sincronización** en el ordenador (o ejecuta `kioku open /ajustes/conexiones`) y pulsa **Activar acceso privado** en la tarjeta **Acceso privado**.
@@ -333,7 +329,7 @@ Si prefieres hacerlo sin interfaz desde la terminal (`kioku doctor`, `KIOKU_ALLO
 | Comando | Descripción |
 |---|---|
 | `quick` · `open` | Abre/oculta la captura rápida · abre el Workspace |
-| `add <texto>` | Captura sin ventana (misma sintaxis que Quick) |
+| `add <texto>` | Captura sin ventana, con los prefijos clásicos de la CLI (`t`, `d`, `n`) |
 | `today` · `resume [proyecto]` · `search <consulta>` | Qué hacer hoy · dónde lo dejaste · buscar |
 | `focus start <tarea\|@proyecto>` · `focus end [-m "…"] [--done]` | Sesión de foco |
 | `context <proyecto>` | JSON con el contexto exacto que recibiría una IA |

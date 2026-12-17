@@ -8,10 +8,15 @@ final class WorkspaceRouter: ObservableObject {
         case settings, databases
         var id: String { rawValue }
     }
+    /// Captura rápida natural (todo lo que hace Kio) o alta manual de una nota real.
+    enum CaptureRoute: String, Identifiable {
+        case quickCapture, newNote
+        var id: String { rawValue }
+    }
 
     @Published var selection: Tab = .today
     @Published var panel: Panel?
-    @Published var capture: CaptureSheet.Kind?
+    @Published var capture: CaptureRoute?
     @Published var librarySection: LibraryModel.Section = .recent
     @Published var searchText = ""
     let kioNav = NoteNavigator()
@@ -113,17 +118,20 @@ struct MainTabView: View {
             }
         }
         .animation(.default, value: outbox.toast)
-        .fullScreenCover(item: $workspace.capture) { kind in
-            CaptureSheet(initialKind: kind, creator: model.makeCreator(for: connection)) { path in
-                if kind == .task {
-                    tasksNav.path = [NoteRoute(path: path)]
-                } else {
-                    workspace.searchText = ""
-                    workspace.librarySection = .recent
-                    workspace.notesNav.path = [NoteRoute(path: path)]
-                    workspace.selection = .notes
+        .fullScreenCover(item: $workspace.capture) { route in
+            Group {
+                switch route {
+                case .quickCapture:
+                    CaptureSheet(connection: model) { reload() }
+                case .newNote:
+                    NoteCreateSheet(creator: model.makeCreator(for: connection)) { path in
+                        workspace.searchText = ""
+                        workspace.librarySection = .recent
+                        workspace.notesNav.path = [NoteRoute(path: path)]
+                        workspace.selection = .notes
+                        reload()
+                    }
                 }
-                reload()
             }
             .privacyShield()
         }

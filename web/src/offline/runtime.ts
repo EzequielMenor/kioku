@@ -3,8 +3,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { ApiError, UNAUTHORIZED_EVENT, api, onChange, setOfflineReader } from "../api.ts";
 import { isMobile } from "../role.ts";
-import type { CaptureResult, ResumeCard } from "../types.ts";
-import { isNetworkError, isRetryable, submitCapture } from "./capture.ts";
+import type { ResumeCard } from "../types.ts";
+import { isNetworkError, isRetryable, postCapture, submitCapture, type CaptureOptions } from "./capture.ts";
 import { openIdbStore } from "./idb-store.ts";
 import { CaptureQueue, SendError, backoffMs } from "./queue.ts";
 import { makeOfflineReader } from "./reader.ts";
@@ -150,8 +150,6 @@ export async function flushEditsFor(path: string): Promise<StoredMutation[]> {
   return r.operations.filter((o) => o.body.path === path);
 }
 
-const postCapture = (text: string, opId: string) => api<CaptureResult>("POST", "/api/capture", { text }, { "x-kioku-op": opId });
-
 let attempt = 0;
 let retryTimer = 0;
 const scheduleRetry = () => { clearTimeout(retryTimer); retryTimer = window.setTimeout(() => void flushQueue(), backoffMs(attempt++)); };
@@ -161,7 +159,7 @@ async function flushQueue(): Promise<void> {
   const { queue } = await ensure();
   clearTimeout(retryTimer);
   const r = await queue.flush(async (c) => {
-    try { await postCapture(c.text, c.opId); set({ online: true }); }
+    try { await postCapture(c.text, c.opId, c.natural); set({ online: true }); }
     catch (e) {
       if (isNetworkError(e)) set({ online: false });
       throw new SendError(e instanceof Error ? e.message : String(e), isRetryable(e));
@@ -172,12 +170,12 @@ async function flushQueue(): Promise<void> {
 }
 
 /** Captura desde el móvil: se envía con su `opId`; sin red o con el servidor ocupado queda en la cola. */
-export async function submit(text: string) {
-  const { queue } = await ensure();
-  const r = await submitCapture({ post: postCapture, queue, newId: () => crypto.randomUUID() }, text);
+export async function submit(text: string, options: CaptureOptions = { natural: true }) {
+  const { queue, durable } = await ensure();
+  const r = await submitCapture({ post: postCapture, queue, newId: () => crypto.randomUUID() }, text, options);
   if (r.sent) set({ online: true }); else scheduleRetry();
   await refresh();
-  return r;
+  return { ...r, durable };
 }
 
 // ───────────── sincronización ─────────────

@@ -129,6 +129,34 @@ test("HermesEngine: escribe config con token, reanuda la conversación y limpia 
   } finally { e.done(); }
 });
 
+test("HermesEngine: cancelar la iniciativa detiene el proceso aislado y no le da el puente ni el historial", async () => {
+  const e = engineEnv();
+  const ac = new AbortController();
+  try {
+    let stopped = false;
+    const spawnFn = ((_bin: string, args: string[]) => {
+      const config = readFileSync(path.join(e.home, ".kioku/hermes-initiative/config.yaml"), "utf8");
+      assert.doesNotMatch(config, /KIOKU_TOKEN|kioku-mcp|memory|skills/);
+      assert.equal(args.includes("--resume"), false);
+      assert.equal(args.at(-1), "Una cita");
+      assert.equal(args[args.indexOf("--run-budget") + 1], "60");
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(), stderr: new PassThrough(),
+        kill() { stopped = true; child.emit("close", null); },
+      });
+      setImmediate(() => ac.abort());
+      return child;
+    }) as never;
+    const eng = new HermesEngine({ homeDir: e.home, userHome: e.userHome, bwrapBin: "/usr/bin/env", spawnFn, timeoutMs: 2000 });
+    const session = new SessionRegistry().open("full", "", "initiative");
+    await assert.rejects(eng.ask({
+      message: "Una cita", context: "Otro contexto", session, signal: ac.signal,
+      conversation: "kio-iniciativa", daemonUrl: "http://127.0.0.1:1",
+    }), /cancelada/);
+    assert.ok(stopped);
+  } finally { e.done(); }
+});
+
 test("HermesEngine: un fallo del proceso se informa y limpia el token", async () => {
   const e = engineEnv();
   try {

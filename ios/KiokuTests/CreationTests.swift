@@ -30,27 +30,6 @@ final class CreationTests: XCTestCase {
         XCTAssertEqual(body, ["title": "Idea", "type": "note", "body": "cuerpo"])
     }
 
-    func testCreateTaskEncodesOptionalDueDate() async throws {
-        StubURLProtocol.handler = { _ in
-            .response(status: 200, headers: [:], body: Data(#"{"path":"Tareas/Hacer.md","title":"Hacer"}"#.utf8))
-        }
-        let calendar = Calendar.current
-        let due = calendar.date(from: DateComponents(year: 2027, month: 4, day: 5))!
-        let path = try await creator().createTask(title: "Hacer", due: due)
-        XCTAssertEqual(path, "Tareas/Hacer.md")
-        XCTAssertEqual(StubURLProtocol.requests.first?.url?.path, "/api/task/create")
-        XCTAssertEqual(try JSONSerialization.jsonObject(with: StubURLProtocol.bodies[0]) as? [String: String],
-                       ["title": "Hacer", "due": "2027-04-05"])
-    }
-
-    func testTaskWithoutDueOmitsField() async throws {
-        StubURLProtocol.handler = { _ in
-            .response(status: 200, headers: [:], body: Data(#"{"path":"Tareas/H.md"}"#.utf8))
-        }
-        _ = try await creator().createTask(title: "H", due: nil)
-        XCTAssertEqual(try JSONSerialization.jsonObject(with: StubURLProtocol.bodies[0]) as? [String: String], ["title": "H"])
-    }
-
     @MainActor
     func testUnauthorizedRevokesAndDoesNotRetry() async {
         var revoked = false
@@ -68,7 +47,7 @@ final class CreationTests: XCTestCase {
             .response(status: 200, headers: [:], body: Data(#"{"path":"../privado.md"}"#.utf8))
         }
         do {
-            _ = try await creator().createTask(title: "Tarea", due: nil)
+            _ = try await creator().createNote(title: "Nota", body: "")
             XCTFail("No debe aceptar rutas inválidas")
         } catch { XCTAssertEqual(error as? CreationClient.Failure, .outcomeUnknown) }
         XCTAssertEqual(StubURLProtocol.requests.count, 1)
@@ -80,5 +59,49 @@ final class CreationTests: XCTestCase {
             XCTFail("Debe validar el título")
         } catch { XCTAssertEqual(error as? CreationClient.Failure, .invalid) }
         XCTAssertTrue(StubURLProtocol.requests.isEmpty)
+    }
+
+    // MARK: captura natural
+
+    private func ask(_ text: String = " Mueve la cita al viernes ") async throws -> KioReply {
+        try await KiokuClient(transport: URLSessionTransport(protocolClasses: [StubURLProtocol.self]))
+            .askCapture(message: text, conversation: "hilo", connection: connection, token: SessionToken())
+    }
+
+    func testCaptureSendsOneNaturalTurnAndKeepsTheThread() async throws {
+        StubURLProtocol.handler = { _ in .response(status: 200, headers: [:], body: Data(#"{"answer":"¿Cuál de las dos?"}"#.utf8)) }
+        let reply = try await ask()
+        XCTAssertEqual(reply.answer, "¿Cuál de las dos?")
+        XCTAssertEqual(StubURLProtocol.requests.map { $0.url?.path }, ["/api/assistant/ask"])
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: StubURLProtocol.bodies[0]) as? [String: String],
+                       ["message": "Mueve la cita al viernes", "conversation": "hilo", "surface": "capture"])
+    }
+
+    func testCaptureOnlyFallsBackWhenKioNeverStarted() async {
+        for (status, body, expected) in [
+            (503, #"{"code":"capture_unavailable"}"#, CaptureAskFailure.captureUnavailable),
+            (503, "{}", .unavailable), (502, #"{"error":"Se cortó"}"#, .uncertain), (200, "no es JSON", .uncertain),
+        ] {
+            StubURLProtocol.reset()
+            StubURLProtocol.handler = { _ in .response(status: status, headers: [:], body: Data(body.utf8)) }
+            do { _ = try await ask(); XCTFail("Debería fallar con \(status)") }
+            catch { XCTAssertEqual(error as? CaptureAskFailure, expected) }
+            XCTAssertEqual(StubURLProtocol.requests.count, 1)
+        }
+    }
+
+    @MainActor
+    func testCaptureQueuesLiteralTextOnlyWhenItIsSafe() async throws {
+        let engine = try JSONDecoder().decode(KioEngine.self, from: Data(#"{"model":"local","local":true,"origin":null}"#.utf8))
+        var queued: [String] = []
+        func submit(_ failure: CaptureAskFailure) async -> CaptureModel.Outcome? {
+            await CaptureModel(loadEngine: { engine }, ask: { _ in throw failure })
+                .submit("Comprar leche", offline: false) { queued.append($0); return true }
+        }
+        let unavailable = await submit(.captureUnavailable)
+        XCTAssertEqual(unavailable, .queued)
+        let uncertain = await submit(.uncertain)
+        XCTAssertNil(uncertain)
+        XCTAssertEqual(queued, ["Comprar leche"])
     }
 }

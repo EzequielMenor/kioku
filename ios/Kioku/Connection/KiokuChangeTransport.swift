@@ -6,9 +6,10 @@ extension KiokuClient {
     static let operationHeader = "x-kioku-op"
     static let maxErrorMessage = 200
 
-    /// `POST /api/capture` con `x-kioku-op`: el servidor guarda el resultado por `opId`, así que reenviar no duplica.
+    /// `POST /api/capture` con `x-kioku-op` y `natural: true`: el servidor guarda el resultado por `opId`, así que reenviar no duplica,
+    /// y conserva el texto íntegro sin interpretar prefijos de Quick (lo hará Kio cuando pueda; si no, queda en Bandeja).
     func postCapture(text: String, opId: String, connection: StoredConnection, token: SessionToken? = nil) async throws {
-        var request = try jsonRequest(path: "/api/capture", body: ["text": text], connection: connection)
+        var request = try jsonRequest(path: "/api/capture", body: ["text": text, "natural": true], connection: connection)
         request.setValue(opId, forHTTPHeaderField: Self.operationHeader)
         let (data, response) = try await performChange(request, token: token)
         guard response.statusCode == 200 else { throw Self.failure(status: response.statusCode, data: data) }
@@ -60,7 +61,7 @@ extension KiokuClient {
 
     // MARK: privado
 
-    private func jsonRequest(path: String, body: [String: String], connection: StoredConnection) throws -> URLRequest {
+    private func jsonRequest(path: String, body: [String: Any], connection: StoredConnection) throws -> URLRequest {
         guard let json = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes]) else {
             throw ChangeFailure.rejected("Este cambio no es válido.")
         }

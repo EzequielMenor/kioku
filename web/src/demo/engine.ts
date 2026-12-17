@@ -11,7 +11,7 @@ import type { Proposal } from "../../../src/core/proposals.ts";
 import { ApiError, lsGet, lsSet, type ChangeEvent } from "../api.ts";
 import type { AreaRow, CalendarEntry, CalendarProject, CalendarResponse, CalendarTask, CaptureResult, FocusState, NoteInfo, NoteListItem, ResumeCard, Suggestion, TodayView, UndoRecord, AgentSnapshot, CompanionView, MessageView } from "../types.ts";
 import { buildSeedState, simpleHash, type DemoState } from "./seed.ts";
-import { DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE } from "../../../src/assistant/kio-appearance.ts";
+import { DEFAULT_FURY_COLOR, DEFAULT_FURY_SHAPE, DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE } from "../../../src/assistant/kio-appearance.ts";
 
 const STORAGE_KEY = "kioku.demo.state.v1";
 const DEMO_MODE_KEY = "kioku.demo.active";
@@ -152,6 +152,12 @@ interface ParsedEntry {
   fmError: boolean;
   body: string;
   links: { target: string; anchor: string | null; alias: string | null; embed: boolean }[];
+}
+
+/** Capturas visibles en la Bandeja: las aparcadas durante un foco activo aparecen al terminarlo. */
+function visibleCaptures(entries: ParsedEntry[], focus: { active: boolean; id?: string }): ParsedEntry[] {
+  const parkedId = focus.active ? (focus.id ?? "focus") : null;
+  return entries.filter((e) => e.type === "capture" && !(parkedId && e.fm.parked === parkedId));
 }
 
 function allEntries(st: DemoState): ParsedEntry[] {
@@ -319,7 +325,7 @@ function writeNote(st: DemoState, path: string, text: string): { hash: string } 
 
 function createDemoNote(
   st: DemoState,
-  opts: { title: string; type?: NoteType; folder?: string; body?: string; fm?: Record<string, unknown> },
+  opts: { title: string; type?: NoteType; folder?: string; body?: string; fm?: Record<string, unknown>; parked?: string | null },
 ): { path: string; text: string; hash: string } {
   const type = opts.type ?? "note";
   const title = opts.title.trim() || "Sin título";
@@ -331,6 +337,7 @@ function createDemoNote(
     type,
     ...(base !== title ? { title } : {}),
     ...(opts.fm ?? {}),
+    ...(opts.parked ? { parked: opts.parked } : {}),
     created: new Date().toISOString(),
   };
   const text = renderNote(fm, opts.body ?? `# ${title}\n\n`);
@@ -463,7 +470,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       .sort((a, b) => b.mtime - a.mtime)
       .slice(0, 3)
       .map((p) => buildResume(p, entries, today));
-    const inboxList = entries.filter((e) => e.type === "capture").sort((a, b) => b.mtime - a.mtime);
+    const inboxList = visibleCaptures(entries, st.focus).sort((a, b) => b.mtime - a.mtime);
     const pendingProposals = st.proposals.filter((p) => p.status === "pending").length;
     const view: TodayView = {
       date: today,
@@ -483,8 +490,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
 
   // ── Bandeja y Captura ──
   if (route === "/api/inbox" && method === "GET") {
-    const list = entries
-      .filter((e) => e.type === "capture")
+    const list = visibleCaptures(entries, st.focus)
       .sort((a, b) => b.mtime - a.mtime)
       .map((e) => ({
         path: e.path,
@@ -505,9 +511,11 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       explicitProject = entries.find((e) => e.path === ref && e.type === "project") ?? null;
       if (!explicitProject) throw new ApiError(400, "El proyecto no existe o no es válido");
     }
-    const parsed = parseCapture(input, today);
+    const natural = payload.natural === true;
+    const parsed = parseCapture(input, today, natural);
     if (!parsed.title) throw new ApiError(400, "Nada que capturar");
     const warnings = parsed.unparsed.map((u) => `No entendí la fecha «${u}»`);
+    const parkedId = st.focus.active ? (st.focus.id ?? "focus") : null;
     if (parsed.kind === "decision") {
       const proj = explicitProject ?? (parsed.projectQuery
         ? resolveTarget(entries.filter((e) => e.type === "project"), parsed.projectQuery)
@@ -539,16 +547,18 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       return res as T;
     }
     const type: NoteType = parsed.kind === "note" ? "note" : "capture";
+    const parked = type === "capture" ? parkedId : null;
     const created = createDemoNote(st, {
       title: parsed.title,
       type,
       body: parsed.text !== parsed.title ? `${parsed.text}\n` : `# ${parsed.title}\n\n`,
+      parked,
     });
     const res: CaptureResult = {
       kind: parsed.kind,
       path: created.path,
-      message: type === "capture" ? "Guardado en Bandeja" : "Nota creada",
-      parked: false,
+      message: type === "capture" ? (parked ? "Guardado para después del foco" : "Guardado en Bandeja") : "Nota creada",
+      parked: !!parked,
       warnings,
     };
     return res as T;
@@ -1494,7 +1504,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
   if (route === "/api/assistant/engine" && method === "GET") return demoEngine as T;
   if (route === "/api/assistant/state" && method === "GET") {
     const agent: AgentSnapshot = { state: "idle", label: null, activity: null, conversation: null, since: "", busy: false, awaiting: [] };
-    const view: CompanionView = { mode: "active", appearance: DEFAULT_KIO_APPEARANCE, animation: true, size: DEFAULT_KIO_SIZE, conversation: DEMO_CONVERSATION, overlay: null, quiet: false, focusSession: false, webForeground: true };
+    const view: CompanionView = { mode: "active", appearance: DEFAULT_KIO_APPEARANCE, animation: true, size: DEFAULT_KIO_SIZE, furShape: DEFAULT_FURY_SHAPE, furColor: DEFAULT_FURY_COLOR, conversation: DEMO_CONVERSATION, overlay: null, quiet: false, focusSession: false, webForeground: true };
     return { agent, companion: view, engine: demoEngine, live: null } as T;
   }
   if (route === "/api/assistant/conversation" && method === "GET") return { id: DEMO_CONVERSATION, messages: demoThread } as T;

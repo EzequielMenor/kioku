@@ -77,8 +77,6 @@ td.col-more, th.col-more { width: 1%; text-align: right; white-space: nowrap; }
   .page.today h1 { font-size: 32px; margin-bottom: 18px; }
   .today-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 32px; align-items: start; }
   .today-main > *, .today-side > * { min-width: 0; }
-  .today .kio-box { margin: 0 0 16px; }
-  .today .kio-box form { border-radius: var(--r-card); border-color: var(--line2); box-shadow: none; }
   .today .card.next, .today .card.welcome { margin: 0; }
   .today .kio-recent { border-radius: var(--r-card); }
   .side-list, .agenda { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); overflow: hidden; list-style: none; margin: 0; padding: 0; }

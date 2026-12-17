@@ -14,18 +14,17 @@ struct OfflineBanner: View {
     }
 }
 
-/// Acción de creación situada junto al borde inferior de la lista.
+/// Acción manual de creación de una nota real, junto al borde inferior de la lista.
 struct CaptureButton: View {
-    @EnvironmentObject private var workspace: WorkspaceRouter
-    let kind: CaptureSheet.Kind
+    let title: String
+    var systemImage = "plus"
+    let action: () -> Void
 
     var body: some View {
         HStack {
             Spacer(minLength: 0)
-            Button {
-                workspace.capture = kind
-            } label: {
-                Label(kind.title, systemImage: "plus").fontWeight(.semibold)
+            Button(action: action) {
+                Label(title, systemImage: systemImage).fontWeight(.semibold)
             }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)

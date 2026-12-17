@@ -303,12 +303,13 @@ test("resumen de tiempo libre del día", () => {
 
 const src = (f: string) => readFileSync(path.join(import.meta.dirname, "..", "web", "src", f), "utf8");
 
-test("calendario: sin peticiones externas, sin cola sin conexión y solo con las rutas del calendario y el estado de tarea", () => {
-  for (const f of ["calendar.tsx", "calendar-model.ts", "calendar.css"]) assert.doesNotMatch(src(f), /https?:\/\/|fonts\.googleapis|@import/, `${f} no pide nada fuera`);
-  const ui = src("calendar.tsx");
-  assert.doesNotMatch(ui, /offline\/(runtime|store|queue)/, "las escrituras del calendario no pasan por la cola sin conexión");
+test("calendario: solo consulta el rango, sin escritura directa, gestos de edición ni cola sin conexión", () => {
+  for (const f of ["calendar.tsx", "calendar-grid.tsx", "calendar-model.ts", "calendar.css"]) assert.doesNotMatch(src(f), /https?:\/\/|fonts\.googleapis|@import/, `${f} no pide nada fuera`);
+  const ui = src("calendar.tsx") + src("calendar-grid.tsx");
+  assert.doesNotMatch(ui, /offline\/(runtime|store|queue)|"POST"|<form\b|onDrag|onDrop|onPointer|draggable=|QuickAdd/);
   const routes = [...ui.matchAll(/["'`](\/api\/[^"'`?$]+)/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(routes)].sort(), ["/api/calendar", "/api/calendar/area", "/api/calendar/areas/create", "/api/calendar/areas/update", "/api/calendar/create", "/api/calendar/delete", "/api/calendar/finish", "/api/calendar/link", "/api/calendar/move", "/api/calendar/projects", "/api/calendar/restore", "/api/calendar/update", "/api/task/status"]);
+  assert.deepEqual([...new Set(routes)], ["/api/calendar"]);
+  assert.match(ui, /Captura rápida/);
 });
 
 // ───────── Hoja modal: el teclado sigue funcionando aunque el control enfocado desaparezca ─────────

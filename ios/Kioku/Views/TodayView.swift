@@ -50,8 +50,8 @@ struct TodayView: View {
                 .accessibilityAddTraits(.isHeader)
             let layout = typeSize > .large ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
             layout {
-                Button { workspace.capture = .idea } label: {
-                    Label("Anotar", systemImage: "square.and.pencil")
+                Button { workspace.capture = .quickCapture } label: {
+                    Label("Captura rápida", systemImage: "square.and.pencil")
                         .frame(maxWidth: .infinity, minHeight: 52)
                         .foregroundStyle(Color.kiokuOnInk)
                         .background(Color.kiokuInk, in: RoundedRectangle(cornerRadius: 16))
@@ -117,16 +117,16 @@ struct TodayView: View {
                 HStack(alignment: .top, spacing: 4) {
                     TaskCheckbox(task: task)
                     ItemRow(item: ItemRef(path: suggestion.task.path, title: task.title, kind: .task, task: task)) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(task.title).font(.headline).strikethrough(isClosed(task))
-                        if let project = suggestion.task.projectTitle, !project.isEmpty {
-                            Label(project, systemImage: "folder").font(.subheadline).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(task.title).font(.headline).strikethrough(isClosed(task))
+                            if let project = suggestion.task.projectTitle, !project.isEmpty {
+                                Label(project, systemImage: "folder").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            if !suggestion.reasons.isEmpty {
+                                Text(suggestion.reasons.joined(separator: " · ").capitalizedFirst).font(.subheadline).foregroundStyle(.secondary)
+                            }
                         }
-                        if !suggestion.reasons.isEmpty {
-                            Text(suggestion.reasons.joined(separator: " · ").capitalizedFirst).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
+                        .accessibilityElement(children: .combine)
                     }
                 }
                 if !today.alternatives.isEmpty {
@@ -153,7 +153,7 @@ struct TodayView: View {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Tu próxima tarea").font(.headline)
-                    Text("No hay una tarea sugerida. Puedes anotar una idea o pedirle a Kio que te ayude a planificar el día.")
+                    Text("No hay una tarea sugerida. Cuéntale a Kio qué tienes pendiente y te ayuda a planificar el día.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)

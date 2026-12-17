@@ -40,8 +40,9 @@ export function hasCaptureContent(input: string): boolean {
   return splitCapturePrefix(input).text.trim().length > 0;
 }
 
-export function parseCapture(input: string, today: string): ParsedCapture {
-  const parsed = splitCapturePrefix(input);
+export function parseCapture(input: string, today: string, natural = false): ParsedCapture {
+  // Texto aplazado para Kio: «Todo esto…» o «Nota que…» no son comandos de la CLI.
+  const parsed = natural ? { kind: "capture" as const, text: input } : splitCapturePrefix(input);
   const kind = parsed.kind;
   let text = parsed.text.trim();
 

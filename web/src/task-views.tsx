@@ -1,32 +1,28 @@
-// Vistas tipo base de datos sobre las propiedades de las tareas (frontmatter): Tabla y Tablero.
+// Vistas tipo base de datos sobre las propiedades de las tareas (frontmatter): Tabla y Tablero, solo consulta.
 import { useState } from "preact/hooks";
-import { api } from "./api.ts";
 import { priorityLabel } from "./priority.ts";
 import { draftAbout } from "./kio-draft.ts";
 import { RowMenu, type MenuItem } from "./row-menu.tsx";
-
-import { setTaskStatus } from "./offline/runtime.ts";
 import type { TaskRow, TaskStatus } from "./types.ts";
 
-type Guard = <T>(fn: () => Promise<T>) => Promise<T | undefined>;
-interface Props { tasks: TaskRow[]; today?: string; guard: Guard; fmt(d: string | null, today?: string): string; onEdit(path: string): void; onDelete?: (path: string, title: string) => void; /** Tarea abierta en la ficha lateral. */ selected?: string | null }
+interface Props { tasks: TaskRow[]; today?: string; fmt(d: string | null, today?: string): string; onEdit?(path: string): void; onDelete?: (path: string, title: string) => void; /** Tarea abierta en la ficha lateral. */ selected?: string | null }
 
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 export const STATUS: { id: TaskStatus; label: string }[] = [
   { id: "todo", label: "Pendiente" }, { id: "doing", label: "En curso" }, { id: "done", label: "Hecha" }, { id: "dropped", label: "Descartada" },
 ];
-/** Clic normal en un título: abre el formulario; con modificadores (nueva pestaña) sigue siendo el enlace a la nota. */
-const editClick = (onEdit: (path: string) => void, path: string) => (e: MouseEvent) => {
-  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+export const taskStatusLabel = (status: TaskStatus): string => STATUS.find((s) => s.id === status)?.label ?? status;
+/** Clic normal en un título: abre la ficha de consulta; con modificadores (nueva pestaña) sigue siendo el enlace a la nota. */
+const editClick = (onEdit: Props["onEdit"], path: string) => (e: MouseEvent) => {
+  if (!onEdit || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   onEdit(path);
 };
-const setStatus = (guard: Guard, path: string, status: TaskStatus) => guard(() => setTaskStatus(path, status));
 
 const rowItems = (t: TaskRow, onDelete?: Props["onDelete"]): MenuItem[] => [
   { label: "Abrir nota", icon: "open", run: () => { location.hash = `/nota/${enc(t.path)}`; } },
   { label: "Preguntar a Kio", icon: "kio", run: () => { draftAbout(t.path); location.hash = "/asistente"; } },
-  ...(onDelete ? [{ label: "Mover a la papelera", icon: "trash" as const, danger: true, run: () => onDelete(t.path, t.title) }] : []),
+  ...(onDelete ? [{ label: "A la papelera", icon: "trash" as const, danger: true, run: () => onDelete(t.path, t.title) }] : []),
 ];
 
 type SortKey = "title" | "project" | "status" | "due" | "priority";
@@ -44,7 +40,7 @@ const order = (t: TaskRow, k: SortKey): string | number => {
   }
 };
 
-export function TaskTable({ tasks, today, guard, fmt, onEdit, onDelete, selected }: Props) {
+export function TaskTable({ tasks, today, fmt, onEdit, onDelete, selected }: Props) {
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "due", dir: 1 });
   const rows = [...tasks].sort((a, b) => {
     const x = order(a, sort.k), y = order(b, sort.k);
@@ -69,12 +65,7 @@ export function TaskTable({ tasks, today, guard, fmt, onEdit, onDelete, selected
               <tr key={t.path} class={`${closed ? "is-done" : ""} ${selected === t.path ? "is-open" : ""}`}>
                 <td><a href={`#/nota/${enc(t.path)}`} onClick={editClick(onEdit, t.path)}>{t.title}</a></td>
                 <td>{t.projectPath ? <a class="chip link" href={`#/proyecto/${enc(t.projectPath)}`}>{t.projectTitle}</a> : <span class="muted">—</span>}</td>
-                <td>
-                  <select class="cell-select" value={t.status} aria-label={`Estado de «${t.title}»`}
-                    onChange={(e) => void setStatus(guard, t.path, e.currentTarget.value as TaskStatus)}>
-                    {STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                  </select>
-                </td>
+                <td><span class="chip">{taskStatusLabel(t.status)}</span></td>
                 <td class={!closed && t.due && today && t.due < today ? "bad-text" : ""}>{t.due ? fmt(t.due, today) : <span class="muted">—</span>}</td>
                 <td>{t.priority ? priorityLabel(t.priority) : <span class="muted">—</span>}</td>
                 {actions && <td class="col-more"><RowMenu label={`Opciones de «${t.title}»`} items={rowItems(t, onDelete)} /></td>}
@@ -88,16 +79,8 @@ export function TaskTable({ tasks, today, guard, fmt, onEdit, onDelete, selected
   );
 }
 
-export function TaskBoard({ tasks, today, guard, fmt, onEdit, onDelete, selected }: Props) {
-  const [over, setOver] = useState<TaskStatus | null>(null);
+export function TaskBoard({ tasks, today, fmt, onEdit, onDelete, selected }: Props) {
   const [shown, setShown] = useState<Partial<Record<TaskStatus, number>>>({});
-  const drop = (status: TaskStatus, e: DragEvent) => {
-    e.preventDefault();
-    setOver(null);
-    const path = e.dataTransfer?.getData("text/plain");
-    const t = tasks.find((x) => x.path === path);
-    if (t && t.status !== status) void setStatus(guard, t.path, status);
-  };
   return (
     <div class="board">
       {STATUS.map((col) => {
@@ -106,20 +89,14 @@ export function TaskBoard({ tasks, today, guard, fmt, onEdit, onDelete, selected
         const limit = shown[col.id] ?? 60;
         const rest = items.length - limit;
         return (
-          <section key={col.id} class={`col ${over === col.id ? "over" : ""}`}
-            onDragOver={(e) => { e.preventDefault(); setOver(col.id); }} onDragLeave={() => setOver((o) => (o === col.id ? null : o))}
-            onDrop={(e) => drop(col.id, e)}>
+          <section key={col.id} class="col">
             <h2 class="sec">{col.label} <span class="muted">{items.length}</span></h2>
             {items.slice(0, limit).map((t) => {
               const overdue = !!t.due && !!today && t.due < today && col.id !== "done" && col.id !== "dropped";
               return (
-                <article key={t.path} class={`kcard ${selected === t.path ? "is-open" : ""}`} draggable onDragStart={(e) => e.dataTransfer?.setData("text/plain", t.path)}>
+                <article key={t.path} class={`kcard ${selected === t.path ? "is-open" : ""}`}>
                   <a href={`#/nota/${enc(t.path)}`} onClick={editClick(onEdit, t.path)}>{t.title}</a>
-                  {/* Sin arrastrar (teclado, pantalla táctil), la tarjeta se mueve desde su menú. */}
-                  <RowMenu label={`Mover «${t.title}» y más opciones`} items={[
-                    ...STATUS.filter((s) => s.id !== t.status).map((s) => ({ label: `Mover a «${s.label}»`, icon: "chevron" as const, run: () => void setStatus(guard, t.path, s.id) })),
-                    ...rowItems(t, onDelete),
-                  ]} />
+                  {onDelete && <RowMenu label={`Opciones de «${t.title}»`} items={rowItems(t, onDelete)} />}
                   <div class="meta">
                     {t.priority && <span class="chip">{priorityLabel(t.priority)}</span>}
                     {t.due && <span class={`chip ${overdue ? "bad" : ""}`}>{fmt(t.due, today)}</span>}
@@ -129,7 +106,7 @@ export function TaskBoard({ tasks, today, guard, fmt, onEdit, onDelete, selected
               );
             })}
             {rest > 0 && <button type="button" class="chip btn board-more" onClick={() => setShown((s) => ({ ...s, [col.id]: limit + 60 }))}>Ver {rest} más</button>}
-            {items.length === 0 && <div class="kempty muted small">Arrastra tareas aquí</div>}
+            {items.length === 0 && <div class="kempty muted small">Sin tareas en este estado.</div>}
           </section>
         );
       })}

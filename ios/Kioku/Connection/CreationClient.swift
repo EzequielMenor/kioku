@@ -41,18 +41,6 @@ struct CreationClient {
         return try await create(path: "/api/note/create", payload: ["title": title, "type": "note", "body": body])
     }
 
-    func createTask(title: String, due: Date?) async throws -> String {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard valid(title, max: Self.maxTitleLength) else { throw Failure.invalid }
-        var payload = ["title": title]
-        if let due {
-            let parts = Calendar.current.dateComponents([.year, .month, .day], from: due)
-            guard let year = parts.year, let month = parts.month, let day = parts.day else { throw Failure.invalid }
-            payload["due"] = String(format: "%04d-%02d-%02d", year, month, day)
-        }
-        return try await create(path: "/api/task/create", payload: payload)
-    }
-
     private func valid(_ text: String, max: Int) -> Bool {
         !text.isEmpty && text.count <= max && !KiokuEndpoint.hasControlCharacters(text)
     }

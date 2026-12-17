@@ -13,7 +13,7 @@ import { UndoJobButton } from "./kio-job.tsx";
 import { MEMORY_SECTIONS, groupBySection, type MemoriesResponse, type MemoryRecord, type MemorySection } from "./kio-memory.ts";
 import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
 import type { MessageView } from "./types.ts";
-import { KioFace, companion, useCompanion } from "./companion.tsx";
+import { KioFace, companion, furOf, useCompanion } from "./companion.tsx";
 import { useLocalKioAppearance } from "./kio-appearance-settings.tsx";
 import { kioSizePx } from "../../src/assistant/kio-appearance.ts";
 import type { FaceState } from "./companion-face.ts";
@@ -35,19 +35,6 @@ const chat = createChat({
   actionsSince: (ts) => api<UndoRecord[]>("GET", "/api/assistant/actions").then((l) => l.filter((a) => a.ts >= ts && !a.undone && !activityOrigin(a))),
 });
 onChange((e) => { if (e.kind === "assistant.tool" && e.tool) chat.setLive(liveLabel(e.tool, e.path)); });
-
-/**
- * La conversación con Kio vista desde cualquier pantalla: en escritorio la del daemon (compartida con el compañero),
- * en el móvil la de este cliente. `send` devuelve false si Kio no llegó a atender el mensaje (no disponible).
- */
-export function useKioThread(): { msgs: Msg[]; busy: boolean; live: string | null; streaming: string } {
-  const mobile = isMobile();
-  const [legacy, setLegacy] = useState(chat.getState());
-  useEffect(() => { if (!mobile) return; setLegacy(chat.getState()); return chat.subscribe(setLegacy); }, [mobile]);
-  const shared = useCompanion(!mobile);
-  if (mobile) return { msgs: legacy.msgs, busy: legacy.busy, live: legacy.live, streaming: "" };
-  return { msgs: shared.msgs, busy: shared.agent.busy || shared.sending, live: shared.agent.label ?? "Pensando…", streaming: shared.streaming };
-}
 
 export async function sendToKio(message: string, route: string): Promise<boolean> {
   if (isMobile()) {
@@ -74,6 +61,9 @@ export function liveLabel(tool: string, path?: string | null): string {
   if (tool === "inbox") return "Revisando tu Bandeja…";
   if (tool === "today") return "Mirando tu día…";
   if (tool === "list_tasks") return "Revisando tus tareas…";
+  if (tool === "list_events") return "Mirando tu calendario…";
+  if (tool === "update_event") return "Actualizando tu calendario…";
+  if (tool === "complete_event") return "Terminando el bloque…";
   if (tool === "list_notes") return "Listando tus notas…";
   if (tool === "list_databases" || tool === "query_database") return "Consultando tus bases de datos…";
   if (tool === "related_notes") return `Buscando notas relacionadas con${p || " una nota"}…`;
@@ -156,7 +146,7 @@ export function AssistantView({ rev, say, go, demo = false }: { rev: number; say
     <div class="page narrow assistant-page" {...dropTarget(say, !local && ack)}>
       <header class="kio-head">
         <div class="assistant-kio"><KioFace state={state} size={mobile ? headerPx.headerMobile : headerPx.header} activity={local ? null : shared.agent.activity}
-          appearance={appearance.appearance} animation={appearance.animation} watches /><h1>Kio</h1></div>
+          appearance={appearance.appearance} animation={appearance.animation} fur={furOf(appearance)} watches /><h1>Kio</h1></div>
         <button class="ghost" onClick={reset} disabled={busy || !msgs.length}>Nueva conversación</button>
       </header>
 
@@ -166,7 +156,7 @@ export function AssistantView({ rev, say, go, demo = false }: { rev: number; say
           {isAdmin() && <button class="primary" onClick={() => window.dispatchEvent(new Event(MANAGE_KIO_EVENT))}>Configurar Kio</button>}
         </div>
       )}
-      {offline && <div class="notice bad" role="status">Sin conexión con tu ordenador. Lo que escribas en Hoy se guarda y se envía al volver la red.</div>}
+      {offline && <div class="notice bad" role="status">Sin conexión con tu ordenador. Lo que escribas en Captura rápida se guarda y se envía al volver la red.</div>}
 
       {!ack && (
         <div class="card notice-card">
@@ -178,7 +168,8 @@ export function AssistantView({ rev, say, go, demo = false }: { rev: number; say
       <div class="chat" aria-live="polite">
         {msgs.length === 0 && ack && (
           <div class="chat-empty">
-            <p class="muted">Pídeme lo que quieras sobre tu espacio: te contesto con lo que hay en tus notas, creo bases, proyectos y tareas, reorganizo, reescribo y me encargo de tareas largas de principio a fin. Todo se puede deshacer (también un trabajo entero) y nunca borro nada sin preguntarte. También puedo hacer cosas solo cada día o cada semana: mira «Rutinas».</p>
+            <p class="muted">Cuéntame qué tienes en mente. Puedo organizar tus tareas, proyectos y citas o buscar algo en tus notas. Puedes deshacer los cambios y siempre te preguntaré antes de borrar.</p>
+            {!local && isAdmin() && <p class="small"><a href="#/asistente/rutinas">Activa mis sugerencias</a> si quieres que te escriba antes de una cita o para retomar un interés.</p>}
             <div class="pills">{SUGGESTIONS.map((s) => <button key={s} class="pill" onClick={() => void send(s)}>{s.length > 40 ? "Revisar mi espacio" : s}</button>)}</div>
           </div>
         )}

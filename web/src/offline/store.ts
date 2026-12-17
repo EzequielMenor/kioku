@@ -1,5 +1,5 @@
 export interface StoredNote { path: string; mtime: number; hash: string; text: string }
-export interface QueuedCapture { opId: string; text: string; createdAt: number; state: "pending" | "failed"; error?: string }
+export interface QueuedCapture { opId: string; text: string; natural?: true; createdAt: number; state: "pending" | "failed"; error?: string }
 export type TaskStatus = "todo" | "doing" | "done" | "dropped";
 export type MutationBody =
   | { opId: string; kind: "edit"; path: string; baseHash: string; text: string; status?: never }

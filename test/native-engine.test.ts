@@ -63,6 +63,21 @@ async function setup(script: Reply[], o: { engineOpts?: object; models?: string[
   return { j, srv, root, model, engine, ask, done: async () => { await srv.close(); await model.close(); j.close(); cleanup(); } };
 }
 
+test("iniciativa nativa: solo recibe el contexto elegido, sin historial, herramientas ni permisos para actuar", async () => {
+  const s = await setup([{ content: "Hola" }, { tool_calls: [{ name: "create_task", args: { title: "No autorizada" } }] }]);
+  try {
+    await s.ask("¿Qué hora es en Kioto?", { conversation: "kio-iniciativa" });
+    s.j.memory.remember({ text: "Dato privado de prueba", essential: true });
+    const session = s.srv.sessions.open("full", "", "initiative");
+    const { answer } = await s.engine.ask({ session, message: "Clase de fotografía", conversation: "kio-iniciativa", daemonUrl: s.srv.url });
+    assert.equal(answer, "SILENCIO");
+    const request = s.model.requests.at(-1);
+    assert.equal(request.tools, undefined);
+    assert.doesNotMatch(JSON.stringify(request.messages), /Kioto|Dato privado/);
+    assert.equal(s.j.index.tasks().length, 0);
+  } finally { await s.done(); }
+});
+
 test("NativeEngine: el móvil conserva los últimos turnos dentro del presupuesto sin recortar el mensaje actual", async () => {
   const s = await setup(Array.from({ length: 5 }, () => ({ content: "Respuesta de ejemplo." })));
   try {
@@ -897,3 +912,4 @@ test("Ollama: si solo guarda en memoria y deja la respuesta visible en blanco, p
     assert.equal(s.j.memory.list().total, 1);
   } finally { await s.done(); }
 });
+

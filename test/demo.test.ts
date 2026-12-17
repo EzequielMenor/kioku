@@ -5,6 +5,21 @@ import path from "node:path";
 import { handleDemoApi, onDemoChange, resetDemoState } from "../web/src/demo/engine.ts";
 import type { CalendarResponse, CaptureResult, NoteInfo, Proposal, QueryResult, ResumeCard, TodayView } from "../web/src/types.ts";
 
+test("demo: una captura natural conserva el texto completo y espera al fin del foco", async () => {
+  resetDemoState();
+  await handleDemoApi("POST", "/api/focus/start");
+  const text = "todo lo de mañana @Casa p1 !hoy\nsin interpretar";
+  const cap = await handleDemoApi<CaptureResult>("POST", "/api/capture", { text, natural: true });
+  assert.equal(cap.kind, "capture");
+  assert.equal(cap.parked, true);
+  const note = await handleDemoApi<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(cap.path)}`);
+  assert.ok(note.text.includes(text));
+  const visible = async () => (await handleDemoApi<{ path: string }[]>("GET", "/api/inbox")).some(n => n.path === cap.path);
+  assert.equal(await visible(), false);
+  await handleDemoApi("POST", "/api/focus/end");
+  assert.equal(await visible(), true);
+});
+
 test("demo engine: carga datos de prueba ricos para Hoy, Proyectos, Bases, Calendario, Grafo y Propuestas", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-06T10:00:00") });
   resetDemoState(new Date("2026-11-06T10:00:00"));

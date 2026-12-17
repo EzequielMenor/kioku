@@ -3,21 +3,11 @@
 Flujos principales, con el resultado observable que verificamos en pruebas.
 
 ## F1 — Captura rápida (resuelve fricción de captura y P2)
-1. Atajo de Hyprland ejecuta `kioku quick`.
-2. Si el daemon no corre, se arranca (≈ 300 ms). Se muestra/alterna la ventana Quick.
-3. Usuario escribe. Gramática (primer token decide):
-   | Entrada | Resultado |
-   |---|---|
-   | `texto libre` | `Bandeja/<ts>-<slug>.md` (type: capture) |
-   | `t Llamar al banco !mañana @Proyecto` | `Tareas/…md` (task, due, project) |
-   | `d Usar SQLite como índice` | línea en `## Decisiones` del proyecto en foco (o `@proyecto`) |
-   | `n Título` | nota en `Notas/` |
-   | `/consulta` o `Tab` | modo búsqueda |
-   | `>` | paleta de comandos |
-4. `Enter` guarda, muestra "✓ Guardado en Bandeja" 600 ms y cierra. Si hay sesión de foco, la captura lleva `focus: <tarea>` y **no aparece en listas hasta terminar el foco** (parking lot).
-5. Fallo del guardado → la ventana NO se cierra y muestra el error (no se pierde texto).
-
-Fechas naturales soportadas (v1): `hoy`, `mañana`, `lunes…domingo`, `+3d`, `YYYY-MM-DD`.
+1. Pulsa **Captura rápida**, `c` en el espacio de trabajo o abre `kioku quick`.
+2. Escribe «Tengo dentista el jueves de 17 a 18» o «Pasa la cita del jueves al viernes». Kio recibe el texto tal cual en un turno de captura y consulta el contexto antes de crear o cambiar datos.
+3. La respuesta indica el resultado. Si falta información, continúa la conversación. Puedes revisar y deshacer los cambios en Actividad.
+4. Si el asistente no puede empezar, se guarda una captura literal en **Sin organizar**. Durante el foco queda aparcada. Sin red en el móvil, la cola conserva la intención y el identificador de operación. Un fallo después de empezar no reenvía automáticamente la petición.
+5. Para escribir una nota directamente: **Notas → Nueva nota**. El texto se autoguarda sin pasar por Kio. Las vistas de tareas, proyectos, calendario y bases son de consulta.
 
 ## F2 — Empezar el día (P1)
 1. Abrir Kioku → **Hoy**.
@@ -43,12 +33,12 @@ Fechas naturales soportadas (v1): `hoy`, `mañana`, `lunes…domingo`, `+3d`, `Y
 - En una nota: panel **Backlinks** (menciones enlazadas) y *menciones sin enlazar* (búsqueda FTS del título).
 
 ## F6 — Procesar la Bandeja (la organización no debe ser trabajo)
-1. Kioku crea una **propuesta** por captura: tipo sugerido (tarea/nota), proyecto probable (coincidencia por palabras clave/enlaces), con razón.
-2. Pantalla Bandeja: `a` aceptar, `e` editar, `x` descartar, `j/k` moverse. Aceptar ⇒ `applyProposal` (mueve/convierte con hash `before`).
-3. Nada se aplica sin acción del usuario.
+1. El organizador espera a que Kio esté libre y la captura haya reposado.
+2. Kio clasifica el contenido y conserva el original. Si no puede procesarlo, sigue visible en **Sin organizar**.
+3. Los cambios se revisan desde **Actividad** y se pueden deshacer.
 
 ## F7 — Propuestas de IA
-Cualquier generador (reglas hoy, LLM mañana) crea `Proposal`. UI: diff por operación → *Aprobar todo / Aprobar parcial / Rechazar*. Todo en el log.
+Los borrados y el contenido de carga automática requieren una propuesta. Revisa las operaciones y decide si aplicarlas o rechazarlas.
 
 ## F8 — Importar / Exportar
 - `kioku import-obsidian <ruta>`: **solo lectura** del origen; copia `.md` y adjuntos a `Notas/Importado/`, informa de enlaces rotos. Dry-run por defecto; requiere `--yes`.

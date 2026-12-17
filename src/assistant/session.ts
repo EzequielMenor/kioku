@@ -12,7 +12,7 @@ export const isMobileSessionId = (id: string): boolean => id.startsWith(MOBILE_S
 /** Marca de origen de las propuestas hechas desde una sesión del móvil (clave de la propuesta; el modelo no la elige). */
 export const proposalOrigin = (s: AssistantSession): { key?: string } => (s.role === "mobile" ? { key: `${MOBILE_PROPOSAL_PREFIX}${s.id}` } : {});
 
-export type SessionOrigin = "user" | "computer" | "routine";
+export type SessionOrigin = "user" | "computer" | "routine" | "initiative";
 
 export interface AssistantSession {
   id: string;

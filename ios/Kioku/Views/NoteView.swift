@@ -46,8 +46,10 @@ struct NoteView: View {
                 Button("Preguntar a Kio", systemImage: "sparkles") {
                     workspace.ask(about: model.route.path)
                 }
-                Button("Editar", systemImage: "pencil") { beginEditing() }
-                    .disabled(!ChangeQueue.isHash(model.output?.hash ?? "") || pending?.kind == .task || hasPendingDelete)
+                if model.output?.writable == true {
+                    Button("Editar", systemImage: "pencil") { beginEditing() }
+                        .disabled(!ChangeQueue.isHash(model.output?.hash ?? "") || pending?.kind == .task || hasPendingDelete)
+                }
                 Menu("Más opciones", systemImage: "ellipsis.circle") {
                     Button(role: .destructive) { confirmTrash = true } label: {
                         Label("Mover a la papelera", systemImage: "trash")

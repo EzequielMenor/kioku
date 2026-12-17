@@ -236,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Kioku")
         add(appMenu, "Abrir Kioku", #selector(menuOpenKioku), "o")
+        add(appMenu, "Captura rápida", #selector(menuCapture), "n")
         add(appMenu, "Conexiones y sincronización…", #selector(menuConnections), "")
         let talk = add(appMenu, "Hablar con Kio", #selector(menuTogglePanel), "k")
         talk.keyEquivalentModifierMask = [.command, .option]
@@ -290,6 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(m)
         }
         menu.addItem(.separator())
+        add(menu, "Captura rápida", #selector(menuCapture), "n")
         add(menu, "Abrir Kioku", #selector(menuOpenKioku), "o")
         let talk = add(menu, conversation.isOpen ? "Cerrar la conversación" : "Hablar con Kio", #selector(menuTogglePanel), "k")
         talk.keyEquivalentModifierMask = [.command, .option]
@@ -314,6 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func menuOpenKioku() { showWorkspace(route: nil) }
+    @objc private func menuCapture() { workspace.capture() }
     @objc private func menuConnections() { showWorkspace(route: "/ajustes/conexiones") }
     @objc private func menuTogglePanel() { togglePanel() }
     @objc private func menuToggleHidden() { model.store.setMode(model.store.companion.mode == "hidden" ? "active" : "hidden") }

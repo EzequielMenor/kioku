@@ -4,6 +4,22 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### Kio Clásico: el bot de pelo en 3D
+- **Nuevo Clásico (el de por defecto):** el bot de StackD como un sólido 3D con una capa corta de pelo, pintado en vivo con WebGL. Gira la cabeza hacia el cursor y lo que escribes, parpadea, abre más los ojos al escuchar y los cierra al dormirse; el aura, los destellos y el resto de movimientos de Kio van encima como en los demás diseños. Los otros 30 diseños no cambian, y quien ya tenía elegido el Clásico lo ve nuevo sin tocar nada.
+- **Ligero:** va en su propio fichero (`bot-fury.js`, ~550 KB, three.js incluido) que solo se descarga al hacer falta, comparte un único contexto WebGL entre todos los Kio de la página y en reposo no repinta. Sin GPU de verdad, o si el fichero no llega, se ve el PNG de siempre.
+- **Forma y color a tu gusto:** al elegir el Clásico en Ajustes → Kio salen sus 10 formas (esfera, dodecaedro, icosaedro, cojín, píldora, arco, gota, triángulo, nube y trébol, cada una en 3D) y 6 colores más un selector libre. Los ojos no se eligen: van pintados en el pelo y cada forma coloca los suyos. Sin 3D (sin GPU) se explica y no se ofrece. Se guarda en el daemon y lo comparten la web y el Mac.
+- **Kio flotante del Mac en 3D:** el panel flotante aloja el bot en un WebView transparente (mismo código que la web), con tu forma y color, y sigue gestionando él los clics, el arrastre y los archivos soltados. Sin GPU, el PNG de siempre.
+- **Linux** sigue usando `classic.png`, ahora un fotograma exacto del bot nuevo (se regenera con `scripts/render-kio-fur.mjs`, ver `docs/kio-appearances.md`).
+- Nueva dependencia: `three` (y `@types/three` para el tipado).
+
+### Kio como punto de entrada
+- **Captura rápida única:** un solo campo en lenguaje natural (`c`, la barra lateral, el botón flotante del móvil, Quick y el iPhone). Kio crea o cambia lo que haga falta y puedes seguir la conversación ahí mismo. Si no está disponible antes de empezar, el texto se guarda tal cual en «Sin organizar»; si el resultado es incierto, se avisa y no se reenvía.
+- **Vistas de consulta:** Tareas, Proyectos, Calendario y Bases ya no tienen formularios, arrastre ni celdas editables. Siguen la casilla de «hecha», los filtros, el foco, la papelera y los enlaces. A mano se escriben las notas, los recursos y el diario, con un modo «Sin distracciones». Las etiquetas, el icono y las propiedades se cambian con Kio.
+- **App de Mac:** «Captura rápida» (⌘N) en el menú de Kioku y en la barra superior.
+- **Agenda:** Kio mueve y renombra citas y termina bloques, con Deshacer.
+- **Kio te escribe primero** (opcional, en Kio → Rutinas): sugerencias a partir de tu agenda, tus recuerdos y tus intereses recientes. Como máximo dos al día, de 8:00 a 21:00, nunca durante el foco y sin cambiar nada.
+- **Arreglo:** cambiar de sección justo al cargar la página ya no deja la pantalla en la sección anterior.
+
 ### Arreglos tras la revisión con diez probadores
 - **Captura:** una tarea larga ya no pierde el final del texto. Las tareas añadidas desde un proyecto van siempre a ese proyecto, aunque su título lleve corchetes o esté repetido. `!pasado manana` se entiende sin ñ y Quick no guarda un prefijo vacío.
 - **Kio:** si dice que ha recordado, olvidado o va a hacer algo sin usar ninguna herramienta, Kioku lo detecta y lo aclara. Al detenerlo, la respuesta a medias queda marcada como cancelada.

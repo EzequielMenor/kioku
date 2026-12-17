@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Kioku } from "../src/core/kioku.ts";
 import { startServer } from "../src/server/server.ts";
-import { WEB, browserSkip, launch, sleep, until } from "./cdp.ts";
+import { WEB, browserSkip, launch, until } from "./cdp.ts";
 import { tmpVault } from "./helpers.ts";
 
 const KEY = "f".repeat(64);
@@ -15,7 +15,7 @@ const KEY = "f".repeat(64);
 const rowHeights = `[...document.querySelectorAll(".dbpanel .frow")].map((row) =>
   [...row.querySelectorAll("select, input, button")].map((e) => Math.round(e.getBoundingClientRect().height * 10) / 10))`;
 
-test("selectores: sin apariencia nativa y a la altura de su fila en filtros, orden y rutinas", { skip: browserSkip, timeout: 60_000 }, async () => {
+test("selectores de consulta: filtros y orden a la altura de su fila; rutinas sin formulario", { skip: browserSkip, timeout: 60_000 }, async () => {
   const { root, cleanup } = tmpVault();
   const j = await Kioku.open({ root });
   const db = await j.createDatabase({ name: "Lecturas" });
@@ -36,10 +36,9 @@ test("selectores: sin apariencia nativa y a la altura de su fila en filtros, ord
 
       await p.send("Page.navigate", { url: `${srv.url}/?k=${KEY}#/asistente` });
       await until(() => click("Rutinas"), "pestaña de rutinas");
-      await until(() => click("Nueva rutina"), "nueva rutina");
-      await sleep(100);
-      const [select, time] = await until(() => p.ev<number[] | null>(`(() => { const f = document.querySelector(".routine-form"); const s = f?.querySelector("select"), t = f?.querySelector("input[type=time]"); return s && t ? [s.getBoundingClientRect().height, t.getBoundingClientRect().height] : null; })()`), "formulario de rutina");
-      assert.ok(Math.abs(select - time) <= 1, `${width}px · «Cuándo» (${select}px) y «Hora» (${time}px) a la misma altura`);
+      await until(() => p.ev<boolean>(`document.body.innerText.includes("Dejar que Kio me escriba")`), "preferencia de sugerencias");
+      assert.equal(await click("Nueva rutina"), false);
+      assert.equal(await p.ev(`document.querySelector(".routine-form") === null`), true);
     }
   } finally { await p.close(); await srv.close(); j.close(); cleanup(); }
 });

@@ -98,6 +98,37 @@ test("submitCapture: éxito → sent y no encola", async () => {
   assert.deepEqual(await q.list(), []);
 });
 
+test("captura natural: desconexión y reintentos conservan el modo literal sin cambiar capturas antiguas", async () => {
+  const store = new MemoryStore();
+  const queue = new CaptureQueue(store, newId);
+  await queue.add("t antigua");
+  const requests: [string, string, true | undefined][] = [];
+  const post = async (text: string, id: string, natural?: true): Promise<CaptureResult> => {
+    requests.push([text, id, natural]);
+    throw new TypeError("sin conexión");
+  };
+  await submitCapture({ queue, newId, post }, "todo literal", { natural: true, offline: true });
+  assert.equal(requests.length, 0);
+  await submitCapture({ queue, newId, post }, "t también literal", { natural: true });
+  const restored = new CaptureQueue(store);
+  const [old, offline, lost] = await restored.list();
+  assert.deepEqual(requests, [[lost.text, lost.opId, true]]);
+  await restored.flush(async () => { throw new SendError("error", false); });
+  for (const c of [old, offline, lost]) await restored.retry(c.opId);
+  const sent: typeof requests = [];
+  await restored.flush(async c => { sent.push([c.text, c.opId, c.natural]); });
+  assert.deepEqual(sent, [["t antigua", old.opId, undefined], ["todo literal", offline.opId, true], ["t también literal", lost.opId, true]]);
+});
+
+test("una captura natural rechazada por permisos no queda en cola", async () => {
+  const queue = new CaptureQueue(new MemoryStore(), newId);
+  for (const status of [401, 403]) {
+    const post = async () => { throw new ApiError(status, "sin permiso"); };
+    await assert.rejects(submitCapture({ queue, newId, post }, "texto privado", { natural: true }), /sin permiso/);
+  }
+  assert.deepEqual(await queue.list(), []);
+});
+
 test("submitCapture: error de red → encola con el MISMO opId que se envió", async () => {
   const q = new CaptureQueue(new MemoryStore(), newId);
   let used = "";

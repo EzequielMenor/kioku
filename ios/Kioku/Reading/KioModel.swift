@@ -75,7 +75,7 @@ private struct KioStatus: Decodable {
     let reason: String?
 }
 
-private struct KioEngine: Decodable, Equatable {
+struct KioEngine: Decodable, Equatable {
     let model: String?
     let local: Bool
     let origin: String?

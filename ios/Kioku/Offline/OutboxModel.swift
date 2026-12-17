@@ -12,7 +12,7 @@ final class OutboxModel: ObservableObject {
 
     enum StorageNotice: Equatable { case recovered, unavailable }
 
-    static let maxCaptureLength = 10_000
+    nonisolated static let maxCaptureLength = 10_000
 
     @Published private(set) var changes: [PendingChange] = []
     @Published private(set) var isSending = false

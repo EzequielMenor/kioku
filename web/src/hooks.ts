@@ -77,6 +77,7 @@ export function useRoute(): [string, (r: string) => void] {
   useEffect(() => {
     const h = () => setRoute(read());
     addEventListener("hashchange", h);
+    h(); // la dirección pudo cambiar entre el primer pintado y esta suscripción
     return () => removeEventListener("hashchange", h);
   }, []);
   return [route, (r) => { location.hash = encodeRoute(r); }];

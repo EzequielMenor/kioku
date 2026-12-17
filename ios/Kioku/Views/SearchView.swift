@@ -20,7 +20,11 @@ struct SearchView: View {
         .navigationTitle(section == .recent ? "Notas" : section.rawValue)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { exploreMenu } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if section == .recent, !searchPresented { CaptureButton(kind: .note) }
+            if section == .recent, !searchPresented {
+                CaptureButton(title: "Nueva nota", systemImage: "square.and.pencil") {
+                    workspace.capture = .newNote
+                }
+            }
         }
         .task(id: workspace.librarySection) { await reload() }
         .onChange(of: workspace.searchText, initial: true) { _, _ in updateSearch() }

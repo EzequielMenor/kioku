@@ -1,7 +1,7 @@
 // Herramientas que el asistente puede usar. El servidor (no el modelo) impone los niveles:
 //   read = libres · auto = reversibles con Deshacer · approval = solo como propuesta.
 import { randomUUID } from "node:crypto";
-import { parseBlock } from "../core/calendar.ts";
+import { parseBlock, type CalendarItem } from "../core/calendar.ts";
 import { PROP_TYPES, type PropType, type View } from "../core/database.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
 import { DATABASE_TEMPLATES, FOLDERS, type DatabaseTemplate, type Kioku } from "../core/kioku.ts";
@@ -325,20 +325,40 @@ function externalContentReason(args: Record<string, unknown>): string | null {
   return EXTERNAL_RE.test(JSON.stringify(args)) ? "El texto incluye imágenes, HTML o contenido que se carga solo al abrir la nota: podría usarse para sacar contenido de tus notas, así que necesita tu aprobación." : null;
 }
 
+/** Proyección de una actividad para el modelo: con su `hash` para editarla/completarla, sin relaciones privadas. */
+function calendarView(i: CalendarItem, exclude: string[]) {
+  const hide = (p: string | null) => (p && isExcluded(p, exclude) ? null : p);
+  const taskPath = hide(i.taskPath), projectPath = hide(i.projectPath);
+  return { path: i.path, title: i.title, kind: i.kind, start: i.start, end: i.end, state: i.state, hash: i.hash, taskPath, projectPath, projectTitle: projectPath ? i.projectTitle : null };
+}
+
 const CALENDAR_DEFS: Def[] = [
   {
-    spec: { name: "list_events", level: "read", description: "Eventos y bloques del calendario entre dos días (AAAA-MM-DD, ambos incluidos; por defecto hoy): título, tipo, inicio, fin y estado.", inputSchema: obj({ from: S, to: S }) },
+    spec: { name: "list_events", level: "read", description: "Eventos y bloques del calendario entre dos días (AAAA-MM-DD, ambos incluidos; por defecto hoy): ruta, título, tipo, inicio, fin, estado y hash (necesario para editarlo o completarlo).", inputSchema: obj({ from: S, to: S }) },
     async run(c, a) {
       const today = (await c.j.today()).date as string;
       const from = argOpt(a, "from") ?? today, to = argOpt(a, "to") ?? from;
       if (!DATE_RE.test(from) || !DATE_RE.test(to)) throw new AssistantError("invalid", "«from» y «to» deben ser AAAA-MM-DD");
-      const hide = (p: string | null) => (p && isExcluded(p, c.exclude) ? null : p);
       return c.j.calendar.range(from, to).items
         .filter((i) => !isExcluded(i.path, c.exclude))
-        .map((i) => ({ path: i.path, title: i.title, kind: i.kind, start: i.start, end: i.end, state: i.state, taskPath: hide(i.taskPath), projectPath: hide(i.projectPath), projectTitle: hide(i.projectPath) ? i.projectTitle : null }));
+        .map((i) => calendarView(i, c.exclude));
     },
   },
 ];
+
+/** Actividad existente y su versión actual; rechaza notas que no son de calendario y hashes ausentes o viejos. */
+async function calendarTarget(c: ToolCtx, a: Record<string, unknown>, verb: string) {
+  const path = existingNote(c, a.path);
+  const hash = typeof a.hash === "string" && a.hash ? a.hash : null;
+  if (!hash) throw new AssistantError("invalid", "Falta el hash de la actividad");
+  const note = c.j.index.getNote(path);
+  if (!note || note.type !== "block" || note.fmError) throw new AssistantError("invalid", "No es una actividad de calendario válida");
+  let block;
+  try { block = parseBlock(note.fm); } catch (e) { throw new AssistantError("invalid", (e as Error).message); }
+  const current = await hashOf(c, path);
+  if (current !== hash || note.hash !== hash) throw new VaultError("conflict", `La actividad cambió: vuelve a consultar el calendario antes de ${verb}`);
+  return { path, hash, note, block };
+}
 
 const CALENDAR_WRITE_DEFS: Def[] = [
   writeDef(
@@ -354,6 +374,54 @@ const CALENDAR_WRITE_DEFS: Def[] = [
         summary: `Crear ${kind === "event" ? "evento" : "bloque"} «${title.trim()}» (${start} – ${end})`, touches: [], creates: [`Calendario/${id}.md`],
         ops: async () => { const b = c.j.buildNote(opts); return [{ op: "create", path: b.rel, text: b.text }]; },
         apply: async () => { const item = await c.j.calendar.create({ id, title, kind, start, end }); return { out: { path: item.path } }; },
+      };
+    },
+  ),
+  writeDef(
+    {
+      name: "update_event",
+      description: "Mueve, renombra o cambia la duración de un evento o bloque existente. Usa path y hash tal como los devuelve list_events; title, start y end son opcionales, solo cambia lo indicado, sin cambiar el tipo (kind) ni completarlo. Horas locales AAAA-MM-DDTHH:mm.",
+      inputSchema: obj({ path: S, hash: S, title: S, start: S, end: S }, ["path", "hash"]),
+    },
+    async (c, a) => {
+      if (a.kind !== undefined) throw new AssistantError("invalid", "update_event no cambia el tipo de la actividad");
+      const hasTitle = a.title !== undefined, hasStart = a.start !== undefined, hasEnd = a.end !== undefined;
+      if (!hasTitle && !hasStart && !hasEnd) throw new AssistantError("invalid", "Indica title, start o end");
+      const { path, hash, note, block } = await calendarTarget(c, a, "modificarla");
+      // Se valida el cambio completo antes de escribir: un campo inválido no deja los demás a medias.
+      const title = hasTitle ? argStr(a, "title").trim() : note.title;
+      const start = hasStart ? argStr(a, "start") : block.start;
+      const end = hasEnd ? argStr(a, "end") : block.end;
+      try { parseBlock({ ...block, start, end }); } catch (e) { throw new AssistantError("invalid", (e as Error).message); }
+      const changes: { title?: string; start?: string; end?: string } = {};
+      if (title !== note.title) changes.title = title;
+      if (start !== block.start) changes.start = start;
+      if (end !== block.end) changes.end = end;
+      const label = block.kind === "event" ? "evento" : "bloque";
+      const parts: string[] = [];
+      if (changes.title) parts.push(`título «${title}»`);
+      if (start !== block.start || end !== block.end) parts.push(`horario ${start} – ${end}`);
+      return {
+        summary: `Cambiar ${label} «${note.title}»${parts.length ? `: ${parts.join(", ")}` : ""}`, touches: [path],
+        ops: async () => [{ op: "setProp", path, before: hash, props: changes }],
+        apply: async () => { const item = await c.j.calendar.update(path, changes, hash); return { out: calendarView(item, c.exclude) }; },
+      };
+    },
+  ),
+  writeDef(
+    {
+      name: "complete_event",
+      description: "Marca como hecho un bloque de trabajo (kind: block) del calendario, con path y hash tal como los devuelve list_events. Un evento (kind: event) no se completa; los bloques sí, y su tarea no cambia.",
+      inputSchema: obj({ path: S, hash: S }, ["path", "hash"]),
+    },
+    async (c, a) => {
+      const { path, hash, note, block } = await calendarTarget(c, a, "completarla");
+      if (block.kind !== "block") throw new AssistantError("invalid", "Un evento no se completa: solo los bloques de trabajo");
+      const already = Boolean(block.done_at);
+      return {
+        summary: already ? `El bloque «${note.title}» ya estaba hecho` : `Completar el bloque «${note.title}»`, touches: [path],
+        ops: async () => { throw new AssistantError("invalid", "Completar un bloque no se puede proponer con imágenes o HTML en los argumentos"); },
+        apply: async () => { const item = await c.j.calendar.finish(path, hash); return { out: calendarView(item, c.exclude) }; },
       };
     },
   ),

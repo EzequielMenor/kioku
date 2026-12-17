@@ -1,4 +1,4 @@
-import { ApiError } from "../api.ts";
+import { api, ApiError } from "../api.ts";
 import type { CaptureResult } from "../types.ts";
 import type { CaptureQueue } from "./queue.ts";
 import type { QueuedCapture } from "./store.ts";
@@ -13,21 +13,31 @@ export function isRetryable(e: unknown): boolean {
 export const isNetworkError = (e: unknown): boolean => e instanceof TypeError;
 
 export interface SubmitDeps {
-  post(text: string, opId: string): Promise<CaptureResult>;
+  post(text: string, opId: string, natural?: true): Promise<CaptureResult>;
   queue: CaptureQueue;
   newId(): string;
 }
+
+export async function postCapture(text: string, opId?: string, natural?: true): Promise<CaptureResult> {
+  const result = await api<CaptureResult>("POST", "/api/capture", { text, natural }, opId ? { "x-kioku-op": opId } : undefined);
+  if (!result?.path || (natural && result.kind !== "capture")) throw new Error("No se pudo confirmar la captura.");
+  return result;
+}
+
+export interface CaptureOptions { natural?: true; offline?: boolean }
 
 /**
  * Envía una captura con un `opId` nuevo. Si falla por red o 5xx la deja en la cola con ese mismo `opId`
  * (así un reenvío tras una respuesta perdida no la duplica); un rechazo definitivo se relanza.
  */
-export async function submitCapture(deps: SubmitDeps, text: string): Promise<{ sent: true; result: CaptureResult } | { sent: false; queued: QueuedCapture }> {
+export async function submitCapture(deps: SubmitDeps, text: string, { natural, offline }: CaptureOptions = {}): Promise<{ sent: true; result: CaptureResult } | { sent: false; queued: QueuedCapture }> {
   const opId = deps.newId();
-  try {
-    return { sent: true, result: await deps.post(text, opId) };
-  } catch (e) {
-    if (!isRetryable(e)) throw e;
-    return { sent: false, queued: await deps.queue.add(text, opId) };
+  if (!offline) {
+    try {
+      return { sent: true, result: await deps.post(text, opId, natural) };
+    } catch (e) {
+      if (!isRetryable(e) || (e instanceof ApiError && e.status === 401)) throw e;
+    }
   }
+  return { sent: false, queued: await deps.queue.add(text, opId, natural) };
 }

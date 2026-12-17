@@ -84,7 +84,7 @@ test("navegador · /notas separa notas de conocimiento, filtra por carpeta y agr
   } finally { await t.done(); }
 });
 
-test("navegador · nota: renombrar título, .md y carpeta, personalizar propiedades y usar menú / en CM6", { skip: browserSkip, timeout: 60_000 }, async () => {
+test("navegador · nota: renombrar título, .md y carpeta, escribir sin distracciones y usar menú / en CM6", { skip: browserSkip, timeout: 60_000 }, async () => {
   const t = await openDesktop("/nota/Notas/Nota%20Origen.md");
   try {
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading h2")`), "nota en lectura");
@@ -100,15 +100,17 @@ test("navegador · nota: renombrar título, .md y carpeta, personalizar propieda
     await t.p.ev(`location.hash = "/nota/Notas/Nota%20Origen.md"`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading h2")`), "regreso a lectura");
 
-    // Agrega un icono y una etiqueta desde el panel lateral de la nota
-    await t.p.ev(`document.querySelector(".icon-pick")?.click()`);
-    await until(() => t.p.ev<boolean>(`!!document.querySelector(".icon-opt")`), "selector de iconos abierto");
-    await t.p.ev(`(() => { const b = [...document.querySelectorAll(".icon-opt")].find((x) => x.textContent.trim() === "🧠"); if (b) b.click(); })()`);
-    await until(() => t.p.ev<boolean>(`document.querySelector(".icon-pick.set")?.textContent.trim() === "🧠"`), "icono aplicado");
-
     // Escribe /h1 en el editor CM6 y acepta con Enter
     await t.p.ev(`document.querySelector(".note-actions .primary").click()`);
     await until(() => t.p.ev<boolean>(`document.activeElement?.classList.contains("cm-content")`), "editor visible y enfocado");
+    const visible = (sel: string) => t.p.ev<boolean>(`!!document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect().width`);
+    assert.equal(await visible(".sidebar"), true);
+    await t.p.ev(`document.querySelector(".clean-toggle").click()`);
+    await until(async () => !(await visible(".sidebar")) && !(await visible(".note-panel-toggle")), "sin distracciones");
+    assert.equal(await visible(".cm-content"), true);
+    await t.p.ev(`document.querySelector(".clean-toggle").click()`);
+    await until(() => visible(".sidebar"), "menús de vuelta");
+    await t.p.ev(`document.querySelector(".cm-content").focus()`);
     await t.p.send("Input.dispatchKeyEvent", { type: "keyDown", key: "End", code: "End", windowsVirtualKeyCode: 35, modifiers: 2 });
     await t.p.send("Input.dispatchKeyEvent", { type: "keyUp", key: "End", code: "End", windowsVirtualKeyCode: 35, modifiers: 2 });
     await t.p.send("Input.insertText", { text: "\n" });

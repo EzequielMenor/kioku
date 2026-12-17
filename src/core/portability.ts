@@ -45,7 +45,7 @@ export function exportVault(home: string, dest: string): { bytes: number; warnin
     // Hermes: la memoria y las sesiones viajan; credenciales, cachés y logs no.
     ...["hermes", "hermes-mobile", "hermes-mobile/*"].flatMap((dir) =>
       ["auth.json", "auth.lock", ".env", "config.yaml", "logs", "cache", "image_cache", "audio_cache", "sandboxes"].map((x) => `--exclude=.kioku/${dir}/${x}`)),
-    "--exclude=.kioku/docker-runs",
+    "--exclude=.kioku/docker-runs", "--exclude=.kioku/hermes-initiative",
   ];
   const liveMemoryDb = path.join(h, ".kioku", "memory.db");
   if (!existsSync(liveMemoryDb)) {

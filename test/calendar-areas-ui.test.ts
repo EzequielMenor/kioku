@@ -41,13 +41,10 @@ test("ocupación conserva posición y tipo, y transmite color también para even
   assert.deepEqual(occupancy([block, event], "2026-10-28").map((s) => [s.kind, s.color]), [["block", "#123456"], ["event", "#abcdef"]]);
 });
 
-test("la interfaz ofrece gestión y selección de áreas sin sustituir el proyecto", () => {
+test("la interfaz filtra por área y conserva el enlace al proyecto sin editar las áreas", () => {
   const ui = readFileSync(new URL("../web/src/calendar.tsx", import.meta.url), "utf8");
   assert.match(ui, /Filtrar por área/);
-  assert.match(ui, /\/api\/calendar\/areas\/create/);
-  assert.match(ui, /\/api\/calendar\/areas\/update/);
-  assert.match(ui, /\/api\/calendar\/area["']/);
-  assert.match(ui, /type="color"/);
-  assert.match(ui, /Sin área/);
+  assert.doesNotMatch(ui, /\/api\/calendar\/area|type="color"|Guardar área|Editar áreas/);
+  assert.match(ui, /setAreaFilter\(""\)/, "se pueden consultar las actividades sin área");
   assert.match(ui, /Abrir proyecto/);
 });

@@ -39,24 +39,6 @@ test("móvil · calendario: la cabecera es compacta y no tapa el contenido al de
   } finally { await t.done(); }
 });
 
-test("móvil · formulario de tarea: Guardar queda a la vista sin desplazarse y los campos cortos van en dos columnas", { skip: browserSkip, timeout: 60_000 }, async () => {
-  const t = await openMobile("/tareas");
-  try {
-    await until(() => t.p.ev<boolean>(`(() => { const a = document.querySelector(".ttitle"); if (a) a.click(); return !!document.querySelector(".task-dialog[open] .task-form-grid"); })()`), "formulario");
-    await sleep(150);
-    const r = await t.p.ev<{ saveBottom: number; inner: number; cols: number; sheet: boolean }>(`(() => { const d = document.querySelector(".task-dialog"); const s = d.querySelector("button.primary").getBoundingClientRect(); const g = d.querySelectorAll(".task-form-grid label"); return { saveBottom: Math.round(s.bottom), inner: innerHeight, cols: new Set([...g].map((l) => Math.round(l.getBoundingClientRect().left))).size, sheet: Math.round(d.getBoundingClientRect().bottom) === innerHeight }; })()`);
-    assert.ok(r.saveBottom <= r.inner, "el botón principal cabe en la pantalla");
-    assert.equal(r.cols, 2, "dos columnas");
-    assert.ok(r.sheet, "hoja anclada abajo");
-    const controlHeights = () => t.p.ev<number[]>(`[...document.querySelectorAll(".task-form-fields :is(input, select)")].map((control) => control.getBoundingClientRect().height)`);
-    const mobileHeights = await controlHeights();
-    assert.ok(mobileHeights.length > 1 && mobileHeights.every((height) => height === mobileHeights[0] && height >= 40));
-    await t.p.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-    const desktopHeights = await controlHeights();
-    assert.ok(desktopHeights.length > 1 && desktopHeights.every((height) => height === desktopHeights[0] && height >= 40));
-  } finally { await t.done(); }
-});
-
 test("móvil · Notas lista solo notas de conocimiento (excluye tareas, proyectos y calendario)", { skip: browserSkip, timeout: 60_000 }, async () => {
   const t = await openMobile("/notas");
   try {
@@ -66,18 +48,20 @@ test("móvil · Notas lista solo notas de conocimiento (excluye tareas, proyecto
   } finally { await t.done(); }
 });
 
-test("móvil · Hoy muestra la agenda y completar una tarea ofrece deshacer", { skip: browserSkip, timeout: 60_000 }, async () => {
+test("móvil · Hoy muestra la agenda y las tareas solo se marcan como hechas", { skip: browserSkip, timeout: 60_000 }, async () => {
   const t = await openMobile("/hoy");
   try {
     await until(() => t.p.ev<boolean>(`!![...document.querySelectorAll(".agenda a")].find((a) => /Tutoría/.test(a.textContent))`), "agenda de hoy");
     await t.p.ev(`location.hash = "/tareas"`);
-    await until(() => t.p.ev<boolean>(`!!document.querySelector(".task input[type=checkbox]")`), "tareas");
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".task .ttitle")`), "tareas");
+    assert.equal(await t.p.ev(`document.querySelectorAll(".task :is(input:not([type=checkbox]), select)").length`), 0);
     await t.p.ev(`document.querySelector(".task input[type=checkbox]").click()`);
-    const toast = await until(() => t.p.ev<string>(`document.querySelector(".toast")?.textContent ?? ""`), "aviso");
-    assert.match(toast, /Hecha: Llamar al fontanero/);
-    assert.match(toast, /Deshacer/);
+    await until(() => t.p.ev<boolean>(`/Hecha: Llamar al fontanero/.test(document.querySelector(".toast")?.textContent ?? "")`), "aviso");
     await t.p.ev(`document.querySelector(".toast button").click()`);
-    await until(() => t.p.ev<boolean>(`!!document.querySelector(".task input[type=checkbox]:not(:checked)") && !document.querySelector(".toast")`), "tarea de nuevo pendiente");
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".task input[type=checkbox]:not(:checked)")`), "tarea de nuevo pendiente");
+    await t.p.ev(`document.querySelector(".task .ttitle").click()`);
+    await until(() => t.p.ev<boolean>(`location.hash.startsWith("#/nota/Tareas/") && !!document.querySelector(".note-reading")`), "la tarea se abre para leer");
+    assert.equal(await t.p.ev(`[...document.querySelectorAll(".note-head button")].some((b) => /Editar|Renombrar|Borrar/.test(b.textContent))`), false);
   } finally { await t.done(); }
 });
 
@@ -134,17 +118,17 @@ test("móvil · al cambiar de sección la pantalla nueva empieza arriba, tambié
   } finally { await t.done(); }
 });
 
-test("móvil · Ordenar con Kio no se ofrece en rol móvil y Proyectos/Bases explican que crear es en el ordenador", { skip: browserSkip, timeout: 60_000 }, async () => {
+test("móvil · Ordenar con Kio no se ofrece en rol móvil y Proyectos y Bases se consultan", { skip: browserSkip, timeout: 60_000 }, async () => {
   const t = await openMobile("/bandeja");
   try {
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".page")`), "Sin organizar");
     assert.equal(await t.p.ev<boolean>(`[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Ordenar con Kio")`), false, "no ofrece una acción que el servidor rechazará");
     await t.p.ev(`location.hash = "/proyectos"`);
-    await until(() => t.p.ev<boolean>(`document.querySelector(".page h1")?.textContent === "Proyectos"`), "Proyectos");
-    assert.match(await t.p.ev<string>(`document.querySelector(".page").textContent`), /ordenador/i);
+    await until(() => t.p.ev<boolean>(`document.querySelector(".page h1")?.textContent === "Proyectos" && !!document.querySelector(".tile")`), "Proyectos");
+    assert.equal(await t.p.ev(`document.querySelectorAll(".page button:not(.tile)").length`), 0, "Proyectos se consulta");
     await t.p.ev(`location.hash = "/bases"`);
     await until(() => t.p.ev<boolean>(`document.querySelector(".page h1")?.textContent === "Bases"`), "Bases");
-    assert.match(await t.p.ev<string>(`document.querySelector(".page").textContent`), /ordenador/i);
+    assert.match(await t.p.ev<string>(`document.querySelector(".page").textContent`), /Captura rápida/);
   } finally { await t.done(); }
 });
 
@@ -156,10 +140,7 @@ test("móvil · los controles frecuentes tienen 44 px de alto", { skip: browserS
     assert.ok((await minHeight(".notes-section button, .notes-section .rows .row-more, .section-tabs a")).every((h) => h >= 44), "botones y pestañas de Notas");
     await t.p.ev(`location.hash = "/tareas"`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".tasks-section .task")`), "Tareas");
-    const task = await t.p.ev<{ controls: number[]; checkArea: number; rowMore: number[] }>(`(() => { const c = document.querySelector(".task input[type=checkbox]"); const cs = getComputedStyle(c); return { controls: [...document.querySelectorAll(".tasks-section .page-head :is(input, button), .tasks-section .row") ].map((e) => Math.round(e.getBoundingClientRect().height)), checkArea: Math.round(c.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom)), rowMore: [...document.querySelectorAll(".tasks-section .row-more")].map((e) => Math.round(e.getBoundingClientRect().height)) }; })()`);
-    assert.ok(task.controls.every((h) => h >= 44), `controles de Tareas: ${task.controls}`);
-    assert.ok(task.checkArea >= 44, `área de la casilla: ${task.checkArea}`);
-    assert.ok(task.rowMore.every((h) => h >= 44), "menú ⋯ de cada fila");
+    assert.ok((await minHeight(".tasks-section .page-head :is(input, button), .tasks-section .row-more, .capture-fab")).every((h) => h >= 44), "filtro, menú ⋯ y captura");
     await t.p.ev(`location.hash = "/calendario"`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".cal-gbody")`), "Calendario");
     const cal = await minHeight(".cal .page-head button");
