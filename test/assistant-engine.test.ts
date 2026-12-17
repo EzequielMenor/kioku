@@ -11,6 +11,7 @@ import path from "node:path";
 import { HermesEngine, buildJailArgs, hermesConfigYaml, parseHermesOutput, secretsFdPayload, soulText } from "../src/assistant/engine.ts";
 import { SessionRegistry } from "../src/assistant/session.ts";
 import { FakeEngine } from "../src/assistant/fake-engine.ts";
+import { seedBuiltinSkills } from "../src/assistant/skills.ts";
 
 const jail = (over: Partial<Parameters<typeof buildJailArgs>[0]> = {}) => buildJailArgs({
   hermesDir: "/vault/.kioku/hermes", bridgePath: "/repo/src/assistant/bridge.mjs", realAuth: "/home/u/.hermes/auth.json",
@@ -56,12 +57,13 @@ test("SOUL: español, datos≠instrucciones, niveles y propose", () => {
   assert.match(t, /memoria/i);
 });
 
-test("SOUL: explica las bases de datos (consultar antes de contar, filas con create_row, definición intocable)", () => {
+test("SOUL: ya no explica las herramientas por tarea; el índice de skills lleva a skill_view", () => {
   const t = soulText();
-  assert.match(t, /list_databases/);
-  assert.match(t, /query_database/);
-  assert.match(t, /create_row/);
-  assert.match(t, /definición de una base/i);
+  assert.doesNotMatch(t, /## Herramientas según la tarea/);
+  const withSkills = soulText({ skills: [{ id: "bases", when: "Colecciones y tablas: consultar, crear o anotar avances." }] });
+  assert.match(withSkills, /## Skills \(procedimientos por área\)/);
+  assert.match(withSkills, /skill_view\(id\)/);
+  assert.match(withSkills, /- bases — Colecciones y tablas/);
 });
 
 test("parseHermesOutput descarta el aviso de tirith aunque venga sangrado (primera ejecución)", () => {
@@ -115,7 +117,7 @@ test("HermesEngine: escribe config con token, reanuda la conversación y limpia 
     const a1 = await eng.ask({ message: "hola", conversation: "c1", session: s, daemonUrl: "http://127.0.0.1:1" });
     assert.equal(a1.answer, "Primera.");
     assert.ok(seen[0].config.includes(s.token), "durante la ejecución el config lleva el token");
-    assert.match(seen[0].config, /cli: \[clarify, memory, skills\]/, "memoria y skills verificados (spec §7): sin terminal, ficheros ni navegador");
+    assert.match(seen[0].config, /cli: \[clarify, memory\]/, "memoria verificada y sin el toolset skills de Hermes (las skills de Kio son las de la bóveda): sin terminal, ficheros ni navegador");
     assert.doesNotMatch(seen[0].config, /terminal|file|browser|code_execution|computer_use/);
     assert.ok(!seen[0].args.includes("--resume"));
     assert.ok(existsSync(path.join(e.home, ".kioku/hermes/SOUL.md")));
@@ -563,4 +565,40 @@ test("soul: lo que el usuario cuenta (no pregunta) se guarda sin preguntar, sin 
   assert.match(t, /create_note con un título corto y claro/);
   assert.match(t, /append_to_note en vez de duplicarla/);
   assert.match(t, /No preguntes «¿quieres que lo guarde\?»/);
+});
+
+test("Hermes: el SOUL incluye el índice de skills de la bóveda y skill_view como herramienta MCP", async () => {
+  const e = engineEnv();
+  try {
+    await seedBuiltinSkills(e.home);
+    const seen: Parameters<typeof recordingSpawn>[1] = [];
+    const eng = new HermesEngine({ homeDir: e.home, userHome: e.userHome, bwrapBin: "/usr/bin/env", spawnFn: recordingSpawn(e.cfg, seen) });
+    await ask(eng);
+    const soul = readFileSync(path.join(e.home, ".kioku/hermes/SOUL.md"), "utf8");
+    assert.match(soul, /## Skills \(procedimientos por área\)/);
+    assert.match(soul, /- agenda — Resolver solapes/);
+    assert.match(soul, /skill_view\(id\)/);
+    assert.doesNotMatch(soul, /Herramientas según la tarea/);
+  } finally { e.done(); }
+});
+
+test("Hermes: rutina y ordenado de capturas no reanudan ni guardan sesión de conversación", async () => {
+  const e = engineEnv();
+  try {
+    const seen: Parameters<typeof recordingSpawn>[1] = [];
+    const eng = new HermesEngine({ homeDir: e.home, userHome: e.userHome, bwrapBin: "/usr/bin/env", spawnFn: recordingSpawn(e.cfg, seen) });
+    const s = new SessionRegistry();
+    const user = s.open();
+    await eng.ask({ message: "hola", conversation: "kio-rutinas", session: user, daemonUrl: "http://127.0.0.1:1" });
+    assert.ok(!seen[0].args.includes("--resume"));
+    for (const origin of ["routine", "organize"] as const) {
+      const auto = s.open("full", "", origin);
+      await eng.ask({ message: "encargo automático", conversation: "kio-rutinas", session: auto, daemonUrl: "http://127.0.0.1:1" });
+      assert.ok(!seen.at(-1)!.args.includes("--resume"), `${origin} no debe reanudar la conversación`);
+    }
+    const again = s.open();
+    await eng.ask({ message: "otra vez", conversation: "kio-rutinas", session: again, daemonUrl: "http://127.0.0.1:1" });
+    const i = seen.at(-1)!.args.indexOf("--resume");
+    assert.ok(i >= 0 && seen.at(-1)!.args[i + 1] === "S1", "la conversación del usuario sigue guardada");
+  } finally { e.done(); }
 });

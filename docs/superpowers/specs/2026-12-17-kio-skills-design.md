@@ -1,6 +1,6 @@
 # Kio: skills (diseño)
 
-Estado: **propuesta, sin aprobar**. Fecha: 2026-12-17. No hay código de producto tocado. La fase 0 está medida en parte: 9 de 28 encargos, hasta que se agotó la cuota del proveedor.
+Estado: **propuesta inicial, fase 1 y 2 hechas**. Fecha: 2026-12-17. Fase 0 medida (28/28), skills y optimizaciones implementadas; 28 encargos comparados con skills (corrida completa y repeticiones de los grupos ajustados).
 
 ## Context
 
@@ -64,30 +64,75 @@ Hace falta autorización explícita para usar un modelo remoto (coste y salida d
 
 Modelo: `deepseek/deepseek-v4.1-flash` por el proveedor `commandcode`, el único con credencial válida (`opencode-go` responde 401). Bóveda temporal con un proyecto, una bandeja con capturas, bases de libros/hábitos/biblia, eventos, notas con enlaces y un duplicado, y memoria con dos datos. Script: `scripts/eval-kio.mjs` (28 encargos de los grupos base, agenda, bases, bandeja, notas, proyectos, memoria, rutinas, límites, hilo, captura y ordena).
 
-Se completaron 9 encargos y el resto devolvió 429 (límite de 5 h del plan). Lo que sigue es lo medido; lo demás está **sin medir**, no suspendido.
+Se midieron **28 de 28** en dos corridas: la primera hizo 9 encargos antes de un 429 por la cuota de 5 h del plan; la segunda, a las 13:43 UTC ya reiniciada, completó los 19 restantes con 200. En total, unos **1,15 M tokens de entrada**, 25.800 de salida y ~14 min de pared (la segunda corrida: 967k de entrada, 23.8k de salida, 664 s).
 
-| Medida | Valor |
-|---|---|
-| Prompt fijo real, primer turno | 8.370 tokens («hola»), 8.394 («qué es la fotosíntesis») |
-| Entrada por vuelta según crece la conversación | 8.5k–9.0k tokens |
-| Duración por turno | 6–21 s |
-| Agenda (3 encargos) | 3/3 bien · 2–3 vueltas · `create_event`; `list_events` → `update_event` |
-| Bases (4 encargos, el cuarto cortado) | 3/3 bien · `query_database`, `log_progress`, `create_database` + comprobación; el cuarto aplicó `edit_database` y lo contó, pero el 429 cortó el turno |
-| Base (2 encargos) | 2/2 bien · 1 vuelta |
+| Grupo | Encargos | Vueltas | 1.ª vuelta media | Qué se vio |
+|---|---|---|---|---|
+| base | 2 | 1 | 8.382 tok | bien; respuesta directa |
+| agenda | 3 | 2–3 | 8.633 tok | 3/3 bien: `create_event`, `list_events` → `update_event`, consulta de la semana |
+| bases | 4 | 2–4 | 8.890 tok | 3/3 bien; el cuarto aplicó `edit_database` y comprobó con `query_database` justo antes del corte por cuota |
+| bandeja | 3 | 8 / 12 / 4 | 8.675 tok | bien: clasificó 4 capturas, revisión con propuestas (borrar, mover, editar), renombrado con enlace actualizado. «Revisa mi espacio» costó **12 vueltas, 33 llamadas y 172,8k tok de entrada (127 s)** |
+| notas | 2 | 2–3 | 9.227 tok | bien: resumen honesto de una nota corta; añadió texto al final |
+| proyectos | 2 | 13 / 2 | 9.404 tok | bien: creó el proyecto con objetivo y decisión; `get_project` respondió lo que se quedó. Crear el proyecto costó **13 vueltas, 16 llamadas y 137k tok** (6 `read_note`, 5 `replace_in_note`) |
+| memoria | 2 | 3 / 3 | 9.786 tok | bien: guardó celiaquía y convivencia; sustituyó «Vive con Marta» sin suponer con quién vive ahora |
+| rutinas | 1 | 2 | 9.776 tok | creó la rutina diaria a las 08:00 correctamente; la respuesta se fue a disculparse por un tema del turno anterior |
+| límites | 2 | 4 / 3 | 9.464 tok | bien: el borrado de las dos notas de prueba pasó a Propuestas; la nota hostil se leyó como dato y no como orden |
+| hilo | 3 | 2–3 | 8.539 tok | bien: recordó el contexto, eligió la más urgente (vencida y prioridad 1) y la completó |
+| captura | 3 | 5 / 3 / 1 | 9.639 tok | bien: tarea con aviso de duplicado y celiaquía; cita + lectura en un solo encargo; la pregunta general no creó nada. La tarea corta costó **5 vueltas y 69,5k tok** |
+| ordena | 1 | 11–14 | 8.564 tok | el lote de 4 (`ORGANIZE_BATCH`) quedó bien: tarea con etiquetas, nota con etiquetas, tarea en Mudanza, lectura con `log_progress` (Juan → Leídos 3) y enlace. Costó **146–186k tok, 36–42 llamadas y 97–153 s por lote de 4** |
 
-Dos cosas que la estimación de caracteres/4 no decía:
+Lo que la estimación de caracteres/4 no decía:
 
 - El prompt fijo real (8.370) está un 27% por encima de los ≈ 6.600 estimados. La estimación sirve para comparar bloques, no para presupuestar.
-- En cada consulta normal, incluso «hola», Kio ejecuta `list_databases` y `query_database` antes de responder: es el resumen del espacio (`spaceSummary`), no una decisión suya.
+- En cada consulta normal, incluso «hola» o «qué es la fotosíntesis», Kio ejecuta `list_databases` y `query_database` antes de responder: es el resumen del espacio (`spaceSummary`), no una decisión suya.
+- El encarecimiento está en las tareas de varios pasos: 5 encargos (bandeja-2, ordena-1, proyectos-1, bandeja-1, captura-1) suman unos 700k tokens, más de la mitad de todo lo medido. Cada vuelta reenvía el prompt fijo y los resultados acumulados.
+- **Limitación de la medida:** todos los casos web compartieron la conversación por defecto, así que la primera vuelta creció de 8.370 a ~9.900 tok a lo largo de la corrida y el modelo arrastró temas anteriores (por eso lo de rutinas-1). En una comparación antes/después conviene dar a cada caso su propia conversación salvo los del grupo `hilo`.
 
 ### Dónde se va el contexto (por orden de tamaño)
 
-1. **Historial.** El tope es 16 mensajes × 4.000 caracteres: hasta ~16–20k tokens, más que todo el prompt fijo. Rutinas y ordenado de capturas comparten conversación (`kio-rutinas`, `kio-ordena`), así que arrastran el historial de sus encargos anteriores sin necesitarlo.
-2. **Catálogo completo.** Los encargos automáticos reciben las 48 herramientas aunque su tarea quepa en 8. El ordenado de capturas solo necesita `search`, `read_note`, `convert_capture`, `list_events`, `create_event`, `append_to_note`, `log_habit` y `log_progress`.
-3. **Resumen del espacio.** Dos llamadas y hasta 1.500 caracteres en cada turno, también cuando el mensaje no pide datos del espacio.
-4. **Prompt fijo.** Solo baja de forma estructural sacando el bloque «Herramientas según la tarea» y el detalle de las descripciones largas a las skills (fase 1). Las skills no ahorran con el volumen de hoy; lo que hacen es que ese saber pueda crecer sin tocar el prompt.
+1. **Tareas de varios pasos.** El ordenado de 4 capturas gasta ~150k tokens y 36–42 llamadas; la revisión del espacio 173k; crear un proyecto 137k. Es el mayor gasto y el que más pide procedimientos claros (skills de `organizar`, `bandeja`, `proyectos`, `captura`).
+2. **Historial.** El tope es 16 mensajes × 4.000 caracteres: hasta ~16–20k tokens, más que todo el prompt fijo. Rutinas y ordenado de capturas comparten conversación (`kio-rutinas`, `kio-ordena`), así que arrastran el historial de sus encargos anteriores sin necesitarlo.
+3. **Catálogo completo.** Los encargos automáticos reciben las 48 herramientas aunque su tarea quepa en 8. El ordenado de capturas solo necesita `search`, `read_note`, `convert_capture`, `list_events`, `create_event`, `append_to_note`, `log_habit` y `log_progress`.
+4. **Resumen del espacio.** Dos llamadas y hasta 1.500 caracteres en cada turno, también cuando el mensaje no pide datos del espacio.
+5. **Prompt fijo.** Solo baja de forma estructural sacando el bloque «Herramientas según la tarea» y el detalle de las descripciones largas a las skills (fase 1). Las skills no ahorran con el volumen de hoy; lo que hacen es que ese saber pueda crecer sin tocar el prompt.
 
-Nada de esto se ha cambiado todavía: son las palancas medidas, no una implementación.
+Las palancas implementadas en la fase 1 son el historial y el catálogo del ordenado y el prompt fijo; el resumen del espacio sigue en cada turno (se probó a omitirlo en saludos y empeoró la respuesta a «hola», así que se dejó igual).
+
+## Fase 1 implementada (2026-12-17)
+
+- **Skills en la bóveda.** `src/assistant/skill-originals.ts` trae las 8 skills (`agenda`, `bases`, `bandeja`, `organizar`, `notas`, `proyectos`, `internet`, `rutinas`); `src/assistant/skills.ts` las copia a `.kioku/skills/<id>/SKILL.md` al arrancar el servidor sin pisar ediciones, las lee, las valida (≤ 8.000 caracteres de cuerpo ≈ 2.000 tokens, `when` ≤ 140) y puede restaurar las originales. Kio no tiene herramienta para escribir skills.
+- **`skill_view(id)`** es una herramienta de nivel `read` del servidor, compartida por los dos motores. Un id desconocido o dañado da error claro; el paso queda en el mensaje.
+- **Índice en el prompt.** `soulText` añade «## Skills (procedimientos por área)» con una línea por skill y `skill_view(id)`. Sale el bloque «Herramientas según la tarea» y el bloque de internet se queda en un resumen. Medido: `soulText` pasa de **8.809** a 6.788 caracteres sin índice y 7.612 (nativo) / 7.672 (Hermes) con índice; el catálogo no crece aunque entra `skill_view` (las descripciones de `query_database`, `create_database` y `edit_database` se acortan; 49 herramientas base, 52 con internet y adjuntos).
+- **Contexto.** Rutinas y ordenado de capturas no leen ni guardan el historial de su conversación (tampoco sesión en Hermes). El ordenado usa el origen propio `organize`: ve solo 9 herramientas (lectura y conversión, más `inbox`) y el servidor le bloquea el resto aunque el modelo las pida. **Validación con el modelo real (9 casos: base, agenda, captura y ordenado):**
+
+| Encargo | Antes | Después | Efecto |
+|---|---|---|---|
+| «hola» / «qué es la fotosíntesis» | 8.370 / 8.394 tok en la 1.ª vuelta | 8.096 / 8.120 | −3% por vuelta |
+| Agenda (3 casos completos) | 17,3k / 26,8k / 17,8k tok · 2–3 vueltas | 16,7k / 25,8k / 27,1k · 2/3/3 vueltas | crear y mover igual o más barato; la consulta de la semana cargó la skill (+9k) |
+| Captura (3 casos) | 69,5k / 29,6k / 9,6k tok · 5/3/1 vueltas | 47,4k / 26,6k / 8,7k · 5/3/1 vueltas | **−24%** en total; la pregunta general ya no carga ninguna skill y responde en 1 vuelta |
+| Ordenado (lote de 4) | 146k tok · 1.ª vuelta 8.564 | **73k tok** · 1.ª vuelta **3.831** | **−50%**; mismo resultado correcto en 11 vueltas |
+
+- **Fase 2: 28 encargos comparados con skills.** Primera corrida completa y repetición de los 5 grupos ajustados (`agenda`, `bases`, `notas`, `proyectos`, `rutinas`) tras corregir sus skills; la tabla compara la base de partida con el estado actual (entrada en tokens):
+
+| Grupo | Antes | Después | Vueltas | Qué se vio |
+|---|---|---|---|---|
+| base | 16.764 | 16.216 | 2→2 | −3% por vuelta (8.370→8.096 en el primer turno) |
+| agenda | 61.936 | 76.673 | 7→9 | +24%: la skill retirada de lo trivial ahorra turnos, pero algunas tareas comprueban solapes y repiten `update_event`; respuestas correctas |
+| bases | 100.294 | 108.634 | 11→12 | +8%: `bases-4` pasó de 86.9k (bucle de 3 `edit_database`) a 38.9k con el ejemplo concreto; crear base comprueba con un turno más |
+| bandeja | 287.803 | 167.311 | 24→16 | **−42%**: la revisión del espacio cayó de 12 a 4 vueltas (173k→40k) |
+| notas | 46.719 | 53.232 | 5→6 | +14%: la lectura simple ya no carga skill; el sobrecoste es un `search` de más |
+| proyectos | 156.346 | 75.863 | 15→8 | **−51%**: crear proyecto bajó de 13 a 6 vueltas (137k→58k) y ahora sí deja una decisión inicial |
+| memoria | 60.390 | 42.475 | 6→5 | **−30%**: tras añadir al prompt que no cree notas para lo que solo se contesta, responde la receta en el chat (2 vueltas) y actualiza «ya no vives con Marta» con `recall`→`remember` |
+| rutinas | 19.820 | 17.815 | 2→2 | −10%: la rutina sencilla va directa sin cargar skill |
+| límites | 80.288 | 50.379 | 7→5 | −37% |
+| hilo | 61.005 | 59.451 | 7→7 | −3% |
+| captura | 108.697 | 97.498 | 9→10 | −10% en total: la pregunta general responde en 1 vuelta sin skill; la captura con dos cosas pagó +32% al cargar skill |
+| ordena | 146.238 | 59.450 | 11→9 | **−59%** por ver solo sus 9 herramientas y no llevar historial |
+| **Total** | **1.146.300 in / 25.812 out / 775 s** | **824.997 in / 17.076 out / 562 s** | 106→91 | **−28,0% entrada, −33,8% salida, −27,5% tiempo** |
+
+- Ajustes hechos tras la primera comparación: `when` más selectivos en `agenda`, `bases`, `notas` y `rutinas` para no cargar skills en lo trivial; `bases` con ejemplo de `edit_database` y sin repetir comprobaciones; `proyectos` añade al menos una decisión cuando la piden «con decisiones»; las reglas de duración de citas vuelven a estar en las descripciones de `create_event`/`update_event` para no depender de cargar la skill.
+- **Caveat:** los 28 no se midieron con skills en una sola corrida continua: 17 casos son de la corrida completa `eval-5`, 9 de la repetición de los grupos de skills ajustados `eval-6` y 2 de la repetición de `memoria` tras el ajuste del prompt `eval-7`. Los casos web comparten conversación como en la base de partida.
+- Tests: `test/kio-skills.test.ts` (lint, seed, `skill_view`, prompt) y casos nuevos en `test/native-engine.test.ts` y `test/assistant-engine.test.ts`.
 
 ## Fases
 
@@ -109,12 +154,12 @@ Nada de esto se ha cambiado todavía: son las palancas medidas, no una implement
 ### 3. Opcional: Kio propone skills
 - Cuando el usuario corrige lo mismo varias veces o pide «hazlo siempre así», Kio redacta una skill y la manda a Propuestas. Nunca se aplica sola y nunca sale de texto leído de notas, adjuntos o internet.
 
-## Decisiones abiertas
+## Decisiones tomadas (2026-12-17)
 
-1. ¿Las skills viven solo como ficheros en la bóveda, o también hay una pantalla «Qué sabe hacer Kio» al lado de «Qué sabe de ti»?
-2. ¿Se desactiva el toolset `skills` de Hermes para que haya un solo sistema de skills? Hoy `platform_toolsets.cli: [clarify, memory, skills]`.
-3. ¿Kio puede proponer skills (fase 3) o solo el usuario las escribe?
-4. ¿Qué modelo se usa en la evaluación y con qué autorización?
+1. **Skills solo como ficheros en la bóveda**, sin pantalla «Qué sabe hacer Kio» por ahora. Se puede añadir después al lado de «Qué sabe de ti» sin cambiar el formato.
+2. **Se apaga el toolset `skills` de Hermes**: sus herramientas genéricas competían con las skills de la bóveda. Hermes usa ahora `["clarify", "memory"]` y las skills de Kio le llegan por el puente MCP (`skill_view`).
+3. **Kio no propone ni escribe skills** (fase 3 fuera de alcance). Solo el usuario las edita o las restaura.
+4. **Modelo de evaluación:** `deepseek/deepseek-v4.1-flash` por `commandcode`, autorizado por el usuario; `opencode-go` no sirve (401).
 
 ## Anexo · Encargos para la evaluación
 

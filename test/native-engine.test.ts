@@ -913,3 +913,69 @@ test("Ollama: si solo guarda en memoria y deja la respuesta visible en blanco, p
   } finally { await s.done(); }
 });
 
+
+test("skills: el prompt del motor nativo trae el índice de la bóveda y skill_view devuelve el procedimiento", async () => {
+  const s = await setup([
+    { tool_calls: [{ name: "skill_view", args: { id: "agenda" } }] },
+    { content: "Listo." },
+  ]);
+  try {
+    const r = await s.ask("apunta una cita para mañana a las 10");
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.ok(s.model.requests[0], `sin petición al modelo: ${JSON.stringify(r.json)}`);
+    const system = s.model.requests[0].messages[0].content as string;
+    assert.match(system, /## Skills \(procedimientos por área\)/);
+    assert.match(system, /- agenda — Resolver solapes/);
+    assert.match(system, /- bases — Crear bases o cambiar/);
+    assert.doesNotMatch(system, /Herramientas según la tarea/);
+    const step = r.json.message.steps.find((st: any) => st.tool === "skill_view");
+    assert.ok(step, "el paso de skill_view queda en el mensaje");
+    assert.match(step.label, /skill «agenda»/);
+    const toolMsg = s.model.requests[1].messages.find((m: any) => m.role === "tool");
+    assert.match(toolMsg.content, /## Antes de escribir/);
+  } finally { await s.done(); }
+});
+
+test("encargos automáticos (rutina y ordenado de capturas): no leen ni guardan el historial de su conversación", async () => {
+  const s = await setup([{ content: "Primera respuesta" }, { content: "Segunda" }, { content: "Tercera" }, { content: "Cuarta" }]);
+  try {
+    await s.ask("Mensaje anterior del usuario", { conversation: "kio-ordena" });
+    for (const origin of ["routine", "organize"] as const) {
+      const session = s.srv.sessions.open("full", "", origin);
+      await s.engine.ask({ session, message: `Encargo automático ${origin}`, conversation: "kio-ordena", daemonUrl: s.srv.url });
+      const sent = JSON.stringify(s.model.requests.at(-1).messages);
+      assert.doesNotMatch(sent, /Mensaje anterior del usuario|Primera respuesta/, `origen ${origin}: arrastra el historial`);
+      assert.match(sent, new RegExp(`Encargo automático ${origin}`));
+    }
+    await s.ask("Siguiente mensaje del usuario", { conversation: "kio-ordena" });
+    const after = JSON.stringify(s.model.requests.at(-1).messages);
+    assert.match(after, /Mensaje anterior del usuario/, "el historial del usuario sigue ahí");
+    assert.doesNotMatch(after, /Encargo automático/, "los encargos automáticos no se guardaron en él");
+  } finally { await s.done(); }
+});
+
+test("ordenado de capturas: solo ve y puede usar las herramientas de su encargo; una consulta normal las sigue viendo todas", async () => {
+  const s = await setup([{ content: "ok" }]);
+  try {
+    const open = (origin: "organize" | "user") => s.srv.sessions.open("full", "", origin);
+    const list = async (origin: "organize" | "user") => {
+      const session = open(origin);
+      const r = await fetch(`${s.srv.url}/api/assistant/tools/list`, { headers: { authorization: `Bearer ${session.token}` } });
+      return ((await r.json()) as { name: string }[]).map((t) => t.name).sort();
+    };
+    assert.deepEqual(await list("organize"), ["append_to_note", "convert_capture", "create_event", "inbox", "list_events", "log_habit", "log_progress", "read_note", "search"]);
+    const all = await list("user");
+    assert.ok(all.length > 40, `una consulta normal ve ${all.length} herramientas`);
+    for (const forbidden of ["delete_notes", "move_note", "edit_note", "create_routine", "create_database", "propose"]) assert.ok(all.includes(forbidden), `falta ${forbidden} en una consulta normal`);
+    // Gate del servidor: aunque el modelo llame a una herramienta fuera de su lista, no se ejecuta.
+    const org = open("organize");
+    const denied = await fetch(`${s.srv.url}/api/assistant/tools/call`, {
+      method: "POST", headers: { authorization: `Bearer ${org.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "delete_notes", args: { paths: ["Notas/Prueba 1.md"] } }),
+    });
+    const body = (await denied.json()) as { isError?: boolean; text?: string };
+    assert.equal(body.isError, true);
+    assert.match(body.text ?? "", /Solo puede usar|solo puede usar/i);
+  } finally { await s.done(); }
+});
+

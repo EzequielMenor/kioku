@@ -23,6 +23,14 @@ export const QUIET_MS = 60_000;
 /** Intentos por captura (misma ruta y misma versión): si el modelo falla o la deja, queda para el usuario. */
 export const MAX_ATTEMPTS = 2;
 
+/**
+ * Las únicas herramientas que ve Kio al ordenar capturas: las que su encargo necesita. Todo lo demás (borrar, mover,
+ * reescribir, crear bases o rutinas) no solo no hace falta: el encargo lo prohíbe y así no puede hacerlo.
+ */
+export const ORGANIZE_TOOLS: ReadonlySet<string> = new Set([
+  "inbox", "search", "read_note", "convert_capture", "list_events", "create_event", "append_to_note", "log_habit", "log_progress",
+]);
+
 export class Organizer {
   private d: OrganizerDeps;
   private attempts = new Map<string, number>();

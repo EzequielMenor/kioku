@@ -9,6 +9,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { INITIATIVE_ROLE, soulText, type AskInput, type AssistantEngine, type EngineEvent, type EngineInfo } from "./engine.ts";
+import { readSkills } from "./skills.ts";
 import { FIXED_BASE, ModelConfigError, isTrustedHost, resolveModelSettings, resolveProviderSecrets, type ModelSettings } from "./model-config.ts";
 import type { AssistantSession } from "./session.ts";
 import type { Usage } from "./steps.ts";
@@ -557,16 +558,22 @@ export class NativeEngine implements AssistantEngine {
       ], undefined, Date.now() + 60_000, i, false);
       return { answer: result.toolCalls.length ? "SILENCIO" : stripThinking(result.content).trim() };
     }
+    // Los encargos automáticos (rutinas, ordenado de capturas) no leen ni guardan el historial de su conversación:
+    // cada uno trabaja solo con su encargo y no arrastra turnos anteriores.
+    const ephemeral = i.session.origin === "routine" || i.session.origin === "organize";
     const dir = this.stateDir(i.session);
     const sessionFile = path.join(dir, "sessions", `${createHash("sha256").update(i.conversation).digest("hex").slice(0, 32)}.json`);
     let history: { role: "user" | "assistant"; content: string }[] = [];
-    try { history = (JSON.parse(await fs.readFile(sessionFile, "utf8")) as { messages: typeof history }).messages ?? []; } catch { /* conversación nueva */ }
+    if (!ephemeral) {
+      try { history = (JSON.parse(await fs.readFile(sessionFile, "utf8")) as { messages: typeof history }).messages ?? []; } catch { /* conversación nueva */ }
+    }
 
     const full = i.session.role === "full";
-    const contextHistory = full ? history : recentMobileHistory(history);
+    const contextHistory = ephemeral ? [] : full ? history : recentMobileHistory(history);
+    const skills = await readSkills(this.o.homeDir);
     const now = (this.o.now ?? (() => new Date()))();
     const system = [
-      soulText({ memory: "native", role: i.session.role }),
+      soulText({ memory: "native", role: i.session.role, skills }),
       `## Ahora\n- Fecha y hora local del usuario: ${now.toLocaleString("sv")} (${now.toLocaleDateString("es-ES", { weekday: "long" })}).\n- Próximos días (úsalos tal cual para «mañana», «el viernes», «la semana que viene»): ${nextDays(now)}.`,
     ].filter(Boolean).join("\n");
     const files = i.attachments ?? [];
@@ -721,6 +728,7 @@ export class NativeEngine implements AssistantEngine {
     }
 
     if (i.signal?.aborted) throw new Error(cancelledText(answer));
+    if (ephemeral) return { answer: answer || "(El modelo no devolvió texto.)" };
     const keep = [...history, { role: "user" as const, content: i.message.slice(0, HISTORY_CHARS) + attachmentNote(files) }, { role: "assistant" as const, content: answer.slice(0, HISTORY_CHARS) }].slice(-HISTORY_MESSAGES);
     await fs.mkdir(path.dirname(sessionFile), { recursive: true });
     await fs.writeFile(sessionFile, JSON.stringify({ conversation: i.conversation, messages: keep }, null, 2) + "\n", { mode: 0o600 });

@@ -12,7 +12,7 @@ export const isMobileSessionId = (id: string): boolean => id.startsWith(MOBILE_S
 /** Marca de origen de las propuestas hechas desde una sesión del móvil (clave de la propuesta; el modelo no la elige). */
 export const proposalOrigin = (s: AssistantSession): { key?: string } => (s.role === "mobile" ? { key: `${MOBILE_PROPOSAL_PREFIX}${s.id}` } : {});
 
-export type SessionOrigin = "user" | "computer" | "routine" | "initiative";
+export type SessionOrigin = "user" | "computer" | "routine" | "organize" | "initiative";
 
 export interface AssistantSession {
   id: string;
@@ -24,7 +24,7 @@ export interface AssistantSession {
   touched: Set<string>;
   /**
    * Quién encargó la consulta: el usuario en el ordenador principal, otro ordenador emparejado (`computer`) o algo
-   * automático (`routine`: una rutina o el ordenado de capturas). Solo `user` puede crear o cambiar rutinas.
+   * automático (`routine`: una rutina; `organize`: el ordenado de capturas). Solo `user` puede crear o cambiar rutinas.
    */
   origin: SessionOrigin;
   /** Notas leídas en esta consulta (se muestran al usuario). */

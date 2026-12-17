@@ -18,6 +18,7 @@ import { LinkLedger, knownLinks } from "./links.ts";
 import { WebAccess, urlKey, urlsIn } from "./web.ts";
 import type { AttachmentStore } from "./attachments.ts";
 import { MEMORY_SECTIONS, MemoryError } from "./memory.ts";
+import { skillById } from "./skills.ts";
 
 export type ToolLevel = "read" | "auto" | "approval";
 
@@ -77,6 +78,16 @@ const READ_DEFS: Def[] = [
     },
   },
   {
+    spec: { name: "skill_view", level: "read", description: "Carga el procedimiento completo de una skill de Kio por su id. Úsala solo cuando el encargo del usuario encaje con una línea del índice de skills; nunca para saludos o preguntas generales.", inputSchema: obj({ id: S }, ["id"]) },
+    async run(c, a) {
+      const id = argStr(a, "id").trim();
+      let skill;
+      try { skill = await skillById(c.j.vault.root, id); } catch (e) { throw new AssistantError("invalid", `La skill «${id}» está dañada: ${e instanceof Error ? e.message : String(e)}`); }
+      if (!skill) throw new AssistantError("invalid", `Skill no encontrada: «${id}». Usa solo un id del índice de skills.`);
+      return { id: skill.id, name: skill.name, when: skill.when, tools: skill.tools, body: skill.body };
+    },
+  },
+  {
     spec: { name: "read_note", level: "read", description: "Lee una nota completa por su ruta (p. ej. Notas/Cocina.md).", inputSchema: obj({ path: S }, ["path"]) },
     async run(c, a) {
       const path = checkAssistantPath(a.path, c.exclude);
@@ -114,7 +125,7 @@ const READ_DEFS: Def[] = [
   {
     spec: {
       name: "query_database", level: "read",
-      description: "Consulta las filas de una base de datos. `view`: nombre de una vista guardada (opcional). `filter`: lista de {prop, op, value} que se suma a la vista; ops: is, is_not, contains, empty, not_empty, gt, lt, before, after, checked. Devuelve columnas, filas (con sus celdas), total y, si la vista agrupa, los grupos. Máximo 100 filas.",
+      description: "Consulta las filas de una base de datos (máx. 100). path obligatorio; view: vista guardada; filter: lista de {prop, op, value} que se suma a la vista (ops: is, is_not, contains, empty, not_empty, gt, lt, before, after, checked).",
       inputSchema: obj({ path: S, view: S, filter: { type: "array", items: { type: "object" } } }, ["path"]),
     },
     async run(c, a) {
@@ -362,7 +373,7 @@ async function calendarTarget(c: ToolCtx, a: Record<string, unknown>, verb: stri
 
 const CALENDAR_WRITE_DEFS: Def[] = [
   writeDef(
-    { name: "create_event", description: "Crea un evento (kind: event) o bloque de trabajo (kind: block) en el calendario. «start» y «end» en hora local AAAA-MM-DDTHH:mm; el fin debe ser posterior al inicio.", inputSchema: obj({ title: S, start: S, end: S, kind: S }, ["title", "start", "end"]) },
+    { name: "create_event", description: "Crea un evento (kind: event) o bloque de trabajo (kind: block) en el calendario. «start» y «end» en hora local AAAA-MM-DDTHH:mm; el fin debe ser posterior al inicio. Si no hay hora de fin, propón una duración razonable (30–60 min) y dilo.", inputSchema: obj({ title: S, start: S, end: S, kind: S }, ["title", "start", "end"]) },
     async (c, a) => {
       const title = argStr(a, "title"), start = argStr(a, "start"), end = argStr(a, "end");
       const kind = argOpt(a, "kind") ?? "event";
@@ -380,7 +391,7 @@ const CALENDAR_WRITE_DEFS: Def[] = [
   writeDef(
     {
       name: "update_event",
-      description: "Mueve, renombra o cambia la duración de un evento o bloque existente. Usa path y hash tal como los devuelve list_events; title, start y end son opcionales, solo cambia lo indicado, sin cambiar el tipo (kind) ni completarlo. Horas locales AAAA-MM-DDTHH:mm.",
+      description: "Mueve, renombra o cambia la duración de un evento o bloque existente. Usa path y hash tal como los devuelve list_events; title, start y end son opcionales, solo cambia lo indicado, sin cambiar el tipo (kind) ni completarlo. Conserva la duración al mover si no piden cambio. Horas locales AAAA-MM-DDTHH:mm.",
       inputSchema: obj({ path: S, hash: S, title: S, start: S, end: S }, ["path", "hash"]),
     },
     async (c, a) => {
@@ -714,7 +725,7 @@ const BULK_DEFS: Def[] = [
   writeDef(
     {
       name: "create_database",
-      description: "Crea una base de datos (tabla) y, si quieres, sus filas en la misma llamada. template: vacía, tareas, proyectos, libros, hábitos o biblia (biblia ya trae los 66 libros con capítulos). Para una base propia: properties {Nombre: {type: text|number|date|checkbox|select|multi|url, options: [..]}}, columns (orden de columnas de la tabla), board_by (propiedad select para una vista tablero), folder (carpeta de las filas) y rows [{title, props}].",
+      description: "Crea una base de datos (tabla) y, si quieres, sus filas en la misma llamada. template: vacía (base propia), tareas, proyectos, libros, hábitos o biblia. Base propia: properties {Nombre: {type, options}}, columns (orden), board_by (propiedad select), folder y rows [{title, props}].",
       inputSchema: obj({ name: S, template: S, folder: S, properties: { type: "object" }, columns: { type: "array", items: S }, board_by: S, rows: { type: "array", items: { type: "object" } } }, ["name"]),
     },
     async (c, a) => {
@@ -866,7 +877,7 @@ const BULK_DEFS: Def[] = [
   writeDef(
     {
       name: "edit_database",
-      description: "Cambia la definición de una base que ya existe. properties {Nombre: {type, options}}: añade columnas o cambia su tipo. view {name, kind: table|board|list, columns, sort: [{prop, dir: asc|desc}], filter, group}: crea la vista o cambia solo lo que indiques de la que ya tiene ese nombre (para ver las filas en un orden, sort). rename_property {from, to}: renombra la columna también en sus filas. remove_view: quita una vista.",
+      description: "Cambia la definición de una base existente. properties {Nombre: {type, options}}: añade columnas o cambia tipo/opciones. view {name, kind: table|board|list, columns, sort: [{prop, dir}], filter, group}: crea o ajusta la vista con ese nombre. rename_property {from, to}; remove_view: quita una vista.",
       inputSchema: obj({ database: S, properties: { type: "object" }, view: { type: "object" }, rename_property: obj({ from: S, to: S }, ["from", "to"]), remove_view: S }, ["database"]),
     },
     async (c, a) => {

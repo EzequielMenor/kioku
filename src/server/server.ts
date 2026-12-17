@@ -1,5 +1,5 @@
 // Daemon HTTP local (solo 127.0.0.1). API JSON + SSE + estáticos de la UI.
-import { Organizer, organizePrompt } from "./organizer.ts";
+import { Organizer, ORGANIZE_TOOLS, organizePrompt } from "./organizer.ts";
 import { Initiative, INITIATIVE_CHAT } from "./initiative.ts";
 import { desktopChannel } from "./notifier.ts";
 import http from "node:http";
@@ -38,6 +38,7 @@ import { UpdateError, UpdateManager } from "./updates.ts";
 import { CompanionHub, companionAllowed } from "./companion.ts";
 import { AssistantError } from "../assistant/policy.ts";
 import type { AgentStateOptions } from "../assistant/agent-state.ts";
+import { seedBuiltinSkills } from "../assistant/skills.ts";
 import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
 
 export const DEFAULT_PORT = 47800;
@@ -204,6 +205,7 @@ export async function startServer(
     initiative?: { now(): Date; notify(text: string): Promise<void> };
   },
 ): Promise<ServerHandle> {
+  await seedBuiltinSkills(j.vault.root); // las skills originales viven en la bóveda desde el primer arranque; no pisa ediciones
   const devices = new Devices(j.vault.root);
   const mobileCredential = (given: string | undefined) => {
     const legacy = readMobileKey(j.vault.root);
@@ -223,7 +225,7 @@ export async function startServer(
     },
     organize: async (paths) => {
       await loadExclude();
-      const sess = sessions.open("full", "", "routine"); // tarea automática sobre capturas no fiables: no puede programar rutinas
+      const sess = sessions.open("full", "", "organize"); // ordenar capturas no es programar rutinas: solo ve sus 8 herramientas
       sess.internet = false; // ni sacar nada fuera: ordenar capturas no lo necesita
       try {
         await j.log.record("ai.organize", null, { sessionId: sess.id, count: paths.length });
@@ -638,7 +640,7 @@ export async function startServer(
           const sess = bearer(req);
           if (sess.origin === "initiative") return send(res, 200, []);
           const online = sess.role === "full" && sess.internet && await web.enabled();
-          return send(res, 200, assistantTools.specs().filter((t) => (online || !WEB_TOOLS.has(t.name)) && (sess.role === "full" || !MEMORY_TOOLS.has(t.name))));
+          return send(res, 200, assistantTools.specs().filter((t) => (online || !WEB_TOOLS.has(t.name)) && (sess.role === "full" || !MEMORY_TOOLS.has(t.name)) && (sess.origin !== "organize" || ORGANIZE_TOOLS.has(t.name))));
         }
         case "/api/graph": {
           const focus = q.get("focus");
@@ -973,6 +975,7 @@ export async function startServer(
         case "/api/assistant/tools/call": {
           const sess = bearer(req);
           if (sess.origin === "initiative") return send(res, 200, { isError: true, text: "Las sugerencias no usan herramientas" });
+          if (sess.origin === "organize" && !ORGANIZE_TOOLS.has(str(body.name, "name"))) return send(res, 200, { isError: true, text: "El ordenado de capturas solo puede usar sus herramientas de conversión y lectura" });
           if (sess.role === "mobile") {
             if (!stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
             // Privacidad del móvil en CADA llamada (releída ahora), sin tocar la lista compartida del escritorio.
