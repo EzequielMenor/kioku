@@ -344,14 +344,21 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
   // `disposed` al crearlo: `stop()` también se llama al ocultar la pestaña y el mismo Face sigue vivo al volver.
   let bot: FurBot | null = null;
   let frameDt = 0;
+  // Mientras llega el 3D no se pinta el PNG de respaldo: es la esfera azul y, si se eligió otra forma o color, se vería
+  // un Kio que no es el tuyo un momento antes del bueno. Si no llega (sin GPU, sin fichero, o tarda), se pinta el PNG.
+  let furPending = !!furConfig && typeof document !== "undefined";
+  const giveUp = () => { if (furPending && !bot) { furPending = false; if (!disposed) draw(); } };
+  if (furPending) window.setTimeout(giveUp, 4000);
   // `data-render` dice cómo se está pintando: «png» (carga o sin WebGL) o «fur» (el bot 3D en vivo).
   if (furConfig) canvas.dataset.render = "png"; else delete canvas.dataset.render;
   if (furConfig && typeof document !== "undefined") {
     void loadFur().then(async (m) => {
-      if (!(await m.warmFur(furConfig.shape))) return; // sin GPU de verdad: se queda con el PNG
+      if (!(await m.warmFur(furConfig.shape))) return giveUp(); // sin GPU de verdad: se queda con el PNG
       bot = m.createFurBot({ ...furConfig, still: !!o.reducedMotion });
-      if (bot && !disposed) draw();
-    }).catch(() => { /* sin el fichero o sin WebGL se queda con el PNG */ });
+      if (!bot) return giveUp();
+      furPending = false;
+      if (!disposed) draw();
+    }).catch(giveUp); // sin el fichero o sin WebGL se queda con el PNG
   }
 
   /** Un fotograma del bot 3D con la mirada y los ojos que pide el estado; null si no hay bot o ya no hay WebGL. */
@@ -1256,6 +1263,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, S, S);
     const live = furFrame(S, t, sp, pose);
+    if (furPending && !live) return; // el 3D está de camino: nada antes que el bueno
     if (furConfig) { const how = live ? "fur" : "png"; if (canvas.dataset.render !== how) canvas.dataset.render = how; }
     if (live) drawIllustrated(S, t, pal, sp, pose, live, true);
     else if (iconEntry?.ready) drawIllustrated(S, t, pal, sp, pose, iconEntry.img);

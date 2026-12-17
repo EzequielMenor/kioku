@@ -395,7 +395,7 @@ final class KioModel: ObservableObject {
 
 /// Cómo dibuja el Mac a Kio: lo que se eligió en el escritorio (Ajustes → Kio). Lo que llega se valida antes de
 /// pasarlo a la página que lo pinta: solo nombres cortos en minúsculas y un color `#RRGGBB`.
-struct KioLook: Decodable, Equatable {
+struct KioLook: Codable, Equatable {
     let appearance: String
     let animation: Bool
     let furShape: String
@@ -431,9 +431,15 @@ final class KioLookModel: ObservableObject {
     private let connection: ConnectionModel
     private let origin: ServerOrigin
 
+    private static let cacheKey = "kioLook"
+
     init(connection: ConnectionModel, origin: ServerOrigin) {
         self.connection = connection
         self.origin = origin
+        // El último Kio conocido: al abrir la app se sabe ya cuál es, sin pasar antes por el sello ni por uno por defecto.
+        if let data = UserDefaults.standard.data(forKey: Self.cacheKey), let saved = try? JSONDecoder().decode(KioLook.self, from: data) {
+            look = saved
+        }
     }
 
     /// La única página que se carga: HTTPS, el Mac emparejado y una ruta fija.
@@ -443,5 +449,6 @@ final class KioLookModel: ObservableObject {
         // Sin conexión (o con un Mac antiguo que no tiene la ruta) se queda con el sello de siempre.
         guard let next = try? await connection.read(.kioLook, as: KioLook.self), next != look else { return }
         look = next
+        if let data = try? JSONEncoder().encode(next) { UserDefaults.standard.set(data, forKey: Self.cacheKey) }
     }
 }

@@ -795,7 +795,7 @@ final class KioView: NSView {
     func stop() { timer?.invalidate(); timer = nil; fur?.pause(true) }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard !furLive, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard !furLive, !(face.usesFur && fur?.pending == true), let ctx = NSGraphicsContext.current?.cgContext else { return }
         let p = Geometry.pad(charSize)
         ctx.translateBy(x: p, y: p)
         KioPainter.draw(face.frame(size: charSize, t: KioView.now), in: ctx)

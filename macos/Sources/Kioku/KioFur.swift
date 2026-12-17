@@ -32,6 +32,10 @@ final class FurFace: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private var sentGaze: String? = nil
     /// Si la página está pintando el bot 3D en vivo. Cambia el diseño (nativo o 3D) que se ve.
     private(set) var live = false
+    /// Cargando: hasta que el bot 3D está (o pasan unos segundos sin conseguirlo) no se dibuja el PNG de respaldo, que es
+    /// la esfera azul y no el Kio elegido.
+    private(set) var pending = false
+    private var attachedAt = Date.distantPast
     var onLive: (Bool) -> Void = { _ in }
 
     init(paths: KiokuPaths) {
@@ -50,7 +54,16 @@ final class FurFace: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
 
     /// La coloca dentro de `view`, con ese marco, y arranca la página si hace falta.
     func attach(to view: NSView, frame: NSRect) {
-        if web.superview !== view { view.addSubview(web) }
+        if web.superview !== view {
+            view.addSubview(web)
+            pending = true
+            attachedAt = Date()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self, self.pending else { return }
+                self.pending = false
+                self.onLive(self.live)
+            }
+        }
         web.frame = frame
         loadIfNeeded()
     }
@@ -66,6 +79,7 @@ final class FurFace: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         config = nil
         sentState = nil
         sentGaze = nil
+        pending = false
         setLive(false)
     }
 
@@ -140,6 +154,7 @@ final class FurFace: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
 
     private func setLive(_ on: Bool) {
+        if on { pending = false }
         guard on != live else { return }
         live = on
         web.isHidden = !on

@@ -57,11 +57,14 @@ private struct LiveKioMark: View {
 
     var body: some View {
         ZStack {
-            SealMark().opacity(webReady ? 0 : 1)
+            // El sello solo si aún no se sabe qué Kio es; si se sabe, nada hasta que el bueno esté pintado.
+            SealMark().opacity(looks.look == nil && !webReady ? 1 : 0)
             if phase == .active, let look = looks.look, let url = looks.pageURL {
                 KioWebFace(url: url, look: look, state: state, animated: !reduceMotion && look.animation, interactive: interactive, ready: $webReady)
+                    .opacity(webReady ? 1 : 0)
             }
         }
+        .animation(.easeOut(duration: 0.25), value: webReady)
         .accessibilityHidden(true)
         .onChange(of: phase) { _, now in if now != .active { webReady = false } }
         .onChange(of: looks.look) { _, _ in webReady = false }
@@ -121,6 +124,8 @@ private struct KioWebFace: UIViewRepresentable {
         private var theme = "dark"
         private var sent: String?
         private var announced = false
+        /// El diseño tiene bot 3D (la página avisa «png» al empezar y «fur» al estar en 3D): se espera al 3D, con un tope.
+        private var waitingForFur = false
 
         init(url: URL) { self.url = url }
 
@@ -143,13 +148,23 @@ private struct KioWebFace: UIViewRepresentable {
             web.evaluateJavaScript("window.kioFloat.configure(\(js(config))); window.kioFloat.set(\(js(state)), null)", completionHandler: nil)
             if !announced {
                 announced = true
-                // Un momento para que cargue su imagen o su 3D antes de retirar el sello.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.onReady() }
+                // Sin bot 3D basta un momento para que cargue su imagen; con él se espera a que esté en 3D (tope de 4 s, y
+                // entonces se ve la imagen: sin GPU no habrá otra cosa).
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                    guard let self, !self.waitingForFur else { return }
+                    self.onReady()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.onReady() }
             }
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any] else { return }
+            if let render = body["render"] as? String {
+                if render == "png" { waitingForFur = true }
+                if render == "fur" { waitingForFur = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.onReady() } }
+                return
+            }
             // Le han tocado: un golpecito de vibración suave.
             if body["tap"] as? Bool == true { UIImpactFeedbackGenerator(style: .light).impactOccurred(); return }
             guard body["ready"] as? Bool == true else { return }
