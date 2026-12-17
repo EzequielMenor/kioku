@@ -42,6 +42,25 @@ import { seedBuiltinSkills } from "../assistant/skills.ts";
 import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
 
 export const DEFAULT_PORT = 47800;
+
+/** Consulta del móvil en curso: quién la pidió (su credencial), en qué conversación y turno, y cómo detenerla. */
+interface MobileTurn {
+  conversation: string;
+  turn?: string;
+  owner: string;
+  cancelledByUser: boolean;
+  abort: () => void;
+}
+
+/** Texto de una respuesta detenida por el usuario: conserva lo a medias y lo marca como detenida. */
+const mobileStoppedText = (raw: string): string => {
+  const cleaned = raw
+    .replace(/\(Consulta cancelada\.\)/g, "")
+    .replace(/^Consulta cancelada\.?\s*/u, "")
+    .replace(/«Lo que ha hecho Kio»/g, "«Actividad reciente»")
+    .trim();
+  return cleaned ? `${cleaned}\n\n(Consulta detenida.)` : "Consulta detenida.";
+};
 /** Sincronización móvil: tope de rutas por petición y de texto por respuesta (lo que no cabe vuelve en `pending`). */
 const SYNC_MAX_PATHS = 50;
 const SYNC_MAX_BYTES = 1_048_576;
@@ -330,7 +349,7 @@ export async function startServer(
   const askedWith = new WeakMap<AssistantSession, string>();
   const stillPaired = (s: AssistantSession) => mobileCredential(askedWith.get(s));
   /** Consultas del móvil en marcha por conversación, aunque el móvil ya no esté escuchando. */
-  const mobileTurns = new Map<string, number>();
+  const mobileTurns = new Map<string, Set<MobileTurn>>();
   const mobileStreams = new Set<{ abort: () => void }>();
   const mobileAssistantProgress = new WeakMap<AssistantSession, (tool: string) => void>();
   /** Propuestas pendientes (o del estado pedido) que el móvil puede ver ahora mismo. */
@@ -1078,6 +1097,25 @@ export async function startServer(
         }
         case "/api/assistant/listening": { hub.agent.listening(body.active !== false); return send(res, 200, { ok: true }); }
         case "/api/assistant/cancel": return send(res, 200, { cancelled: hub.cancel() });
+        case "/api/assistant/cancel-mobile": {
+          // Solo detiene consultas de ESTE móvil (su credencial) y de la conversación/turno que indique; nunca las del escritorio ni las de otro móvil.
+          if (role !== "mobile") throw new HttpError(403, "Eso solo se hace desde el móvil");
+          const asked = typeof body.conversation === "string" ? body.conversation.trim().slice(0, 120) : "";
+          const turnId = typeof body.turn === "string" && /^[A-Za-z0-9-]{1,64}$/.test(body.turn) ? body.turn : undefined;
+          let cancelled = 0;
+          if (asked) {
+            const { scope } = await mobileScope();
+            const active = mobileTurns.get(mobileConversation(scope, asked));
+            const owner = credentialDigest(presentedKey(req.headers) ?? "");
+            for (const t of active ?? []) {
+              if (t.owner !== owner || (turnId && t.turn !== turnId)) continue;
+              t.cancelledByUser = true;
+              t.abort();
+              cancelled++;
+            }
+          }
+          return send(res, 200, { cancelled });
+        }
         case "/api/assistant/conversation/new": return send(res, 200, { id: await hub.newConversation() });
         case "/api/assistant/conversation/select": {
           try { return send(res, 200, await hub.update({ conversation: body.id })); }
@@ -1150,13 +1188,20 @@ export async function startServer(
             if (current.scope !== sess.scope) throw new HttpError(409, "La privacidad cambió durante la consulta: volvé a preguntar.");
             return current.exclude;
           };
+          const controller = new AbortController();
           const stream = req.headers.accept === ASSISTANT_STREAM_TYPE
-            ? mobileAssistantStream(res, validate, () => sessions.close(sess.id))
+            ? mobileAssistantStream(res, validate, () => sessions.close(sess.id), controller)
             : null;
           if (stream) { mobileAssistantProgress.set(sess, stream.tool); mobileStreams.add(stream); }
           const turn = typeof body.turn === "string" && /^[A-Za-z0-9-]{1,64}$/.test(body.turn) ? { turn: body.turn } : {};
           const done = async () => (await undo.list(200)).filter((a) => a.sessionId === sess.id).reverse();
-          mobileTurns.set(conversationId, (mobileTurns.get(conversationId) ?? 0) + 1);
+          const active: MobileTurn = {
+            conversation: conversationId, turn: turn.turn, owner: credentialDigest(presentedKey(req.headers) ?? ""),
+            cancelledByUser: false, abort: () => { controller.abort(); stream?.abort(); },
+          };
+          const running = mobileTurns.get(conversationId) ?? new Set<MobileTurn>();
+          running.add(active);
+          mobileTurns.set(conversationId, running);
           try {
             await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length, ...(mobile ? { role } : {}) });
             // La conversación del móvil se guarda en el Mac, como las del escritorio: es lo que permite verla después.
@@ -1164,7 +1209,7 @@ export async function startServer(
             const { answer } = await opts.assistant.engine.ask({
               message, conversation: conversationId,
               context: capture ? [CAPTURE_CONTEXT, hub.contextLine(body.context, scope.exclude)].filter(Boolean).join("\n") : undefined,
-              session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: stream?.event, signal: stream?.signal,
+              session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: stream?.event, signal: controller.signal,
             });
             const mine = await done();
             // Lo leído y lo hecho se vuelven a filtrar con la privacidad de AHORA (puede haber cambiado durante la consulta).
@@ -1176,17 +1221,18 @@ export async function startServer(
             if (stream) return stream.done(mobileView(p, reply, ex) as object);
             return send(res, 200, reply);
           } catch (e) {
-            // Si falló a medias, lo que ya cambió se sigue viendo y se puede deshacer.
+            // Si falló a medias (o lo detuvo el móvil), lo que ya cambió se sigue viendo y se puede deshacer.
+            const text = active.cancelledByUser ? mobileStoppedText(e instanceof Error ? e.message : String(e)) : e instanceof Error ? e.message : String(e);
             const actions = (await done().catch(() => [])).map((a) => a.id);
-            await hub.conversations.append(conversationId, { role: "assistant", text: e instanceof Error ? e.message : String(e), error: true, actions, ...turn }).catch(() => undefined);
+            await hub.conversations.append(conversationId, { role: "assistant", text, error: true, actions, ...turn }).catch(() => undefined);
             if (stream) return stream.fail(e instanceof HttpError ? e.status : 502);
             if (e instanceof HttpError || e instanceof VaultError) throw e;
-            throw new HttpError(502, e instanceof Error ? e.message : String(e));
+            throw new HttpError(502, text);
           } finally {
             mobileAssistantProgress.delete(sess);
             if (stream) mobileStreams.delete(stream);
-            const left = (mobileTurns.get(conversationId) ?? 1) - 1;
-            if (left > 0) mobileTurns.set(conversationId, left); else mobileTurns.delete(conversationId);
+            running.delete(active);
+            if (!running.size) mobileTurns.delete(conversationId);
             sessions.close(sess.id);
           }
         }

@@ -1,13 +1,21 @@
+import Foundation
 import SwiftUI
 
 struct KioView: View {
     @ObservedObject var model: KioModel
     @EnvironmentObject private var navigator: NoteNavigator
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.drafts) private var drafts
     @State private var pendingUndo: KioAction?
     @State private var activityUndo: KioAction?
     @State private var showActivity = false
     @State private var showConversations = false
+    /// Si estaba abajo, la vista sigue la respuesta; si sube a leer, deja de arrastrar y ofrece «Ir al final».
+    @State private var follow = true
+    @State private var positioned = false
+    @State private var legacyBottomY: CGFloat = 0
+    @State private var viewportBottomY: CGFloat = 0
+    @State private var legacyDragging = false
 
     @FocusState private var composing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,57 +59,32 @@ struct KioView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
             }
             ScrollViewReader { proxy in
-                ScrollView {
-                    if model.messages.isEmpty {
-                        VStack(spacing: 20) {
-                            KioMark(state: model.busy ? "thinking" : "idle", interactive: true).frame(width: 76, height: 76).padding(.top, 40)
-                            Text(model.attachedPath == nil ? "¿En qué te ayudo?" : "¿Qué quieres saber de esta nota?")
-                                .font(.system(.title, design: .serif, weight: .semibold))
-                                .multilineTextAlignment(.center)
-                            if model.busy {
-                                Text(progressLabel).font(.footnote).foregroundStyle(.secondary)
-                            } else if model.draft.isEmpty && model.available == true {
-                                VStack(spacing: 10) {
-                                    ForEach(suggestions, id: \.self) { phrase in
-                                        Button {
-                                            model.draft = phrase
-                                            composing = true
-                                        } label: {
-                                            HStack(spacing: 12) {
-                                                Text(phrase).multilineTextAlignment(.leading)
-                                                Spacer()
-                                                Image(systemName: "arrow.up.left").accessibilityHidden(true)
-                                            }
-                                            .padding(.horizontal, 16).padding(.vertical, 14)
-                                            .background(Color.kiokuInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
-                                        }
-                                        .accessibilityHint("Prepara la pregunta para que puedas editarla antes de enviarla")
-                                    }
-                                }
-                                .padding(.horizontal, 4)
-                                Text("Puedes darle contexto aquí. La memoria permanente de Kioku se gestiona en el Mac.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
+                ZStack(alignment: .bottomTrailing) {
+                    scrollContent(proxy: proxy)
+                        .onChange(of: model.messages.count) { _, _ in scrollToBottomAfterUpdate(proxy: proxy) }
+                        .onChange(of: model.busy) { _, busy in if busy { scrollToBottomAfterUpdate(proxy: proxy) } }
+                        .onChange(of: model.conversationID) { _, _ in
+                            follow = true
+                            positioned = false
+                            DispatchQueue.main.async { proxy.scrollTo("kioBottom", anchor: .bottom) }
+                        }
+                    if !follow && !model.messages.isEmpty {
+                        Button {
+                            follow = true
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                                proxy.scrollTo("kioBottom", anchor: .bottom)
                             }
-                        }.frame(maxWidth: .infinity).padding()
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: 18) {
-                            ForEach(model.messages) { message in
-                                messageView(message).id(message.id)
-                            }
-                            if model.busy { liveReply.id("liveReply") }
-                        }.padding()
+                        } label: {
+                            Label("Ir al final", systemImage: "arrow.down")
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.kiokuInk.opacity(0.15)))
+                        .padding(.trailing, 16).padding(.bottom, 16)
+                        .transition(.opacity)
+                        .accessibilityHint("Baja hasta lo último que dijo Kio")
                     }
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: model.messages.count) { _, _ in
-                    guard let id = model.messages.last?.id else { return }
-                    withAnimation(reduceMotion ? nil : .default) {
-                        if model.busy { proxy.scrollTo("liveReply", anchor: .bottom) } else { proxy.scrollTo(id, anchor: .bottom) }
-                    }
-                }
-                .onChange(of: model.liveText.isEmpty) { _, empty in
-                    if !empty { proxy.scrollTo("liveReply", anchor: .top) }
                 }
             }
             composer
@@ -116,8 +99,12 @@ struct KioView: View {
                     .labelStyle(.iconOnly)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Nueva conversación", systemImage: "square.and.pencil") { model.newConversation() }
-                    .labelStyle(.iconOnly).disabled(model.busy)
+                Button("Nueva conversación", systemImage: "square.and.pencil") {
+                    follow = true
+                    positioned = false
+                    model.newConversation()
+                }
+                .labelStyle(.iconOnly).disabled(model.busy)
             }
         }
         .sheet(isPresented: $showConversations) {
@@ -182,9 +169,9 @@ struct KioView: View {
                     if let error = model.error { Text(error).font(.footnote).padding().background(.bar) }
                 }
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Listo") { showActivity = false } } }
-                .confirmationDialog("¿Deshacer esta acción?", isPresented: Binding(
+                .alert("¿Deshacer esta acción?", isPresented: Binding(
                     get: { activityUndo != nil }, set: { if !$0 { activityUndo = nil } }
-                ), titleVisibility: .visible) {
+                )) {
                     Button("Deshacer", role: .destructive) {
                         if let action = activityUndo { Task { await model.undo(action) } }
                         activityUndo = nil
@@ -194,16 +181,16 @@ struct KioView: View {
             }
             .privacyShield()
         }
-        .confirmationDialog("¿Deshacer esta acción?", isPresented: Binding(
+        .alert("¿Deshacer esta acción?", isPresented: Binding(
             get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }
-        ), titleVisibility: .visible) {
+        )) {
             Button("Deshacer", role: .destructive) {
                 if let action = pendingUndo { Task { await model.undo(action) } }
                 pendingUndo = nil
             }
             Button("Cancelar", role: .cancel) { pendingUndo = nil }
         } message: { Text(pendingUndo?.summary ?? "") }
-        .confirmationDialog("Compartir datos con el proveedor externo", isPresented: $model.requiresExternalConsent, titleVisibility: .visible) {
+        .alert("Compartir datos con el proveedor externo", isPresented: $model.requiresExternalConsent) {
             Button("Enviar solo esta vez") { Task { await model.send(consent: .once) } }
             if model.canRememberConsent {
                 Button("Permitir en esta sesión y enviar") { Task { await model.send(consent: .session) } }
@@ -212,16 +199,141 @@ struct KioView: View {
         } message: {
             Text("El proveedor recibirá tu mensaje, la ruta de referencia y el contenido de las notas que Kio consulte para responder.")
         }
-        .task { await model.refresh() }
+        .task {
+            model.useDraftStore(drafts)
+            await model.refresh()
+        }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await model.refresh() } } }
     }
 
-    /// Lo que Kio está haciendo o escribiendo, en el sitio donde quedará su respuesta.
+    // MARK: - Desplazamiento
+
+    @ViewBuilder
+    private func scrollContent(proxy: ScrollViewProxy) -> some View {
+        if #available(iOS 18.0, *) {
+            baseScroll
+                .onScrollGeometryChange(for: KioScrollMetrics.self) { geometry in
+                    KioScrollMetrics(offsetY: geometry.contentOffset.y, contentHeight: geometry.contentSize.height,
+                                     containerHeight: geometry.containerSize.height)
+                } action: { old, new in
+                    handleMetrics(old: old, new: new, proxy: proxy)
+                }
+        } else {
+            baseScroll
+                .background(GeometryReader { geometry in
+                    Color.clear.preference(key: KioViewportBottomKey.self, value: geometry.frame(in: .global).maxY)
+                })
+                .onPreferenceChange(KioViewportBottomKey.self) { viewportBottomY = $0 }
+                .onPreferenceChange(KioBottomYKey.self) { y in handleLegacyBottom(y, proxy: proxy) }
+                .simultaneousGesture(DragGesture(minimumDistance: 5).onChanged { _ in
+                    legacyDragging = true
+                }.onEnded { _ in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { legacyDragging = false }
+                })
+        }
+    }
+
+    /// Los cambios de tamaño (texto nuevo, respuesta final) llegan ya medidos: aquí sí se baja sin saltos a ciegas.
+    private func handleMetrics(old: KioScrollMetrics, new: KioScrollMetrics, proxy: ScrollViewProxy) {
+        guard new.contentHeight > 0, new.containerHeight > 0 else { return }
+        if !positioned {
+            positioned = true
+            if follow { DispatchQueue.main.async { proxy.scrollTo("kioBottom", anchor: .bottom) } }
+            return
+        }
+        let grew = new.contentHeight > old.contentHeight + 0.5
+        let resized = abs(new.containerHeight - old.containerHeight) > 0.5
+        if (grew || resized) && follow {
+            DispatchQueue.main.async { proxy.scrollTo("kioBottom", anchor: .bottom) }
+            return
+        }
+        if abs(new.offsetY - old.offsetY) > 0.5 {
+            follow = new.offsetY + new.containerHeight >= new.contentHeight - 60
+        }
+    }
+
+    private func handleLegacyBottom(_ y: CGFloat, proxy: ScrollViewProxy) {
+        let previous = legacyBottomY
+        legacyBottomY = y
+        guard viewportBottomY > 0, y > 0 else { return }
+        let atBottom = y <= viewportBottomY + 60
+        if legacyDragging {
+            follow = atBottom
+        } else if follow && (previous == 0 || y > previous + 0.5) {
+            DispatchQueue.main.async { proxy.scrollTo("kioBottom", anchor: .bottom) }
+        }
+    }
+
+    private func scrollToBottomAfterUpdate(proxy: ScrollViewProxy) {
+        guard follow else { return }
+        DispatchQueue.main.async { proxy.scrollTo("kioBottom", anchor: .bottom) }
+    }
+
+    @ViewBuilder
+    private var baseScroll: some View {
+        ScrollView {
+            if model.messages.isEmpty {
+                VStack(spacing: 20) {
+                    KioMark(state: model.busy ? "thinking" : "idle", interactive: true).frame(width: 76, height: 76).padding(.top, 40)
+                    Text(model.attachedPath == nil ? "¿En qué te ayudo?" : "¿Qué quieres saber de esta nota?")
+                        .font(.system(.title, design: .serif, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                    if model.busy {
+                        Text(progressLabel).font(.footnote).foregroundStyle(.secondary)
+                    } else if model.draft.isEmpty && model.available == true {
+                        VStack(spacing: 10) {
+                            ForEach(suggestions, id: \.self) { phrase in
+                                Button {
+                                    model.draft = phrase
+                                    composing = true
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        Text(phrase).multilineTextAlignment(.leading)
+                                        Spacer()
+                                        Image(systemName: "arrow.up.left").accessibilityHidden(true)
+                                    }
+                                    .padding(.horizontal, 16).padding(.vertical, 14)
+                                    .background(Color.kiokuInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+                                }
+                                .accessibilityHint("Prepara la pregunta para que puedas editarla antes de enviarla")
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                        Text("Puedes darle contexto aquí. La memoria permanente de Kioku se gestiona en el Mac.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                }.frame(maxWidth: .infinity).padding()
+            } else {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(model.messages) { message in
+                        messageView(message).id(message.id)
+                    }
+                    if model.busy { liveReply.id("liveReply") }
+                    Color.clear.frame(height: 1).id("kioBottom")
+                        .background(GeometryReader { geometry in
+                            Color.clear.preference(key: KioBottomYKey.self, value: geometry.frame(in: .global).maxY)
+                        })
+                }.padding()
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    // MARK: - Respuesta en curso
+
+    /// Lo que Kio está escribiendo, ya con formato, en el sitio donde quedará su respuesta.
     private var liveReply: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Kio").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             if !model.liveText.isEmpty {
-                Text(model.liveText).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                MarkdownView(blocks: Markdown.parse(KioText.wrapped(model.liveText)))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .selectable(KioText.allowsSelection(model.liveText))
+                    .environment(\.openURL, OpenURLAction { url in
+                        if case .system = LinkPolicy.route(for: url) { return .systemAction }
+                        return .discarded
+                    })
             }
             HStack(spacing: 8) {
                 Image(systemName: "ellipsis")
@@ -242,6 +354,8 @@ struct KioView: View {
         if !model.liveText.isEmpty { return "Kio está respondiendo…" }
         return model.liveStatus.isEmpty ? "Kio está trabajando…" : model.liveStatus
     }
+
+    // MARK: - Escribir
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -272,13 +386,28 @@ struct KioView: View {
                     .padding(.horizontal, 14).padding(.vertical, 12)
                     .background(Color.kiokuPage, in: RoundedRectangle(cornerRadius: 20))
                     .disabled(model.busy && !model.awaitingReply)
-                Button("Enviar", systemImage: "arrow.up.circle.fill") {
-                    composing = false
-                    Task { await model.send() }
+                if model.busy && model.awaitingReply {
+                    if model.stopping {
+                        ProgressView().frame(minWidth: 44, minHeight: 44)
+                            .accessibilityLabel("Deteniendo la respuesta")
+                    } else {
+                        Button("Detener", systemImage: "stop.circle.fill") {
+                            Task { await model.stopReply() }
+                        }
+                        .labelStyle(.iconOnly).font(.largeTitle).frame(minWidth: 44, minHeight: 44)
+                        .accessibilityLabel("Detener respuesta")
+                        .accessibilityHint("Cancela la respuesta de Kio y conserva lo que ya haya hecho")
+                    }
+                } else {
+                    Button("Enviar", systemImage: "arrow.up.circle.fill") {
+                        composing = false
+                        follow = true
+                        Task { await model.send() }
+                    }
+                    .labelStyle(.iconOnly).font(.largeTitle).frame(minWidth: 44, minHeight: 44)
+                        .disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  || !model.metadataLoaded || model.available != true)
                 }
-                .labelStyle(.iconOnly).font(.largeTitle).frame(minWidth: 44, minHeight: 44)
-                    .disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                              || !model.metadataLoaded || model.available != true)
             }
         }
         .padding(.horizontal).padding(.vertical, 10)
@@ -287,17 +416,21 @@ struct KioView: View {
 
     @ViewBuilder private func messageView(_ message: KioModel.Message) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(message.recoverableDraft != nil ? "Sin respuesta" : (message.fromAssistant ? "Kio" : "Tú"))
+            Text(message.stopped ? "Kio · detenida" : (message.recoverableDraft != nil ? "Sin respuesta" : (message.fromAssistant ? "Kio" : "Tú")))
                 .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             if message.fromAssistant && message.recoverableDraft == nil {
-                MarkdownView(blocks: message.blocks)
-                    .textSelection(.enabled)
-                    .environment(\.openURL, OpenURLAction { url in
-                        if case .system = LinkPolicy.route(for: url) { return .systemAction }
-                        return .discarded
-                    })
+                KioMarkdownBubble(text: message.text, blocks: message.blocks)
             } else {
-                Text(message.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                if let path = message.notePath {
+                    Label(NoteName.title(fromPath: path), systemImage: "doc.text")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Color.kiokuInk.opacity(0.08), in: Capsule())
+                        .accessibilityLabel("Nota: \(NoteName.title(fromPath: path))")
+                }
+                if !message.text.isEmpty {
+                    CollapsiblePlainText(text: message.text)
+                }
             }
             if let previous = message.recoverableDraft {
                 Button("Recuperar texto", systemImage: "arrow.uturn.backward") {
@@ -326,6 +459,75 @@ struct KioView: View {
         .background(message.fromAssistant ? Color.kiokuPage : Color.kiokuInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .contain)
     }
+}
+
+// MARK: - Piezas del mensaje
+
+private struct KioMarkdownBubble: View {
+    let text: String
+    let blocks: [MarkdownBlock]
+    @State private var expanded = false
+
+    var body: some View {
+        let long = text.count > KioText.collapseLimit
+        let shown = long && !expanded ? KioText.preview(text) : text
+        let parsed = long ? Markdown.parse(KioText.wrapped(shown)) : blocks
+        VStack(alignment: .leading, spacing: 8) {
+            MarkdownView(blocks: parsed)
+                .selectable(!long && KioText.allowsSelection(text))
+                .environment(\.openURL, OpenURLAction { url in
+                    if case .system = LinkPolicy.route(for: url) { return .systemAction }
+                    return .discarded
+                })
+            if long {
+                Button(expanded ? "Ver menos" : "Ver todo") { expanded.toggle() }
+                    .font(.footnote)
+            }
+        }
+    }
+}
+
+private struct CollapsiblePlainText: View {
+    let text: String
+    @State private var expanded = false
+
+    var body: some View {
+        let long = text.count > KioText.collapseLimit
+        let shown = long && !expanded ? KioText.preview(text) : text
+        VStack(alignment: .leading, spacing: 8) {
+            Text(KioText.wrapped(shown))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .selectable(!long && KioText.allowsSelection(text))
+            if long {
+                Button(expanded ? "Ver menos" : "Ver todo") { expanded.toggle() }
+                    .font(.footnote)
+            }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder func selectable(_ enabled: Bool) -> some View {
+        if enabled { textSelection(.enabled) } else { self }
+    }
+}
+
+// MARK: - Métricas de desplazamiento
+
+private struct KioScrollMetrics: Equatable {
+    let offsetY: CGFloat
+    let contentHeight: CGFloat
+    let containerHeight: CGFloat
+}
+
+private struct KioBottomYKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct KioViewportBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 private extension KioAction {

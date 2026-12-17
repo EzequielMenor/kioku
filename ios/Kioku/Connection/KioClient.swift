@@ -211,7 +211,7 @@ extension KiokuClient {
     /// Solicitudes del asistente móvil. Sin redirecciones, reintentos ni cola local.
     func assistantRequest(path: String, body: Data, connection: StoredConnection,
                           token: SessionToken, timeout: TimeInterval = 15) async throws -> Data {
-        guard path == "/api/assistant/ask" || path == "/api/assistant/undo" else {
+        guard path == "/api/assistant/ask" || path == "/api/assistant/undo" || path == "/api/assistant/cancel-mobile" else {
             throw KiokuError.invalidRequest
         }
         let request = assistantPost(path, body: body, connection: connection, timeout: timeout)

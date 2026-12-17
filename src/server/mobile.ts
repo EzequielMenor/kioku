@@ -22,7 +22,7 @@ const WRITES = new Set([
   "POST /api/push/subscribe", "POST /api/push/unsubscribe", // avisos al móvil: cada móvil gestiona su propia suscripción
   "POST /api/calendar/create", "POST /api/calendar/move", "POST /api/calendar/finish", // calendario en línea; sin cola sin conexión
   "POST /api/calendar/areas/create", "POST /api/calendar/areas/update", "POST /api/calendar/area", // áreas del calendario y su asignación
-  "POST /api/assistant/ask", "POST /api/assistant/undo", // asistente: solo en línea (nunca en la cola sin conexión) y con la privacidad del móvil
+  "POST /api/assistant/ask", "POST /api/assistant/undo", "POST /api/assistant/cancel-mobile", // asistente: solo en línea (nunca en la cola sin conexión) y con la privacidad del móvil
 ]);
 
 /** Del asistente el móvil solo lee su estado, su actividad y sus propias conversaciones: ni memoria ni herramientas (esas son del escritorio y del puente). */
@@ -171,8 +171,11 @@ export function isOwnMobileConversation(id: string, scope: string): boolean {
 
 /** Mensaje guardado tal como lo puede ver el móvil: texto, momento y las notas que leyó que hoy no son privadas. */
 export function mobileStoredMessage(m: { id: string; role: string; text: string; ts: string; error?: boolean; reads?: string[]; turn?: string }, exclude: string[]) {
+  // Una respuesta que el usuario detuvo se conserva como detenida, con lo que ya hizo y su Deshacer.
+  const stopped = m.error === true && /(?:^|\n)\(?Consulta detenida\.?\)?\s*$/.test(m.text);
   return {
-    id: m.id, role: m.role, text: m.text, ts: m.ts, ...(m.error ? { error: true } : {}), ...(m.turn ? { turn: m.turn } : {}),
+    id: m.id, role: m.role, text: m.text, ts: m.ts, ...(m.error ? { error: true } : {}), ...(stopped ? { stopped: true } : {}),
+    ...(m.turn ? { turn: m.turn } : {}),
     reads: (m.reads ?? []).filter((r) => !isPrivate(r, exclude)),
   };
 }

@@ -244,6 +244,100 @@ test("móvil: sin nadie escuchando, retirar el acceso sigue cancelando el turno"
   } finally { await s.done(); }
 });
 
+test("móvil: Detener cancela solo la consulta de ese móvil, deja lo hecho y se puede deshacer", async () => {
+  const s = await setup({ script: async (i, tool) => {
+    await tool("create_task", { title: "Antes de parar" });
+    await new Promise<never>((_resolve, reject) => {
+      if (i.signal?.aborted) return reject(new Error("Consulta cancelada."));
+      i.signal?.addEventListener("abort", () => reject(new Error("Consulta cancelada.")), { once: true });
+    });
+    return "nunca";
+  } });
+  try {
+    const stream = await fetch(s.srv.url + "/api/assistant/ask", {
+      method: "POST", headers: { "x-kioku-key": s.mk, "content-type": "application/json", accept: "application/x-ndjson" },
+      body: JSON.stringify({ message: "crea tarea y espera", conversation: "c1", turn: "t-1" }),
+    });
+    for (let i = 0; i < 100 && !s.j.vault.exists("Tareas/Antes de parar.md"); i++) await new Promise((done) => setTimeout(done, 20));
+    assert.ok(s.j.vault.exists("Tareas/Antes de parar.md"), "el turno llegó a crear la tarea antes de detenerse");
+    const cancel = await s.call("POST", "/api/assistant/cancel-mobile", { conversation: "c1", turn: "t-1" });
+    assert.equal(cancel.status, 200);
+    assert.equal(cancel.json.cancelled, 1);
+    await stream.text();
+    const conv = await settled(s, "c1");
+    const last = conv.messages.at(-1);
+    assert.equal(last.error, true);
+    assert.equal(last.stopped, true);
+    assert.match(last.text, /detenida/i);
+    assert.equal(last.actions.length, 1);
+    assert.equal((await s.call("POST", "/api/assistant/undo", { id: last.actions[0].id })).status, 200);
+    assert.ok(!s.j.vault.exists("Tareas/Antes de parar.md"), "lo que hizo se deshace desde el móvil");
+  } finally { await s.done(); }
+});
+
+test("móvil: Detener no cancela consultas de otro móvil, de otra conversación ni las del escritorio", async () => {
+  let abortedMobile = 0;
+  let abortedDesk = 0;
+  let releaseA!: () => void;
+  const gateA = new Promise<void>((resolve) => { releaseA = resolve; });
+  let releaseDesk!: () => void;
+  const gateDesk = new Promise<void>((resolve) => { releaseDesk = resolve; });
+  const s = await setup({ script: async (i) => {
+    if (i.message === "escritorio") {
+      i.signal?.addEventListener("abort", () => { abortedDesk++; }, { once: true });
+      await gateDesk;
+      return "desde el escritorio";
+    }
+    return await new Promise<string>((resolve, reject) => {
+      const onAbort = () => { abortedMobile++; reject(new Error("Consulta cancelada.")); };
+      i.signal?.addEventListener("abort", onAbort, { once: true });
+      void gateA.then(() => { i.signal?.removeEventListener("abort", onAbort); resolve("desde el móvil"); });
+    });
+  } });
+  try {
+    const stream = await fetch(s.srv.url + "/api/assistant/ask", {
+      method: "POST", headers: { "x-kioku-key": s.mk, "content-type": "application/json", accept: "application/x-ndjson" },
+      body: JSON.stringify({ message: "móvil", conversation: "c1", turn: "t-1" }),
+    });
+    assert.equal((await s.call("GET", "/api/assistant/conversation?id=c1")).json.pending, true);
+    // Otro móvil emparejado (credencial propia) no la detiene.
+    const token = (await s.call("POST", "/api/devices/enrollments", {}, KEY)).json.token as string;
+    const redeemed = await fetch(s.srv.url + "/api/devices/redeem", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, name: "Otro iPhone" }),
+    });
+    assert.equal(redeemed.status, 201);
+    const otherKey = /kioku_key=([^;]+)/.exec(redeemed.headers.get("set-cookie") ?? "")?.[1] ?? "";
+    assert.equal((await s.call("POST", "/api/assistant/cancel-mobile", { conversation: "c1", turn: "t-1" }, otherKey)).json.cancelled, 0);
+    // La misma clave en otra conversación o con otro turno tampoco.
+    assert.equal((await s.call("POST", "/api/assistant/cancel-mobile", { conversation: "c2", turn: "t-1" })).json.cancelled, 0);
+    assert.equal((await s.call("POST", "/api/assistant/cancel-mobile", { conversation: "c1", turn: "t-2" })).json.cancelled, 0);
+    // La clave completa no usa esta ruta.
+    assert.equal((await s.call("POST", "/api/assistant/cancel-mobile", { conversation: "c1" }, KEY)).status, 403);
+    await new Promise((done) => setTimeout(done, 40));
+    assert.equal(abortedMobile, 0, "sigue trabajando hasta que lo pida su propio móvil");
+    // El escritorio tiene una consulta abierta: el móvil no la toca (ni con el mismo nombre de conversación).
+    const desk = fetch(s.srv.url + "/api/assistant/ask", {
+      method: "POST", headers: { "x-kioku-key": KEY, "content-type": "application/json" },
+      body: JSON.stringify({ message: "escritorio", conversation: "solo-mac" }),
+    });
+    void desk.catch(() => undefined);
+    for (let i = 0; i < 100 && s.asked.length < 2; i++) await new Promise((done) => setTimeout(done, 20));
+    assert.equal(s.asked.length, 2);
+    assert.equal((await s.call("POST", "/api/assistant/cancel-mobile", { conversation: "solo-mac" })).json.cancelled, 0);
+    await new Promise((done) => setTimeout(done, 40));
+    assert.equal(abortedDesk, 0, "la consulta del escritorio sigue viva");
+    releaseDesk();
+    const deskReply = await (await desk).json();
+    assert.equal(deskReply.answer, "desde el escritorio");
+    // Solo su móvil y su turno la detienen.
+    assert.equal((await s.call("POST", "/api/assistant/cancel-mobile", { conversation: "c1", turn: "t-1" })).json.cancelled, 1);
+    await stream.text();
+    releaseA();
+    assert.equal(abortedMobile, 1);
+    assert.equal((await settled(s, "c1")).messages.at(-1).stopped, true);
+  } finally { releaseA(); releaseDesk(); await s.done(); }
+});
+
 test("móvil: retomar una conversación guardada sigue el mismo hilo", async () => {
   const s = await setup();
   try {
@@ -586,7 +680,7 @@ test("herramientas en el móvil: los elementos de lista que nombran algo oculto 
 
 test("lista blanca del móvil: del asistente solo estado, actividad y sus propias conversaciones; preguntar, deshacer y aprobar o descartar propuestas por id", () => {
   const id = "0".repeat(26);
-  for (const [m, p] of [["GET", "/api/assistant/status"], ["GET", "/api/assistant/actions"], ["GET", "/api/assistant/conversations"], ["GET", "/api/assistant/conversation"], ["GET", "/api/proposals"], ["POST", "/api/assistant/ask"], ["POST", "/api/assistant/undo"], ["POST", `/api/proposals/${id}/apply`], ["POST", `/api/proposals/${id}/reject`]]) assert.equal(mobileAllowed(m, p), true, `${m} ${p}`);
+  for (const [m, p] of [["GET", "/api/assistant/status"], ["GET", "/api/assistant/actions"], ["GET", "/api/assistant/conversations"], ["GET", "/api/assistant/conversation"], ["GET", "/api/proposals"], ["POST", "/api/assistant/ask"], ["POST", "/api/assistant/undo"], ["POST", "/api/assistant/cancel-mobile"], ["POST", `/api/proposals/${id}/apply`], ["POST", `/api/proposals/${id}/reject`]]) assert.equal(mobileAllowed(m, p), true, `${m} ${p}`);
   for (const [m, p] of [["GET", "/api/assistant/memory"], ["GET", "/api/assistant/tools/list"], ["GET", "/api/assistant/otra"], ["GET", "/api/assistant/state"], ["POST", "/api/assistant/conversation/new"], ["POST", "/api/assistant/conversation/select"], ["GET", `/api/proposals/${id}`], ["POST", "/api/assistant/tools/call"], ["POST", "/api/assistant/memory/delete"], ["POST", "/api/proposals/corto/apply"], ["POST", `/api/proposals/${id}/borrar`], ["PUT", `/api/proposals/${id}/apply`], ["GET", "/api/ai"]]) assert.equal(mobileAllowed(m, p), false, `${m} ${p}`);
 });
 

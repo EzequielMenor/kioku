@@ -9,8 +9,8 @@ export const ASSISTANT_STREAM_TYPE = "application/x-ndjson";
  * Que se cierre la conexión NO cancela el turno: iOS la corta al salir de la app, y la respuesta queda guardada en la
  * conversación para recogerla al volver. Solo lo cancelan perder el acceso, cambiar la privacidad (`onRevoked`) o `abort`.
  */
-export function mobileAssistantStream(res: ServerResponse, validate: () => Promise<unknown>, onRevoked: () => void) {
-  const controller = new AbortController();
+export function mobileAssistantStream(res: ServerResponse, validate: () => Promise<unknown>, onRevoked: () => void,
+  controller: AbortController = new AbortController()) {
   // Las actualizaciones del modelo llegan en ráfagas. Se valida el acceso una vez por lote, no por token.
   const interval = 180;
   const maxPreview = 64_000;

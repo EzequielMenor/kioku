@@ -45,10 +45,12 @@ struct KioStoredMessage: Decodable, Equatable {
     let reads: [String]
     let actions: [KioAction]
     let failed: Bool
+    /// El usuario detuvo la respuesta: se conserva lo que llegó a hacer y su Deshacer.
+    let stopped: Bool
     /// La consulta a la que pertenece, tal como la numeró el iPhone (`KioAsk.turn`).
     let turn: String?
 
-    private enum CodingKeys: String, CodingKey { case id, role, text, reads, actions, turn, failed = "error" }
+    private enum CodingKeys: String, CodingKey { case id, role, text, reads, actions, turn, failed = "error", stopped }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -58,8 +60,61 @@ struct KioStoredMessage: Decodable, Equatable {
         reads = c.lenientList(.reads)
         actions = c.lenientList(.actions)
         failed = c.lenient(.failed) ?? false
+        stopped = c.lenient(.stopped) ?? false
         turn = c.lenient(.turn)
     }
+}
+
+/// Recorte y saltos invisibles para mensajes enormes: SwiftUI maqueta mucho más rápido con palabras partidas y burbujas acotadas.
+enum KioText {
+    /// A partir de aquí un mensaje se enseña recortado con «Ver todo».
+    static let collapseLimit = 900
+    /// Por encima de esto no se activa la selección de texto en la burbuja.
+    static let selectionLimit = 1_500
+    /// Cada cuántos caracteres se ofrece un corte invisible dentro de una palabra sin espacios.
+    static let softChunk = 48
+
+    static func preview(_ text: String, limit: Int = collapseLimit) -> String {
+        guard text.count > limit else { return text }
+        return String(text.prefix(limit)) + "…"
+    }
+
+    /// Solo se parte una tirada de letras o números si supera este largo: no toca enlaces ni signos.
+    static let softThreshold = 120
+
+    /// Añade espacios de ancho cero cada `softChunk` caracteres a las tiradas larguísimas de letras o números:
+    /// el texto se ve igual, pero se parte al maquetar.
+    static func wrapped(_ text: String) -> String {
+        var out = ""
+        out.reserveCapacity(text.count + text.count / softChunk + 1)
+        var run = ""
+        func flush() {
+            guard !run.isEmpty else { return }
+            if run.count > softThreshold {
+                var index = 0
+                for character in run {
+                    if index > 0 && index % softChunk == 0 { out.append("\u{200B}") }
+                    out.append(character)
+                    index += 1
+                }
+            } else {
+                out += run
+            }
+            run = ""
+        }
+        for character in text {
+            if character.isLetter || character.isNumber {
+                run.append(character)
+            } else {
+                flush()
+                out.append(character)
+            }
+        }
+        flush()
+        return out
+    }
+
+    static func allowsSelection(_ text: String) -> Bool { text.count <= selectionLimit }
 }
 
 struct KioStoredConversation: Decodable {
@@ -97,6 +152,11 @@ private struct KioAsk: Encodable {
     let turn: String
 }
 
+private struct KioCancel: Encodable {
+    let conversation: String
+    let turn: String
+}
+
 /// Consulta enviada cuya respuesta no ha llegado aún. Se guarda (solo identificadores, nunca texto) para recogerla
 /// aunque iOS cierre la app mientras Kio trabaja.
 struct KioPendingTurn: Codable, Equatable {
@@ -122,20 +182,27 @@ final class KioModel: ObservableObject {
         let id: String
         let text: String
         let fromAssistant: Bool
+        /// Nota adjunta a la pregunta: se enseña como etiqueta, nunca como ruta en el texto.
+        var notePath: String?
         var blocks: [MarkdownBlock] = []
         var sources: [String] = []
         var actions: [KioAction] = []
         var recoverableDraft: Draft?
+        /// Kio respondía y el usuario pulsó «Detener».
+        var stopped = false
 
-        init(id: String = UUID().uuidString, text: String, fromAssistant: Bool, blocks: [MarkdownBlock] = [],
-             sources: [String] = [], actions: [KioAction] = [], recoverableDraft: Draft? = nil) {
+        init(id: String = UUID().uuidString, text: String, fromAssistant: Bool, notePath: String? = nil,
+             blocks: [MarkdownBlock] = [], sources: [String] = [], actions: [KioAction] = [],
+             recoverableDraft: Draft? = nil, stopped: Bool = false) {
             self.id = id
             self.text = text
             self.fromAssistant = fromAssistant
+            self.notePath = notePath
             self.blocks = blocks
             self.sources = sources
             self.actions = actions
             self.recoverableDraft = recoverableDraft
+            self.stopped = stopped
         }
     }
 
@@ -145,6 +212,7 @@ final class KioModel: ObservableObject {
     @Published private(set) var revision = 0
     @Published private(set) var busy = false
     @Published private(set) var awaitingReply = false
+    @Published private(set) var stopping = false
     @Published private(set) var liveText = ""
     @Published private(set) var liveStatus = ""
     @Published private(set) var available: Bool?
@@ -157,8 +225,8 @@ final class KioModel: ObservableObject {
     @Published var requiresExternalConsent = false
     @Published private(set) var actions: [KioAction] = []
     @Published private(set) var error: String?
-    @Published var draft = ""
-    @Published private(set) var attachedPath: String?
+    @Published var draft = "" { didSet { persistDraft() } }
+    @Published private(set) var attachedPath: String? { didSet { persistDraft() } }
 
     private let connection: ConnectionModel
     private var refreshGeneration = 0
@@ -168,9 +236,14 @@ final class KioModel: ObservableObject {
     private var task: Task<Void, Never>?
     private var undoing: Set<String> = []
     private static let pendingKey = "kioPendingTurn"
+    /// Solo el identificador de la conversación actual: el texto y la nota adjunta viven en `DraftStore`.
+    private static let conversationKey = "kioCurrentConversation"
     private let defaults: UserDefaults
     private let recoveryPause: Duration
     private let recoveryWindow: TimeInterval
+    private weak var draftStore: DraftStore?
+    private var draftRestored = false
+    private var restoredConversation = false
     private var pendingTurn: KioPendingTurn? {
         didSet {
             if let pendingTurn, let data = try? JSONEncoder().encode(pendingTurn) { defaults.set(data, forKey: Self.pendingKey) }
@@ -186,6 +259,25 @@ final class KioModel: ObservableObject {
         self.recoveryPause = recoveryPause
         self.recoveryWindow = recoveryWindow
         pendingTurn = defaults.data(forKey: Self.pendingKey).flatMap { try? JSONDecoder().decode(KioPendingTurn.self, from: $0) }
+    }
+
+    /// Conecta el borrador seguro de la app: al arrancar se recupera lo escrito y la nota adjunta (una sola vez).
+    func useDraftStore(_ store: DraftStore?) {
+        guard let store else { return }
+        draftStore = store
+        guard !draftRestored else { return }
+        draftRestored = true
+        guard draft.isEmpty, attachedPath == nil, let saved = store.draft(DraftStore.Key.kio) else { return }
+        draft = saved.text
+        if let path = saved.context["notePath"] { attach(path: path) }
+    }
+
+    private func persistDraft() {
+        draftStore?.save(draft, for: DraftStore.Key.kio, context: attachedPath.map { ["notePath": $0] } ?? [:])
+    }
+
+    private func rememberConversation() {
+        defaults.set(conversation, forKey: Self.conversationKey)
     }
 
     func attach(path: String) {
@@ -210,11 +302,14 @@ final class KioModel: ObservableObject {
         pendingTurn = nil
         busy = false
         awaitingReply = false
+        stopping = false
         liveText = ""
         liveStatus = ""
         messages = []
         conversations = []
         actions = []
+        draftStore?.clear(DraftStore.Key.kio)
+        defaults.removeObject(forKey: Self.conversationKey)
         draft = ""
         attachedPath = nil
         available = false
@@ -245,7 +340,10 @@ final class KioModel: ObservableObject {
             }
             error = nil
             await refreshActions(generation: current, revision: startingRevision)
-            if status.ok { await resumePendingTurn() }
+            if status.ok {
+                await resumePendingTurn()
+                await restoreLastConversation()
+            }
         } catch is CancellationError {
         } catch {
             guard current == refreshGeneration else { return }
@@ -262,6 +360,8 @@ final class KioModel: ObservableObject {
     func newConversation() {
         guard !busy else { return }
         conversation = UUID().uuidString.lowercased()
+        defaults.removeObject(forKey: Self.conversationKey)
+        restoredConversation = true
         messages = []
         error = nil
     }
@@ -275,15 +375,15 @@ final class KioModel: ObservableObject {
         } catch { /* sin lista: la pantalla sigue con lo que ya había */ }
     }
 
-    /// Abre una conversación guardada y sigue escribiendo en ella.
+    /// Abre una conversación guardada y sigue escribiendo en ella. El borrador que tengas escrito se conserva.
     func open(_ id: String) async {
         guard !busy, !id.isEmpty else { return }
         do {
             let stored = try await connection.read(.assistantConversation(id: id), as: KioStoredConversation.self)
             conversation = stored.id
+            rememberConversation()
+            restoredConversation = true
             messages = stored.messages.map(Self.message)
-            draft = ""
-            attachedPath = nil
             error = nil
         } catch is CancellationError {
         } catch {
@@ -291,11 +391,25 @@ final class KioModel: ObservableObject {
         }
     }
 
+    private static let noteReference = "\n\nNota de referencia: "
+
+    /// Separa la nota adjunta que viaja al Mac («Nota de referencia: …») del texto que se enseña al usuario.
+    static func splitNoteReference(_ text: String) -> (text: String, notePath: String?) {
+        guard let range = text.range(of: noteReference, options: .backwards) else { return (text, nil) }
+        let path = String(text[range.upperBound...])
+        guard KiokuEndpoint.isValidNotePath(path) else { return (text, nil) }
+        return (String(text[..<range.lowerBound]), path)
+    }
+
     private static func message(_ stored: KioStoredMessage) -> Message {
         let assistant = stored.role == "assistant"
-        return Message(id: stored.id, text: stored.text, fromAssistant: assistant,
-                       blocks: assistant ? Markdown.parse(stored.text) : [],
-                       sources: stored.reads.filter(KiokuEndpoint.isValidNotePath), actions: stored.actions)
+        if assistant {
+            return Message(id: stored.id, text: stored.text, fromAssistant: true, blocks: Markdown.parse(stored.text),
+                           sources: stored.reads.filter(KiokuEndpoint.isValidNotePath), actions: stored.actions,
+                           stopped: stored.stopped)
+        }
+        let split = splitNoteReference(stored.text)
+        return Message(id: stored.id, text: split.text, fromAssistant: false, notePath: split.notePath, actions: stored.actions)
     }
 
     private func finishWork() {
@@ -324,14 +438,35 @@ final class KioModel: ObservableObject {
             do {
                 let stored = try await self.connection.read(.assistantConversation(id: pending.conversation), as: KioStoredConversation.self)
                 self.conversation = stored.id
+                self.rememberConversation()
+                self.restoredConversation = true
                 self.messages = stored.messages.filter { !($0.role == "assistant" && $0.turn == pending.turn) }.map(Self.message)
-                let text = stored.messages.last { $0.role == "user" && $0.turn == pending.turn }?.text ?? ""
-                try await self.collect(pending, sent: Draft(text: text, notePath: nil), after: KiokuError.unreachable)
+                let storedUser = stored.messages.last { $0.role == "user" && $0.turn == pending.turn }?.text ?? ""
+                let split = Self.splitNoteReference(storedUser)
+                try await self.collect(pending, sent: Draft(text: split.text, notePath: split.notePath), after: KiokuError.unreachable)
             } catch KiokuError.notFound {
                 self.pendingTurn = nil // el mensaje no llegó a guardarse, o cambió la privacidad
             } catch { /* sin conexión: se reintenta en la próxima comprobación */ }
         }
         await task?.value
+    }
+
+    /// Al reabrir la app vuelve a la conversación en la que estabas (solo se guardó su identificador).
+    private func restoreLastConversation() async {
+        guard !busy, messages.isEmpty, pendingTurn == nil, !restoredConversation,
+              let saved = defaults.string(forKey: Self.conversationKey), !saved.isEmpty else { return }
+        do {
+            let stored = try await connection.read(.assistantConversation(id: saved), as: KioStoredConversation.self)
+            guard !busy, messages.isEmpty, pendingTurn == nil else { return }
+            conversation = stored.id
+            rememberConversation()
+            restoredConversation = true
+            messages = stored.messages.map(Self.message)
+            error = nil
+        } catch is CancellationError {
+        } catch let error as KiokuError where error == .notFound || error == .badResponse {
+            restoredConversation = true // una conversación nueva que aún no tiene mensajes guardados
+        } catch { /* sin conexión: se reintenta en la próxima comprobación */ }
     }
 
     /// Fallos que no dicen si Kio terminó: la respuesta puede estar en el Mac.
@@ -353,7 +488,11 @@ final class KioModel: ObservableObject {
                 available = true
                 if let reply = stored.messages.last(where: { $0.role == "assistant" && $0.turn == pending.turn }) {
                     pendingTurn = nil
-                    if reply.failed {
+                    if reply.stopped {
+                        // El usuario pulsó «Detener»: se queda lo que Kio llegó a responder, con lo hecho y su Deshacer.
+                        messages.append(Message(id: reply.id, text: reply.text, fromAssistant: true, blocks: Markdown.parse(reply.text),
+                                                sources: reply.reads.filter(KiokuEndpoint.isValidNotePath), actions: reply.actions, stopped: true))
+                    } else if reply.failed {
                         let changes = reply.actions.isEmpty ? "" : "\n\nAntes de fallar, Kio hizo estos cambios:"
                         messages.append(Message(text: reply.text + changes, fromAssistant: true, actions: reply.actions, recoverableDraft: sent))
                     } else {
@@ -397,10 +536,11 @@ final class KioModel: ObservableObject {
         consentEngine = nil
         requiresExternalConsent = false
         let path = attachedPath.flatMap { KiokuEndpoint.isValidNotePath($0) ? $0 : nil }
-        let visibleText = path.map { "\(text)\n\nNota de referencia: \($0)" } ?? text
+        let visibleText = text
+        let sentText = path.map { "\(text)\n\nNota de referencia: \($0)" } ?? text
         let sent = Draft(text: draft, notePath: path)
         let turn = KioPendingTurn(conversation: conversation, turn: UUID().uuidString.lowercased(), sentAt: Date())
-        let request = KioAsk(message: visibleText, conversation: conversation, turn: turn.turn)
+        let request = KioAsk(message: sentText, conversation: conversation, turn: turn.turn)
         guard let body = try? JSONEncoder().encode(request), body.count <= KiokuClient.maxAssistantRequestBytes else {
             error = Self.errorMessage(KioClientError.messageTooLarge)
             return
@@ -423,9 +563,10 @@ final class KioModel: ObservableObject {
                 }
                 guard self.draft == sent.text, self.attachedPath == sent.notePath else { return }
                 if consent == .session, authorized == current, current.identified { self.approvedEngine = current }
+                self.rememberConversation()
                 self.draft = ""
                 self.clearAttachment()
-                self.messages.append(Message(text: visibleText, fromAssistant: false))
+                self.messages.append(Message(text: visibleText, fromAssistant: false, notePath: path))
                 self.awaitingReply = true
                 self.pendingTurn = turn
                 let reply = try await self.connection.askAssistant(body: body) { progress in
@@ -441,6 +582,8 @@ final class KioModel: ObservableObject {
                 self.pendingTurn = nil
                 let sources = (reply.reads ?? []).filter(KiokuEndpoint.isValidNotePath)
                 let returnedActions = reply.actions ?? []
+                self.liveText = ""
+                self.liveStatus = ""
                 self.messages.append(Message(text: reply.answer, fromAssistant: true, blocks: Markdown.parse(reply.answer),
                                              sources: sources, actions: returnedActions))
                 self.register(returnedActions)
@@ -461,6 +604,26 @@ final class KioModel: ObservableObject {
             }
         }
         await task?.value
+    }
+
+    /// «Detener»: avisa al Mac para que cancele solo esta consulta de este iPhone. La tarea en curso recoge la respuesta detenida con lo hecho y su Deshacer.
+    func stopReply() async {
+        guard busy, awaitingReply, !stopping, let pending = pendingTurn else { return }
+        stopping = true
+        defer { stopping = false }
+        do {
+            let body = try JSONEncoder().encode(KioCancel(conversation: pending.conversation, turn: pending.turn))
+            _ = try await connection.assistantRequest(path: "/api/assistant/cancel-mobile", body: body, timeout: 15)
+        } catch {
+            guard awaitingReply else { return } // la respuesta terminó mientras tanto
+            // Sin conexión para avisar al Mac: se deja de esperar aquí mismo y se marca como detenida.
+            task?.cancel()
+            task = nil
+            pendingTurn = nil
+            finishWork()
+            messages.append(Message(text: "Consulta detenida.", fromAssistant: true,
+                                    blocks: Markdown.parse("Consulta detenida."), stopped: true))
+        }
     }
 
     func undo(_ action: KioAction) async {

@@ -300,4 +300,180 @@ final class KioTests: XCTestCase {
         XCTAssertNil(defaults.data(forKey: "kioPendingTurn"))
         XCTAssertTrue(StubURLProtocol.requests.allSatisfy { $0.httpMethod == "GET" })
     }
+
+    // MARK: - Cierre de la app, borrador, nota, Detener y mensajes largos
+
+    @MainActor
+    private func testSession(_ handler: @escaping (URLRequest) -> StubURLProtocol.Reply) -> ConnectionModel {
+        StubURLProtocol.handler = handler
+        let connection = StoredConnection(origin: ServerOrigin(host: "mac.tail1234.ts.net")!, deviceID: "device",
+                                          deviceName: "iPhone", credential: String(repeating: "e", count: 64))
+        let session = ConnectionModel(store: InMemoryCredentialStore(connection),
+                                      client: KiokuClient(transport: URLSessionTransport(protocolClasses: [StubURLProtocol.self])))
+        session.start()
+        return session
+    }
+
+    @MainActor
+    func testDraftAndAttachedNoteSurviveClosingTheApp() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("kio-draft-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = LocalDataStore(root: directory).makeFiles()
+        let store = DraftStore(files: files)
+        let session = testSession { _ in .response(status: 200, headers: [:], body: Data("[]".utf8)) }
+        let kio = KioModel(connection: session, defaults: emptyDefaults("draft-first"))
+        kio.useDraftStore(store)
+        kio.draft = "Borrador para después"
+        kio.attach(path: "Notas/Referencia.md")
+        // Al reabrir la app se crean de nuevo el almacén y el modelo, y se vuelven a cargar del disco.
+        let reopened = KioModel(connection: session, defaults: emptyDefaults("draft-second"))
+        reopened.useDraftStore(DraftStore(files: files))
+        XCTAssertEqual(reopened.draft, "Borrador para después")
+        XCTAssertEqual(reopened.attachedPath, "Notas/Referencia.md")
+    }
+
+    @MainActor
+    func testOpeningSavedConversationKeepsTheDraft() async {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let session = testSession { request in
+            let body = request.url?.path == "/api/assistant/conversation"
+                ? #"{"id":"mobile:abc:c1","messages":[{"id":"m1","role":"user","text":"Hola"}]}"#
+                : "[]"
+            return .response(status: 200, headers: [:], body: Data(body.utf8))
+        }
+        let kio = KioModel(connection: session, defaults: emptyDefaults())
+        kio.draft = "borrador importante"
+        kio.attach(path: "Notas/Referencia.md")
+        await kio.open("mobile:abc:c1")
+        XCTAssertEqual(kio.messages.map(\.text), ["Hola"])
+        XCTAssertEqual(kio.draft, "borrador importante", "abrir otra conversación no borra lo escrito")
+        XCTAssertEqual(kio.attachedPath, "Notas/Referencia.md")
+    }
+
+    @MainActor
+    func testClosingTheAppReturnsToTheConversationYouWereIn() async {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let defaults = emptyDefaults()
+        let session = testSession { request in
+            let body: String
+            switch request.url?.path {
+            case "/api/assistant/status": body = #"{"ok":true}"#
+            case "/api/assistant/engine": body = #"{"model":"local","local":true}"#
+            case "/api/assistant/conversation":
+                body = #"{"id":"mobile:abc:c1","messages":[{"id":"m1","role":"user","text":"Hola"},{"id":"m2","role":"assistant","text":"Buenas"}]}"#
+            default: body = "[]"
+            }
+            return .response(status: 200, headers: [:], body: Data(body.utf8))
+        }
+        let first = KioModel(connection: session, defaults: defaults)
+        await first.open("mobile:abc:c1")
+        XCTAssertEqual(first.messages.map(\.text), ["Hola", "Buenas"])
+        // Otra instancia, como al cerrar y abrir la app: vuelve a la conversación guardada sin tocar el borrador.
+        let reopened = KioModel(connection: session, defaults: defaults)
+        await reopened.refresh()
+        XCTAssertEqual(reopened.conversationID, "mobile:abc:c1")
+        XCTAssertEqual(reopened.messages.map(\.text), ["Hola", "Buenas"])
+        XCTAssertTrue(StubURLProtocol.requests.contains { $0.url?.path == "/api/assistant/conversation" })
+    }
+
+    @MainActor
+    func testNoteReferenceIsShownAsLabelButStillSentToTheMac() async throws {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        var storedReply = false
+        let session = testSession { request in
+            func json(_ body: String) -> StubURLProtocol.Reply { .response(status: 200, headers: [:], body: Data(body.utf8)) }
+            switch request.url?.path {
+            case "/api/assistant/status": return json(#"{"ok":true}"#)
+            case "/api/assistant/engine": return json(#"{"model":"local","local":true}"#)
+            case "/api/assistant/ask": return json(#"{"answer":"Listo","reads":[],"actions":[]}"#)
+            case "/api/assistant/conversation":
+                storedReply = true
+                return json(#"{"id":"mobile:abc:c2","messages":[{"id":"m1","role":"user","text":"Resume lo esencial\n\nNota de referencia: Notas/Receta de la abuela.md"},{"id":"m2","role":"assistant","text":"Listo"}]}"#)
+            default: return json("[]")
+            }
+        }
+        let kio = KioModel(connection: session, defaults: emptyDefaults())
+        await kio.refresh()
+        kio.draft = "Resume lo esencial"
+        kio.attach(path: "Notas/Receta de la abuela.md")
+        await kio.send()
+        let user = try XCTUnwrap(kio.messages.first)
+        XCTAssertEqual(user.text, "Resume lo esencial", "la burbuja no enseña la ruta interna")
+        XCTAssertEqual(user.notePath, "Notas/Receta de la abuela.md")
+        let index = try XCTUnwrap(StubURLProtocol.requests.firstIndex { $0.url?.path == "/api/assistant/ask" })
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: StubURLProtocol.bodies[index]) as? [String: String])
+        XCTAssertTrue(body["message"]?.contains("Nota de referencia: Notas/Receta de la abuela.md") == true, "al Mac le sigue llegando la ruta")
+        // al reabrir una conversación guardada, la etiqueta también sustituye a la ruta
+        await kio.open("mobile:abc:c2")
+        XCTAssertTrue(storedReply)
+        XCTAssertEqual(kio.messages.first?.text, "Resume lo esencial")
+        XCTAssertEqual(kio.messages.first?.notePath, "Notas/Receta de la abuela.md")
+    }
+
+    @MainActor
+    func testDetenerCancelsThisTurnAndShowsStoppedReplyWithUndo() async throws {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        var turn = ""
+        var cancelled = false
+        var cancelBody: [String: String]?
+        let defaults = emptyDefaults()
+        let session = testSession { request in
+            func json(_ body: String) -> StubURLProtocol.Reply { .response(status: 200, headers: [:], body: Data(body.utf8)) }
+            switch request.url?.path {
+            case "/api/assistant/status": return json(#"{"ok":true}"#)
+            case "/api/assistant/engine": return json(#"{"model":"local","local":true}"#)
+            case "/api/assistant/actions": return json("[]")
+            case "/api/assistant/ask":
+                let body = try? JSONSerialization.jsonObject(with: StubURLProtocol.bodies.last ?? Data()) as? [String: String]
+                turn = body?["turn"] ?? ""
+                return .chunks(headers: ["Content-Type": "application/x-ndjson"], [Data((#"{"type":"delta","text":"A medi"}"# + "\n").utf8)])
+            case "/api/assistant/cancel-mobile":
+                cancelBody = try? JSONSerialization.jsonObject(with: StubURLProtocol.bodies.last ?? Data()) as? [String: String]
+                cancelled = true
+                return json(#"{"cancelled":1}"#)
+            case "/api/assistant/conversation":
+                if !cancelled {
+                    return json(#"{"id":"mobile:abc:c1","pending":true,"messages":[{"id":"m1","role":"user","text":"crea tarea","turn":"\#(turn)"}]}"#)
+                }
+                return json(#"{"id":"mobile:abc:c1","pending":false,"messages":[{"id":"m1","role":"user","text":"crea tarea","turn":"\#(turn)"},{"id":"m2","role":"assistant","text":"A medi\n\n(Consulta detenida.)","turn":"\#(turn)","error":true,"stopped":true,"reads":[],"actions":[{"id":"A1","ts":"2026-12-17T10:00:00Z","summary":"Creó una tarea","tool":"create_task"}]}]}"#)
+            default: return json("[]")
+            }
+        }
+        let kio = KioModel(connection: session, defaults: defaults, recoveryPause: .milliseconds(5))
+        await kio.refresh()
+        kio.draft = "crea tarea"
+        let sending = Task { await kio.send() }
+        for _ in 0..<200 where !(kio.busy && kio.awaitingReply) { try? await Task.sleep(for: .milliseconds(2)) }
+        XCTAssertTrue(kio.awaitingReply)
+        await kio.stopReply()
+        await sending.value
+        XCTAssertFalse(kio.busy)
+        XCTAssertEqual(cancelBody?["conversation"], kio.conversationID)
+        XCTAssertEqual(cancelBody?["turn"], turn)
+        let stopped = try XCTUnwrap(kio.messages.last)
+        XCTAssertTrue(stopped.fromAssistant)
+        XCTAssertTrue(stopped.stopped)
+        XCTAssertNil(stopped.recoverableDraft, "detenida a propósito: no se ofrece recuperar el texto")
+        XCTAssertTrue(stopped.text.contains("detenida"))
+        XCTAssertEqual(stopped.actions.map(\.id), ["A1"])
+        XCTAssertEqual(kio.actions.map(\.id), ["A1"], "lo que hizo queda disponible para deshacer")
+        XCTAssertNil(defaults.data(forKey: "kioPendingTurn"))
+    }
+
+    func testLongMessagesAreCollapsedAndAvoidHeavySelection() {
+        let huge = "Kioku " + String(repeating: "a", count: 5_000)
+        let preview = KioText.preview(huge)
+        XCTAssertLessThanOrEqual(preview.count, KioText.collapseLimit + 1)
+        XCTAssertTrue(preview.hasSuffix("…"))
+        XCTAssertEqual(KioText.preview("Hola"), "Hola")
+        let wrapped = KioText.wrapped(huge)
+        XCTAssertTrue(wrapped.contains("\u{200B}"), "parte las palabras enormes para que se puedan maquetar")
+        XCTAssertEqual(wrapped.replacingOccurrences(of: "\u{200B}", with: ""), huge)
+        XCTAssertFalse(KioText.allowsSelection(huge), "sin selección de texto en burbujas enormes")
+        XCTAssertTrue(KioText.allowsSelection("Hola"))
+    }
 }
