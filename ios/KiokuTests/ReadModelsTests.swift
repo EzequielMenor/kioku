@@ -34,7 +34,7 @@ final class ReadModelsTests: XCTestCase {
         model.query = "ca"
         model.query = "cas"
         await settle()
-        XCTAssertEqual(reader.requests, [.search(query: "cas", limit: SearchModel.limit)])
+        XCTAssertEqual(reader.requests, [.search(query: "cas", limit: SearchModel.limit + 1)])
         XCTAssertEqual(model.results.map(\.title), ["Casa"])
         XCTAssertEqual(model.answeredQuery, "cas")
         XCTAssertFalse(model.isSearching)
@@ -192,6 +192,88 @@ final class ReadModelsTests: XCTestCase {
         XCTAssertEqual(failed, .failed(.unreachable))
         let empty = await model.resolve(target: "  ")
         XCTAssertEqual(empty, .missing)
+    }
+
+    // MARK: búsqueda con más de 30 y fragmentos limpios
+
+    func testSearchAsksForOneExtraAndWarnsWhenThereAreMoreThan30Results() async {
+        let reader = FakeReader()
+        let hits = (1...35).map { "{\"path\":\"Notas/Carga \($0).md\",\"title\":\"Carga \($0)\",\"type\":\"note\",\"snippet\":\"texto\"}" }
+        reader.handler = { _ in "[" + hits.joined(separator: ",") + "]" }
+        let model = SearchModel(reader: reader, debounce: .milliseconds(10))
+        model.query = "carga"
+        await settle(200)
+
+        XCTAssertEqual(model.results.count, 30)
+        XCTAssertTrue(model.hasMore)
+        XCTAssertEqual(SearchModel.limitNotice, "Mostrando 30; afina la búsqueda")
+        XCTAssertEqual(reader.requests, [.search(query: "carga", limit: SearchModel.limit + 1)])
+    }
+
+    func testSearchWithExactly30ResultsDoesNotWarn() async {
+        let reader = FakeReader()
+        let hits = (1...30).map { "{\"path\":\"Notas/Carga \($0).md\",\"title\":\"Carga \($0)\",\"type\":\"note\",\"snippet\":\"texto\"}" }
+        reader.handler = { _ in "[" + hits.joined(separator: ",") + "]" }
+        let model = SearchModel(reader: reader, debounce: .milliseconds(10))
+        model.query = "carga"
+        await settle(200)
+
+        XCTAssertEqual(model.results.count, 30)
+        XCTAssertFalse(model.hasMore)
+    }
+
+    func testSearchSnippetsLoseMarkdownSymbolsAndAreCleanedInResults() async {
+        XCTAssertEqual(
+            SearchModel.plainSnippet("# Pan Masa madre y horno. Relacionado: [[Receta de la abuela]] y [[No existe]]. Web: https://example.com"),
+            "Pan Masa madre y horno. Relacionado: Receta de la abuela y No existe. Web: https://example.com"
+        )
+        XCTAssertEqual(SearchModel.plainSnippet("- **fuerte** y *suave* con `código` y [un enlace](https://example.com)"),
+                       "fuerte y suave con código y un enlace")
+
+        let reader = FakeReader()
+        reader.handler = { _ in self.hit("Pan").replacingOccurrences(of: "…", with: "# Pan **Masa** [[Receta|de la abuela]]") }
+        let model = SearchModel(reader: reader, debounce: .milliseconds(10))
+        model.query = "pan"
+        await settle(200)
+        XCTAssertEqual(model.results.first?.snippet, "Pan Masa de la abuela")
+    }
+
+    // MARK: copias de las notas de tareas para marcar sin red
+
+    func testTasksLoadCachesTheNotesOfTheTasksItShows() async {
+        let reader = FakeReader()
+        reader.handler = { _ in
+            #"[{"path":"T/A.md","title":"A","status":"todo"},{"path":"T/B.md","title":"B","status":"doing"}]"#
+        }
+        var cached: [String] = []
+        let model = TasksModel(reader: reader, today: { "2026-11-20" }, cacheTaskNotes: { paths in cached = paths })
+        await model.load()
+
+        XCTAssertEqual(Set(cached), ["T/A.md", "T/B.md"])
+        XCTAssertEqual(reader.requests, [.tasks(statuses: [.todo, .doing])])
+    }
+
+    func testTodayLoadCachesTheNotesOfSuggestedAndAlternativeTasks() async {
+        let reader = FakeReader()
+        reader.handler = { _ in
+            #"{"date":"2026-11-20","focus":{"active":true,"taskPath":"T/F.md","taskTitle":"Foco"},"suggestion":{"task":{"path":"T/S.md","title":"Sugerida","status":"todo"},"reasons":["vence hoy"]},"alternatives":[{"task":{"path":"T/A.md","title":"Alternativa","status":"todo"}}]}"#
+        }
+        var cached: [String] = []
+        let model = TodayModel(reader: reader, cacheTaskNotes: { paths in cached = paths })
+        await model.load()
+
+        XCTAssertEqual(Set(cached), ["T/F.md", "T/S.md", "T/A.md"])
+    }
+
+    // MARK: abrir notas directamente y mantener la ficha donde aporta
+
+    func testNotesOpenDirectlyWhileTasksEventsAndBasesKeepTheirSheet() {
+        for kind in [ItemRef.Kind.note, .resource, .journal, .capture, .project] {
+            XCTAssertTrue(kind.opensNoteDirectly, "\(kind.rawValue) debe abrirse con un toque")
+        }
+        for kind in [ItemRef.Kind.task, .event, .database, .block, .area, .unknown] {
+            XCTAssertFalse(kind.opensNoteDirectly, "\(kind.rawValue) mantiene la ficha")
+        }
     }
 
     func testNavigatorDoesNotStackTheSameNoteTwice() {

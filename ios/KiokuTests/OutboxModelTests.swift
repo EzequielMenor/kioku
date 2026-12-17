@@ -209,6 +209,7 @@ final class OutboxModelTests: XCTestCase {
     }
 
     func testSettingATaskWithoutALocalCopyAndOfflineExplainsWhy() async {
+        transport.fetchHandler = { _ in throw ChangeFailure.retryLater }
         let model = makeModel(base: nil)
         await model.start()
         let ok = await model.setTask(path: Fixture.path, title: "Pagar", to: .done)
@@ -328,6 +329,7 @@ final class OutboxModelTests: XCTestCase {
     func testARepaintWithTheOldRowStillDoesNotQueueOnTheNewCopy() async {
         nonisolated(unsafe) var current = Fixture.baseA
         let model = makeModel(noteBase: { _ in current })
+        transport.fetchHandler = { _ in NoteSnapshot(text: current.text, hash: current.hash) }
         await model.start()
         let shown = TaskItem(path: Fixture.path, title: "Pagar", status: .todo)   // la lista sigue enseñando «por hacer»
         await model.rowAppeared(shown)
@@ -352,6 +354,7 @@ final class OutboxModelTests: XCTestCase {
     func testTappingARowWhoseNoteCopyChangedSinceItWasPaintedAsksToRepeat() async {
         nonisolated(unsafe) var current = Fixture.baseA
         let model = makeModel(noteBase: { _ in current })
+        transport.fetchHandler = { _ in NoteSnapshot(text: current.text, hash: current.hash) }
         await model.start()
         let task = TaskItem(path: Fixture.path, title: "Pagar", status: .todo)
         await model.rowAppeared(task)                                   // la fila se pintó con la copia A
@@ -398,16 +401,153 @@ final class OutboxModelTests: XCTestCase {
         XCTAssertFalse(session.isValid, "nada más volver de stop(), antes de cualquier await")
     }
 
+    // MARK: casilla de tarea: sin copias de conflicto, aviso con Deshacer y copia guardada al cargar listas
+
+    /// Punto 1: si el Mac ya la marcó como hecha, tocar la casilla solo actualiza la fila; no encola ni crea copias de conflicto.
+    func testTogglingATaskAlreadyDoneOnTheMacOnlyRefreshesTheRow() async {
+        transport.fetchHandler = { _ in NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashB) }
+        let model = makeModel()
+        await model.start()
+        let task = TaskItem(path: Fixture.path, title: "Pagar", status: .todo)
+        await model.rowAppeared(task)
+
+        let result = await model.toggle(task)
+
+        XCTAssertNil(result)
+        XCTAssertTrue(model.changes.isEmpty)
+        XCTAssertTrue(transport.operations.isEmpty)
+        XCTAssertEqual(model.attentionCount, 0)
+        XCTAssertEqual(model.toast?.text, "Ya estaba hecha en el Mac")
+        XCTAssertEqual(model.rowRefresh, 1, "la lista se recarga para mostrar la fila como hecha")
+    }
+
+    /// Punto 1: si el Mac cambió la nota pero no el estado pedido, el cambio se aplica sobre la versión nueva sin conflicto.
+    func testTogglingATaskAppliesTheChangeOnTheFreshMacVersion() async {
+        let changed = "---\ntype: task\nstatus: todo\ntitle: Pagar\n---\nOtro cuerpo del Mac\n"
+        transport.fetchHandler = { _ in NoteSnapshot(text: changed, hash: Fixture.hashC) }
+        transport.sendHandler = { body in .applied(ChangeReceipt(path: body.path, hash: Fixture.hashB, text: Fixture.doneNote)) }
+        let model = makeModel()
+        await model.start()
+
+        let result = await model.toggle(TaskItem(path: Fixture.path, title: "Pagar", status: .todo))
+        XCTAssertEqual(result, .done)
+        await eventually { model.changes.first?.state == .applied }
+        XCTAssertEqual(transport.operations.count, 1)
+        XCTAssertEqual(transport.operations[0].baseHash, Fixture.hashC)
+        XCTAssertTrue(transport.operations[0].text.contains("Otro cuerpo del Mac"))
+        XCTAssertEqual(model.attentionCount, 0)
+    }
+
+    /// Puntos 2 y 3: marcar sin red una tarea cuya nota nunca se abrió funciona con la copia guardada al cargar Tareas, y avisa de que se enviará al volver.
+    func testOfflineToggleWorksWithTheTaskBaseSavedWithTheListAndExplainsItWillBeSent() async {
+        let replica = ReplicaStore(files: store.makeFiles())
+        await replica.storeBase(path: Fixture.path, text: Fixture.todoNote, hash: Fixture.hashA)
+        transport.fetchHandler = { _ in throw ChangeFailure.retryLater }
+        let queue = ChangeQueue(files: store.makeFiles(), transport: transport)
+        let model = OutboxModel(queue: queue, replica: replica, monitor: monitor, settleWindow: 60,
+                                retryDelay: { _ in .seconds(60) }, session: SessionToken(),
+                                noteBase: { path in await replica.noteBase(path: path) },
+                                onUnauthorized: {})
+        await model.start()
+
+        let result = await model.toggle(TaskItem(path: Fixture.path, title: "Pagar", status: .todo))
+
+        XCTAssertEqual(result, .done)
+        XCTAssertEqual(model.toast?.text, "Hecha sin conexión · se enviará al volver")
+        XCTAssertEqual(model.toast?.actionTitle, "Deshacer")
+        XCTAssertEqual(model.toast?.isProblem, false)
+        XCTAssertEqual(model.pendingTaskPaths, [Fixture.path])
+        XCTAssertTrue(transport.operations.isEmpty)
+        await eventually { !model.isSending }
+        XCTAssertEqual(model.changes.first?.state, .pending)
+    }
+
+    /// Punto 3: al marcar con red se ve un aviso breve con «Deshacer» y deshacer devuelve la tarea a su estado anterior.
+    func testToggleShowsUndoAndUndoingRestoresThePreviousState() async {
+        nonisolated(unsafe) var doneOnMac = false
+        transport.fetchHandler = { _ in
+            doneOnMac ? NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashB) : NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA)
+        }
+        transport.sendHandler = { body in
+            doneOnMac = body.status == "done"
+            return .applied(ChangeReceipt(path: body.path, hash: doneOnMac ? Fixture.hashB : Fixture.hashA,
+                                          text: doneOnMac ? Fixture.doneNote : Fixture.todoNote))
+        }
+        let model = makeModel()
+        await model.start()
+
+        let result = await model.toggle(TaskItem(path: Fixture.path, title: "Pagar", status: .todo))
+        XCTAssertEqual(result, .done)
+        XCTAssertEqual(model.toast?.text, "Hecha")
+        XCTAssertEqual(model.toast?.actionTitle, "Deshacer")
+        await eventually { model.changes.first?.state == .applied }
+
+        model.performToastAction()
+        await eventually { model.changes.count >= 2 && model.changes.last?.status == .todo }
+        await eventually { model.changes.last?.state == .applied }
+        XCTAssertEqual(model.statusOverrides()[Fixture.path], .todo)
+        XCTAssertEqual(model.toast?.text, "Por hacer")
+    }
+
+    /// Punto 3: si el envío no llega al Mac, el aviso cambia a que se enviará al volver.
+    func testOnlineToggleWhoseSendFailsSaysItWillBeSentWhenTheMacIsBack() async {
+        transport.fetchHandler = { _ in NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA) }
+        transport.sendHandler = { _ in throw ChangeFailure.retryLater }
+        let model = makeModel()
+        await model.start()
+
+        let result = await model.toggle(TaskItem(path: Fixture.path, title: "Pagar", status: .todo))
+        XCTAssertEqual(result, .done)
+        await eventually { model.toast?.text == "Hecha sin conexión · se enviará al volver" }
+        XCTAssertEqual(model.toast?.actionTitle, "Deshacer")
+        XCTAssertEqual(model.changes.first?.state, .pending)
+    }
+
+    /// Punto 6: sin red el borrado queda en cola, el aviso no promete que ya está hecho y la nota desaparece de las listas.
+    func testOfflineTrashQueuesTheDeleteAndHidesTheNoteUntilTheMacConfirms() async {
+        transport.fetchHandler = { _ in throw ChangeFailure.retryLater }
+        transport.sendHandler = { _ in throw ChangeFailure.retryLater }
+        let model = makeModel(base: nil)
+        await model.start()
+
+        let ok = await model.trash(path: Fixture.path, title: "Pagar")
+
+        XCTAssertTrue(ok)
+        XCTAssertEqual(model.toast?.text, "Se moverá a la papelera cuando vuelva la conexión")
+        XCTAssertEqual(model.pendingDeletePaths, [Fixture.path])
+        await eventually { !model.isSending }
+        XCTAssertEqual(model.changes.first?.state, .pending)
+    }
+
+    func testOnlineTrashConfirmsWhenTheMacAppliesTheDelete() async {
+        transport.sendHandler = { body in .applied(ChangeReceipt(path: body.path, hash: Fixture.hashA, text: nil)) }
+        let model = makeModel()
+        await model.start()
+
+        let ok = await model.trash(path: Fixture.path, title: "Pagar")
+
+        XCTAssertTrue(ok)
+        await eventually { model.toast?.text == "Movida a la papelera" }
+        XCTAssertTrue(model.pendingDeletePaths.isEmpty)
+    }
+
     func testAStaleChangeIsExplainedAndNeedsAttention() async {
         let queue = ChangeQueue(files: store.makeFiles(), transport: transport)
         let model = makeModel(queue: queue)
         await model.start()
-        transport.sendHandler = { body in .applied(ChangeReceipt(path: body.path, hash: Fixture.hashB, text: nil)) }
-        transport.fetchHandler = { _ in NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashC) }
-        transport.sendHandler = { _ in try await Task.sleep(for: .milliseconds(80)); return .applied(ChangeReceipt(path: Fixture.path, hash: Fixture.hashB, text: nil)) }
+        nonisolated(unsafe) var firstSent = false
+        transport.sendHandler = { _ in
+            firstSent = true
+            try await Task.sleep(for: .milliseconds(80))
+            return .applied(ChangeReceipt(path: Fixture.path, hash: Fixture.hashB, text: nil))
+        }
+        transport.fetchHandler = { _ in
+            firstSent ? NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashC) : NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA)
+        }
         let task = TaskItem(path: Fixture.path, title: "Pagar", status: .todo)
         await model.toggle(task); await model.toggle(task)
         await eventually { model.changes.last?.state == .stale }
+        XCTAssertEqual(model.changes.count, 2)
         XCTAssertEqual(model.changes.last?.stateText, "No se envió: la nota cambió en el Mac. Vuelve a marcarla.")
         XCTAssertNotEqual(model.changes.last?.stateText, PendingChange(opId: "x", kind: .task, createdAt: Date(), path: nil, title: "", status: nil, text: nil, baseHash: nil, predecessor: nil, attempted: false, state: .conflict, receipt: nil, failure: nil, updatedAt: Date()).stateText)
         XCTAssertEqual(model.attentionCount, 1)

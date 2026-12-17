@@ -49,6 +49,18 @@ enum ISODay {
         format(iso, "EEEE, d 'de' MMMM") ?? iso
     }
 
+    /// «domingo»: solo el nombre del día de la semana.
+    static func weekday(_ iso: String) -> String {
+        format(iso, "EEEE") ?? iso
+    }
+
+    /// El día `AAAA-MM-DD` que está `days` días después (o antes, si es negativo).
+    static func shift(_ iso: String, by days: Int) -> String? {
+        guard let number = number(iso), let date = utc.date(byAdding: .day, value: days, to: Date(timeIntervalSince1970: TimeInterval(number) * 86_400)) else { return nil }
+        let c = utc.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+    }
+
     private static func short(_ iso: String) -> String? {
         format(iso, "d MMM").map { $0.replacingOccurrences(of: ".", with: "") }
     }

@@ -6,6 +6,8 @@ struct ConnectedView: View {
     let connection: StoredConnection
     @State private var confirmDisconnect = false
     @State private var confirmDiscardChain: PendingChange?
+    /// Hasta completar la comprobación al abrir Ajustes no se pinta «Conectado» en verde aunque el estado anterior dijera que sí.
+    @State private var verified = false
 
     var body: some View {
         List {
@@ -41,6 +43,19 @@ struct ConnectedView: View {
             }
         }
         .navigationTitle("Ajustes")
+        .task {
+            await model.checkConnection()
+            verified = true
+        }
+        .onChange(of: outbox.isOnline) { _, online in
+            if !online {
+                verified = false
+                Task {
+                    await model.checkConnection()
+                    verified = true
+                }
+            }
+        }
         .confirmationDialog(outbox.unsentCount > 0 ? "Hay cambios sin enviar" : "¿Desconectar este iPhone?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button(outbox.unsentCount > 0 ? "Desconectar y perder \(plural(outbox.unsentCount, "cambio", "cambios"))" : "Desconectar", role: .destructive) { model.disconnect() }
             Button("Cancelar", role: .cancel) {}
@@ -120,6 +135,19 @@ struct ConnectedView: View {
 
     @ViewBuilder
     private var statusRow: some View {
+        if !verified, model.health == .connected {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Comprobando la conexión…")
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            healthRow
+        }
+    }
+
+    @ViewBuilder
+    private var healthRow: some View {
         switch model.health {
         case .checking:
             HStack(spacing: 10) {

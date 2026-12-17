@@ -1,7 +1,7 @@
 import Foundation
 
 extension KiokuEndpoint {
-    /// Solo se replican Hoy, Tareas y las notas abiertas individualmente.
+    /// Solo se replican Hoy, Tareas y las notas abiertas individualmente (la agenda tiene su propia clave por día).
     var replicaKey: String? {
         switch self {
         case .today: return "today"
@@ -29,6 +29,16 @@ actor ReplicaStore {
 
     static let fileName = "replica.json"
     static let notePrefix = "note:"
+    /// Copia de la nota de una tarea para poder marcarla sin red aunque no se haya abierto (no cuenta como reciente).
+    static let basePrefix = "base:"
+
+    /// Clave de réplica de una lectura: las de `KiokuEndpoint.replicaKey` más la agenda guardada por día.
+    static func replicaKey(for endpoint: KiokuEndpoint) -> String? {
+        if case .calendar(let from, let to) = endpoint {
+            return from == to ? "calendar:\(from)" : "calendar:\(from):\(to)"
+        }
+        return endpoint.replicaKey
+    }
 
     /// Notas que se conservan (las últimas abiertas) y tamaño máximo de cada una: un tope razonable para un móvil.
     let maxNotes: Int
@@ -56,11 +66,31 @@ actor ReplicaStore {
     }
 
     /// La copia local de una nota (texto y hash del Mac) para usarla como base de un cambio. `nil` si no hay copia o no trae un hash válido.
+    /// Vale la nota abierta o, si es más reciente, la copia guardada al cargar las listas de tareas.
     func noteBase(path: String) -> NoteBase? {
-        guard let entry = entry(for: Self.notePrefix + path),
-              let note = try? JSONDecoder().decode(NoteData.self, from: entry.body),
-              let hash = note.hash, ChangeQueue.isHash(hash) else { return nil }
-        return NoteBase(text: note.text, hash: hash, asOf: entry.fetchedAt)
+        var candidates: [NoteBase] = []
+        for key in [Self.notePrefix + path, Self.basePrefix + path] {
+            guard let entry = entry(for: key),
+                  let note = try? JSONDecoder().decode(NoteData.self, from: entry.body),
+                  let hash = note.hash, ChangeQueue.isHash(hash) else { continue }
+            candidates.append(NoteBase(text: note.text, hash: hash, asOf: entry.fetchedAt))
+        }
+        return candidates.max { ($0.asOf ?? .distantPast) < ($1.asOf ?? .distantPast) }
+    }
+
+    /// Guarda la base de una tarea (texto y hash del Mac) para marcarla sin red. No aparece en «En este iPhone».
+    func storeBase(path: String, text: String, hash: String, at date: Date = Date()) {
+        guard KiokuEndpoint.isValidNotePath(path), ChangeQueue.isHash(hash) else { return }
+        guard let body = try? JSONSerialization.data(withJSONObject: ["path": path, "text": text, "hash": hash], options: [.sortedKeys]) else { return }
+        store(key: Self.basePrefix + path, body: body, at: date)
+    }
+
+    /// Copia en la réplica la respuesta de `GET /api/note` de una tarea para poder marcarla sin red más tarde.
+    func storeTaskNote(path: String, body: Data, at date: Date = Date()) {
+        guard KiokuEndpoint.isValidNotePath(path),
+              let note = try? JSONDecoder().decode(NoteData.self, from: body),
+              let hash = note.hash, ChangeQueue.isHash(hash) else { return }
+        store(key: Self.basePrefix + path, body: body, at: date)
     }
 
     /// La biblioteca sin red comparte las mismas garantías de retirada y tamaño que el lector.

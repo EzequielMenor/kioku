@@ -7,10 +7,17 @@ private final class CollectionsReader: KiokuReader {
     var response = "[]"
     var responses: [(KiokuEndpoint, String)] = []
     var failure: KiokuEndpoint?
+    var failureError: KiokuError = .notFound
+    var cachedAt: Date?
+
+    func readSnapshot<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> ReadSnapshot<T> {
+        let value: T = try await read(endpoint, as: type)
+        return ReadSnapshot(value: value, cachedAt: cachedAt)
+    }
 
     func read<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> T {
         requests.append(endpoint)
-        if failure == endpoint { throw KiokuError.notFound }
+        if failure == endpoint { throw failureError }
         let json = responses.first { $0.0 == endpoint }?.1 ?? response
         guard let value = try? JSONDecoder().decode(T.self, from: Data(json.utf8)) else { throw KiokuError.badResponse }
         return value
@@ -52,6 +59,76 @@ final class CollectionsTests: XCTestCase {
         let json = #"{"items":[null,{"path":"Agenda/A.md","title":"Cita","kind":"event","start":"2026-03-08T09:00","end":"2026-03-08T10:00"}]}"#
         let day = try JSONDecoder().decode(CalendarDayData.self, from: Data(json.utf8))
         XCTAssertEqual(day.items.map(\.title), ["Cita"])
+    }
+
+    /// Punto 5: la agenda usa la copia del día sin conexión y conserva el día visible si falla una recarga.
+    func testAgendaKeepsItsDayAndUsesTheCachedCopyWhenARefreshFails() async {
+        let reader = CollectionsReader()
+        reader.response = #"{"items":[{"path":"Agenda/Reunión.md","title":"Reunión","kind":"event","start":"2026-03-08T09:00","end":"2026-03-08T10:00"}],"tasks":[{"path":"Tareas/Hoy.md","title":"Hoy","status":"todo","due":"2026-03-08"}]}"#
+        reader.cachedAt = Date(timeIntervalSince1970: 1_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let date = calendar.date(from: DateComponents(year: 2026, month: 3, day: 8))!
+        let model = AgendaModel(reader: reader, date: date, calendar: calendar)
+
+        await model.load()
+        XCTAssertEqual(model.entries.map(\.title), ["Reunión"])
+        XCTAssertEqual(model.cachedAt, Date(timeIntervalSince1970: 1_000))
+
+        reader.failure = .calendar(from: "2026-03-08", to: "2026-03-08")
+        reader.failureError = .unreachable
+        await model.load()
+        XCTAssertEqual(model.entries.map(\.title), ["Reunión"], "un fallo al refrescar no borra el día que ya se veía")
+        XCTAssertEqual(model.cachedAt, Date(timeIntervalSince1970: 1_000), "sigue marcado como copia sin conexión")
+        XCTAssertEqual(model.error, .unreachable)
+        XCTAssertEqual(model.dayKey, "2026-03-08")
+    }
+
+    func testAgendaKeepsSelectedDayWhenANewDayFailsToLoad() async {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let date = calendar.date(from: DateComponents(year: 2026, month: 3, day: 8))!
+        let reader = CollectionsReader()
+        reader.failure = .calendar(from: "2026-03-09", to: "2026-03-09")
+        reader.failureError = .unreachable
+        let model = AgendaModel(reader: reader, date: date, calendar: calendar)
+
+        model.moveDay(by: 1)
+        await model.load()
+
+        XCTAssertEqual(model.dayKey, "2026-03-09")
+        XCTAssertNil(model.data)
+        XCTAssertEqual(model.error, .unreachable)
+        model.moveDay(by: -1)
+        XCTAssertEqual(model.dayKey, "2026-03-08")
+        XCTAssertNil(model.error)
+    }
+
+    /// Punto 5: etiquetas por día para eventos de varios días, de 24 h y que cruzan medianoche.
+    func testAgendaLabelsMultiDayAndMidnightEventsDayByDay() {
+        let fiesta = CalendarEntry(path: "Calendario/fiesta.md", title: "Fiesta que cruza medianoche", kind: "event",
+                                   start: "2026-12-18T23:00", end: "2026-12-19T01:00")
+        XCTAssertEqual(AgendaModel.detail(for: fiesta, on: "2026-12-18"),
+                       "23:00–hasta el sábado 01:00 · día 1 de 2 · Evento")
+        XCTAssertEqual(AgendaModel.detail(for: fiesta, on: "2026-12-19"),
+                       "Hasta las 01:00 (desde el viernes a las 23:00) · día 2 de 2 · Evento")
+
+        let viaje = CalendarEntry(path: "Calendario/viaje.md", title: "Viaje de varios días", kind: "event",
+                                  start: "2026-12-20T09:00", end: "2026-12-23T10:00")
+        XCTAssertEqual(AgendaModel.detail(for: viaje, on: "2026-12-20"),
+                       "09:00–hasta el miércoles 10:00 · día 1 de 4 · Evento")
+        XCTAssertEqual(AgendaModel.detail(for: viaje, on: "2026-12-21"), "Todo el día · día 2 de 4 · Evento")
+        XCTAssertEqual(AgendaModel.detail(for: viaje, on: "2026-12-22"), "Todo el día · día 3 de 4 · Evento")
+        XCTAssertEqual(AgendaModel.detail(for: viaje, on: "2026-12-23"),
+                       "Hasta las 10:00 (desde el domingo a las 09:00) · día 4 de 4 · Evento")
+
+        let todoElDia = CalendarEntry(path: "Calendario/dia.md", title: "Todo el día", kind: "event",
+                                      start: "2026-12-17T00:00", end: "2026-12-18T00:00")
+        XCTAssertEqual(AgendaModel.detail(for: todoElDia, on: "2026-12-17"), "Todo el día · Evento")
+
+        let cita = CalendarEntry(path: "Calendario/cita.md", title: "Cita", kind: "event",
+                                 start: "2026-12-17T09:00", end: "2026-12-17T10:00")
+        XCTAssertEqual(AgendaModel.detail(for: cita, on: "2026-12-17"), "09:00–10:00 · Evento")
     }
 
     func testDatabasesLoadListAndSelectedViewRows() async {

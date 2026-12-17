@@ -5,7 +5,6 @@ struct TodayView: View {
     @EnvironmentObject private var outbox: OutboxModel
     @EnvironmentObject private var workspace: WorkspaceRouter
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         List {
@@ -37,9 +36,6 @@ struct TodayView: View {
             }
         }
         .task { if model.output == nil { await model.load() } }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active, model.output != nil { Task { await model.load() } }
-        }
     }
 
     private var entry: some View {
@@ -213,10 +209,13 @@ struct TodayView: View {
 
     @ViewBuilder
     private func inbox(_ inbox: TodayData.Inbox) -> some View {
-        if inbox.count > 0 {
+        let visible = inbox.items.filter { !outbox.pendingDeletePaths.contains($0.path) }
+        let hidden = inbox.items.count - visible.count
+        let count = max(0, inbox.count - hidden)
+        if count > 0 || inbox.count > inbox.items.count {
             Section {
-                ForEach(inbox.items) { item in
-                    ItemRow(item: ItemRef(path: item.path, title: item.title, kind: .unknown)) {
+                ForEach(visible) { item in
+                    ItemRow(item: ItemRef(path: item.path, title: item.title, kind: .capture)) {
                         Label(item.title, systemImage: "tray")
                     }
                 }
@@ -224,7 +223,7 @@ struct TodayView: View {
                     Button("Ver toda la bandeja") { workspace.openInbox() }
                 }
             } header: {
-                Text(plural(inbox.count, "cosa sin organizar", "cosas sin organizar"))
+                Text(plural(count, "cosa sin organizar", "cosas sin organizar"))
             }
         }
     }

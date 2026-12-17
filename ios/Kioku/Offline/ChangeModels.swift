@@ -64,6 +64,8 @@ struct PendingChange: Codable, Equatable, Identifiable, Sendable, CustomStringCo
     /// Motivo del rechazo definitivo, en lenguaje llano.
     var failure: String?
     var updatedAt: Date
+    /// La base se leyó del Mac al encolar (true) o se usó la copia local porque el Mac no respondía (false). Solo sirve para explicar el aviso.
+    var verifiedBase: Bool? = nil
 
     var id: String { opId }
 

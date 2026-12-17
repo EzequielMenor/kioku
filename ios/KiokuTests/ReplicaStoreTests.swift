@@ -213,6 +213,51 @@ final class ReplicaStoreTests: XCTestCase {
         XCTAssertNil(KiokuEndpoint.resolve(name: "x").replicaKey)
     }
 
+    func testCalendarReplicaKeys() {
+        XCTAssertNil(KiokuEndpoint.calendar(from: "2026-12-17", to: "2026-12-17").replicaKey, "las demás lecturas conservan sus claves")
+        XCTAssertEqual(ReplicaStore.replicaKey(for: .calendar(from: "2026-12-17", to: "2026-12-17")), "calendar:2026-12-17")
+        XCTAssertEqual(ReplicaStore.replicaKey(for: .calendar(from: "2026-12-17", to: "2026-12-19")), "calendar:2026-12-17:2026-12-19")
+    }
+
+    /// Punto 2: la copia de las notas de tareas se guarda aparte y sirve de base sin llenar «En este iPhone».
+    func testTaskBaseCacheServesAsNoteBaseWithoutShowingAsARecentNote() async {
+        let replica = ReplicaStore(files: files)
+        let hash = String(repeating: "e", count: 40)
+        await replica.storeBase(path: "Tareas/Pagar.md", text: "---\ntype: task\nstatus: todo\n---\n", hash: hash, at: Date(timeIntervalSince1970: 10))
+        let base = await replica.noteBase(path: "Tareas/Pagar.md")
+        XCTAssertEqual(base?.hash, hash)
+        XCTAssertEqual(base?.text, "---\ntype: task\nstatus: todo\n---\n")
+        let recent = await replica.recentNotes()
+        XCTAssertTrue(recent.isEmpty, "no aparece como nota abierta en «En este iPhone»")
+        let keys = await replica.keys
+        XCTAssertEqual(keys, ["base:Tareas/Pagar.md"])
+    }
+
+    @MainActor
+    func testSyncedReaderCachesTaskNotesForOfflineUse() async throws {
+        let connectionInfo = StoredConnection(origin: ServerOrigin(host: "mac.tail1234.ts.net")!, deviceID: "x", deviceName: "Mi iPhone", credential: String(repeating: "c0", count: 32))
+        let http = ReplicaHTTPTransport()
+        let model = ConnectionModel(store: InMemoryCredentialStore(connectionInfo), client: KiokuClient(transport: http))
+        model.start()
+        let replica = ReplicaStore(files: files)
+        let reader = SyncedReader(connection: model, replica: replica)
+        let hash = String(repeating: "f", count: 40)
+        http.handler = { request in
+            let path = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "path" }?.value ?? ""
+            return (200, [:], Data(#"{"path":"\#(path)","text":"---\ntype: task\nstatus: todo\n---\n","hash":"\#(hash)"}"#.utf8))
+        }
+
+        await reader.cacheTaskNotes(paths: ["Tareas/Pagar.md", "Tareas/Otra.md", "../mala.md"])
+
+        let first = await replica.noteBase(path: "Tareas/Pagar.md")
+        XCTAssertEqual(first?.hash, hash)
+        let second = await replica.noteBase(path: "Tareas/Otra.md")
+        XCTAssertEqual(second?.hash, hash)
+        XCTAssertEqual(Set(http.requestedPaths), ["Tareas/Pagar.md", "Tareas/Otra.md"], "solo pide notas con rutas válidas")
+        let recent = await replica.recentNotes()
+        XCTAssertTrue(recent.isEmpty)
+    }
+
     // MARK: banner
 
     func testBannerSaysTheTimeOfTheCopy() {
@@ -233,4 +278,18 @@ final class MemoryUntrustedFlags: UntrustedFlagging, @unchecked Sendable {
     func flag(_ id: String) -> Bool { lock.withLock { _ = flags.insert(id) }; return true }
     func unflag(_ id: String) -> Bool { lock.withLock { _ = flags.remove(id) }; return true }
     func clearAll() { lock.withLock { flags.removeAll() } }
+}
+
+private final class ReplicaHTTPTransport: HTTPTransport, @unchecked Sendable {
+    var handler: (URLRequest) throws -> (Int, [String: String], Data) = { _ in (500, [:], Data()) }
+    private let lock = NSLock()
+    private var paths: [String] = []
+    var requestedPaths: [String] { lock.withLock { paths } }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let path = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "path" }?.value ?? ""
+        if request.url?.path == "/api/note" { lock.withLock { paths.append(path) } }
+        let (status, headers, body) = try handler(request)
+        return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!)
+    }
 }

@@ -164,10 +164,13 @@ final class AgendaModel: ObservableObject {
     @Published private(set) var data: CalendarDayData?
     @Published private(set) var isLoading = false
     @Published private(set) var error: KiokuError?
+    /// Si lo que se ve es la última copia guardada de ese día (sin conexión), de cuándo es.
+    @Published private(set) var cachedAt: Date?
     @Published var selectedDate: Date {
         didSet {
             if Self.key(selectedDate, calendar: calendar) != Self.key(oldValue, calendar: calendar) {
                 data = nil
+                cachedAt = nil
                 error = nil
             }
         }
@@ -202,22 +205,83 @@ final class AgendaModel: ObservableObject {
         selectedDate = calendar.startOfDay(for: now)
     }
 
+    /// Lee el día seleccionado. Con red se guarda la copia; sin red se enseña la del día con su hora. Si falla una recarga,
+    /// se conserva el día que ya se estaba viendo para no quedarse sin nada.
     func load() async {
         generation += 1
         let request = generation
         let key = dayKey
-        data = nil
         isLoading = true
         error = nil
         do {
-            let result = try await reader.read(.calendar(from: key, to: key), as: CalendarDayData.self)
+            let snapshot = try await reader.readSnapshot(.calendar(from: key, to: key), as: CalendarDayData.self)
             guard request == generation, key == dayKey else { return }
-            data = result
+            data = snapshot.value
+            cachedAt = snapshot.cachedAt
         } catch {
-            guard request == generation else { return }
+            guard request == generation, key == dayKey else { return }
             self.error = KiokuError.displayable(error)
         }
-        isLoading = false
+        if request == generation { isLoading = false }
+    }
+
+    /// Cómo se describe la actividad en un día concreto: tramo horario de ese día y, si dura varios, «día N de T».
+    func detail(for entry: CalendarEntry) -> String {
+        Self.detail(for: entry, on: dayKey)
+    }
+
+    static func detail(for entry: CalendarEntry, on dayKey: String) -> String {
+        "\(period(for: entry, on: dayKey)) · \(entry.kind == "event" ? "Evento" : "Bloque")"
+    }
+
+    static func period(for entry: CalendarEntry, on dayKey: String) -> String {
+        let startDay = String(entry.start.prefix(10))
+        let endDay = String(entry.end.prefix(10))
+        let startTime = clock(entry.start)
+        let endTime = clock(entry.end)
+        let endAtMidnight = endTime == "00:00"
+        let endsAtDayEnd = endAtMidnight || endTime == "23:59"
+        let lastDay = endAtMidnight ? (ISODay.shift(endDay, by: -1) ?? endDay) : endDay
+        guard let startNumber = ISODay.number(startDay), let lastNumber = ISODay.number(lastDay),
+              let dayNumber = ISODay.number(dayKey), dayNumber >= startNumber, dayNumber <= lastNumber else {
+            // Fechas raras: se conserva la descripción básica.
+            return startDay == endDay ? "\(startTime)–\(endTime)" : "\(startTime)–\(endTime) · \(ISODay.human(endDay).capitalizedFirst)"
+        }
+        let total = lastNumber - startNumber + 1
+        let index = dayNumber - startNumber + 1
+        let first = index == 1
+        let last = index == total
+        let startsAtMidnight = first ? startTime == "00:00" : true
+        let endsAtMidnight = last ? endsAtDayEnd : true
+        let fullDay = startsAtMidnight && endsAtMidnight
+        let progress = total > 1 ? " · día \(index) de \(total)" : ""
+
+        if total == 1 {
+            if fullDay { return "Todo el día" }
+            if endAtMidnight && startTime != "00:00" { return "\(startTime)–24:00" }
+            return "\(startTime)–\(endTime)"
+        }
+        var body: String
+        if first && !last {
+            if endAtMidnight {
+                body = "\(startTime)–hasta el final del \(ISODay.weekday(endDay))"
+            } else {
+                body = "\(startTime)–hasta el \(ISODay.weekday(endDay)) \(endTime)"
+            }
+        } else if last && !first {
+            let endPart = endAtMidnight ? "Hasta el final del día" : "Hasta las \(endTime)"
+            body = "\(endPart) (desde el \(ISODay.weekday(startDay)) a las \(startTime))"
+        } else if fullDay {
+            body = "Todo el día"
+        } else {
+            body = "\(startTime)–\(endTime)"
+        }
+        return body + progress
+    }
+
+    private static func clock(_ value: String) -> String {
+        let parts = value.split(separator: "T")
+        return parts.count == 2 ? String(parts[1]) : value
     }
 }
 

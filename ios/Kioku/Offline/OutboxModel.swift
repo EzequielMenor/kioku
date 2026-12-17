@@ -8,6 +8,11 @@ final class OutboxModel: ObservableObject {
         let id = UUID()
         let text: String
         let isProblem: Bool
+        /// «Deshacer» en los avisos de marcar una tarea.
+        var actionTitle: String?
+        var action: (@MainActor () -> Void)?
+
+        static func == (lhs: Toast, rhs: Toast) -> Bool { lhs.id == rhs.id }
     }
 
     enum StorageNotice: Equatable { case recovered, unavailable }
@@ -46,6 +51,14 @@ final class OutboxModel: ObservableObject {
     private var stopped = false
     private var sendingCount = 0
     private var notified: Set<String> = []
+    /// Último aviso de marcar una tarea: si el envío no llega al Mac, el mismo aviso pasa a decir que se enviará al volver.
+    private var lastToggle: ToggleNotice?
+    private struct ToggleNotice {
+        let opId: String
+        let label: String
+        let actionTitle: String?
+        let action: (@MainActor () -> Void)?
+    }
 
     init(queue: ChangeQueue, replica: ReplicaStore? = nil, monitor: any NetworkMonitoring = PathNetworkMonitor(),
          settleWindow: TimeInterval = 60,
@@ -106,6 +119,8 @@ final class OutboxModel: ObservableObject {
     var hasPending: Bool { changes.contains { $0.state == .pending } }
     /// Notas con un cambio de tarea que todavía no ha llegado al Mac.
     var pendingTaskPaths: Set<String> { Set(changes.compactMap { $0.kind == .task && $0.state == .pending ? $0.path : nil }) }
+    /// Notas que se moverán a la papelera cuando vuelva la conexión: las listas dejan de ofrecerlas mientras tanto.
+    var pendingDeletePaths: Set<String> { Set(changes.compactMap { $0.kind == .delete && $0.state == .pending ? $0.path : nil }) }
     var pendingCaptures: [PendingChange] { changes.filter { $0.kind == .capture && $0.isUnsent } }
     var visibleChanges: [PendingChange] { changes.reversed() }
 
@@ -188,13 +203,16 @@ final class OutboxModel: ObservableObject {
             show("Esta nota ha cambiado desde que viste la tarea. Compruébala y vuelve a marcarla.", isProblem: true)
             return nil
         }
-        return await enqueueTask(path: task.path, title: task.title, status: target, base: base) ? target : nil
+        let undoTo = TaskState(current) ?? .todo
+        let already = target == .done ? "Ya estaba hecha en el Mac" : "Ya estaba por hacer en el Mac"
+        return await enqueueTask(path: task.path, title: task.title, status: target, base: base, undoTo: undoTo, alreadyMessage: already) ? target : nil
     }
 
     @discardableResult
     func setTask(path: String, title: String, to status: TaskState) async -> Bool {
         // La base del cambio es la copia de la nota que el usuario tenía; sin copia, la cola la pide al Mac (como la web).
-        await enqueueTask(path: path, title: title, status: status, base: await noteBase(path))
+        await enqueueTask(path: path, title: title, status: status, base: await noteBase(path), undoTo: nil,
+                          alreadyMessage: "Ya estaba en ese estado en el Mac")
     }
 
     /// Encola la nota completa contra la copia exacta y el hash que se mostraron en el editor.
@@ -226,19 +244,34 @@ final class OutboxModel: ObservableObject {
             return false
         }
         await refresh(announce: false)
-        show(isOnline ? "Movida a la papelera" : "Se moverá a la papelera al recuperar la conexión", isProblem: false)
-        Task { await flush() }
+        // Hasta que el Mac confirme el borrado, el aviso no promete que ya esté hecho (aunque el iPhone tenga Wi‑Fi).
+        let opId = changes.last { $0.kind == .delete && $0.path == path && $0.state == .pending }?.opId
+        show("Se moverá a la papelera cuando vuelva la conexión", isProblem: false)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.flush()
+            if let opId, self.changes.first(where: { $0.opId == opId })?.state == .applied {
+                self.show("Movida a la papelera", isProblem: false)
+            }
+        }
         return true
     }
 
-    private func enqueueTask(path: String, title: String, status: TaskState, base: NoteBase?) async -> Bool {
+    private func enqueueTask(path: String, title: String, status: TaskState, base: NoteBase?, undoTo: TaskState?,
+                             alreadyMessage: String) async -> Bool {
         guard !stopped else { return false }
-        do { try await queue.enqueueTask(path: path, title: title, status: status, base: base) } catch {
+        let change: PendingChange
+        do { change = try await queue.enqueueTask(path: path, title: title, status: status, base: base) } catch {
             switch error {
             case ChangeQueue.QueueError.noBase:
                 show("Sin conexión y sin copia de esta nota. Ábrela una vez con conexión para poder marcarla.", isProblem: true)
             case ChangeQueue.QueueError.unsupported:
                 show("Esta nota no se puede cambiar desde el iPhone. Hazlo en el Mac.", isProblem: true)
+            case ChangeQueue.QueueError.alreadyInState:
+                // El Mac ya tenía la tarea como se pedía: se recarga la fila y no se encola ninguna copia.
+                rowRefresh += 1
+                show(alreadyMessage, isProblem: false)
+                return false
             case ChangeQueue.QueueError.refused(let message):
                 show(message, isProblem: true)
             case ChangeQueue.QueueError.unauthorized:
@@ -249,8 +282,29 @@ final class OutboxModel: ObservableObject {
             return false
         }
         await refresh(announce: false)
+        let label = Self.taskLabel(status)
+        let action: (@MainActor () -> Void)? = undoTo.map { previous in
+            { [weak self] in
+                Task { @MainActor [weak self] in
+                    _ = await self?.setTask(path: path, title: title, to: previous)
+                }
+            }
+        }
+        let actionTitle = action == nil ? nil : "Deshacer"
+        lastToggle = ToggleNotice(opId: change.opId, label: label, actionTitle: actionTitle, action: action)
+        show(change.verifiedBase == true ? label : "\(label) sin conexión · se enviará al volver",
+             isProblem: false, actionTitle: actionTitle, action: action)
         Task { await flush() }
         return true
+    }
+
+    private static func taskLabel(_ status: TaskState) -> String {
+        switch status {
+        case .done: return "Hecha"
+        case .todo: return "Por hacer"
+        case .doing: return "En curso"
+        case .dropped: return "Descartada"
+        }
     }
 
     // MARK: envío
@@ -282,6 +336,11 @@ final class OutboxModel: ObservableObject {
             }
         }
         if report.stopped || report.storageFailed {
+            if let last = lastToggle, let change = changes.first(where: { $0.opId == last.opId }),
+               change.state == .pending, toast?.action != nil {
+                show("\(last.label) sin conexión · se enviará al volver", isProblem: false,
+                     actionTitle: last.actionTitle, action: last.action)
+            }
             scheduleRetry(realAttempt: report.attempts > 0)
         } else {
             retryTask?.cancel()
@@ -356,14 +415,22 @@ final class OutboxModel: ObservableObject {
         notified.formUnion(needAttention.map(\.opId))
     }
 
-    private func show(_ text: String, isProblem: Bool) {
+    private func show(_ text: String, isProblem: Bool, actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {
         toastTask?.cancel()
-        toast = Toast(text: text, isProblem: isProblem)
+        toast = Toast(text: text, isProblem: isProblem, actionTitle: actionTitle, action: action)
+        let seconds: TimeInterval = isProblem ? 5 : (action != nil ? 4.5 : 2.5)
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(isProblem ? 5 : 2.5))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.toast = nil
         }
+    }
+
+    /// Ejecuta la acción del aviso («Deshacer») y lo cierra.
+    func performToastAction() {
+        guard let action = toast?.action else { return }
+        dismissToast()
+        action()
     }
 
     func dismissToast() { toast = nil }

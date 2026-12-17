@@ -19,6 +19,8 @@ final class WorkspaceRouter: ObservableObject {
     @Published var capture: CaptureRoute?
     @Published var librarySection: LibraryModel.Section = .recent
     @Published var searchText = ""
+    /// Sube cuando Hoy, Tareas y Agenda deben volver a leer (vuelve la app, vuelve la conexión o se confirma un cambio).
+    @Published var refreshSignal = 0
     let kioNav = NoteNavigator()
     let notesNav = NoteNavigator()
     private let kio: KioModel
@@ -78,14 +80,16 @@ struct MainTabView: View {
         _kioLook = StateObject(wrappedValue: KioLookModel(connection: model, origin: connection.origin))
         _library = StateObject(wrappedValue: LibraryModel(reader: reader))
         let session = model.sessionToken
-        let queue = ChangeQueue(files: files, transport: model.makeChangeTransport(for: connection), session: session)
+        let queue = ChangeQueue(files: files, transport: model.makeChangeTransport(for: connection), session: session,
+                                noteStore: { path, snapshot in await replica.storeBase(path: path, text: snapshot.text, hash: snapshot.hash) })
         _synced = StateObject(wrappedValue: reader)
         _outbox = StateObject(wrappedValue: OutboxModel(queue: queue, replica: replica,
                                                        session: session,
                                                        noteBase: { path in await replica.noteBase(path: path) },
                                                        onUnauthorized: { [weak model] in model?.accessRevoked(for: connection) }))
-        _today = StateObject(wrappedValue: TodayModel(reader: reader))
-        _tasks = StateObject(wrappedValue: TasksModel(reader: reader))
+        let cacheTaskNotes: @MainActor ([String]) async -> Void = { paths in await reader.cacheTaskNotes(paths: paths) }
+        _today = StateObject(wrappedValue: TodayModel(reader: reader, cacheTaskNotes: cacheTaskNotes))
+        _tasks = StateObject(wrappedValue: TasksModel(reader: reader, cacheTaskNotes: cacheTaskNotes))
         _search = StateObject(wrappedValue: SearchModel(reader: reader))
     }
 
@@ -115,10 +119,10 @@ struct MainTabView: View {
         }
         .overlay(alignment: .bottom) {
             if let toast = outbox.toast {
-                ToastView(toast: toast)
+                ToastView(toast: toast, action: toast.action == nil ? nil : { outbox.performToastAction() })
                     .padding(.bottom, 64)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onTapGesture { outbox.dismissToast() }
+                    .onTapGesture { if toast.action == nil { outbox.dismissToast() } }
             }
         }
         .animation(.default, value: outbox.toast)
@@ -176,24 +180,53 @@ struct MainTabView: View {
                 Task { await model.checkConnection() }
                 Task { await kioLook.refresh() }
                 outbox.appBecameActive()
+                reload()
             }
+        }
+        // Mientras la app está abierta y el Mac no responde (o se ve una copia), se reintenta solo hasta recuperarlo.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await recoveryLoop()
         }
         // Cuando el Mac confirma un cambio, o vuelve la red tras enseñar una copia, se recarga lo que se ve.
         .onChange(of: outbox.appliedCount) { _, _ in reload() }
         .onChange(of: kio.revision) { _, _ in reload() }
         .onChange(of: outbox.rowRefresh) { _, _ in reload() }
         .onChange(of: outbox.isOnline) { _, online in
-            if online, today.cachedAt != nil || tasks.cachedAt != nil || library.isOffline { reload() }
+            if online {
+                Task { await model.checkConnection() }
+                reload()
+            }
+        }
+    }
+
+    /// Si el Mac estaba apagado o dormido, se reintenta con espera creciente y, en cuanto vuelve, se recarga lo visible.
+    private func recoveryLoop() async {
+        var delay: Double = 2
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(delay))
+            if Task.isCancelled { return }
+            if model.health != .connected {
+                await model.checkConnection()
+                if model.health == .connected { reload() }
+                delay = model.health == .connected ? 5 : min(delay * 1.5, 15)
+            } else if today.cachedAt != nil || tasks.cachedAt != nil || library.isOffline {
+                reload()
+                delay = min(delay * 1.5, 30)
+            } else {
+                delay = min(delay * 1.5, 30)
+            }
         }
     }
 
     private func reload() {
+        workspace.refreshSignal += 1
         if workspace.selection == .notes, workspace.notesNav.path.isEmpty {
             Task { await library.refresh(workspace.librarySection) }
         }
         Task {
-            if today.output != nil { await today.load() }
-            if tasks.open != nil { await tasks.load() }
+            if today.output != nil || today.error != nil { await today.load() }
+            if tasks.open != nil || tasks.error != nil { await tasks.load() }
             outbox.rowsRepainted()
         }
     }

@@ -61,19 +61,27 @@ struct TaskCheckbox: View {
     }
 }
 
-/// Confirmación breve en la parte baja de la pantalla.
+/// Confirmación breve en la parte baja de la pantalla. Si trae acción (p. ej. «Deshacer»), se muestra como botón.
 struct ToastView: View {
     let toast: OutboxModel.Toast
+    var action: (() -> Void)?
 
     var body: some View {
-        Label(toast.text, systemImage: toast.isProblem ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(toast.isProblem ? Color.orange.opacity(0.6) : Color.green.opacity(0.4)))
-            .padding(.horizontal, 16)
-            .accessibilityElement(children: .combine)
-            .onAppear { UIAccessibility.post(notification: .announcement, argument: toast.text) }
+        HStack(spacing: 12) {
+            Label(toast.text, systemImage: toast.isProblem ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.subheadline.weight(.medium))
+            if let title = toast.actionTitle, let action {
+                Button(title, action: action)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(toast.isProblem ? Color.orange.opacity(0.6) : Color.green.opacity(0.4)))
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .contain)
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: toast.text + (toast.actionTitle.map { ", \($0)" } ?? "")) }
     }
 }

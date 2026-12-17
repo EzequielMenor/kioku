@@ -11,7 +11,7 @@ final class FakeChangeTransport: ChangeTransport, @unchecked Sendable {
     private var _maxActive = 0
 
     var captureHandler: @Sendable (String, String) async throws -> Void = { _, _ in }
-    var fetchHandler: @Sendable (String) async throws -> NoteSnapshot = { _ in throw ChangeFailure.retryLater }
+    var fetchHandler: @Sendable (String) async throws -> NoteSnapshot = { _ in NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA) }
     var sendHandler: @Sendable (MobileOperationBody) async throws -> ChangeOutcome = { _ in throw ChangeFailure.retryLater }
 
     var captures: [(text: String, opId: String)] { lock.withLock { _captures } }
@@ -129,6 +129,7 @@ final class ChangeQueueTests: XCTestCase {
 
         let first = await queue.flush()
         XCTAssertTrue(first.stopped)
+        let fetchesBefore = transport.fetches.count
         transport.sendHandler = okTask()
         // Aunque la app se reinicie, el cuerpo congelado es el mismo.
         let restarted = makeQueue()
@@ -138,7 +139,7 @@ final class ChangeQueueTests: XCTestCase {
         XCTAssertEqual(transport.operations.count, 2)
         XCTAssertEqual(transport.operations[0], transport.operations[1])
         XCTAssertEqual(transport.operations[0].opId, change.opId)
-        XCTAssertTrue(transport.fetches.isEmpty, "la nota no se vuelve a leer: el cuerpo parte de la copia local y queda congelado")
+        XCTAssertEqual(transport.fetches.count, fetchesBefore, "reintentar no vuelve a leer la nota: el cuerpo congelado se reenvía tal cual")
         XCTAssertEqual(try KiokuClientEncoding.encode(transport.operations[0]), try KiokuClientEncoding.encode(transport.operations[1]), "los mismos bytes")
         XCTAssertEqual(transport.operations[0].baseHash, Fixture.hashA)
         XCTAssertEqual(transport.operations[0].kind, "task")
@@ -181,7 +182,7 @@ final class ChangeQueueTests: XCTestCase {
 
         let report = await queue.flush()
         XCTAssertEqual(report.applied, 2)
-        XCTAssertTrue(transport.fetches.isEmpty, "el segundo cambio parte de lo que devolvió el Mac, no de otra lectura")
+        XCTAssertEqual(transport.fetches, [Fixture.path, Fixture.path], "la casilla lee la nota antes de encolar y antes de enviar")
         let next = transport.operations[1]
         XCTAssertEqual(next.baseHash, Fixture.hashB)
         XCTAssertEqual(next.status, "todo")
@@ -205,7 +206,8 @@ final class ChangeQueueTests: XCTestCase {
         XCTAssertEqual(report.applied, 1)
         let changes = await queue.snapshot().changes
         XCTAssertEqual(changes.map(\.state), [.conflict, .pending, .applied])
-        XCTAssertEqual(transport.operations.count, 2, "el cambio que esperaba detrás del conflicto no se envía")
+        // La casilla en conflicto se resolvió sola una vez; al seguir en conflicto, quedó parada. El cambio que esperaba detrás no se envía.
+        XCTAssertEqual(transport.operations.map(\.path), [Fixture.path, Fixture.path, "Tareas/Otra.md"])
     }
 
     func testChangeAfterAConflictIsAFreshChange() async throws {
@@ -275,7 +277,9 @@ final class ChangeQueueTests: XCTestCase {
         try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .todo, base: Fixture.baseA)
         transport.sendHandler = { body in .conflict(ChangeReceipt(path: body.path, hash: Fixture.hashC, text: nil)) }
         _ = await queue.flush()
-        let removed = try await queue.discardBlockedChain(containing: first.opId)
+        let snapshot = await queue.snapshot().changes
+        let blocking = try XCTUnwrap(snapshot.first).opId
+        let removed = try await queue.discardBlockedChain(containing: blocking)
         XCTAssertEqual(removed, 2)
         let remaining = await queue.snapshot().changes
         XCTAssertTrue(remaining.isEmpty)
@@ -296,7 +300,7 @@ final class ChangeQueueTests: XCTestCase {
             XCTAssertEqual(ChangeChain.blocked(containing: item.opId, in: all)?.map(\.opId), [a.opId, b.opId, c.opId], "desde cualquier elemento se sale de la cadena")
         }
 
-        let fresh = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .todo, base: Fixture.baseA)
+        let fresh = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
         XCTAssertNil(fresh.predecessor, "detrás de una cadena parada no se encadena: esperaría para siempre")
 
         let removed = try await queue.discardBlockedChain(containing: c.opId)   // desde el último
@@ -323,19 +327,22 @@ final class ChangeQueueTests: XCTestCase {
 
     // MARK: base del cambio (punto 6)
 
-    func testBodyIsMaterializedFromTheLocalCopyAtEnqueueTimeAndTheNoteIsNeverReread() async throws {
+    func testTaskBodyIsRebasedOnTheFreshMacVersionBeforeSending() async throws {
         let queue = makeQueue()
         let local = NoteBase(text: "---\ntype: task\nstatus: todo\n---\nlo que veía el usuario\n", hash: Fixture.hashA)
         let queued = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: local)
         XCTAssertEqual(queued.text, "---\ntype: task\nstatus: done\n---\nlo que veía el usuario\n")
         XCTAssertEqual(queued.baseHash, Fixture.hashA)
-        // El Mac cambió la nota mientras tanto: no se lee, se manda lo que vio el usuario y el servidor decide si hay conflicto.
-        transport.fetchHandler = { _ in NoteSnapshot(text: "---\ntype: task\nstatus: todo\n---\ncambiada en el Mac\n", hash: Fixture.hashC) }
+        // El Mac cambió la nota mientras tanto: antes de enviar se relee y el cambio se aplica sobre la versión nueva (sin conflicto).
+        let changed = "---\ntype: task\nstatus: todo\n---\ncambiada en el Mac\n"
+        transport.fetchHandler = { _ in NoteSnapshot(text: changed, hash: Fixture.hashC) }
         transport.sendHandler = okTask()
-        _ = await queue.flush()
-        XCTAssertTrue(transport.fetches.isEmpty)
-        XCTAssertEqual(transport.operations.first?.baseHash, Fixture.hashA)
-        XCTAssertEqual(transport.operations.first?.text, queued.text)
+        let report = await queue.flush()
+        XCTAssertEqual(report.applied, 1)
+        XCTAssertEqual(report.conflicts, 0)
+        XCTAssertEqual(transport.fetches, [Fixture.path, Fixture.path])
+        XCTAssertEqual(transport.operations.first?.baseHash, Fixture.hashC)
+        XCTAssertEqual(transport.operations.first?.text, "---\ntype: task\nstatus: done\n---\ncambiada en el Mac\n")
     }
 
     func testWithoutALocalCopyTheNoteIsReadFromTheMacWhenOnline() async throws {
@@ -347,7 +354,8 @@ final class ChangeQueueTests: XCTestCase {
     }
 
     func testWithoutALocalCopyAndOfflineTheChangeIsNotQueuedLikeTheWeb() async throws {
-        let queue = makeQueue()   // fetchHandler lanza retryLater
+        let queue = makeQueue()
+        transport.fetchHandler = { _ in throw ChangeFailure.retryLater }
         do { _ = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done); XCTFail("sin base no se puede") } catch {
             XCTAssertEqual(error as? ChangeQueue.QueueError, .noBase)
         }
@@ -361,10 +369,16 @@ final class ChangeQueueTests: XCTestCase {
 
     func testNextChangeStartsFromWhatTheMacLastReturnedForThatNoteWhenItIsNewerThanTheLocalCopy() async throws {
         let queue = makeQueue()
+        let log = transport!
+        transport.fetchHandler = { _ in
+            log.operations.isEmpty
+                ? NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA)
+                : NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashB)
+        }
         try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
         transport.sendHandler = okTask(hash: Fixture.hashB, text: Fixture.doneNote)
         _ = await queue.flush()
-        // La réplica local sigue con la copia antigua (hash A): la base buena es lo que devolvió el Mac al aplicar.
+        // La réplica local sigue con la copia antigua (hash A): la base buena es la versión nueva del Mac.
         let again = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .todo, base: Fixture.baseA)
         XCTAssertNil(again.predecessor)
         XCTAssertEqual(again.baseHash, Fixture.hashB)
@@ -388,8 +402,14 @@ final class ChangeQueueTests: XCTestCase {
         try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
         try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .todo, base: Fixture.baseA)
         // El recibo del primero no trae texto y, al pedir la nota, ya no tiene el hash que devolvió el Mac: alguien la cambió.
-        transport.sendHandler = okTask(hash: Fixture.hashB, text: nil)
-        transport.fetchHandler = { _ in NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashC) }
+        nonisolated(unsafe) var firstSent = false
+        transport.sendHandler = { body in
+            firstSent = true
+            return .applied(ChangeReceipt(path: body.path, hash: Fixture.hashB, text: nil))
+        }
+        transport.fetchHandler = { _ in
+            firstSent ? NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashC) : NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA)
+        }
         let report = await queue.flush()
         XCTAssertEqual(report.applied, 1)
         XCTAssertEqual(report.stale, 1)
@@ -401,6 +421,7 @@ final class ChangeQueueTests: XCTestCase {
         XCTAssertTrue(changes[1].isUnsent, "cuenta como «sin enviar»")
         XCTAssertEqual(ChangeChain.blocked(containing: changes[1].opId, in: changes)?.map(\.opId), [changes[1].opId], "bloquea la cadena como un error")
         // Un cambio nuevo ya no se encadena detrás y el parado se puede descartar.
+        firstSent = false
         let fresh = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
         XCTAssertNil(fresh.predecessor)
         try await queue.discard(changes[1].opId)
@@ -413,10 +434,17 @@ final class ChangeQueueTests: XCTestCase {
         let queue = makeQueue()
         try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
         try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .todo, base: Fixture.baseA)
-        transport.sendHandler = okTask(hash: Fixture.hashB, text: nil)
-        transport.fetchHandler = { _ in NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashB) }
+        nonisolated(unsafe) var firstSent = false
+        transport.sendHandler = { body in
+            firstSent = true
+            return .applied(ChangeReceipt(path: body.path, hash: Fixture.hashB, text: nil))
+        }
+        transport.fetchHandler = { _ in
+            firstSent ? NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashB) : NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA)
+        }
         let report = await queue.flush()
         XCTAssertEqual(report.applied, 2)
+        XCTAssertEqual(transport.operations.count, 2)
         XCTAssertEqual(transport.operations[1].baseHash, Fixture.hashB)
     }
 
@@ -557,6 +585,7 @@ final class ChangeQueueTests: XCTestCase {
         transport.captureHandler = { _, _ in throw ChangeFailure.retryLater }
         _ = await queue.flush()
         let sent = transport.operations[0]
+        let fetchesBeforeRestart = transport.fetches.count
 
         // Reinicio: la nota cambió en el Mac y la copia local también, pero el cuerpo congelado no se vuelve a calcular ni a leer.
         transport.fetchHandler = { _ in NoteSnapshot(text: "---\ntype: task\nstatus: todo\n---\notro cuerpo\n", hash: Fixture.hashC) }
@@ -566,7 +595,7 @@ final class ChangeQueueTests: XCTestCase {
         _ = await restarted.flush()
         XCTAssertEqual(transport.operations.count, 2)
         XCTAssertEqual(try KiokuClientEncoding.encode(transport.operations[1]), try KiokuClientEncoding.encode(sent))
-        XCTAssertTrue(transport.fetches.isEmpty)
+        XCTAssertEqual(transport.fetches.count, fetchesBeforeRestart, "tras reiniciar no se relee la nota: el cuerpo congelado es el mismo")
     }
 
     // MARK: la época también detiene el transporte (punto 3)
@@ -641,6 +670,115 @@ final class ChangeQueueTests: XCTestCase {
             XCTAssertEqual(error as? ChangeQueue.QueueError, .storage)
         }
         XCTAssertTrue(transport.fetches.isEmpty)
+    }
+
+    // MARK: casilla de tarea: la versión nueva del Mac manda (conflicto automático)
+
+    /// Si la nota del Mac ya está en el estado pedido, no se encola nada ni se envía una operación.
+    func testTaskChangeAlreadyInTheDesiredStateIsNotQueued() async {
+        let queue = makeQueue()
+        transport.fetchHandler = { _ in NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashB) }
+        do {
+            _ = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
+            XCTFail("ya estaba hecha en el Mac")
+        } catch {
+            XCTAssertEqual(error as? ChangeQueue.QueueError, .alreadyInState)
+        }
+        let changes = await queue.snapshot().changes
+        XCTAssertTrue(changes.isEmpty)
+        XCTAssertTrue(transport.operations.isEmpty)
+    }
+
+    /// Sin red se encola sobre la copia local; al volver la red, si el Mac cambió la nota, el cambio se aplica sobre la versión nueva.
+    func testOfflineTaskChangeIsRebasedOnTheFreshMacNoteBeforeSending() async throws {
+        let queue = makeQueue()
+        transport.fetchHandler = { _ in throw ChangeFailure.retryLater }
+        let queued = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
+        XCTAssertEqual(queued.baseHash, Fixture.hashA)
+        XCTAssertEqual(queued.verifiedBase, false)
+        XCTAssertNil(queued.predecessor)
+
+        let changed = "---\ntype: task\nstatus: todo\ntitle: Pagar\n---\nCuerpo nuevo en el Mac\n"
+        transport.fetchHandler = { _ in NoteSnapshot(text: changed, hash: Fixture.hashC) }
+        transport.sendHandler = { body in .applied(ChangeReceipt(path: body.path, hash: Fixture.hashB, text: Fixture.doneNote)) }
+        let report = await queue.flush()
+
+        XCTAssertEqual(report.applied, 1)
+        XCTAssertEqual(report.conflicts, 0, "una casilla nunca crea una copia de conflicto")
+        XCTAssertEqual(transport.operations.count, 1)
+        let operation = transport.operations[0]
+        XCTAssertEqual(operation.baseHash, Fixture.hashC, "parte de la versión nueva del Mac")
+        XCTAssertTrue(operation.text.contains("Cuerpo nuevo en el Mac"))
+        XCTAssertTrue(operation.text.contains("status: done"))
+    }
+
+    /// Si el Mac ya la marcó como hecha mientras el iPhone estaba sin red, al volver la red se resuelve sola y no se envía nada.
+    func testOfflineTaskChangeAlreadyDoneOnTheMacIsResolvedWithoutSending() async throws {
+        let queue = makeQueue()
+        transport.fetchHandler = { _ in throw ChangeFailure.retryLater }
+        _ = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
+        transport.fetchHandler = { _ in NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashC) }
+        transport.sendHandler = { _ in .conflict(ChangeReceipt(path: "Tareas/Pagar (conflicto móvil x).md", hash: Fixture.hashC, text: nil)) }
+        let report = await queue.flush()
+
+        XCTAssertEqual(report.applied, 1)
+        XCTAssertEqual(report.conflicts, 0)
+        XCTAssertTrue(transport.operations.isEmpty, "no se manda una operación que el Mac ya tenía")
+        let changes = await queue.snapshot().changes
+        XCTAssertEqual(changes.map(\.state), [.applied])
+        XCTAssertEqual(changes.first?.receipt?.hash, Fixture.hashC)
+    }
+
+    /// Un 409 inesperado de una casilla se resuelve releyendo la tarea: si ya está hecha, vale; si no, se aplica sobre la nota nueva.
+    func testATaskConflictResponseIsResolvedByRereadingTheTask() async throws {
+        nonisolated(unsafe) var fetches = 0
+        transport.fetchHandler = { _ in
+            fetches += 1
+            return fetches <= 2
+                ? NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA)
+                : NoteSnapshot(text: Fixture.doneNote, hash: Fixture.hashC)
+        }
+        let queue = makeQueue()
+        _ = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
+        transport.sendHandler = { _ in .conflict(ChangeReceipt(path: "Tareas/Pagar (conflicto móvil x).md", hash: Fixture.hashC, text: nil)) }
+        let report = await queue.flush()
+
+        XCTAssertEqual(report.applied, 1)
+        XCTAssertEqual(report.conflicts, 0)
+        XCTAssertEqual(transport.operations.count, 1)
+        let changes = await queue.snapshot().changes
+        XCTAssertEqual(changes.map(\.state), [.applied], "no queda un conflicto por una casilla")
+        XCTAssertEqual(changes.first?.receipt?.path, Fixture.path)
+        XCTAssertEqual(changes.first?.receipt?.hash, Fixture.hashC)
+    }
+
+    func testATaskConflictOnAChangedTaskIsReappliedOnTheFreshVersion() async throws {
+        nonisolated(unsafe) var sends = 0
+        let changed = "---\ntype: task\nstatus: todo\ntitle: Pagar\n---\nOtra cosa en el Mac\n"
+        nonisolated(unsafe) var conflictReturned = false
+        transport.fetchHandler = { _ in
+            conflictReturned ? NoteSnapshot(text: changed, hash: Fixture.hashC) : NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA)
+        }
+        transport.sendHandler = { body in
+            sends += 1
+            if sends == 1 {
+                conflictReturned = true
+                return .conflict(ChangeReceipt(path: "Tareas/Pagar (conflicto móvil x).md", hash: Fixture.hashC, text: nil))
+            }
+            return .applied(ChangeReceipt(path: body.path, hash: Fixture.hashB, text: Fixture.doneNote))
+        }
+        let queue = makeQueue()
+        _ = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .done, base: Fixture.baseA)
+        let report = await queue.flush()
+
+        XCTAssertEqual(report.applied, 1)
+        XCTAssertEqual(report.conflicts, 0)
+        XCTAssertEqual(transport.operations.count, 2)
+        XCTAssertEqual(transport.operations[1].baseHash, Fixture.hashC)
+        XCTAssertTrue(transport.operations[1].text.contains("Otra cosa en el Mac"))
+        XCTAssertTrue(transport.operations[1].text.contains("status: done"))
+        let changes = await queue.snapshot().changes
+        XCTAssertEqual(changes.map(\.state), [.applied])
     }
 
     // MARK: borrado en la cola

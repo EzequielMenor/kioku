@@ -47,6 +47,8 @@ actor ChangeQueue {
         case notDiscardable
         /// No hay copia local de la nota y no se pudo leer del Mac ahora.
         case noBase
+        /// La nota del Mac ya está en el estado pedido: no hay nada que cambiar.
+        case alreadyInState
         /// La nota no admite el cambio desde el iPhone (no es una tarea o su frontmatter no se puede editar con seguridad).
         case unsupported
         case unauthorized
@@ -66,6 +68,8 @@ actor ChangeQueue {
     private let transport: any ChangeTransport
     private let newID: @Sendable () -> String
     private let now: @Sendable () -> Date
+    /// Guarda en la réplica la versión del Mac que se acaba de leer (para que la próxima vez sin red parta de ella).
+    private let noteStore: (@Sendable (String, NoteSnapshot) async -> Void)?
 
     private var changes: [PendingChange] = []
     private var loaded = false
@@ -77,12 +81,14 @@ actor ChangeQueue {
 
     init(files: SecureFiles, transport: any ChangeTransport, session: SessionToken? = nil,
          newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
-         now: @escaping @Sendable () -> Date = { Date() }) {
+         now: @escaping @Sendable () -> Date = { Date() },
+         noteStore: (@Sendable (String, NoteSnapshot) async -> Void)? = nil) {
         self.files = files
         self.session = session
         self.transport = transport
         self.newID = newID
         self.now = now
+        self.noteStore = noteStore
     }
 
     // MARK: lectura
@@ -110,15 +116,20 @@ actor ChangeQueue {
     func enqueueTask(path: String, title: String, status: TaskState, base: NoteBase? = nil) async throws -> PendingChange {
         guard KiokuEndpoint.isValidNotePath(path) else { throw QueueError.invalid }
         try requireWritable()
-        var start = try await startingPoint(for: path, local: base)
+        var start = try await startingPoint(for: path, local: base, refresh: true)
         if start.predecessor == nil, let chained = chainablePredecessor(at: path), let text = chained.text, let hash = chained.baseHash {
-            start = (chained, text, hash) // mientras se leía la nota se encoló otro cambio de esta nota: se encadena detrás
+            // mientras se leía la nota se encoló otro cambio de esta nota: se encadena detrás
+            start = (chained, text, hash, live: false, verified: chained.verifiedBase == true)
+        }
+        // Una casilla sobre una nota que el Mac ya tiene en el estado pedido no encola nada ni crea copias de conflicto.
+        if start.live, start.predecessor == nil, TaskMaterializer.status(of: start.text) == status {
+            throw QueueError.alreadyInState
         }
         let text: String
         do { text = try TaskMaterializer.materialize(start.text, status: status) } catch { throw QueueError.unsupported }
         return try append(PendingChange(opId: newID(), kind: .task, createdAt: now(), path: path, title: title, status: status,
                                         text: text, baseHash: start.hash, predecessor: start.predecessor?.opId, attempted: false,
-                                        state: .pending, receipt: nil, failure: nil, updatedAt: now()))
+                                        state: .pending, receipt: nil, failure: nil, updatedAt: now(), verifiedBase: start.verified))
     }
 
     /// Encola mover una nota a la papelera. El servidor comprueba el `baseHash` y no crea copia de conflicto: si la nota cambió, falla y se reintenta a mano.
@@ -126,13 +137,22 @@ actor ChangeQueue {
     func enqueueDelete(path: String, title: String, base: NoteBase? = nil) async throws -> PendingChange {
         guard KiokuEndpoint.isValidNotePath(path) else { throw QueueError.invalid }
         try requireWritable()
-        var start = try await startingPoint(for: path, local: base)
-        if start.predecessor == nil, let chained = chainablePredecessor(at: path), let hash = chained.baseHash {
-            start = (chained, "", hash)
+        let start: Start
+        do {
+            var found = try await startingPoint(for: path, local: base, refresh: false)
+            if found.predecessor == nil, let chained = chainablePredecessor(at: path), let hash = chained.baseHash {
+                found = (chained, "", hash, live: false, verified: chained.verifiedBase == true)
+            }
+            start = found
+        } catch ChangeQueue.QueueError.noBase {
+            // Sin copia local y sin conexión: se encola igual y la versión del Mac se lee al reconectar, antes de borrar.
+            return try append(PendingChange(opId: newID(), kind: .delete, createdAt: now(), path: path, title: title, status: nil,
+                                            text: "", baseHash: nil, predecessor: nil, attempted: false,
+                                            state: .pending, receipt: nil, failure: nil, updatedAt: now(), verifiedBase: false))
         }
         return try append(PendingChange(opId: newID(), kind: .delete, createdAt: now(), path: path, title: title, status: nil,
                                         text: "", baseHash: start.hash, predecessor: start.predecessor?.opId, attempted: false,
-                                        state: .pending, receipt: nil, failure: nil, updatedAt: now()))
+                                        state: .pending, receipt: nil, failure: nil, updatedAt: now(), verifiedBase: start.verified))
     }
 
     /// La edición debe partir de la misma versión que estaba visible al abrir el editor.
@@ -181,8 +201,30 @@ actor ChangeQueue {
         return last
     }
 
-    private func startingPoint(for path: String, local: NoteBase?) async throws -> (predecessor: PendingChange?, text: String, hash: String) {
-        if let chained = chainablePredecessor(at: path), let text = chained.text, let hash = chained.baseHash { return (chained, text, hash) }
+    private typealias Start = (predecessor: PendingChange?, text: String, hash: String, live: Bool, verified: Bool)
+
+    /// Punto de partida de un cambio. Para una casilla (`refresh`) se lee primero la nota del Mac: si se puede, manda esa versión
+    /// (o se usa la copia local si es idéntica); si no hay conexión, se parte de la copia guardada. `live` dice si se leyó del Mac
+    /// ahora mismo y `verified` si la base es de fiar para no tener que releerla antes de enviar.
+    private func startingPoint(for path: String, local: NoteBase?, refresh: Bool) async throws -> Start {
+        if let chained = chainablePredecessor(at: path), let text = chained.text, let hash = chained.baseHash {
+            return (chained, text, hash, false, chained.verifiedBase == true)
+        }
+        if refresh {
+            guard live else { throw QueueError.storage }
+            do {
+                let note = try await transport.fetchNote(path: path)
+                await noteStore?(path, note)
+                if let local, local.hash == note.hash { return (nil, local.text, local.hash, true, true) }
+                return (nil, note.text, note.hash, true, true)
+            } catch ChangeFailure.unauthorized {
+                throw QueueError.unauthorized
+            } catch ChangeFailure.rejected(let message) {
+                throw QueueError.refused(message)
+            } catch {
+                // Sin conexión o el Mac no responde: se intenta con la copia local; si no hay, error `noBase`.
+            }
+        }
         var candidates: [NoteBase] = []
         if let local { candidates.append(local) }
         // Lo último que el Mac devolvió para esta nota tras un cambio de este iPhone puede ser más nuevo que la copia guardada.
@@ -190,11 +232,13 @@ actor ChangeQueue {
            let receipt = applied.receipt, let text = receipt.text {
             candidates.append(NoteBase(text: text, hash: receipt.hash, asOf: applied.updatedAt))
         }
-        if let best = candidates.max(by: { ($0.asOf ?? .distantPast) < ($1.asOf ?? .distantPast) }) { return (nil, best.text, best.hash) }
+        if let best = candidates.max(by: { ($0.asOf ?? .distantPast) < ($1.asOf ?? .distantPast) }) { return (nil, best.text, best.hash, false, false) }
+        if refresh { throw QueueError.noBase }
         guard live else { throw QueueError.storage }
         do {
             let note = try await transport.fetchNote(path: path)
-            return (nil, note.text, note.hash)
+            await noteStore?(path, note)
+            return (nil, note.text, note.hash, true, true)
         } catch ChangeFailure.unauthorized {
             throw QueueError.unauthorized
         } catch ChangeFailure.rejected(let message) {
@@ -235,8 +279,9 @@ actor ChangeQueue {
         report.runId = id
         ensureLoaded()
         if !loaded { report.storageFailed = true }
+        var conflictRecovery: [String: Int] = [:]
         while loaded, live, !Task.isCancelled, let next = nextSendable() {
-            if await send(next, report: &report) == nil { break }
+            if await send(next, report: &report, conflictRecovery: &conflictRecovery) == nil { break }
         }
         report.retired = !live
         flushTask = nil
@@ -256,13 +301,68 @@ actor ChangeQueue {
     private enum Diverged: Error { case note }
 
     /// Devuelve `nil` si hay que parar el envío.
-    private func send(_ stored: PendingChange, report: inout FlushReport) async -> Bool? {
+    private func send(_ stored: PendingChange, report: inout FlushReport, conflictRecovery: inout [String: Int]) async -> Bool? {
         guard live else { return nil }
         inFlight = stored.opId
         defer { inFlight = nil }
 
         var change = stored
         if !change.attempted {
+            // Un borrado encolado sin copia local (sin red) pide la versión del Mac antes de enviar el hash que exige el servidor.
+            if change.kind == .delete, change.predecessor == nil, !Self.isHash(change.baseHash ?? ""), let path = change.path {
+                do {
+                    let fresh = try await transport.fetchNote(path: path)
+                    guard live else { return nil }
+                    await noteStore?(path, fresh)
+                    change.baseHash = fresh.hash
+                    change.verifiedBase = true
+                } catch let failure as ChangeFailure {
+                    return handle(failure, for: change, report: &report)
+                } catch {
+                    report.stopped = true
+                    return nil
+                }
+            }
+            // Una casilla de tarea relee la nota del Mac antes de enviar: si ya está en el estado pedido no se envía nada; si no,
+            // el cambio se aplica sobre la versión nueva del Mac. Así nunca se manda una base vieja que cree una copia de conflicto.
+            if change.kind == .task, change.predecessor == nil, let path = change.path, let desired = change.status {
+                do {
+                    let fresh = try await transport.fetchNote(path: path)
+                    guard live else { return nil }
+                    await noteStore?(path, fresh)
+                    if TaskMaterializer.status(of: fresh.text) == desired {
+                        var applied = change
+                        applied.state = .applied
+                        applied.receipt = ChangeReceipt(path: path, hash: fresh.hash, text: fresh.text)
+                        applied.updatedAt = now()
+                        guard live else { return nil }
+                        replace(applied)
+                        compact()
+                        report.applied += 1
+                        do { try persist() } catch { report.storageFailed = true; return nil }
+                        return true
+                    }
+                    do { change.text = try TaskMaterializer.materialize(fresh.text, status: desired) }
+                    catch {
+                        var failed = change
+                        failed.state = .failed
+                        failed.failure = "Esa nota no se puede cambiar desde el iPhone."
+                        failed.updatedAt = now()
+                        guard live else { return nil }
+                        replace(failed)
+                        report.rejected += 1
+                        do { try persist() } catch { report.storageFailed = true; return nil }
+                        return true
+                    }
+                    change.baseHash = fresh.hash
+                    change.verifiedBase = true
+                } catch let failure as ChangeFailure {
+                    return handle(failure, for: change, report: &report)
+                } catch {
+                    report.stopped = true
+                    return nil
+                }
+            }
             let frozen: PendingChange
             do { frozen = try await freeze(change) }
             catch let failure as ChangeFailure { return handle(failure, for: change, report: &report) }
@@ -308,6 +408,58 @@ actor ChangeQueue {
                     change.receipt = receipt
                     report.applied += 1
                 case .conflict(let receipt):
+                    if change.kind == .task, let path = change.path, let desired = change.status,
+                       (conflictRecovery[path] ?? 0) < 1 {
+                        // Una casilla nunca se queda en conflicto: se relee la tarea del Mac y se decide sola.
+                        do {
+                            let fresh = try await transport.fetchNote(path: path)
+                            guard live else { return nil }
+                            await noteStore?(path, fresh)
+                            if TaskMaterializer.status(of: fresh.text) == desired {
+                                var applied = change
+                                applied.state = .applied
+                                applied.receipt = ChangeReceipt(path: path, hash: fresh.hash, text: fresh.text)
+                                applied.updatedAt = now()
+                                guard live else { return nil }
+                                replace(applied)
+                                compact()
+                                report.applied += 1
+                                do { try persist() } catch { report.storageFailed = true; return nil }
+                                return true
+                            }
+                            let text: String
+                            do { text = try TaskMaterializer.materialize(fresh.text, status: desired) }
+                            catch { return handle(.rejected("Esa nota no se puede cambiar desde el iPhone."), for: change, report: &report) }
+                            conflictRecovery[path] = (conflictRecovery[path] ?? 0) + 1
+                            let oldId = change.opId
+                            var rebased = PendingChange(opId: newID(), kind: .task, createdAt: now(), path: path, title: change.title, status: desired,
+                                                         text: text, baseHash: fresh.hash, predecessor: nil, attempted: false,
+                                                         state: .pending, receipt: nil, failure: nil, updatedAt: now(), verifiedBase: true)
+                            rebased.verifiedBase = true
+                            for index in changes.indices where changes[index].predecessor == oldId {
+                                changes[index].predecessor = rebased.opId
+                            }
+                            guard let index = changes.firstIndex(where: { $0.opId == oldId }) else { return nil }
+                            changes[index] = rebased
+                            guard live else { return nil }
+                            do { try persist() } catch { report.storageFailed = true; return nil }
+                            return true
+                        } catch let failure as ChangeFailure {
+                            switch failure {
+                            case .retryLater:
+                                report.stopped = true
+                                return nil
+                            case .unauthorized:
+                                report.unauthorized = true
+                                return nil
+                            case .rejected(let message):
+                                return handle(.rejected(message), for: change, report: &report)
+                            }
+                        } catch {
+                            report.stopped = true
+                            return nil
+                        }
+                    }
                     change.state = .conflict
                     change.receipt = ChangeReceipt(path: receipt.path, hash: receipt.hash, text: nil)
                     report.conflicts += 1
@@ -368,8 +520,14 @@ actor ChangeQueue {
                 canonical = note.text
             }
             frozen.baseHash = receipt.hash
-            if let canonical, let text = change.text {
-                frozen.text = TaskMaterializer.reconcile(text, acknowledgedBy: canonical, status: change.status ?? .done)
+            if let canonical {
+                if change.kind == .task, let desired = change.status {
+                    // La casilla enlazada parte de lo que el Mac guardó (no del cuerpo viejo del iPhone) y aplica su estado encima.
+                    do { frozen.text = try TaskMaterializer.materialize(canonical, status: desired) }
+                    catch { throw ChangeFailure.rejected("Esa nota no se puede cambiar desde el iPhone.") }
+                } else if let text = change.text {
+                    frozen.text = TaskMaterializer.reconcile(text, acknowledgedBy: canonical, status: change.status ?? .done)
+                }
             }
         }
         frozen.attempted = true

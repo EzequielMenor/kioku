@@ -15,11 +15,21 @@ final class TasksModel: ObservableObject {
 
     private let reader: any KiokuReader
     private let todayProvider: () -> String
+    /// Guarda en la réplica la nota de cada tarea visible para poder marcarla sin red aunque nunca se haya abierto.
+    private let cacheTaskNotes: (@MainActor ([String]) async -> Void)?
     private var generation = 0
 
-    init(reader: any KiokuReader, today: @escaping () -> String = { ISODay.today() }) {
+    init(reader: any KiokuReader, today: @escaping () -> String = { ISODay.today() },
+         cacheTaskNotes: (@MainActor ([String]) async -> Void)? = nil) {
         self.reader = reader
         self.todayProvider = today
+        if let cacheTaskNotes {
+            self.cacheTaskNotes = cacheTaskNotes
+        } else if let synced = reader as? SyncedReader {
+            self.cacheTaskNotes = { paths in await synced.cacheTaskNotes(paths: paths) }
+        } else {
+            self.cacheTaskNotes = nil
+        }
     }
 
     var today: String { todayProvider() }
@@ -66,6 +76,12 @@ final class TasksModel: ObservableObject {
             open = pending.value.items
             if let finished { completed = finished.value.items }
             cachedAt = pending.cachedAt ?? finished?.cachedAt
+            isLoading = false
+            if let cacheTaskNotes {
+                let paths = (open ?? []).map(\.path) + (showCompleted ? (completed ?? []).map(\.path) : [])
+                await cacheTaskNotes(paths)
+            }
+            return
         } catch {
             guard mine == generation else { return }
             self.error = KiokuError.displayable(error)

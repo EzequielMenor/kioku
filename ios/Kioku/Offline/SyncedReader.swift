@@ -16,12 +16,38 @@ final class SyncedReader: ObservableObject, KiokuReader {
 
     func recentNotes() async -> [NoteData] { await replica.recentNotes() }
 
+    /// Guarda en la réplica el texto y el hash de las notas de las tareas visibles (Tareas y Hoy) para poder marcarlas sin red
+    /// aunque nunca se hayan abierto. `/api/tasks` no trae el cuerpo ni el hash: se piden una vez con `GET /api/note`.
+    func cacheTaskNotes(paths: [String]) async {
+        guard !connection.isRetiring else { return }
+        var seen: Set<String> = []
+        let valid = paths.filter { path in
+            guard !seen.contains(path) else { return false }
+            seen.insert(path)
+            return KiokuEndpoint.isValidNotePath(path) && !KiokuEndpoint.isLegacyMemory(path)
+        }
+        let date = now()
+        // En tandas de 6: en local es casi instantáneo y con una red lenta no se queda minutos cargando la lista.
+        for start in stride(from: 0, to: valid.count, by: 6) {
+            if connection.isRetiring { return }
+            let chunk = valid[start..<min(start + 6, valid.count)]
+            let tasks = chunk.map { path in
+                Task { @MainActor in
+                    guard let data = try? await connection.readData(.note(path: path)) else { return }
+                    if connection.isRetiring { return }
+                    await replica.storeTaskNote(path: path, body: data, at: date)
+                }
+            }
+            for task in tasks { await task.value }
+        }
+    }
+
     func read<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> T {
         try await readSnapshot(endpoint, as: type).value
     }
 
     func readSnapshot<T: Decodable>(_ endpoint: KiokuEndpoint, as type: T.Type) async throws -> ReadSnapshot<T> {
-        let key = endpoint.replicaKey
+        let key = ReplicaStore.replicaKey(for: endpoint)
         do {
             let data = try await connection.readData(endpoint)
             guard let value = try? JSONDecoder().decode(T.self, from: data) else { throw KiokuError.badResponse }

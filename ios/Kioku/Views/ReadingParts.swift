@@ -119,6 +119,14 @@ struct ItemRef: Identifiable, Hashable {
 
         var label: String { NoteTypeLabel.text(rawValue) ?? "Sin clasificar" }
 
+        /// Las notas se abren con un toque; tareas, eventos y bases conservan su ficha con opciones.
+        var opensNoteDirectly: Bool {
+            switch self {
+            case .note, .resource, .journal, .capture, .project: return true
+            case .task, .event, .block, .database, .area, .unknown: return false
+            }
+        }
+
         var symbol: String {
             switch self {
             case .note: "doc.text"
@@ -200,12 +208,13 @@ struct ItemSheet: View {
             .navigationTitle(item.kind.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { dismiss() } } }
-        }
-        .confirmationDialog("¿Mover «\(item.title)» a la papelera?", isPresented: $confirmTrash, titleVisibility: .visible) {
-            Button("Mover a la papelera", role: .destructive) { trashItem() }
-            Button("Cancelar", role: .cancel) {}
-        } message: {
-            Text("Va a la papelera de Kioku; podrás recuperarla desde el Mac.")
+            // Con alert se ven siempre las dos opciones (en iOS 26 el diálogo de confirmación ocultaba «Cancelar»).
+            .alert("¿Mover «\(item.title)» a la papelera?", isPresented: $confirmTrash) {
+                Button("Mover a la papelera", role: .destructive) { trashItem() }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text("Va a la papelera de Kioku; podrás recuperarla desde el Mac.")
+            }
         }
         .privacyShield()
     }
@@ -227,10 +236,12 @@ struct ItemSheet: View {
     }
 }
 
-/// Fila de lista que abre la ficha de su elemento en vez de saltar a la nota.
+/// Fila de lista: las notas abren la nota con un toque; tareas, eventos y bases abren su ficha con opciones.
 struct ItemRow<Content: View>: View {
     let item: ItemRef
     let content: Content
+    @EnvironmentObject private var navigator: NoteNavigator
+    @EnvironmentObject private var outbox: OutboxModel
     @State private var isPresented = false
 
     init(item: ItemRef, @ViewBuilder content: () -> Content) {
@@ -239,20 +250,32 @@ struct ItemRow<Content: View>: View {
     }
 
     var body: some View {
-        Button { isPresented = true } label: {
-            HStack(spacing: 8) {
-                content
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+        Group {
+            if outbox.pendingDeletePaths.contains(item.path) {
+                EmptyView()
+            } else if item.kind.opensNoteDirectly {
+                Button { navigator.open(item.path) } label: { row }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Abre la nota")
+            } else {
+                Button { isPresented = true } label: { row }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Abre las opciones de \(item.kind.label.lowercased())")
+                    .sheet(isPresented: $isPresented) { ItemSheet(item: item) }
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityHint("Abre las opciones de \(item.kind.label.lowercased())")
-        .sheet(isPresented: $isPresented) { ItemSheet(item: item) }
+    }
+
+    private var row: some View {
+        HStack(spacing: 8) {
+            content
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
     }
 }
 

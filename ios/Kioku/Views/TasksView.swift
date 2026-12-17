@@ -4,7 +4,6 @@ struct TasksView: View {
     @ObservedObject var model: TasksModel
     @EnvironmentObject private var outbox: OutboxModel
     @EnvironmentObject private var workspace: WorkspaceRouter
-    @Environment(\.scenePhase) private var scenePhase
     @State private var searchPresented = false
 
     var body: some View {
@@ -30,9 +29,6 @@ struct TasksView: View {
             }
         }
         .task { if model.open == nil { await model.load() } }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active, model.open != nil { Task { await model.load() } }
-        }
     }
 
     private var captureButton: some View {
@@ -40,7 +36,10 @@ struct TasksView: View {
     }
 
     private var list: some View {
-        let groups = model.groups(overrides: outbox.statusOverrides())
+        let deleted = outbox.pendingDeletePaths
+        let groups = model.groups(overrides: outbox.statusOverrides()).map { group in
+            TaskGroup(kind: group.kind, tasks: group.tasks.filter { !deleted.contains($0.path) })
+        }.filter { !$0.tasks.isEmpty }
         let today = model.today
         let unsent = outbox.pendingTaskPaths
         return List {

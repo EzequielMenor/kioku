@@ -5,6 +5,7 @@ struct SearchView: View {
     @ObservedObject var library: LibraryModel
     let openDatabases: () -> Void
     @EnvironmentObject private var workspace: WorkspaceRouter
+    @EnvironmentObject private var outbox: OutboxModel
     @State private var searchPresented = false
     private var section: LibraryModel.Section { library.isOffline ? .onIPhone : workspace.librarySection }
     private var localBrowsing: Bool { section == .onIPhone }
@@ -102,11 +103,18 @@ struct SearchView: View {
         } else {
             List {
                 if let error = model.error { Section { LoadFailureView(error: error) { model.searchNow() } } }
-                Section("Resultados en tus notas") {
-                    ForEach(model.results) { hit in
-                        ItemRow(item: ItemRef(path: hit.path, title: hit.title, kind: ItemRef.Kind(type: hit.type))) {
+                Section {
+                    ForEach(model.results.filter { !outbox.pendingDeletePaths.contains($0.path) }) { hit in
+                        ItemRow(item: ItemRef(path: hit.path, title: hit.title, kind: kind(for: hit.type))) {
                             SearchRow(hit: hit)
                         }
+                    }
+                } header: {
+                    Text("Resultados en tus notas")
+                } footer: {
+                    if model.hasMore {
+                        Text(SearchModel.limitNotice)
+                            .accessibilityLabel(SearchModel.limitNotice)
                     }
                 }
                 .listRowBackground(Color.kiokuPage)
@@ -160,15 +168,21 @@ struct SearchView: View {
         }
     }
 
+    private var visibleCopies: [NoteData] {
+        library.filteredDeviceNotes.filter { !outbox.pendingDeletePaths.contains($0.path) }
+    }
+
     private var deviceCopies: some View {
         Section {
-            if library.filteredDeviceNotes.isEmpty, !library.isLoading {
-                emptyState(library.deviceNotes.isEmpty ? "Aún no hay copias en este iPhone" : "No hay copias que coincidan",
+            let copies = visibleCopies
+            if copies.isEmpty, !library.isLoading {
+                emptyState(library.deviceNotes.allSatisfy { outbox.pendingDeletePaths.contains($0.path) }
+                               ? "Aún no hay copias en este iPhone" : "No hay copias que coincidan",
                            systemImage: "iphone")
             } else {
-                ForEach(library.filteredDeviceNotes, id: \.path) { note in
+                ForEach(copies, id: \.path) { note in
                     ItemRow(item: ItemRef(path: note.path, title: localTitle(for: note),
-                                          kind: ItemRef.Kind(type: note.info?.type), detail: note.path)) {
+                                          kind: kind(for: note.info?.type), detail: note.path)) {
                         LibraryRow(title: localTitle(for: note), detail: note.path, type: note.info?.type)
                     }
                 }
@@ -183,12 +197,17 @@ struct SearchView: View {
 
     @ViewBuilder
     private func noteRows(_ notes: [LibraryNote]) -> some View {
-        ForEach(notes) { note in
-            ItemRow(item: ItemRef(path: note.path, title: note.title, kind: ItemRef.Kind(type: note.type),
+        ForEach(notes.filter { !outbox.pendingDeletePaths.contains($0.path) }) { note in
+            ItemRow(item: ItemRef(path: note.path, title: note.title, kind: kind(for: note.type),
                                   detail: note.excerpt)) {
                 LibraryRow(title: note.title, detail: note.excerpt ?? note.path, type: note.type)
             }
         }
+    }
+
+    /// Sin tipo explícito se trata como nota: se abre con un toque.
+    private func kind(for type: String?) -> ItemRef.Kind {
+        type.flatMap { ItemRef.Kind(rawValue: $0) } ?? .note
     }
 
     private func emptyState(_ text: String, systemImage: String) -> some View {

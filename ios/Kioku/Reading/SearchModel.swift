@@ -10,8 +10,12 @@ final class SearchModel: ObservableObject {
     @Published private(set) var error: KiokuError?
     /// Consulta de la que vienen `results` (para decir «sin resultados para…» solo cuando es cierto).
     @Published private(set) var answeredQuery: String?
+    /// El Mac tiene más resultados de los que se enseñan (se pide uno de más para saberlo).
+    @Published private(set) var hasMore = false
 
     static let limit = 30
+    /// Aviso cuando la lista se corta en «limit» resultados.
+    static var limitNotice: String { "Mostrando \(limit); afina la búsqueda" }
 
     private let reader: any KiokuReader
     private let debounce: Duration
@@ -30,7 +34,7 @@ final class SearchModel: ObservableObject {
         generation += 1
         let text = trimmedQuery
         guard !text.isEmpty else {
-            results = []; answeredQuery = nil; error = nil; isSearching = false
+            results = []; answeredQuery = nil; error = nil; isSearching = false; hasMore = false
             return
         }
         isSearching = true
@@ -57,14 +61,42 @@ final class SearchModel: ObservableObject {
     private func run(_ text: String, generation mine: Int) async {
         guard mine == generation, !Task.isCancelled else { return }
         do {
-            let hits = try await reader.read(.search(query: text, limit: Self.limit), as: LossyList<SearchHit>.self).items
+            let hits = try await reader.read(.search(query: text, limit: Self.limit + 1), as: LossyList<SearchHit>.self).items
             guard mine == generation else { return }
-            results = hits.filter { LibraryModel.isLibraryNote(path: $0.path, type: $0.type) }
+            let cleaned = hits.filter { LibraryModel.isLibraryNote(path: $0.path, type: $0.type) }.map { hit in
+                SearchHit(path: hit.path, title: hit.title, type: hit.type, snippet: hit.snippet.map(Self.plainSnippet))
+            }
+            results = Array(cleaned.prefix(Self.limit))
+            hasMore = cleaned.count > Self.limit
             answeredQuery = text
         } catch {
             guard mine == generation else { return }
             self.error = KiokuError.displayable(error)
+            hasMore = false
         }
         if mine == generation { isSearching = false }
+    }
+
+    /// Quita los símbolos de Markdown de un fragmento de búsqueda (encabezados, listas, negritas, wikienlaces…),
+    /// conservando las «» que marcan lo encontrado.
+    static func plainSnippet(_ text: String) -> String {
+        var result = text
+        let rules: [(String, String)] = [
+            (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"),
+            (#"\[\[([^\]|]+)\|([^\]]+)\]\]"#, "$2"),
+            (#"\[\[([^\]]+)\]\]"#, "$1"),
+            (#"\[([^\]]+)\]\([^)]*\)"#, "$1"),
+        ]
+        for (pattern, replacement) in rules {
+            result = result.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        result = result.replacingOccurrences(of: "`", with: "")
+        for marker in ["**", "__", "~~", "*", "_"] {
+            result = result.replacingOccurrences(of: marker, with: "")
+        }
+        result = result.replacingOccurrences(of: #"(?m)^\s{0,3}(?:#{1,6}\s+|>\s?|[-+]\s+|\d+[.)]\s+)"#, with: "", options: .regularExpression)
+        result = result.replacingOccurrences(of: "\n", with: " ")
+        result = result.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
