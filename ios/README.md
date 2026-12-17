@@ -37,6 +37,8 @@ El editor lleva al pie, pegada al teclado, una barra de atajos: título (cicla `
 
 **Enlaces e imágenes en las notas.** Los enlaces externos solo se abren si son `http` o `https` (sin usuario ni contraseña en la URL); cualquier otro esquema (`javascript:`, `file:`, `data:`, `tel:`, `mailto:`, esquemas de otras apps…) se descarta y solo queda el texto. Los `[[wikilinks]]` y los enlaces relativos a un `.md` abren la nota enlazada dentro de la app. No se carga ninguna imagen ni recurso remoto: una imagen aparece como «[Imagen: texto alternativo]».
 
+**El Kio de las pantallas (única excepción).** Kio se ve como lo elegiste en el escritorio (diseño, y forma y color del Clásico, en 3D y algo animado): la app lee `GET /api/kio-look` (solo lectura) y pinta la página estática `https://<tu Mac>.ts.net/kio-float.html` en un `WKWebView` transparente. Es lo único remoto que carga la app: solo esa página del Mac emparejado (cualquier otra navegación se cancela), sin credencial ni cookies (almacén no persistente), sin toques y solo mientras la app está activa. Los valores que llegan se validan antes de pasarlos a la página. Si no hay conexión o no carga, se ve el sello de siempre.
+
 ## Guardar y sincronizar
 
 - **Lectura sin conexión.** Cada lectura en vivo de Hoy, Tareas y las notas guarda la última respuesta (hasta 30 notas abiertas). Si el Mac no responde, se muestra esa copia con su hora. La búsqueda global, la resolución de enlaces sin destino conocido, Agenda y Bases requieren conexión.

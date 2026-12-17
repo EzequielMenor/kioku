@@ -50,6 +50,7 @@ struct MainTabView: View {
     private typealias Tab = WorkspaceRouter.Tab
     @StateObject private var workspace: WorkspaceRouter
     @StateObject private var kio: KioModel
+    @StateObject private var kioLook: KioLookModel
     @StateObject private var library: LibraryModel
     @StateObject private var synced: SyncedReader
     @StateObject private var outbox: OutboxModel
@@ -72,6 +73,7 @@ struct MainTabView: View {
         let assistant = KioModel(connection: model)
         _workspace = StateObject(wrappedValue: WorkspaceRouter(kio: assistant))
         _kio = StateObject(wrappedValue: assistant)
+        _kioLook = StateObject(wrappedValue: KioLookModel(connection: model, origin: connection.origin))
         _library = StateObject(wrappedValue: LibraryModel(reader: reader))
         let session = model.sessionToken
         let queue = ChangeQueue(files: files, transport: model.makeChangeTransport(for: connection), session: session)
@@ -154,6 +156,8 @@ struct MainTabView: View {
         }
         .environmentObject(outbox)
         .environmentObject(workspace)
+        .environment(\.kioLook, kioLook)
+        .task { await kioLook.refresh() }
         // La comprobación de la conexión vive aquí, no en Ajustes: así un acceso retirado se detecta aunque no abras esa pestaña.
         .task { await model.checkConnection() }
         .task { await outbox.start() }
@@ -167,6 +171,7 @@ struct MainTabView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await model.checkConnection() }
+                Task { await kioLook.refresh() }
                 outbox.appBecameActive()
             }
         }

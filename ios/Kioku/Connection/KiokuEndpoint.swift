@@ -8,6 +8,8 @@ enum KiokuEndpoint: Equatable {
     case calendar(from: String, to: String)
     case database(path: String, view: String?)
     case assistantStatus, assistantEngine, assistantActions, assistantConversations
+    /// Cómo dibuja el Mac a Kio (diseño, forma y color elegidos en el escritorio). Solo lectura.
+    case kioLook
     case assistantConversation(id: String)
     case tasks(statuses: [TaskStatus])
     case search(query: String, limit: Int)
@@ -53,6 +55,7 @@ enum KiokuEndpoint: Equatable {
                 }
                 items.append(("view", view))
             }
+        case .kioLook: components.path = "/api/kio-look"
         case .assistantStatus: components.path = "/api/assistant/status"
         case .assistantEngine: components.path = "/api/assistant/engine"
         case .assistantActions: components.path = "/api/assistant/actions"

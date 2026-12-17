@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 /// Tinta y papel: los colores de Kioku en el Mac, adaptados al contraste de iOS.
 extension Color {
@@ -16,8 +17,138 @@ extension Color {
     }
 }
 
-/// Sello en reposo de companion/character.json. Solo parpadea mientras está visible.
+/// El Kio de Mac que hay que dibujar, si se conoce (lo pone `MainTabView`; sin él, antes de emparejar, se ve el sello).
+private struct KioLookKey: EnvironmentKey { static let defaultValue: KioLookModel? = nil }
+extension EnvironmentValues {
+    var kioLook: KioLookModel? {
+        get { self[KioLookKey.self] }
+        set { self[KioLookKey.self] = newValue }
+    }
+}
+
+/// Kio. Con el Mac emparejado se ve como se eligió en el escritorio (mismo diseño, forma y color, en 3D si es el
+/// Clásico) y algo animado; si aún no se sabe, no hay conexión o la página no carga, el sello en reposo de
+/// companion/character.json. Solo se anima mientras está visible. `state`: «idle», «thinking»…
 struct KioMark: View {
+    @Environment(\.kioLook) private var looks
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var webReady = false
+    var state = "idle"
+
+    var body: some View {
+        ZStack {
+            SealMark().opacity(webReady ? 0 : 1)
+            if phase == .active, let looks, let look = looks.look, let url = looks.pageURL {
+                KioWebFace(url: url, look: look, state: state, animated: !reduceMotion && look.animation, ready: $webReady)
+            }
+        }
+        .accessibilityHidden(true)
+        .onChange(of: phase) { _, now in if now != .active { webReady = false } }
+        .onChange(of: looks?.look) { _, _ in webReady = false }
+    }
+}
+
+/// La página de Kio dentro de un WKWebView transparente: solo ve esa página del Mac emparejado, no recibe toques y no
+/// guarda nada. Hasta que está pintada, `ready` sigue en falso y se ve el sello.
+private struct KioWebFace: UIViewRepresentable {
+    let url: URL
+    let look: KioLook
+    let state: String
+    let animated: Bool
+    @Binding var ready: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(WeakHandler(context.coordinator), name: "kioFloat")
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.isOpaque = false
+        web.backgroundColor = .clear
+        web.scrollView.backgroundColor = .clear
+        web.scrollView.isScrollEnabled = false
+        web.isUserInteractionEnabled = false
+        web.navigationDelegate = context.coordinator
+        context.coordinator.web = web
+        web.load(URLRequest(url: url))
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) {
+        context.coordinator.onReady = { ready = true }
+        context.coordinator.apply(look: look, state: state, animated: animated, theme: scheme == .dark ? "dark" : "light")
+    }
+
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        web.stopLoading()
+        web.configuration.userContentController.removeScriptMessageHandler(forName: "kioFloat")
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        let url: URL
+        weak var web: WKWebView?
+        var onReady: () -> Void = {}
+        private var pageReady = false
+        private var look: KioLook?
+        private var state = "idle"
+        private var animated = true
+        private var theme = "dark"
+        private var sent: String?
+        private var announced = false
+
+        init(url: URL) { self.url = url }
+
+        func apply(look: KioLook, state: String, animated: Bool, theme: String) {
+            self.look = look; self.state = state; self.animated = animated; self.theme = theme
+            push()
+        }
+
+        private func js(_ object: Any) -> String {
+            guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed]), let text = String(data: data, encoding: .utf8) else { return "null" }
+            return text
+        }
+
+        private func push() {
+            guard pageReady, let look, let web else { return }
+            let key = "\(look.appearance)|\(look.furShape)|\(look.furColor)|\(animated)|\(theme)|\(state)"
+            guard key != sent else { return }
+            sent = key
+            let config: [String: Any] = ["appearance": look.appearance, "animation": animated, "shape": look.furShape, "color": look.furColor, "theme": theme]
+            web.evaluateJavaScript("window.kioFloat.configure(\(js(config))); window.kioFloat.set(\(js(state)), null)", completionHandler: nil)
+            if !announced {
+                announced = true
+                // Un momento para que cargue su imagen o su 3D antes de retirar el sello.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.onReady() }
+            }
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any], body["ready"] as? Bool == true else { return }
+            pageReady = true
+            push()
+        }
+
+        // Solo esa página: nada más se abre aquí.
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            let target = action.request.url
+            decisionHandler(target?.scheme == "https" && target?.host == url.host && target?.path == url.path ? .allow : .cancel)
+        }
+    }
+}
+
+/// `WKUserContentController` retiene a su gestor: con uno débil no hay ciclo y la página se libera con su dueño.
+private final class WeakHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) { target?.userContentController(c, didReceive: message) }
+}
+
+/// Sello en reposo de companion/character.json. Solo parpadea mientras está visible.
+private struct SealMark: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @State private var blinking = false

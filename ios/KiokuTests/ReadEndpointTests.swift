@@ -89,11 +89,27 @@ final class ReadEndpointTests: XCTestCase {
         let database = try KiokuEndpoint.database(path: "Bases/A+B.md", view: "Hoy & mañana").url(origin: origin)
         XCTAssertEqual(database.absoluteString, "https://mac.tail1234.ts.net/api/database?path=Bases%2FA%2BB.md&view=Hoy%20%26%20ma%C3%B1ana")
         let live: [KiokuEndpoint] = [.notes, .projects, .inbox, .databases, .calendar(from: "2026-02-28", to: "2026-03-01"),
-                                     .assistantEngine, .assistantStatus, .assistantActions]
+                                     .assistantEngine, .assistantStatus, .assistantActions, .kioLook]
         for endpoint in live {
             XCTAssertEqual(try endpoint.url(origin: origin).host, origin.host)
             XCTAssertNil(endpoint.replicaKey)
         }
+    }
+
+    func testKioLookIsAPlainReadOfTheDesktopChoice() throws {
+        XCTAssertEqual(try KiokuEndpoint.kioLook.url(origin: origin).absoluteString, "https://mac.tail1234.ts.net/api/kio-look")
+        let json = Data(##"{"appearance":"classic","animation":true,"size":"medium","furShape":"clover","furColor":"#a9aeb6"}"##.utf8)
+        let look = try JSONDecoder().decode(KioLook.self, from: json)
+        XCTAssertEqual(look, KioLook(appearance: "classic", animation: true, furShape: "clover", furColor: "#A9AEB6"))
+        // Un Mac antiguo o un cuerpo raro no rompe nada: valores por defecto.
+        XCTAssertEqual(try JSONDecoder().decode(KioLook.self, from: Data("{}".utf8)), .fallback)
+    }
+
+    func testKioLookNeverPassesStrangeTextToThePage() {
+        let odd = KioLook(appearance: "classic');alert(1);('", animation: false, furShape: "../../x", furColor: "red; background:url(x)")
+        XCTAssertEqual([odd.appearance, odd.furShape, odd.furColor], ["classic", "sphere", "#1183FF"])
+        XCTAssertFalse(odd.animation)
+        XCTAssertEqual(KioLook(appearance: "robot", animation: true, furShape: "pill", furColor: "#04ca73").furColor, "#04CA73")
     }
 
     @MainActor

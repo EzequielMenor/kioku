@@ -391,3 +391,57 @@ final class KioModel: ObservableObject {
         return "No se pudo completar la consulta."
     }
 }
+
+
+/// Cómo dibuja el Mac a Kio: lo que se eligió en el escritorio (Ajustes → Kio). Lo que llega se valida antes de
+/// pasarlo a la página que lo pinta: solo nombres cortos en minúsculas y un color `#RRGGBB`.
+struct KioLook: Decodable, Equatable {
+    let appearance: String
+    let animation: Bool
+    let furShape: String
+    let furColor: String
+
+    static let fallback = KioLook(appearance: "classic", animation: true, furShape: "sphere", furColor: "#1183FF")
+
+    init(appearance: String, animation: Bool, furShape: String, furColor: String) {
+        func name(_ value: String, _ fallback: String) -> String {
+            !value.isEmpty && value.count <= 24 && value.allSatisfy({ $0.isASCII && ($0.isLowercase || $0.isNumber) }) ? value : fallback
+        }
+        let color = furColor.range(of: #"\A#[0-9A-Fa-f]{6}\z"#, options: .regularExpression) != nil ? furColor.uppercased() : "#1183FF"
+        self.appearance = name(appearance, "classic")
+        self.animation = animation
+        self.furShape = name(furShape, "sphere")
+        self.furColor = color
+    }
+
+    private enum CodingKeys: String, CodingKey { case appearance, animation, furShape, furColor }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(appearance: c.lenient(.appearance) ?? "classic", animation: (try? c.decode(Bool.self, forKey: .animation)) ?? true,
+                  furShape: c.lenient(.furShape) ?? "sphere", furColor: c.lenient(.furColor) ?? "#1183FF")
+    }
+}
+
+/// El Kio que se ve en el iPhone: el mismo que el del escritorio. Se pinta con la página `kio-float.html` del propio Mac
+/// emparejado (sin credenciales: es estática), así que cambia solo cuando cambias el diseño en el escritorio.
+@MainActor
+final class KioLookModel: ObservableObject {
+    @Published private(set) var look: KioLook?
+    private let connection: ConnectionModel
+    private let origin: ServerOrigin
+
+    init(connection: ConnectionModel, origin: ServerOrigin) {
+        self.connection = connection
+        self.origin = origin
+    }
+
+    /// La única página que se carga: HTTPS, el Mac emparejado y una ruta fija.
+    var pageURL: URL? { URL(string: "https://\(origin.host)/kio-float.html") }
+
+    func refresh() async {
+        // Sin conexión (o con un Mac antiguo que no tiene la ruta) se queda con el sello de siempre.
+        guard let next = try? await connection.read(.kioLook, as: KioLook.self), next != look else { return }
+        look = next
+    }
+}
