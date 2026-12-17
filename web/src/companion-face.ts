@@ -81,6 +81,11 @@ export function eyeMotion(name: string, t: number, look: [number, number]): [num
   }
 }
 
+/** Destello de atención de los iconos 2D hacia donde miran. El bot 3D no lo lleva: ya gira la cabeza y en su cuerpo se veía como un punto suelto. */
+export function attentionSparkle(state: FaceState, gesture: string | null, reducedMotion: boolean, live: boolean, lookX: number, lookY: number): boolean {
+  return !reducedMotion && !gesture && !live && (state === "idle" || state === "listening") && Math.hypot(lookX, lookY) > 0.12;
+}
+
 /** Envolvente suave (0…1) de la animación periódica de reposo cada ~5,6 s (activa ~2,2 s). */
 export function idleBurstEnvelope(t: number): { env: number; phase: number; cycle: number } {
   const period = 5.6;
@@ -1123,7 +1128,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
         sparkle(cx - S * 0.34, cy - S * 0.25, S * 0.065 * decay, pal.good, decay);
         sparkle(cx + S * 0.35, cy + S * 0.22, S * 0.055 * decay, glowHex, decay);
       }
-    } else if (!reduced && !gesture && (state === "idle" || state === "listening") && Math.hypot(curPose.lookX, curPose.lookY) > 0.12) {
+    } else if (attentionSparkle(state, gesture, reduced, live, curPose.lookX, curPose.lookY)) {
       // Pequeño destello de atención hacia donde mira cuando sigue el cursor o lo que escribes.
       sparkle(cx + curPose.lookX * S * 0.28, cy + curPose.lookY * S * 0.22, S * 0.026, glowHex, 0.55);
     }

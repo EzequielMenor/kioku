@@ -28,6 +28,12 @@ type Implicit = (p: V3) => number;
 const R = 1.05;
 const FUR_N = 32;
 const FUR_LEN = 0.075;
+const FUR_COMB = 1.1;
+const FUR_SWAY = 0.03;
+/** Lo máximo que gira la cabeza (`pose()`), se ladea (`tick()`) y se desplaza (`shift`). */
+const LOOK_YAW = 0.8, LOOK_PITCH = 0.55, LOOK_ROLL = 0.12, LOOK_SHIFT = 0.12;
+/** Fracción del encuadre que puede ocupar el pelo en la peor postura: el resto evita que el marco lo corte. */
+const FRAME_FILL = 0.9;
 /** Subdivisiones de la malla radial. El kit usa 48; con ≤ 256 px de lado la silueta es la misma y pesa menos de la mitad. */
 const MESH_DETAIL = 32;
 const MIN_PX = 64;
@@ -168,6 +174,40 @@ function eyesOf(shape: FuryShape, f: Implicit, dy: number): Eyes {
   return eyes;
 }
 
+/**
+ * Encuadre que abarca el cuerpo y su pelo en cualquier postura a la que puede mirar: el giro de la cabeza saca las
+ * esquinas de las formas más cúbicas (cojín, triángulo…) por encima del marco de la cámara, y el pelo y el bamboleo
+ * añaden un poco más. Se mide una sola vez por forma sobre la malla y las posturas extremas (con margen para las
+ * intermedias y el bamboleo).
+ */
+function safeHalf(hull: V3[], samples: { p: V3; n: V3 }[], cy: number): number {
+  const camera = new THREE.PerspectiveCamera(22, 1, 0.1, 100);
+  // FOV de referencia: medio lado = 1 a distancia 9, así la proyección ya vale en unidades de `half`.
+  camera.position.set(0, cy + 0.3, 9); camera.lookAt(0, cy, 0);
+  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(1 / 9)); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  const q = new THREE.Quaternion(), m = new THREE.Matrix4(), v = new THREE.Vector3(), n = new THREE.Vector3(), comb = new THREE.Vector3();
+  const down = new THREE.Vector3(0, -1, -0.4).normalize();
+  let far = 0;
+  for (const yaw of [-LOOK_YAW, -LOOK_YAW / 2, 0, LOOK_YAW / 2, LOOK_YAW])
+    for (const pitch of [-LOOK_PITCH, 0, LOOK_PITCH])
+      for (const roll of [-LOOK_ROLL, 0, LOOK_ROLL])
+        for (const shift of [-LOOK_SHIFT, 0, LOOK_SHIFT]) {
+          q.setFromEuler(new THREE.Euler(pitch, yaw, roll, "YXZ"));
+          let lo = Infinity;
+          for (const p of hull) lo = Math.min(lo, v.copy(p).applyQuaternion(q).y);
+          m.makeRotationFromQuaternion(q).setPosition(shift, -R - lo, 0);
+          for (const { p, n: pn } of samples) {
+            v.copy(p); n.copy(pn).normalize();
+            comb.copy(down).addScaledVector(n, -down.dot(n));
+            v.addScaledVector(n, FUR_LEN).addScaledVector(comb, FUR_COMB * FUR_LEN).applyMatrix4(m).project(camera);
+            far = Math.max(far, Math.abs(v.x), Math.abs(v.y));
+          }
+        }
+  // Un 2 % para posturas entre las muestreadas y lo que ocupa el aire (`sway`) al moverse.
+  const sway = FUR_SWAY * 9 / (9 - (R + FUR_LEN * (1 + FUR_COMB)));
+  return (far * 1.02 + sway) / FRAME_FILL;
+}
+
 /** El cuerpo de una forma (se construye la primera vez). Exportado para las pruebas. */
 export function furBody(shape: FuryShape): Body {
   const had = BODIES.get(shape);
@@ -183,14 +223,17 @@ export function furBody(shape: FuryShape): Body {
   raw.g.computeBoundingBox();
   const box = raw.g.boundingBox!, sh = new THREE.Vector3(), f0 = raw.f;
   const f = (p: V3) => f0(sh.set(p.x, p.y - dy, p.z));
-  // unos cientos de puntos del casco, para mantener el punto más bajo en el suelo mientras gira
-  const P = raw.g.getAttribute("position"), hull: V3[] = [], step = Math.max(1, Math.floor(P.count / 600));
-  for (let i = 0; i < P.count; i += step) hull.push(new THREE.Vector3().fromBufferAttribute(P, i));
-  const b: Body = {
-    g: raw.g, f, dy, hull, eyes: eyesOf(shape, f, dy),
-    // encuadre: centro vertical y medio lado, con el pelo y un margen para que al girar no se corte
-    cy: (box.min.y + box.max.y) / 2, half: Math.max(box.max.x - box.min.x, box.max.y - box.min.y) / 2 + FUR_LEN + 0.14,
-  };
+  // Centro de giro: la caja del cuerpo (la malla sigue apoyada en el suelo; el pivote se resta al rotar).
+  const cy = (box.min.y + box.max.y) / 2;
+  // Unos cientos de puntos del casco centrados, para apoyarlo en el suelo al girar y medir el encuadre.
+  const P = raw.g.getAttribute("position"), Q = raw.g.getAttribute("normal"), hull: V3[] = [], samples: { p: V3; n: V3 }[] = [];
+  const step = Math.max(1, Math.floor(P.count / 600));
+  for (let i = 0; i < P.count; i += step) {
+    const p = new THREE.Vector3().fromBufferAttribute(P, i); p.y -= cy;
+    const n = new THREE.Vector3().fromBufferAttribute(Q, i).normalize();
+    hull.push(p); samples.push({ p, n });
+  }
+  const b: Body = { g: raw.g, f, dy, hull, eyes: eyesOf(shape, f, dy), cy, half: safeHalf(hull, samples, cy) };
   BODIES.set(shape, b);
   return b;
 }
@@ -303,7 +346,7 @@ function makeStage(): Stage {
   const key = new THREE.DirectionalLight("#ffffff", 0.6); key.position.set(-3, 5, 4); scene.add(key);
 
   const U = {
-    uLen: { value: FUR_LEN }, uFreq: { value: 84 }, uComb: { value: 1.1 }, uSway: { value: new THREE.Vector3() }, uLid: { value: 1 },
+    uLen: { value: FUR_LEN }, uFreq: { value: 84 }, uComb: { value: FUR_COMB }, uSway: { value: new THREE.Vector3() }, uLid: { value: 1 },
     uEye: { value: [new THREE.Vector3(0, 0, -9), new THREE.Vector3(0, 0, -9)] },
     uEyeX: { value: [new THREE.Vector3(1, 0, 0), new THREE.Vector3(1, 0, 0)] },
     uEyeY: { value: [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0)] },
@@ -312,7 +355,7 @@ function makeStage(): Stage {
   const mats = Array.from({ length: FUR_N + 1 }, (_, i) => furMaterial(i / FUR_N, U));
   const turn = new THREE.Group(), root = new THREE.Group(); root.add(turn); scene.add(root);
   const first = furBody("sphere");
-  const meshes = mats.map((m) => { const x = new THREE.Mesh(first.g, m); turn.add(x); return x; });
+  const meshes = mats.map((m) => { const x = new THREE.Mesh(first.g, m); x.position.y = -first.cy; turn.add(x); return x; });
 
   let size = 0, shape: FuryShape | null = null, color = "", B = first;
   const tmp = new THREE.Vector3(), paint = new THREE.Color(), sheen = new THREE.Color(), white = new THREE.Color("#ffffff");
@@ -322,7 +365,7 @@ function makeStage(): Stage {
       if (size !== px) { renderer.setSize(px, px, false); size = px; }
       if (v.shape !== shape) {
         shape = v.shape; B = furBody(shape);
-        for (const m of meshes) m.geometry = B.g;
+        for (const m of meshes) { m.geometry = B.g; m.position.y = -B.cy; }
         for (let i = 0; i < 2; i++) { U.uEye.value[i].copy(B.eyes.pos[i]); U.uEyeX.value[i].copy(B.eyes.x[i]); U.uEyeY.value[i].copy(B.eyes.y[i]); }
         U.uEyeR.value.copy(B.eyes.r);
         camera.position.set(0, B.cy + 0.3, 9); camera.lookAt(0, B.cy, 0);

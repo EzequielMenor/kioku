@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { KIO_DESIGNS, kioIconUrl, type KioAppearance, type KioIdleStyle } from "../src/assistant/kio-appearance.ts";
-import { FACE_STATES, iconMotion, idleBurstEnvelope } from "../web/src/companion-face.ts";
+import { FACE_STATES, attentionSparkle, iconMotion, idleBurstEnvelope } from "../web/src/companion-face.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -65,4 +65,17 @@ test("iconMotion e idleBurstEnvelope generan transformaciones acotadas en todos 
   assert.deepEqual(iconMotion("quiet", "breathe", "bounce", 5.35, 0), {
     dx: 0, dy: 0, sx: 1, sy: 1, rot: 0, idleBurst: 0, idlePhase: 0, cadence: 0,
   });
+});
+
+test("el bot 3D no pinta el destello de atención que parecía un punto azul al mirar de lado", () => {
+  // Los iconos 2D sí lo llevan cuando miran hacia otro lado; el 3D ya gira la cabeza y no.
+  assert.equal(attentionSparkle("idle", null, false, false, 1, 0), true);
+  assert.equal(attentionSparkle("listening", null, false, false, 0.5, -0.5), true);
+  assert.equal(attentionSparkle("idle", null, false, true, 1, 0), false);
+  assert.equal(attentionSparkle("listening", null, false, true, 1, 0), false);
+  assert.equal(attentionSparkle("idle", null, false, false, 0, 0), false);
+  assert.equal(attentionSparkle("idle", null, false, false, 0.08, 0.08), false);
+  assert.equal(attentionSparkle("thinking", null, false, false, 1, 0), false);
+  assert.equal(attentionSparkle("idle", null, true, false, 1, 0), false);
+  assert.equal(attentionSparkle("idle", "doze", false, false, 1, 0), false);
 });
