@@ -186,7 +186,7 @@ final class NoteEditorTests: XCTestCase {
     func testQuoteTogglesPrefix() {
         let quoted = MarkdownFormatter.apply(.quote, to: "uno", selection: NSRange(location: 1, length: 0))
         XCTAssertEqual(quoted.text, "> uno")
-        XCTAssertEqual(quoted.selection, NSRange(location: 5, length: 0))
+        XCTAssertEqual(quoted.selection, NSRange(location: 3, length: 0))
         XCTAssertEqual(MarkdownFormatter.apply(.quote, to: quoted.text, selection: quoted.selection).text, "uno")
     }
 
@@ -194,5 +194,37 @@ final class NoteEditorTests: XCTestCase {
         let edit = MarkdownFormatter.apply(.bold, to: "hola", selection: NSRange(location: 99, length: 10))
         XCTAssertEqual(edit.text, "hola****")
         XCTAssertEqual(edit.selection, NSRange(location: 6, length: 0))
+    }
+
+    // MARK: - aplicar un atajo sin perder el sitio
+
+    @MainActor
+    func testFormattingKeepsScrollCursorAndUndo() {
+        let original = (1...400).map { "Línea \($0) con café ☕️ y texto" }.joined(separator: "\n")
+        let view = UITextView(frame: CGRect(x: 0, y: 0, width: 350, height: 400))
+        let window = UIWindow(frame: view.frame)
+        window.addSubview(view)
+        let coordinator = MarkdownTextView(text: .constant(original), selection: .constant(NSRange()), isEditable: true).makeCoordinator()
+        coordinator.assign(original, NSRange(location: 0, length: 0), true, to: view)
+        view.layoutIfNeeded()
+
+        let word = (original as NSString).range(of: "Línea 30 ")
+        coordinator.assign(original, word, true, to: view)
+        view.setContentOffset(CGPoint(x: 0, y: 300), animated: false)
+        for format in MarkdownFormat.allCases {
+            let edit = MarkdownFormatter.apply(format, to: view.text, selection: view.selectedRange)
+            coordinator.assign(edit.text, edit.selection, true, to: view)
+            XCTAssertEqual(view.text, edit.text, format.label)
+            XCTAssertEqual(view.selectedRange, edit.selection, format.label)
+            XCTAssertEqual(view.contentOffset.y, 300, accuracy: 60, format.label)
+        }
+        XCTAssertEqual(view.undoManager?.canUndo, true)
+    }
+
+    func testLineFormatKeepsTheCursorNextToTheSameLetter() {
+        let edit = MarkdownFormatter.apply(.heading, to: "uno\ndos tres\ncuatro", selection: NSRange(location: 8, length: 0))
+        XCTAssertEqual(edit, MarkdownEdit(text: "uno\n# dos tres\ncuatro", selection: NSRange(location: 10, length: 0)))
+        let off = MarkdownFormatter.apply(.quote, to: "> uno", selection: NSRange(location: 1, length: 0))
+        XCTAssertEqual(off, MarkdownEdit(text: "uno", selection: NSRange(location: 0, length: 0)))
     }
 }

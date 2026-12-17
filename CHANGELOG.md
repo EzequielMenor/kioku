@@ -8,6 +8,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 - **Sal cuando quieras:** si sales, bloqueas el iPhone, pierdes la red o iOS cierra la app mientras Kio responde, el Mac termina la respuesta y la app la recoge al volver, con sus fuentes y sus acciones para deshacer. Nunca reenvía el mensaje. Retirar el acceso o cambiar la privacidad sigue cancelando la consulta.
 - **Lo que hace Kio, en la conversación:** el «Kio está preparando la respuesta…» ya no sale suelto abajo a la izquierda; aparece donde quedará su respuesta.
 - **Si algo falla de verdad**, se dice qué pasó y se ven los cambios que Kio llegó a hacer.
+- **Arreglo en el editor de notas:** los botones de formato (Título, Negrita, Lista…) ya no te mandan al final de la nota ni borran el historial de deshacer; el cursor se queda donde estaba.
 - **Arreglo:** continuar una conversación guardada desde el iPhone sigue el mismo hilo, en vez de empezar otro que no salía en la lista.
 
 ### Kio Clásico: el bot de pelo en 3D

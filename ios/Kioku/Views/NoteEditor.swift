@@ -262,7 +262,8 @@ enum MarkdownFormatter {
         let block = blockRange(ns, start: start, end: end)
         let updated = transform(ns.substring(with: block).components(separatedBy: "\n")).joined(separator: "\n")
         let length = (updated as NSString).length
-        let selection = start == end ? NSRange(location: block.location + length, length: 0)
+        // Sin selección, el cursor sigue junto a la misma letra: solo lo desplaza la marca que se pone o se quita delante.
+        let selection = start == end ? NSRange(location: max(block.location, start + length - block.length), length: 0)
                                      : NSRange(location: block.location, length: length)
         return MarkdownEdit(text: ns.replacingCharacters(in: block, with: updated), selection: selection)
     }
@@ -368,9 +369,35 @@ struct MarkdownTextView: UIViewRepresentable {
         func assign(_ text: String, _ selection: NSRange, _ isEditable: Bool, to view: UITextView) {
             isAssigning = true
             defer { isAssigning = false }
-            if view.text != text { view.text = text }
+            if view.text != text { replaceChanged(in: view, with: text) }
             if view.selectedRange != selection { view.selectedRange = selection }
             if view.isEditable != isEditable { view.isEditable = isEditable }
+        }
+
+        /// Cambia solo el trozo distinto. Asignar `view.text` entero manda el cursor y la vista al final de la nota y borra
+        /// el historial de deshacer.
+        private func replaceChanged(in view: UITextView, with text: String) {
+            let old = view.text as NSString, new = text as NSString
+            guard old.length > 0 else { view.text = text; return }
+            let shortest = min(old.length, new.length)
+            var prefix = 0
+            while prefix < shortest, old.character(at: prefix) == new.character(at: prefix) { prefix += 1 }
+            // Sin partir un emoji o una letra con tilde compuesta.
+            if prefix < old.length { prefix = min(prefix, old.rangeOfComposedCharacterSequence(at: prefix).location) }
+            if prefix < new.length { prefix = min(prefix, new.rangeOfComposedCharacterSequence(at: prefix).location) }
+            var suffix = 0
+            while suffix < shortest - prefix, old.character(at: old.length - suffix - 1) == new.character(at: new.length - suffix - 1) { suffix += 1 }
+            if suffix > 0 {
+                let cut = old.rangeOfComposedCharacterSequence(at: old.length - suffix)
+                if cut.location < old.length - suffix { suffix = old.length - NSMaxRange(cut) }
+            }
+            let changed = NSRange(location: prefix, length: old.length - prefix - suffix)
+            guard let from = view.position(from: view.beginningOfDocument, offset: changed.location),
+                  let to = view.position(from: from, offset: changed.length),
+                  let range = view.textRange(from: from, to: to) else { view.text = text; return }
+            let offset = view.contentOffset
+            view.replace(range, withText: new.substring(with: NSRange(location: prefix, length: new.length - prefix - suffix)))
+            view.setContentOffset(offset, animated: false)
         }
 
         func textViewDidChange(_ textView: UITextView) {
