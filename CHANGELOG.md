@@ -4,6 +4,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### iPhone: Kio no se corta al salir de la app
+- **Sal cuando quieras:** si sales, bloqueas el iPhone, pierdes la red o iOS cierra la app mientras Kio responde, el Mac termina la respuesta y la app la recoge al volver, con sus fuentes y sus acciones para deshacer. Nunca reenvía el mensaje. Retirar el acceso o cambiar la privacidad sigue cancelando la consulta.
+- **Lo que hace Kio, en la conversación:** el «Kio está preparando la respuesta…» ya no sale suelto abajo a la izquierda; aparece donde quedará su respuesta.
+- **Si algo falla de verdad**, se dice qué pasó y se ven los cambios que Kio llegó a hacer.
+- **Arreglo:** continuar una conversación guardada desde el iPhone sigue el mismo hilo, en vez de empezar otro que no salía en la lista.
+
 ### Kio Clásico: el bot de pelo en 3D
 - **Nuevo Clásico (el de por defecto):** el bot de StackD como un sólido 3D con una capa corta de pelo, pintado en vivo con WebGL. Gira la cabeza hacia el cursor y lo que escribes, parpadea, abre más los ojos al escuchar y los cierra al dormirse; el aura, los destellos y el resto de movimientos de Kio van encima como en los demás diseños. Los otros 30 diseños no cambian, y quien ya tenía elegido el Clásico lo ve nuevo sin tocar nada.
 - **Ligero:** va en su propio fichero (`bot-fury.js`, ~550 KB, three.js incluido) que solo se descarga al hacer falta, comparte un único contexto WebGL entre todos los Kio de la página y en reposo no repinta. Sin GPU de verdad, o si el fichero no llega, se ve el PNG de siempre.

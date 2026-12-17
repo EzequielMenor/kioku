@@ -193,4 +193,111 @@ final class KioTests: XCTestCase {
         let opened = StubURLProtocol.requests.last { $0.url?.path == "/api/assistant/conversation" }
         XCTAssertEqual(opened?.url?.query, "id=mobile%3Aabc%3Ac1")
     }
+
+    // MARK: - Respuestas que siguen en el Mac al salir de la app
+
+    /// Mac simulado: la consulta se corta a medias y la conversación responde lo que diga `stored`.
+    @MainActor
+    private func interruptedKio(defaults: UserDefaults, stored: @escaping (_ turn: String, _ read: Int) -> StubURLProtocol.Reply) -> KioModel {
+        let connection = StoredConnection(origin: ServerOrigin(host: "mac.tail1234.ts.net")!, deviceID: "device",
+                                          deviceName: "iPhone", credential: String(repeating: "e", count: 64))
+        let session = ConnectionModel(store: InMemoryCredentialStore(connection),
+                                      client: KiokuClient(transport: URLSessionTransport(protocolClasses: [StubURLProtocol.self])))
+        session.start()
+        var turn = "t-guardado"
+        var reads = 0
+        StubURLProtocol.handler = { request in
+            func json(_ body: String) -> StubURLProtocol.Reply { .response(status: 200, headers: [:], body: Data(body.utf8)) }
+            switch request.url?.path {
+            case "/api/assistant/status": return json(#"{"ok":true}"#)
+            case "/api/assistant/engine": return json(#"{"model":"local","local":true}"#)
+            case "/api/assistant/ask":
+                let body = try? JSONSerialization.jsonObject(with: StubURLProtocol.bodies.last ?? Data()) as? [String: String]
+                turn = body?["turn"] ?? ""
+                return .chunks(headers: ["Content-Type": "application/x-ndjson"], [Data((#"{"type":"delta","text":"A medi"}"# + "\n").utf8)])
+            case "/api/assistant/conversation":
+                reads += 1
+                return stored(turn, reads)
+            default: return json("[]")
+            }
+        }
+        return KioModel(connection: session, defaults: defaults, recoveryPause: .milliseconds(5))
+    }
+
+    private static func conversation(_ turn: String, pending: Bool, reply: String? = nil) -> StubURLProtocol.Reply {
+        let user = #"{"id":"m1","role":"user","text":"crea tarea","turn":"\#(turn)"}"#
+        let messages = ([user] + (reply.map { [$0] } ?? [])).joined(separator: ",")
+        return .response(status: 200, headers: [:], body: Data(#"{"id":"mobile:abc:c1","pending":\#(pending),"messages":[\#(messages)]}"#.utf8))
+    }
+
+    private static func reply(_ turn: String, failed: Bool = false) -> String {
+        #"{"id":"m2","role":"assistant","text":"Tarea creada","turn":"\#(turn)","error":\#(failed),"reads":[],"actions":[{"id":"A1","ts":"2026-12-17T10:00:00Z","summary":"Creó una tarea","tool":"create_task"}]}"#
+    }
+
+    private func emptyDefaults(_ name: String = #function) -> UserDefaults {
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    @MainActor
+    func testReplyInterruptedByLeavingTheAppIsCollectedWithoutResending() async {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let defaults = emptyDefaults()
+        let kio = interruptedKio(defaults: defaults) { turn, read in
+            switch read {
+            case 1: return .failure(URLError(.notConnectedToInternet)) // la red tarda en volver
+            case 2: return Self.conversation(turn, pending: true)
+            default: return Self.conversation(turn, pending: false, reply: Self.reply(turn))
+            }
+        }
+        await kio.refresh()
+        kio.draft = "crea tarea"
+        await kio.send()
+        XCTAssertEqual(kio.messages.map(\.text), ["crea tarea", "Tarea creada"])
+        XCTAssertNil(kio.messages.last?.recoverableDraft)
+        XCTAssertEqual(kio.actions.map(\.id), ["A1"])
+        XCTAssertEqual(kio.available, true)
+        XCTAssertFalse(kio.busy)
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.httpMethod == "POST" }.count, 1)
+        XCTAssertNil(defaults.data(forKey: "kioPendingTurn"))
+    }
+
+    @MainActor
+    func testMacRestartedOrFailedTurnOffersTheTextBack() async {
+        for failed in [false, true] {
+            StubURLProtocol.reset()
+            defer { StubURLProtocol.reset() }
+            let kio = interruptedKio(defaults: emptyDefaults()) { turn, _ in
+                Self.conversation(turn, pending: false, reply: failed ? Self.reply(turn, failed: true) : nil)
+            }
+            await kio.refresh()
+            kio.draft = "crea tarea"
+            await kio.send()
+            XCTAssertEqual(kio.messages.count, 2)
+            XCTAssertEqual(kio.messages.last?.recoverableDraft?.text, "crea tarea")
+            XCTAssertTrue(kio.messages.last?.text.contains(failed ? "Antes de fallar" : "se cerró en el Mac") == true)
+            XCTAssertEqual(kio.actions.count, failed ? 1 : 0)
+            XCTAssertFalse(kio.busy)
+        }
+    }
+
+    @MainActor
+    func testReopeningTheClosedAppReturnsToThePendingConversation() async throws {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let defaults = emptyDefaults()
+        let pending = KioPendingTurn(conversation: "c1", turn: "t-guardado", sentAt: Date())
+        defaults.set(try JSONEncoder().encode(pending), forKey: "kioPendingTurn")
+        let kio = interruptedKio(defaults: defaults) { turn, read in
+            Self.conversation(turn, pending: read < 3, reply: read < 3 ? nil : Self.reply(turn))
+        }
+        await kio.refresh()
+        XCTAssertEqual(kio.messages.map(\.text), ["crea tarea", "Tarea creada"])
+        XCTAssertEqual(kio.conversationID, "mobile:abc:c1")
+        XCTAssertFalse(kio.busy)
+        XCTAssertNil(defaults.data(forKey: "kioPendingTurn"))
+        XCTAssertTrue(StubURLProtocol.requests.allSatisfy { $0.httpMethod == "GET" })
+    }
 }

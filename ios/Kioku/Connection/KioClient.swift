@@ -37,6 +37,8 @@ extension KiokuClient {
     // Los motores del Mac pueden trabajar hasta 21 minutos en una consulta.
     static let assistantResponseTimeout: TimeInterval = 22 * 60
     static let maxAssistantRequestBytes = 5_000_000 // Límite JSON de readJson en el Mac.
+    /// El Mac manda una señal cada 15 s mientras trabaja. Sin nada durante este tiempo, la conexión está muerta.
+    static let assistantStreamSilence: TimeInterval = 40
     private static let assistantStreamType = "application/x-ndjson"
 
     @MainActor
@@ -45,7 +47,17 @@ extension KiokuClient {
         var request = assistantPost("/api/assistant/ask", body: body, connection: connection, timeout: Self.assistantResponseTimeout)
         request.setValue(Self.assistantStreamType, forHTTPHeaderField: "Accept")
         let response = transport.stream(request, token: token)
-        defer { response.cancel() }
+        let watch = StreamWatch()
+        let watchdog = Task { @MainActor in
+            while !Task.isCancelled {
+                try await Task.sleep(for: .seconds(5))
+                guard watch.active, Date().timeIntervalSince(watch.lastByte) > Self.assistantStreamSilence else { continue }
+                watch.stalled = true
+                response.cancel()
+                return
+            }
+        }
+        defer { watchdog.cancel(); response.cancel() }
         var isStream = false
         var receivedHeader = false
         var buffer = Data()
@@ -55,12 +67,14 @@ extension KiokuClient {
             for try await part in response.parts {
                 try Task.checkCancellation()
                 try token.perform {}
+                watch.lastByte = Date()
                 switch part {
                 case .response(let header):
                     guard !receivedHeader else { throw KiokuError.badResponse }
                     guard header.url == request.url, !(300..<400).contains(header.statusCode) else { throw KiokuError.redirected }
                     try Self.checkStatus(header.statusCode, asking: true)
                     isStream = header.mimeType?.lowercased() == Self.assistantStreamType
+                    watch.active = isStream
                     receivedHeader = true
                 case .body(let data):
                     guard receivedHeader else { throw KiokuError.badResponse }
@@ -100,8 +114,16 @@ extension KiokuClient {
         } catch is SessionToken.Ended {
             throw CancellationError()
         } catch {
+            if watch.stalled { throw KiokuError.unreachable }
             throw Self.transportError(error, timeoutError: KioClientError.timedOut)
         }
+    }
+
+    @MainActor
+    private final class StreamWatch {
+        var active = false
+        var stalled = false
+        var lastByte = Date()
     }
 
     private struct StreamFrame: Decodable {

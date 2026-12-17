@@ -156,7 +156,8 @@ export function exclusionScope(exclude: string[]): string {
 }
 
 /** Identificador de conversación del móvil: atado al rol y a la huella de privacidad vigente, nunca igual al del escritorio. */
-export const mobileConversation = (scope: string, id: string) => `mobile:${scope}:${id}`;
+/** Identificador completo. El móvil manda el suyo corto o, al retomar una guardada, el completo: no se vuelve a prefijar, y siempre queda en la huella vigente. */
+export const mobileConversation = (scope: string, id: string) => `mobile:${scope}:${id.replace(/^mobile:[0-9a-f]{12}:/, "")}`;
 
 const MOBILE_CONVERSATION_ID = /^mobile:[0-9a-f]{12}:[A-Za-z0-9_-]{1,80}$/;
 
@@ -169,9 +170,9 @@ export function isOwnMobileConversation(id: string, scope: string): boolean {
 }
 
 /** Mensaje guardado tal como lo puede ver el móvil: texto, momento y las notas que leyó que hoy no son privadas. */
-export function mobileStoredMessage(m: { id: string; role: string; text: string; ts: string; error?: boolean; reads?: string[] }, exclude: string[]) {
+export function mobileStoredMessage(m: { id: string; role: string; text: string; ts: string; error?: boolean; reads?: string[]; turn?: string }, exclude: string[]) {
   return {
-    id: m.id, role: m.role, text: m.text, ts: m.ts, ...(m.error ? { error: true } : {}),
+    id: m.id, role: m.role, text: m.text, ts: m.ts, ...(m.error ? { error: true } : {}), ...(m.turn ? { turn: m.turn } : {}),
     reads: (m.reads ?? []).filter((r) => !isPrivate(r, exclude)),
   };
 }

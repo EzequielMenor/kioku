@@ -174,6 +174,88 @@ test("móvil: el flujo no entrega el borrador ni el resultado si se revoca duran
   } finally { await s.done(); }
 });
 
+/** Pregunta en flujo y corta la conexión al llegar el primer progreso, como hace iOS al salir de la app. */
+async function askAndLeave(s: Awaited<ReturnType<typeof setup>>, body: object) {
+  const leave = new AbortController();
+  const r = await fetch(s.srv.url + "/api/assistant/ask", {
+    method: "POST", signal: leave.signal, body: JSON.stringify(body),
+    headers: { "x-kioku-key": s.mk, "content-type": "application/json", accept: "application/x-ndjson" },
+  });
+  await r.body!.getReader().read();
+  leave.abort();
+  await new Promise((done) => setTimeout(done, 60));
+}
+const settled = async (s: Awaited<ReturnType<typeof setup>>, id: string) => {
+  for (let i = 0; i < 100; i++) {
+    const c = (await s.call("GET", `/api/assistant/conversation?id=${id}`)).json;
+    if (!c.pending) return c;
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  throw new Error("el turno no termina");
+};
+
+test("móvil: salir de la app no cancela la respuesta; se recoge después con lo que hizo", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  let aborted: boolean | undefined;
+  const s = await setup({ script: async (i, tool) => {
+    await gate;
+    await tool("create_task", { title: "Regar" });
+    aborted = i.signal?.aborted;
+    return "Tarea creada.";
+  } });
+  try {
+    assert.equal((await s.call("GET", "/api/assistant/conversation?id=c1")).status, 404, "sin consulta no hay conversación");
+    await askAndLeave(s, { message: "crea tarea: Regar", conversation: "c1", turn: "t-1" });
+    const during = (await s.call("GET", "/api/assistant/conversation?id=c1")).json;
+    assert.equal(during.pending, true);
+    assert.deepEqual(during.messages.map((m: any) => [m.role, m.turn]), [["user", "t-1"]]);
+    finish();
+    const after = await settled(s, "c1");
+    assert.equal(aborted, false);
+    assert.deepEqual(after.messages.map((m: any) => [m.role, m.text, m.turn]), [["user", "crea tarea: Regar", "t-1"], ["assistant", "Tarea creada.", "t-1"]]);
+    assert.equal(after.messages[1].actions.length, 1);
+    assert.equal(s.asked.length, 1);
+  } finally { finish(); await s.done(); }
+});
+
+test("móvil: si falla a medias, lo que ya hizo se ve junto al error", async () => {
+  const s = await setup({ script: async (_i, tool) => { await tool("create_task", { title: "Regar" }); throw new Error("se cayó el modelo"); } });
+  try {
+    await s.call("POST", "/api/assistant/ask", { message: "crea", conversation: "c1", turn: "t-1" });
+    const last = (await settled(s, "c1")).messages.at(-1);
+    assert.equal(last.error, true);
+    assert.equal(last.actions.length, 1);
+  } finally { await s.done(); }
+});
+
+test("móvil: sin nadie escuchando, retirar el acceso sigue cancelando el turno", async () => {
+  let aborted = false;
+  const s = await setup({ script: (i) => new Promise((_resolve, reject) => {
+    i.signal!.addEventListener("abort", () => { aborted = true; reject(new Error("Consulta cancelada.")); });
+    setTimeout(() => i.onEvent?.({ type: "delta", text: "algo" }), 250);
+  }) });
+  try {
+    await askAndLeave(s, { message: "hola", conversation: "c1" });
+    assert.equal(aborted, false);
+    revokeMobileKey(s.root);
+    for (let i = 0; i < 100 && !aborted; i++) await new Promise((done) => setTimeout(done, 20));
+    assert.equal(aborted, true);
+  } finally { await s.done(); }
+});
+
+test("móvil: retomar una conversación guardada sigue el mismo hilo", async () => {
+  const s = await setup();
+  try {
+    await ask(s, "uno", "c1");
+    const [{ id }] = (await s.call("GET", "/api/assistant/conversations")).json;
+    await ask(s, "dos", id);
+    assert.equal(s.asked[1].conversation, s.asked[0].conversation);
+    const list = (await s.call("GET", "/api/assistant/conversations")).json;
+    assert.deepEqual(list.map((c: any) => [c.id, c.count]), [[id, 4]]);
+  } finally { await s.done(); }
+});
+
 test("móvil: lo privado no existe para el asistente (buscar, leer, escribir, listar) y nada cambia ni se filtra", async () => {
   const seen: string[] = [];
   const s = await setup({

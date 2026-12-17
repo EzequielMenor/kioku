@@ -43,30 +43,38 @@ struct KioStoredMessage: Decodable, Equatable {
     let role: String
     let text: String
     let reads: [String]
+    let actions: [KioAction]
+    let failed: Bool
+    /// La consulta a la que pertenece, tal como la numeró el iPhone (`KioAsk.turn`).
+    let turn: String?
 
-    private enum CodingKeys: String, CodingKey { case id, role, text, reads }
-
-    init(id: String, role: String, text: String, reads: [String] = []) {
-        self.id = id; self.role = role; self.text = text; self.reads = reads
-    }
+    private enum CodingKeys: String, CodingKey { case id, role, text, reads, actions, turn, failed = "error" }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(id: c.lenient(.id) ?? UUID().uuidString, role: c.lenient(.role) ?? "assistant",
-                  text: c.lenient(.text) ?? "", reads: c.lenientList(.reads))
+        id = c.lenient(.id) ?? UUID().uuidString
+        role = c.lenient(.role) ?? "assistant"
+        text = c.lenient(.text) ?? ""
+        reads = c.lenientList(.reads)
+        actions = c.lenientList(.actions)
+        failed = c.lenient(.failed) ?? false
+        turn = c.lenient(.turn)
     }
 }
 
 struct KioStoredConversation: Decodable {
     let id: String
     let messages: [KioStoredMessage]
+    /// Kio sigue trabajando en ella. `nil`: un Mac anterior, que no lo dice (y que cancela al cortarse la conexión).
+    let pending: Bool?
 
-    private enum CodingKeys: String, CodingKey { case id, messages }
+    private enum CodingKeys: String, CodingKey { case id, messages, pending }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try c.decode(String.self, forKey: .id)
         self.messages = c.lenientList(.messages)
+        self.pending = c.lenient(.pending)
     }
 }
 
@@ -86,6 +94,15 @@ struct KioEngine: Decodable, Equatable {
 private struct KioAsk: Encodable {
     let message: String
     let conversation: String
+    let turn: String
+}
+
+/// Consulta enviada cuya respuesta no ha llegado aún. Se guarda (solo identificadores, nunca texto) para recogerla
+/// aunque iOS cierre la app mientras Kio trabaja.
+struct KioPendingTurn: Codable, Equatable {
+    let conversation: String
+    let turn: String
+    let sentAt: Date
 }
 
 private struct KioUndo: Encodable {
@@ -150,9 +167,25 @@ final class KioModel: ObservableObject {
     var conversationID: String { conversation }
     private var task: Task<Void, Never>?
     private var undoing: Set<String> = []
+    private static let pendingKey = "kioPendingTurn"
+    private let defaults: UserDefaults
+    private let recoveryPause: Duration
+    private let recoveryWindow: TimeInterval
+    private var pendingTurn: KioPendingTurn? {
+        didSet {
+            if let pendingTurn, let data = try? JSONEncoder().encode(pendingTurn) { defaults.set(data, forKey: Self.pendingKey) }
+            else { defaults.removeObject(forKey: Self.pendingKey) }
+        }
+    }
 
-    init(connection: ConnectionModel) {
+    /// `recoveryPause` y `recoveryWindow`: cada cuánto y durante cuánto se busca en el Mac una respuesta que se quedó a medias.
+    init(connection: ConnectionModel, defaults: UserDefaults = .standard, recoveryPause: Duration = .seconds(2),
+         recoveryWindow: TimeInterval = KiokuClient.assistantResponseTimeout) {
         self.connection = connection
+        self.defaults = defaults
+        self.recoveryPause = recoveryPause
+        self.recoveryWindow = recoveryWindow
+        pendingTurn = defaults.data(forKey: Self.pendingKey).flatMap { try? JSONDecoder().decode(KioPendingTurn.self, from: $0) }
     }
 
     func attach(path: String) {
@@ -174,6 +207,7 @@ final class KioModel: ObservableObject {
         refreshGeneration += 1
         task?.cancel()
         task = nil
+        pendingTurn = nil
         busy = false
         awaitingReply = false
         liveText = ""
@@ -211,6 +245,7 @@ final class KioModel: ObservableObject {
             }
             error = nil
             await refreshActions(generation: current, revision: startingRevision)
+            if status.ok { await resumePendingTurn() }
         } catch is CancellationError {
         } catch {
             guard current == refreshGeneration else { return }
@@ -246,12 +281,7 @@ final class KioModel: ObservableObject {
         do {
             let stored = try await connection.read(.assistantConversation(id: id), as: KioStoredConversation.self)
             conversation = stored.id
-            messages = stored.messages.map { message in
-                let assistant = message.role == "assistant"
-                return Message(id: message.id, text: message.text, fromAssistant: assistant,
-                               blocks: assistant ? Markdown.parse(message.text) : [],
-                               sources: message.reads.filter(KiokuEndpoint.isValidNotePath))
-            }
+            messages = stored.messages.map(Self.message)
             draft = ""
             attachedPath = nil
             error = nil
@@ -259,6 +289,105 @@ final class KioModel: ObservableObject {
         } catch {
             self.error = Self.errorMessage(error)
         }
+    }
+
+    private static func message(_ stored: KioStoredMessage) -> Message {
+        let assistant = stored.role == "assistant"
+        return Message(id: stored.id, text: stored.text, fromAssistant: assistant,
+                       blocks: assistant ? Markdown.parse(stored.text) : [],
+                       sources: stored.reads.filter(KiokuEndpoint.isValidNotePath), actions: stored.actions)
+    }
+
+    private func finishWork() {
+        awaitingReply = false
+        liveText = ""
+        liveStatus = ""
+        busy = false
+        task = nil
+    }
+
+    private func register(_ done: [KioAction]) {
+        guard !done.isEmpty else { return }
+        actions = done + actions.filter { existing in !done.contains(where: { $0.id == existing.id }) }
+        revision += 1
+    }
+
+    /// La app se cerró con una respuesta a medias: se vuelve a esa conversación y se recoge.
+    private func resumePendingTurn() async {
+        guard !busy, messages.isEmpty, let pending = pendingTurn else { return }
+        busy = true
+        awaitingReply = true
+        liveStatus = "Recuperando tu conversación…"
+        task = Task { [weak self] in
+            guard let self else { return }
+            defer { self.finishWork() }
+            do {
+                let stored = try await self.connection.read(.assistantConversation(id: pending.conversation), as: KioStoredConversation.self)
+                self.conversation = stored.id
+                self.messages = stored.messages.filter { !($0.role == "assistant" && $0.turn == pending.turn) }.map(Self.message)
+                let text = stored.messages.last { $0.role == "user" && $0.turn == pending.turn }?.text ?? ""
+                try await self.collect(pending, sent: Draft(text: text, notePath: nil), after: KiokuError.unreachable)
+            } catch KiokuError.notFound {
+                self.pendingTurn = nil // el mensaje no llegó a guardarse, o cambió la privacidad
+            } catch { /* sin conexión: se reintenta en la próxima comprobación */ }
+        }
+        await task?.value
+    }
+
+    /// Fallos que no dicen si Kio terminó: la respuesta puede estar en el Mac.
+    private static func mayHaveContinued(_ error: Error) -> Bool {
+        if let error = error as? KiokuError { return [.unreachable, .secureConnection, .badResponse, .serverError].contains(error) }
+        return error as? KioClientError == .timedOut
+    }
+
+    /// Busca en el Mac la respuesta de una consulta cuya conexión se cortó. Solo lee: nunca reenvía el mensaje.
+    private func collect(_ pending: KioPendingTurn, sent: Draft, after failure: Error) async throws {
+        liveText = ""
+        liveStatus = "Recuperando la respuesta…"
+        var missing = 0
+        var reason = Self.errorMessage(failure)
+        while Date().timeIntervalSince(pending.sentAt) < recoveryWindow {
+            try Task.checkCancellation()
+            do {
+                let stored = try await connection.read(.assistantConversation(id: pending.conversation), as: KioStoredConversation.self)
+                available = true
+                if let reply = stored.messages.last(where: { $0.role == "assistant" && $0.turn == pending.turn }) {
+                    pendingTurn = nil
+                    if reply.failed {
+                        let changes = reply.actions.isEmpty ? "" : "\n\nAntes de fallar, Kio hizo estos cambios:"
+                        messages.append(Message(text: reply.text + changes, fromAssistant: true, actions: reply.actions, recoverableDraft: sent))
+                    } else {
+                        messages.append(Self.message(reply))
+                    }
+                    register(reply.actions)
+                    return
+                }
+                guard let running = stored.pending else { break }
+                if running {
+                    missing = 0
+                    liveStatus = "Kio sigue con tu respuesta…"
+                } else {
+                    missing += 1
+                    if stored.messages.contains(where: { $0.turn == pending.turn }) {
+                        reason = "Kioku se cerró en el Mac antes de terminar la respuesta. Recupera el texto si quieres volver a preguntar."
+                    }
+                }
+            } catch let error as KiokuError where error == .notFound || error == .badResponse {
+                missing += 1
+            } catch let error as KiokuError where error == .revoked {
+                throw CancellationError()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                liveStatus = "Sin conexión con el Mac. La respuesta aparecerá aquí cuando vuelva."
+            }
+            // Margen por si la petición aún se estaba registrando en el Mac cuando se cortó.
+            if missing >= 3 { break }
+            try await Task.sleep(for: recoveryPause)
+        }
+        pendingTurn = nil
+        if Self.connectionIssue(failure) != nil, missing == 0 { showUnavailable(failure) }
+        messages.append(Message(text: reason, fromAssistant: true, recoverableDraft: sent))
     }
 
     func send(consent: Consent? = nil) async {
@@ -270,7 +399,8 @@ final class KioModel: ObservableObject {
         let path = attachedPath.flatMap { KiokuEndpoint.isValidNotePath($0) ? $0 : nil }
         let visibleText = path.map { "\(text)\n\nNota de referencia: \($0)" } ?? text
         let sent = Draft(text: draft, notePath: path)
-        let request = KioAsk(message: visibleText, conversation: conversation)
+        let turn = KioPendingTurn(conversation: conversation, turn: UUID().uuidString.lowercased(), sentAt: Date())
+        let request = KioAsk(message: visibleText, conversation: conversation, turn: turn.turn)
         guard let body = try? JSONEncoder().encode(request), body.count <= KiokuClient.maxAssistantRequestBytes else {
             error = Self.errorMessage(KioClientError.messageTooLarge)
             return
@@ -279,13 +409,7 @@ final class KioModel: ObservableObject {
         error = nil
         task = Task { [weak self] in
             guard let self else { return }
-            defer {
-                self.awaitingReply = false
-                self.liveText = ""
-                self.liveStatus = ""
-                self.busy = false
-                self.task = nil
-            }
+            defer { self.finishWork() }
             do {
                 // El Mac puede cambiar de proveedor mientras se escribe. Comprobarlo sin enviar el borrador.
                 let current = try await self.connection.read(.assistantEngine, as: KioEngine.self)
@@ -303,6 +427,7 @@ final class KioModel: ObservableObject {
                 self.clearAttachment()
                 self.messages.append(Message(text: visibleText, fromAssistant: false))
                 self.awaitingReply = true
+                self.pendingTurn = turn
                 let reply = try await self.connection.askAssistant(body: body) { progress in
                     switch progress {
                     case .status(let status):
@@ -313,16 +438,19 @@ final class KioModel: ObservableObject {
                     }
                 }
                 try Task.checkCancellation()
+                self.pendingTurn = nil
                 let sources = (reply.reads ?? []).filter(KiokuEndpoint.isValidNotePath)
                 let returnedActions = reply.actions ?? []
                 self.messages.append(Message(text: reply.answer, fromAssistant: true, blocks: Markdown.parse(reply.answer),
                                              sources: sources, actions: returnedActions))
-                self.actions = returnedActions + self.actions.filter { existing in !returnedActions.contains(where: { $0.id == existing.id }) }
-                if !returnedActions.isEmpty { self.revision += 1 }
+                self.register(returnedActions)
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
-                if self.awaitingReply {
+                if self.awaitingReply, Self.mayHaveContinued(error) {
+                    try? await self.collect(turn, sent: sent, after: error)
+                } else if self.awaitingReply {
+                    self.pendingTurn = nil
                     if Self.connectionIssue(error) != nil || error as? KioClientError == .unavailable {
                         self.showUnavailable(error)
                     }

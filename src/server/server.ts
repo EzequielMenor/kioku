@@ -329,6 +329,9 @@ export async function startServer(
   /** Clave móvil con la que se abrió cada consulta del móvil: si se revoca o se rota mientras corre, sus herramientas y su respuesta dejan de valer. */
   const askedWith = new WeakMap<AssistantSession, string>();
   const stillPaired = (s: AssistantSession) => mobileCredential(askedWith.get(s));
+  /** Consultas del móvil en marcha por conversación, aunque el móvil ya no esté escuchando. */
+  const mobileTurns = new Map<string, number>();
+  const mobileStreams = new Set<{ abort: () => void }>();
   const mobileAssistantProgress = new WeakMap<AssistantSession, (tool: string) => void>();
   /** Propuestas pendientes (o del estado pedido) que el móvil puede ver ahora mismo. */
   const mobileProposals = async (status: "pending" | "applied" | "rejected" | "failed", ex: string[]) =>
@@ -562,11 +565,17 @@ export async function startServer(
         case "/api/assistant/conversation": {
           if (role !== "mobile") return send(res, 200, await hub.conversation(q.get("id") ?? undefined));
           // El móvil solo abre las suyas y siempre por id: la activa del escritorio puede citar carpetas privadas.
-          const id = q.get("id") ?? "";
+          const asked = q.get("id") ?? "";
           const { scope, exclude } = await mobileScope();
+          const id = asked.startsWith("mobile:") ? asked : mobileConversation(scope, asked);
           if (!isOwnMobileConversation(id, scope)) throw new HttpError(404, "No existe");
+          const pending = mobileTurns.has(id); // antes de leer: si termina entre medias, se vuelve a preguntar y ya está
           const c = await hub.conversations.get(id);
-          return send(res, 200, { id, title: c?.title ?? "", messages: (c?.messages ?? []).slice(-120).map((m) => mobileStoredMessage(m, exclude)) });
+          if (!c && !pending && !asked.startsWith("mobile:")) throw new HttpError(404, "No existe");
+          const visible = new Map((await undo.list(200)).map((a) => mobileAction(a, exclude)).filter((a) => a !== null).map((a) => [a.id, a]));
+          return send(res, 200, { id, title: c?.title ?? "", pending, messages: (c?.messages ?? []).slice(-120).map((m) => ({
+            ...mobileStoredMessage(m, exclude), actions: (m.actions ?? []).flatMap((a) => visible.get(a) ?? []),
+          })) });
         }
         case "/api/assistant/conversations": {
           const list = await hub.conversations.list();
@@ -1144,32 +1153,40 @@ export async function startServer(
           const stream = req.headers.accept === ASSISTANT_STREAM_TYPE
             ? mobileAssistantStream(res, validate, () => sessions.close(sess.id))
             : null;
-          if (stream) mobileAssistantProgress.set(sess, stream.tool);
+          if (stream) { mobileAssistantProgress.set(sess, stream.tool); mobileStreams.add(stream); }
+          const turn = typeof body.turn === "string" && /^[A-Za-z0-9-]{1,64}$/.test(body.turn) ? { turn: body.turn } : {};
+          const done = async () => (await undo.list(200)).filter((a) => a.sessionId === sess.id).reverse();
+          mobileTurns.set(conversationId, (mobileTurns.get(conversationId) ?? 0) + 1);
           try {
             await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length, ...(mobile ? { role } : {}) });
             // La conversación del móvil se guarda en el Mac, como las del escritorio: es lo que permite verla después.
-            await hub.conversations.append(conversationId, { role: "user", text: message, surface: "mobile" });
+            await hub.conversations.append(conversationId, { role: "user", text: message, surface: "mobile", ...turn });
             const { answer } = await opts.assistant.engine.ask({
               message, conversation: conversationId,
               context: capture ? [CAPTURE_CONTEXT, hub.contextLine(body.context, scope.exclude)].filter(Boolean).join("\n") : undefined,
               session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: stream?.event, signal: stream?.signal,
             });
-            const mine = (await undo.list(200)).filter((a) => a.sessionId === sess.id).reverse();
+            const mine = await done();
             // Lo leído y lo hecho se vuelven a filtrar con la privacidad de AHORA (puede haber cambiado durante la consulta).
             const ex = await validate();
             const reads = [...sess.reads].filter((r) => !isPrivate(r, ex));
             const actions = mine.map((a) => mobileAction(a, ex)).filter((a) => a !== null);
-            await hub.conversations.append(conversationId, { role: "assistant", text: answer, reads, actions: actions.map((a) => a.id) });
+            await hub.conversations.append(conversationId, { role: "assistant", text: answer, reads, actions: actions.map((a) => a.id), ...turn });
             const reply = { answer, reads, actions };
             if (stream) return stream.done(mobileView(p, reply, ex) as object);
             return send(res, 200, reply);
           } catch (e) {
-            await hub.conversations.append(conversationId, { role: "assistant", text: e instanceof Error ? e.message : String(e), error: true }).catch(() => undefined);
+            // Si falló a medias, lo que ya cambió se sigue viendo y se puede deshacer.
+            const actions = (await done().catch(() => [])).map((a) => a.id);
+            await hub.conversations.append(conversationId, { role: "assistant", text: e instanceof Error ? e.message : String(e), error: true, actions, ...turn }).catch(() => undefined);
             if (stream) return stream.fail(e instanceof HttpError ? e.status : 502);
             if (e instanceof HttpError || e instanceof VaultError) throw e;
             throw new HttpError(502, e instanceof Error ? e.message : String(e));
           } finally {
             mobileAssistantProgress.delete(sess);
+            if (stream) mobileStreams.delete(stream);
+            const left = (mobileTurns.get(conversationId) ?? 1) - 1;
+            if (left > 0) mobileTurns.set(conversationId, left); else mobileTurns.delete(conversationId);
             sessions.close(sess.id);
           }
         }
@@ -1300,6 +1317,7 @@ export async function startServer(
       organizer?.stop();
       routineRunner?.stop();
       initiative.stop();
+      for (const s of mobileStreams) s.abort();
       for (const c of sseClients.keys()) c.end();
       server.close(() => resolve());
       server.closeAllConnections();

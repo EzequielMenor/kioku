@@ -58,7 +58,9 @@ struct KioView: View {
                             Text(model.attachedPath == nil ? "¿En qué te ayudo?" : "¿Qué quieres saber de esta nota?")
                                 .font(.system(.title, design: .serif, weight: .semibold))
                                 .multilineTextAlignment(.center)
-                            if model.draft.isEmpty && model.available == true {
+                            if model.busy {
+                                Text(progressLabel).font(.footnote).foregroundStyle(.secondary)
+                            } else if model.draft.isEmpty && model.available == true {
                                 VStack(spacing: 10) {
                                     ForEach(suggestions, id: \.self) { phrase in
                                         Button {
@@ -87,36 +89,20 @@ struct KioView: View {
                             ForEach(model.messages) { message in
                                 messageView(message).id(message.id)
                             }
-                            if !model.liveText.isEmpty {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Text("Kio · respuesta en curso")
-                                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                    Text(model.liveText)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .textSelection(.enabled)
-                                }
-                                .padding(14)
-                                .background(Color.kiokuPage, in: RoundedRectangle(cornerRadius: 16))
-                                .id("liveReply")
-                            }
+                            if model.busy { liveReply.id("liveReply") }
                         }.padding()
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: model.messages.count) { _, _ in
-                    if let id = model.messages.last?.id {
-                        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .bottom) }
+                    guard let id = model.messages.last?.id else { return }
+                    withAnimation(reduceMotion ? nil : .default) {
+                        if model.busy { proxy.scrollTo("liveReply", anchor: .bottom) } else { proxy.scrollTo(id, anchor: .bottom) }
                     }
                 }
                 .onChange(of: model.liveText.isEmpty) { _, empty in
                     if !empty { proxy.scrollTo("liveReply", anchor: .top) }
                 }
-            }
-            if model.busy {
-                ProgressView(progressLabel)
-                    .font(.footnote)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal).padding(.vertical, 6)
             }
             composer
         }
@@ -228,6 +214,27 @@ struct KioView: View {
         }
         .task { await model.refresh() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await model.refresh() } } }
+    }
+
+    /// Lo que Kio está haciendo o escribiendo, en el sitio donde quedará su respuesta.
+    private var liveReply: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Kio").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if !model.liveText.isEmpty {
+                Text(model.liveText).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+            }
+            HStack(spacing: 8) {
+                Image(systemName: "ellipsis")
+                    .font(.title3.weight(.bold)).foregroundStyle(Color.kiokuInk)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
+                    .accessibilityHidden(true)
+                if model.liveText.isEmpty { Text(progressLabel).font(.subheadline).foregroundStyle(.secondary) }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(progressLabel)
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.kiokuPage, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var progressLabel: String {

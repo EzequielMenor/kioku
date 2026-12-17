@@ -30,6 +30,8 @@ export interface StoredMessage {
   usage?: Usage;
   /** Modelo que respondió. */
   model?: string;
+  /** Identificador de la consulta que puso el móvil: con él recoge su respuesta si se cortó la conexión. */
+  turn?: string;
   /** Duración del trabajo. */
   ms?: number;
 }
