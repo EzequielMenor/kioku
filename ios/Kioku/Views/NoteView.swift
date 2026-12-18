@@ -203,19 +203,34 @@ struct NoteView: View {
                                       pendingID: pending?.opId)
     }
 
+    @ViewBuilder
     private func properties(_ rows: [NoteProperty]) -> some View {
-        DisclosureGroup("Propiedades") {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(row.name).font(.caption).foregroundStyle(.secondary)
-                        Text(row.value).font(.subheadline)
+        let shown = NotePropertyPreview.rows(from: rows)
+        if !shown.isEmpty {
+            DisclosureGroup("Propiedades") {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, row in
+                        if row.tags.isEmpty {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("\(row.label):").font(.subheadline).foregroundStyle(.secondary)
+                                Text(row.value).font(.subheadline)
+                            }
+                            .accessibilityElement(children: .combine)
+                        } else {
+                            HStack(alignment: .top, spacing: 6) {
+                                Text("\(row.label):").font(.subheadline).foregroundStyle(.secondary)
+                                FlowLayout(spacing: 6) {
+                                    ForEach(row.tags, id: \.self) { tag in
+                                        Chip(text: tag, systemImage: "tag", tint: Color.kiokuInk)
+                                    }
+                                }
+                            }
+                        }
                     }
-                    .accessibilityElement(children: .combine)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 6)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 6)
         }
     }
 
@@ -239,5 +254,82 @@ struct NoteView: View {
         case .missing: missingTarget = target
         case .failed(let error): resolveError = error
         }
+    }
+}
+
+/// Cómo se leen las propiedades de una nota: nombres y valores para personas, sin claves internas ni fechas ISO.
+enum NotePropertyPreview {
+    struct Row: Equatable {
+        let label: String
+        let value: String
+        let tags: [String]
+    }
+
+    private static let hidden: Set<String> = ["id", "uid", "parked", "path", "mtime", "fmerror", "source", "properties", "views"]
+    private static let labels: [String: String] = [
+        "type": "Tipo", "created": "Creada", "updated": "Actualizada", "modified": "Actualizada",
+        "status": "Estado", "due": "Para", "priority": "Prioridad", "project": "Proyecto",
+        "area": "Área", "title": "Título", "alias": "Otros nombres", "aliases": "Otros nombres"
+    ]
+    private static let statusValues: [String: String] = [
+        "active": "Activo", "done": "Terminado", "paused": "En pausa", "open": "Abierto", "archived": "Archivado", "draft": "Borrador"
+    ]
+
+    static func rows(from properties: [NoteProperty], timeZone: TimeZone? = nil) -> [Row] {
+        let zone = timeZone ?? .current
+        return properties.compactMap { property in
+            let key = property.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = key.lowercased()
+            if hidden.contains(lower) { return nil }
+            if lower == "etiquetas" || lower == "tags" {
+                let tags = property.value.split { $0 == " " || $0 == "," || $0 == "\n" || $0 == "\t" }
+                    .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#")) }
+                    .filter { !$0.isEmpty }
+                guard !tags.isEmpty else { return nil }
+                return Row(label: "Etiquetas", value: "", tags: tags)
+            }
+            let trimmed = property.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let label = labels[lower] ?? humanize(key)
+            return Row(label: label, value: displayValue(key: lower, value: trimmed, timeZone: zone), tags: [])
+        }
+    }
+
+    private static func humanize(_ key: String) -> String {
+        key.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ").capitalizedFirst
+    }
+
+    private static func displayValue(key: String, value: String, timeZone: TimeZone) -> String {
+        if key == "type", let label = NoteTypeLabel.text(value) { return label }
+        if key == "priority", let number = Int(value), let label = PriorityLabel.text(number) { return label }
+        if key == "status" { return statusValues[value.lowercased()] ?? value.capitalizedFirst }
+        if let date = readableDate(value, timeZone: timeZone) { return date }
+        return value
+    }
+
+    /// «2026-12-17T17:27:18.896Z» → «17 dic 2026, 17:27»; «2026-12-17» → «17 dic 2026».
+    private static func readableDate(_ value: String, timeZone: TimeZone) -> String? {
+        if value.count == 10, let day = ISODay.number(value) {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "es_ES")
+            formatter.timeZone = TimeZone(identifier: "UTC")
+            formatter.dateFormat = "d MMM yyyy"
+            let date = Date(timeIntervalSince1970: TimeInterval(day) * 86_400)
+            return formatter.string(from: date).replacingOccurrences(of: ".", with: "")
+        }
+        guard value.contains("T"), value.hasPrefix("20") || value.hasPrefix("19") else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var date = parser.date(from: value)
+        if date == nil {
+            parser.formatOptions = [.withInternetDateTime]
+            date = parser.date(from: value)
+        }
+        guard let date else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "es_ES")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "d MMM yyyy, HH:mm"
+        return formatter.string(from: date).replacingOccurrences(of: ".", with: "")
     }
 }

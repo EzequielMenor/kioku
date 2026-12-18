@@ -117,7 +117,10 @@ struct ItemRef: Identifiable, Hashable {
 
         init(type: String?) { self = Kind(rawValue: type ?? "") ?? .unknown }
 
-        var label: String { NoteTypeLabel.text(rawValue) ?? "Sin clasificar" }
+        var label: String {
+            if self == .capture { return "Idea sin organizar" }
+            return NoteTypeLabel.text(rawValue) ?? "Entrada"
+        }
 
         /// Las notas se abren con un toque; tareas, eventos y bases conservan su ficha con opciones.
         var opensNoteDirectly: Bool {
@@ -150,15 +153,19 @@ struct ItemRef: Identifiable, Hashable {
     var detail: String?
     /// La tarea, cuando la fila la trae: la ficha puede marcarla sin abrir la nota.
     var task: TaskItem?
+    /// Nombre a mostrar si no basta el tipo: en una base, el nombre de la base.
+    var label: String?
 
     var id: String { path }
+    var displayLabel: String { label ?? kind.label }
 
-    init(path: String, title: String, kind: Kind, detail: String? = nil, task: TaskItem? = nil) {
+    init(path: String, title: String, kind: Kind, detail: String? = nil, task: TaskItem? = nil, label: String? = nil) {
         self.path = path
         self.title = title
         self.kind = kind
         self.detail = detail
         self.task = task
+        self.label = label
     }
 }
 
@@ -169,6 +176,7 @@ struct ItemSheet: View {
     @EnvironmentObject private var workspace: WorkspaceRouter
     @EnvironmentObject private var outbox: OutboxModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var confirmTrash = false
 
     /// La tarea con el estado que ya pidió el usuario, aunque el cambio aún no haya llegado al Mac.
@@ -180,32 +188,11 @@ struct ItemSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Chip(text: item.kind.label, systemImage: item.kind.symbol, tint: Color.kiokuInk)
-                        if let task = shownTask {
-                            TaskRowView(task: task, today: ISODay.today())
-                        } else {
-                            Text(item.title).font(.headline)
-                            if let detail = item.detail, !detail.isEmpty {
-                                Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                }
-                Section("Opciones") {
-                    Button { openNote() } label: { Label("Abrir nota", systemImage: "doc.text") }
-                    Button { askKio() } label: { Label("Preguntar a Kio", systemImage: "sparkles") }
-                    Button(role: .destructive) { confirmTrash = true } label: {
-                        Label("Mover a la papelera", systemImage: "trash")
-                    }
-                }
+            Group {
+                // En horizontal (pantalla baja) las opciones van en fila para que se vean todas aunque la letra sea enorme.
+                if verticalSizeClass == .compact { compactContent } else { regularContent }
             }
-            .navigationTitle(item.kind.label)
+            .navigationTitle(item.displayLabel)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { dismiss() } } }
             // Con alert se ven siempre las dos opciones (en iOS 26 el diálogo de confirmación ocultaba «Cancelar»).
@@ -217,6 +204,65 @@ struct ItemSheet: View {
             }
         }
         .privacyShield()
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Chip(text: item.displayLabel, systemImage: item.kind.symbol, tint: Color.kiokuInk)
+            if let task = shownTask {
+                TaskRowView(task: task, today: ISODay.today())
+            } else {
+                Text(item.title).font(.headline)
+                if let detail = item.detail, !detail.isEmpty {
+                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var regularContent: some View {
+        List {
+            Section { header }
+            Section("Opciones") {
+                Button { openNote() } label: { Label("Abrir nota", systemImage: "doc.text") }
+                Button { askKio() } label: { Label("Preguntar a Kio", systemImage: "sparkles") }
+                Button(role: .destructive) { confirmTrash = true } label: {
+                    Label("Mover a la papelera", systemImage: "trash")
+                }
+            }
+        }
+    }
+
+    private var compactContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                header
+                Divider()
+                HStack(alignment: .top, spacing: 8) {
+                    compactOption("Abrir nota", systemImage: "doc.text") { openNote() }
+                    compactOption("Preguntar a Kio", systemImage: "sparkles") { askKio() }
+                    compactOption("Mover a la papelera", systemImage: "trash", tint: .red) { confirmTrash = true }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func compactOption(_ title: String, systemImage: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .tint(tint)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(title)
     }
 
     private func openNote() {
@@ -260,7 +306,7 @@ struct ItemRow<Content: View>: View {
             } else {
                 Button { isPresented = true } label: { row }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Abre las opciones de \(item.kind.label.lowercased())")
+                    .accessibilityHint("Abre las opciones de \(item.displayLabel.lowercased())")
                     .sheet(isPresented: $isPresented) { ItemSheet(item: item) }
             }
         }

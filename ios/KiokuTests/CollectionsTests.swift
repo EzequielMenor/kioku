@@ -174,4 +174,28 @@ final class CollectionsTests: XCTestCase {
         XCTAssertNil(model.error)
         XCTAssertEqual(model.rows.map(\.title), ["Antigua"])
     }
+
+    func testBoardDatabaseDecodesGroupsAndKeepsRowsPerGroup() async {
+        let reader = CollectionsReader()
+        let board = #"{"database":{"path":"Bases/Libros.md","title":"Libros","views":[{"name":"Por estado","kind":"board"}]},"columns":[{"key":"title","type":"text"},{"key":"Autor","type":"text"}],"rows":[{"path":"Libros/1984.md","title":"1984","cells":{"Autor":"George Orwell"}},{"path":"Libros/Marta.md","title":"Marta","cells":{"Autor":"Marta Sanz"}}],"groups":[{"key":"Leyendo","rows":[{"path":"Libros/Marta.md","title":"Marta","cells":{"Autor":"Marta Sanz"}}]},{"key":"Leído","rows":[{"path":"Libros/1984.md","title":"1984","cells":{"Autor":"George Orwell"}}]}],"total":2}"#
+        reader.responses = [
+            (.databases, #"[{"path":"Bases/Libros.md","title":"Libros","rows":2,"views":[{"name":"Por estado","kind":"board"}]}]"#),
+            (.database(path: "Bases/Libros.md", view: nil), board)
+        ]
+        let model = DatabasesModel(reader: reader)
+        await model.load()
+        await model.selectDatabase("Bases/Libros.md")
+
+        XCTAssertEqual(model.result?.groups.map(\.key), ["Leyendo", "Leído"])
+        XCTAssertEqual(model.result?.groups.map { $0.rows.map(\.title) }, [["Marta"], ["1984"]])
+        XCTAssertEqual(model.result?.groups.first?.title, "Leyendo")
+        XCTAssertEqual(DatabaseGroup(key: "", rows: []).title, "Sin valor")
+    }
+
+    func testDatabaseWithoutGroupsDecodesWithEmptyGroups() async throws {
+        let json = #"{"database":{"path":"Bases/A.md","title":"A","views":[]},"rows":[{"path":"A/Uno.md","title":"Uno","cells":{}}],"groups":null,"total":1}"#
+        let result = try JSONDecoder().decode(DatabaseResult.self, from: Data(json.utf8))
+        XCTAssertTrue(result.groups.isEmpty)
+        XCTAssertEqual(result.rows.map(\.title), ["Uno"])
+    }
 }

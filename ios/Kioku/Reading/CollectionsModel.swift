@@ -87,14 +87,17 @@ struct DatabaseResult: Decodable, Equatable {
     let database: DatabaseListItem
     let columns: [DatabaseColumn]
     let rows: [DatabaseRow]
+    /// En vistas agrupadas (p. ej. tablero), una lista por cada columna o valor.
+    let groups: [DatabaseGroup]
     let total: Int
 
-    private enum CodingKeys: String, CodingKey { case database, columns, rows, total }
+    private enum CodingKeys: String, CodingKey { case database, columns, rows, groups, total }
 
-    init(database: DatabaseListItem, columns: [DatabaseColumn] = [], rows: [DatabaseRow] = [], total: Int = 0) {
+    init(database: DatabaseListItem, columns: [DatabaseColumn] = [], rows: [DatabaseRow] = [], groups: [DatabaseGroup] = [], total: Int = 0) {
         self.database = database
         self.columns = columns
         self.rows = rows
+        self.groups = groups
         self.total = total
     }
 
@@ -103,7 +106,34 @@ struct DatabaseResult: Decodable, Equatable {
         database = try container.decode(DatabaseListItem.self, forKey: .database)
         columns = container.lenientList(.columns)
         rows = container.lenientList(.rows)
+        groups = container.lenientList(.groups)
         total = (try? container.decode(Int.self, forKey: .total)) ?? rows.count
+    }
+}
+
+/// Un grupo de filas de una vista (por ejemplo «Leído» en un tablero por estado).
+struct DatabaseGroup: Decodable, Equatable, Identifiable {
+    let key: String
+    let rows: [DatabaseRow]
+    var id: String { key }
+
+    private enum CodingKeys: String, CodingKey { case key, rows }
+
+    init(key: String, rows: [DatabaseRow] = []) {
+        self.key = key
+        self.rows = rows
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        key = (try? container.decode(String.self, forKey: .key)) ?? ""
+        rows = container.lenientList(.rows)
+    }
+
+    /// Nombre del grupo para leerlo: el valor tal cual o «Sin valor» si la columna estaba vacía.
+    var title: String {
+        let clean = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean.isEmpty ? "Sin valor" : clean
     }
 }
 

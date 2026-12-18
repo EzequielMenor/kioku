@@ -283,4 +283,28 @@ final class ReadModelsTests: XCTestCase {
         navigator.open("B.md")
         XCTAssertEqual(navigator.path.map(\.path), ["A.md", "B.md"])
     }
+
+    func testCaptureAndDatabaseRowsHaveReadableLabels() {
+        XCTAssertEqual(ItemRef.Kind.capture.label, "Idea sin organizar")
+        XCTAssertEqual(ItemRef.Kind.unknown.label, "Entrada")
+        let row = ItemRef(path: "Libros/1984.md", title: "1984", kind: .database, label: "Libros")
+        XCTAssertEqual(row.displayLabel, "Libros")
+        let task = ItemRef(path: "Tareas/A.md", title: "A", kind: .task)
+        XCTAssertEqual(task.displayLabel, "Tarea")
+    }
+
+    func testNotePropertiesAreShownInPlainLanguage() {
+        let rows = [
+            NoteProperty(name: "type", value: "note"),
+            NoteProperty(name: "created", value: "2026-12-17T17:27:18.896Z"),
+            NoteProperty(name: "priority", value: "1"),
+            NoteProperty(name: "id", value: "01HX"),
+            NoteProperty(name: "parked", value: "2026-12-17T17:00:00.000Z"),
+            NoteProperty(name: "etiquetas", value: "#casa #obra")
+        ]
+        let shown = NotePropertyPreview.rows(from: rows, timeZone: TimeZone(identifier: "UTC")!)
+        XCTAssertEqual(shown.map(\.label), ["Tipo", "Creada", "Prioridad", "Etiquetas"])
+        XCTAssertEqual(shown.map(\.value), ["Nota", "17 dic 2026, 17:27", "Alta", ""])
+        XCTAssertEqual(shown.last?.tags, ["casa", "obra"])
+    }
 }

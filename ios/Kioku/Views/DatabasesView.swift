@@ -66,32 +66,24 @@ struct DatabasesView: View {
                         }
                     }
                     if let result = model.result, let database = model.selectedDatabase {
-                        Section("\(database.title) · \(plural(result.total, "entrada", "entradas"))") {
-                            if result.rows.isEmpty {
-                                ContentUnavailableView("Sin entradas", systemImage: "tray", description: Text("Esta vista no contiene entradas."))
-                                    .listRowBackground(Color.clear)
-                            }
-                            ForEach(result.rows) { row in
-                                let details = result.columns
-                                    .filter { $0.key != "title" && $0.key != "path" }
-                                    .compactMap { column in
-                                        row.displayValue(for: column.key).map { "\(column.key): \($0)" }
-                                    }
-                                    .prefix(2)
-                                ItemRow(item: ItemRef(path: row.path, title: row.title,
-                                                      kind: ItemRef.Kind(type: row.displayValue(for: "type")),
-                                                      detail: details.isEmpty ? nil : details.joined(separator: " · "))) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(row.title).font(.body)
-                                        if !details.isEmpty {
-                                            Text(details.joined(separator: " · "))
-                                                .font(.subheadline)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(2)
-                                        }
-                                    }
-                                    .accessibilityElement(children: .combine)
+                        if result.groups.isEmpty {
+                            Section("\(database.title) · \(plural(result.total, "entrada", "entradas"))") {
+                                if result.rows.isEmpty {
+                                    ContentUnavailableView("Sin entradas", systemImage: "tray", description: Text("Esta vista no contiene entradas."))
+                                        .listRowBackground(Color.clear)
                                 }
+                                ForEach(result.rows) { row in
+                                    databaseRow(row, in: result, database: database)
+                                }
+                            }
+                        } else {
+                            ForEach(result.groups) { group in
+                                Section("\(group.title) · \(plural(group.rows.count, "entrada", "entradas"))") {
+                                    ForEach(group.rows) { row in
+                                        databaseRow(row, in: result, database: database)
+                                    }
+                                }
+                                .listRowBackground(Color.kiokuPage)
                             }
                         }
                     } else if model.isLoading {
@@ -105,5 +97,30 @@ struct DatabasesView: View {
         }
         .navigationTitle("Bases")
         .task { if model.databases == nil { await model.load() } }
+    }
+
+    /// Fila de una base: al abrirla se muestra como entrada de esa base, con su nombre en lugar de «Sin clasificar».
+    private func databaseRow(_ row: DatabaseRow, in result: DatabaseResult, database: DatabaseListItem) -> some View {
+        let details = result.columns
+            .filter { $0.key != "title" && $0.key != "path" }
+            .compactMap { column in
+                row.displayValue(for: column.key).map { "\(column.key): \($0)" }
+            }
+            .prefix(2)
+        return ItemRow(item: ItemRef(path: row.path, title: row.title,
+                                     kind: .database,
+                                     detail: details.isEmpty ? nil : details.joined(separator: " · "),
+                                     label: database.title)) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.title).font(.body)
+                if !details.isEmpty {
+                    Text(details.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
     }
 }
