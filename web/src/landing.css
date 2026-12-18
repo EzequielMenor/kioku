@@ -9,6 +9,10 @@
 .landing-footer a.link:hover { color: var(--fg); }
 
 .lp-main { flex: 1; width: 100%; }
+/* `button:hover` de la app pinta un fondo y un borde; estos botones son solo imagen o texto y no deben cambiar. */
+.landing .lp-kio, .landing .lp-kio:hover, .landing .lp-kio:active,
+.landing .lp-down, .landing .lp-down:hover,
+.landing .lp-restart, .landing .lp-restart:hover { background: none; border: 0; }
 .lp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ── Cabecera ── */
