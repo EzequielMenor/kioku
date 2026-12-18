@@ -194,6 +194,7 @@ function KioChat({ script, reduced, request, onStartDemo }: { script: ChatScript
   const [{ entries, queue, node, started }, dispatch] = useReducer((s: ChatState, a: ChatAction) => chatStep(script, s, a), INITIAL_CHAT);
   const section = useRef<HTMLElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const tail = useRef<HTMLDivElement>(null);
   const go = (to: ChatNodeId, label: string) => dispatch({ type: "reply", to, label });
 
   // empieza a hablar cuando la conversación aparece en pantalla
@@ -219,8 +220,9 @@ function KioChat({ script, reduced, request, onStartDemo }: { script: ChatScript
   }, [queue, reduced]);
 
   useEffect(() => {
-    const el = log.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: reduced ? "auto" : "smooth" });
+    // La conversación crece y la página es la que se desplaza; solo se acompaña si lo nuevo queda bajo la pantalla.
+    if (!started) return;
+    tail.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
   }, [entries.length, queue.length]);
 
   const typing = queue.length > 0;
@@ -244,7 +246,7 @@ function KioChat({ script, reduced, request, onStartDemo }: { script: ChatScript
           : <div key={e.id} class="lp-msg lp-from-me">{e.text}</div>)}
         {typing && <div class="lp-msg lp-from-kio lp-typing" aria-hidden="true"><i /><i /><i /></div>}
       </div>
-      <div class="lp-replies" aria-label="Respuestas">
+      <div class="lp-replies" aria-label="Respuestas" ref={tail}>
         {devices.length > 0 && (
           <div class="lp-devices">
             {devices.map((r, i) => (

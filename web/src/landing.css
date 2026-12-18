@@ -68,8 +68,8 @@
 .lp-restart { margin-left: auto; background: none; border: 0; color: var(--muted); font-size: 13px; cursor: pointer; }
 .lp-restart:hover { color: var(--fg); }
 
-.lp-log { height: clamp(320px, 52vh, 460px); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px 4px; overscroll-behavior: contain;
-  mask-image: linear-gradient(transparent, #000 24px); }
+/* Sin desplazamiento propio: crece con la conversación y la página es la que baja. */
+.lp-log { min-height: 200px; display: flex; flex-direction: column; gap: 8px; padding: 14px 4px; }
 .lp-msg { max-width: 86%; padding: 11px 15px; border-radius: 18px; line-height: 1.5; font-size: 15px; animation: lp-msg .38s cubic-bezier(.3, 1.4, .5, 1) both; }
 @keyframes lp-msg { from { opacity: 0; transform: translateY(10px) scale(.96); } }
 .lp-msg p { margin: 0; }
