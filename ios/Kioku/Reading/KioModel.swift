@@ -616,13 +616,8 @@ final class KioModel: ObservableObject {
             _ = try await connection.assistantRequest(path: "/api/assistant/cancel-mobile", body: body, timeout: 15)
         } catch {
             guard awaitingReply else { return } // la respuesta terminó mientras tanto
-            // Sin conexión para avisar al Mac: se deja de esperar aquí mismo y se marca como detenida.
-            task?.cancel()
-            task = nil
-            pendingTurn = nil
-            finishWork()
-            messages.append(Message(text: "Consulta detenida.", fromAssistant: true,
-                                    blocks: Markdown.parse("Consulta detenida."), stopped: true))
+            // Sin avisar al Mac no se puede detener: Kio sigue y su respuesta llegará igual. Decirlo, no fingir que paró.
+            self.error = "No se pudo avisar al Mac para detener a Kio: sigue respondiendo. Vuelve a pulsar «Detener» cuando haya conexión."
         }
     }
 

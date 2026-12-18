@@ -464,6 +464,42 @@ final class KioTests: XCTestCase {
         XCTAssertNil(defaults.data(forKey: "kioPendingTurn"))
     }
 
+    @MainActor
+    func testDetenerWithoutReachingTheMacDoesNotPretendItStopped() async throws {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        var turn = ""
+        var reads = 0
+        let session = testSession { request in
+            func json(_ body: String) -> StubURLProtocol.Reply { .response(status: 200, headers: [:], body: Data(body.utf8)) }
+            switch request.url?.path {
+            case "/api/assistant/status": return json(#"{"ok":true}"#)
+            case "/api/assistant/engine": return json(#"{"model":"local","local":true}"#)
+            case "/api/assistant/ask":
+                let body = try? JSONSerialization.jsonObject(with: StubURLProtocol.bodies.last ?? Data()) as? [String: String]
+                turn = body?["turn"] ?? ""
+                return .failure(URLError(.networkConnectionLost)) // se corta la conexión
+            case "/api/assistant/cancel-mobile": return .failure(URLError(.notConnectedToInternet))
+            case "/api/assistant/conversation":
+                reads += 1
+                let reply = reads < 4 ? "" : #",{"id":"m2","role":"assistant","text":"Respuesta completa","turn":"\#(turn)","reads":[],"actions":[]}"#
+                return json(#"{"id":"mobile:abc:c1","pending":\#(reads < 4),"messages":[{"id":"m1","role":"user","text":"hola","turn":"\#(turn)"}\#(reply)]}"#)
+            default: return json("[]")
+            }
+        }
+        let kio = KioModel(connection: session, defaults: emptyDefaults(), recoveryPause: .milliseconds(30))
+        await kio.refresh()
+        kio.draft = "hola"
+        let sending = Task { await kio.send() }
+        for _ in 0..<300 where reads == 0 { try? await Task.sleep(for: .milliseconds(2)) }
+        await kio.stopReply()
+        XCTAssertTrue(kio.busy, "el Mac no se ha enterado: sigue trabajando y se sigue esperando")
+        XCTAssertNotNil(kio.error)
+        XCTAssertFalse(kio.messages.contains { $0.stopped })
+        await sending.value
+        XCTAssertEqual(kio.messages.last?.text, "Respuesta completa")
+    }
+
     func testLongMessagesAreCollapsedAndAvoidHeavySelection() {
         let huge = "Kioku " + String(repeating: "a", count: 5_000)
         let preview = KioText.preview(huge)
