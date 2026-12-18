@@ -8,6 +8,8 @@ set -euo pipefail
 PINNED_REF="main"
 REPO="${KIOKU_REPO:-EzequielMenor/kioku}"
 REF="${KIOKU_REF:-$PINNED_REF}"
+# Rama que se sigue para «Actualizar ahora» (la actualización descarga un commit exacto, pero sigue la rama).
+TRACK_REF="${KIOKU_TRACK_REF:-$REF}"
 NODE_LINE="${KIOKU_NODE_LINE:-v24.x}"
 APPS="${KIOKU_MAC_APPS_DIR:-$HOME/Applications}"
 APPS="${APPS%/}"
@@ -175,7 +177,7 @@ fi
 private_env npm ci --silent || fail "falló npm ci."
 private_env npm run build:web --silent || fail "falló la compilación de la interfaz."
 # Datos de la versión instalada (commit, rama y repo) para que «Actualizar ahora» sepa si hay algo nuevo.
-build_env=(env KIOKU_BUILD_COMMIT="$build_commit" KIOKU_BUILD_REF="$REF" KIOKU_BUILD_REPO="$REPO")
+build_env=(env KIOKU_BUILD_COMMIT="$build_commit" KIOKU_BUILD_REF="$TRACK_REF" KIOKU_BUILD_REPO="$REPO" KIOKU_BUILD_COMMIT_DATE="${KIOKU_BUILD_COMMIT_DATE:-}")
 # Con las herramientas de Xcode, la app nativa: Kio flotando en el escritorio, su conversación, la ventana de Kioku y
 # el menú de la barra superior (macos/, Swift). Sin ellas, la versión que abre Kioku en el navegador.
 native=0

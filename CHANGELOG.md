@@ -4,6 +4,9 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+### Actualizar ahora instala lo que anuncia
+- «Actualizar ahora» descarga el commit exacto que te ofrece (antes pedía «lo último de main», que GitHub puede servir con caché justo después de publicar y acababa instalando una versión anterior). Cada instalación guarda la fecha de su versión, así que ya no ofrece «actualizar» a una más antigua que la tuya.
+
 ### iPhone: Kio no se corta al salir de la app
 - **Sal cuando quieras:** si sales, bloqueas el iPhone, pierdes la red o iOS cierra la app mientras Kio responde, el Mac termina la respuesta y la app la recoge al volver, con sus fuentes y sus acciones para deshacer. Nunca reenvía el mensaje. Retirar el acceso o cambiar la privacidad sigue cancelando la consulta.
 - **Lo que hace Kio, en la conversación:** el «Kio está preparando la respuesta…» ya no sale suelto abajo a la izquierda; aparece donde quedará su respuesta.

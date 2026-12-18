@@ -71,7 +71,10 @@ try {
   writeFileSync(path.join(app, "package.json"), JSON.stringify({ type: "module", private: true, version: info.version }));
   // Fecha del commit (si se construye desde un checkout): evita ofrecer «actualizar» a un commit publicado más antiguo.
   const dated = commit ? spawnSync("git", ["-C", root, "log", "-1", "--format=%cI", commit], { encoding: "utf8" }) : null;
-  const commitDate = dated?.status === 0 && !Number.isNaN(Date.parse(dated.stdout.trim())) ? dated.stdout.trim() : undefined;
+  // Sin checkout (código descargado) la fecha llega de quien sabe qué commit se instala: el actualizador o quien construye.
+  const envDate = process.env.KIOKU_BUILD_COMMIT_DATE ?? "";
+  const commitDate = dated?.status === 0 && !Number.isNaN(Date.parse(dated.stdout.trim())) ? dated.stdout.trim()
+    : envDate && !Number.isNaN(Date.parse(envDate)) ? envDate : undefined;
   writeFileSync(path.join(app, "build-info.json"), JSON.stringify({
     version: info.version,
     commit,

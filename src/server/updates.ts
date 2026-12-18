@@ -523,9 +523,14 @@ export class UpdateManager {
 
     this.installPromise = (async () => {
       try {
+        // Se descarga el commit exacto que se anunció, no «lo último de la rama»: GitHub sirve la rama con caché y,
+        // justo después de publicar, podía instalar una versión anterior. La rama se sigue apuntando para futuras comprobaciones.
+        const exact = snap.latest?.commit && SHA_RE.test(snap.latest.commit) ? snap.latest.commit : null;
         const env: Record<string, string | undefined> = {
           KIOKU_REPO: snap.installed.repo,
-          KIOKU_REF: snap.installed.ref,
+          KIOKU_REF: exact ?? snap.installed.ref,
+          KIOKU_TRACK_REF: snap.installed.ref,
+          ...(exact && snap.latest?.date ? { KIOKU_BUILD_COMMIT_DATE: snap.latest.date } : {}),
           KIOKU_INSTALL_YES: "1",
           KIOKU_INSTALL_NO_OPEN: "1",
           KIOKU_INSTALL_NO_SERVICE: "1",

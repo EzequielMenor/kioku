@@ -5,6 +5,7 @@ set -euo pipefail
 
 REPO="${KIOKU_REPO:-EzequielMenor/kioku}"
 REF="${KIOKU_REF:-main}"
+TRACK_REF="${KIOKU_TRACK_REF:-$REF}"
 NODE_LINE="${KIOKU_NODE_LINE:-v24.x}"
 INSTALL_DIR="${KIOKU_INSTALL_DIR:-$HOME/.local/share/kioku}"
 BIN_DIR="${KIOKU_BIN_DIR:-$HOME/.local/bin}"
@@ -68,7 +69,8 @@ if [ "$OS" = "Darwin" ]; then
     curl -fsSL --proto '=https' --tlsv1.2 "https://raw.githubusercontent.com/$REPO/$REF/scripts/install-macos.command" -o "$mac_script" \
       || { echo "No se pudo descargar el instalador de macOS desde $REPO@$REF." >&2; exit 1; }
   fi
-  mac_env=(KIOKU_REPO="$REPO" KIOKU_REF="$REF" KIOKU_NODE_LINE="$NODE_LINE")
+  mac_env=(KIOKU_REPO="$REPO" KIOKU_REF="$REF" KIOKU_TRACK_REF="$TRACK_REF" KIOKU_NODE_LINE="$NODE_LINE")
+  [ -n "${KIOKU_BUILD_COMMIT_DATE:-}" ] && mac_env+=(KIOKU_BUILD_COMMIT_DATE="$KIOKU_BUILD_COMMIT_DATE")
   [ -n "${KIOKU_MAC_APPS_DIR:-}" ] && mac_env+=(KIOKU_MAC_APPS_DIR="$KIOKU_MAC_APPS_DIR")
   [ "$NO_OPEN" = 1 ] && mac_env+=(KIOKU_INSTALL_NO_OPEN=1)
   [ "$YES" = 1 ] && mac_env+=(KIOKU_INSTALL_YES=1)
@@ -191,14 +193,15 @@ if [ -f "$stage/kioku/src/server/build-info.ts" ]; then
   private_env node --no-warnings --input-type=module -e '
     import fs from "node:fs";
     import { extractCommitFromTarGz, readBuildInfo } from "./src/server/build-info.ts";
-    const [tarPath, repo, ref, installDir, binDir] = process.argv.slice(1);
+    const [tarPath, repo, ref, installDir, binDir, commitDate] = process.argv.slice(1);
     const info = readBuildInfo(".", { inDocker: false });
     const commit = extractCommitFromTarGz(tarPath) || info.commit;
     fs.writeFileSync("build-info.json", JSON.stringify({
       version: info.version, commit, ref, repo, channel: "linux-install",
+      ...(commitDate && !Number.isNaN(Date.parse(commitDate)) ? { commitDate } : {}),
       installDir, binDir, installedAt: new Date().toISOString(),
     }));
-  ' "$work/src.tar.gz" "$REPO" "$REF" "$INSTALL_DIR" "$BIN_DIR" 2>/dev/null || true
+  ' "$work/src.tar.gz" "$REPO" "$TRACK_REF" "$INSTALL_DIR" "$BIN_DIR" "${KIOKU_BUILD_COMMIT_DATE:-}" 2>/dev/null || true
 fi
 if [ "$sys_node_ok" != 1 ]; then
   mv "$work/node" "$stage/kioku/runtime" || fail "no pude incluir el runtime de Node."

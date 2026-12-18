@@ -190,6 +190,10 @@ test("UpdateManager detecta actualizaciones, respeta caché TTL y ejecuta instal
     assert.equal(runCalls[0].env.KIOKU_INSTALL_NO_OPEN, "1");
     assert.equal(runCalls[0].env.KIOKU_INSTALL_NO_SERVICE, "1");
     assert.equal(runCalls[0].env.KIOKU_INSTALL_DIR, appRoot);
+    // El commit exacto anunciado (no la rama, que GitHub puede servir con caché), con su fecha, y sin dejar de seguir la rama.
+    assert.equal(runCalls[0].env.KIOKU_REF, SHA_NEW);
+    assert.equal(runCalls[0].env.KIOKU_TRACK_REF, "main");
+    assert.ok(!Number.isNaN(Date.parse(runCalls[0].env.KIOKU_BUILD_COMMIT_DATE ?? "")));
     assert.equal(restarted, 1);
     assert.equal(mgr.snapshot().phase, "restarting");
   } finally {
