@@ -15,14 +15,14 @@ export type Role = "full" | "mobile";
 
 /** Lo único que el móvil puede escribir: capturar, tareas (estado y formulario en línea), notas, borrar/restaurar desde la papelera y el asistente (preguntar y deshacer). Escritorio y mantenimiento quedan fuera. */
 const WRITES = new Set([
-  "POST /api/capture", "POST /api/capture/convert", "POST /api/note/create", "PUT /api/note", "POST /api/note/props", "POST /api/note/rename",
+  "POST /api/capture", "POST /api/mobile/quick-capture", "POST /api/capture/convert", "POST /api/note/create", "PUT /api/note", "POST /api/note/props", "POST /api/note/rename",
   "POST /api/note/restore",
   "POST /api/task/status", "POST /api/task/create", "POST /api/task/update", "POST /api/journal", "POST /api/note/open", "POST /api/mobile/operation",
   "POST /api/database/query", // lectura que viaja por POST
   "POST /api/push/subscribe", "POST /api/push/unsubscribe", // avisos al móvil: cada móvil gestiona su propia suscripción
   "POST /api/calendar/create", "POST /api/calendar/move", "POST /api/calendar/finish", // calendario en línea; sin cola sin conexión
   "POST /api/calendar/areas/create", "POST /api/calendar/areas/update", "POST /api/calendar/area", // áreas del calendario y su asignación
-  "POST /api/assistant/ask", "POST /api/assistant/undo", "POST /api/assistant/cancel-mobile", // asistente: solo en línea (nunca en la cola sin conexión) y con la privacidad del móvil
+  "POST /api/assistant/ask", "POST /api/assistant/undo", "POST /api/assistant/cancel-mobile", "POST /api/assistant/capture-consent",
 ]);
 
 /** Del asistente el móvil solo lee su estado, su actividad y sus propias conversaciones: ni memoria ni herramientas (esas son del escritorio y del puente). */
@@ -45,7 +45,7 @@ const canonical = (p: string) => path.posix.normalize(p.replace(/\\/g, "/")).rep
 export const isPrivate = (p: string, exclude: string[]) => isExcludedPath(p, exclude) || isExcludedPath(canonical(p), exclude);
 
 /** Biblioteca del iPhone: una vista con carpeta propia recoge sus filas; una vista global no se apropia de las notas. */
-export function mobileLibraryPaths(index: Index, exclude: string[]): ReadonlySet<string> {
+function mobileLibraryNotes(index: Index, exclude: string[]) {
   const rows = index.noteRows([...KNOWLEDGE_TYPES, "database"]);
   const normalFolders = new Set(["notas", "recursos"]);
   const bases = rows.filter((row) => row.type === "database" && !isPrivate(row.path, exclude))
@@ -55,10 +55,45 @@ export function mobileLibraryPaths(index: Index, exclude: string[]): ReadonlySet
     });
   const hidden = [...exclude, `${JOURNAL_FOLDER}/`];
   const maxBytes = 8_000_000; // Mismo tope de lectura que KiokuEndpoint.maxResponseBytes.
-  return new Set(rows.filter((row) =>
+  return rows.filter((row) =>
     KNOWLEDGE_TYPES.includes(row.type) && row.size < maxBytes && !isPrivate(row.path, hidden) &&
     !bases.some((base) => matchesSource(base, row)),
-  ).map((row) => row.path));
+  );
+}
+
+const libraryTag = (tag: string) => tag.trim().replace(/^#+/, "").trim().normalize("NFC").toLowerCase();
+
+export function mobileLibraryPaths(index: Index, exclude: string[], filters: { folder?: string; tag?: string } = {}): ReadonlySet<string> {
+  const folder = filters.folder?.normalize("NFC");
+  const tag = filters.tag === undefined ? undefined : libraryTag(filters.tag);
+  return new Set(mobileLibraryNotes(index, exclude).filter((note) => {
+    const matchesFolder = folder === undefined || (folder === ""
+      ? !note.path.includes("/")
+      : note.path.normalize("NFC").startsWith(`${folder}/`));
+    return matchesFolder && (tag === undefined || note.tags.some((value) => libraryTag(value) === tag));
+  }).map((note) => note.path));
+}
+
+/** Recuentos sobre toda la biblioteca visible, incluso cuando «Tus notas» no caben en una sola página. */
+export function mobileLibraryFilters(index: Index, exclude: string[]) {
+  const folders = new Map<string, number>();
+  const tags = new Map<string, number>();
+  const count = (values: Map<string, number>, value: string) => values.set(value, (values.get(value) ?? 0) + 1);
+  for (const note of mobileLibraryNotes(index, exclude)) {
+    const parents = note.path.normalize("NFC").split("/").slice(0, -1);
+    if (!parents.length) count(folders, "");
+    let folder = "";
+    for (const segment of parents) {
+      folder = folder ? `${folder}/${segment}` : segment;
+      count(folders, folder);
+    }
+    for (const tag of new Set(note.tags.map(libraryTag))) {
+      if (tag && Buffer.byteLength(tag) <= 1024 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(tag)) count(tags, tag);
+    }
+  }
+  const sorted = (values: Map<string, number>) =>
+    [...values].sort(([a], [b]) => a.localeCompare(b, "es", { numeric: true })).map(([value, count]) => ({ value, count }));
+  return { folders: sorted(folders), tags: sorted(tags) };
 }
 
 export function touchesPrivate(sources: (URLSearchParams | Record<string, unknown>)[], exclude: string[]): boolean {

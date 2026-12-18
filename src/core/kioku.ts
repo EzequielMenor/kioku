@@ -777,7 +777,7 @@ export class Kioku {
 
   /* ---------------- captura (Quick) ---------------- */
 
-  async capture(input: string, opts: { projectPath?: string | null; natural?: boolean } = {}): Promise<CaptureResult> {
+  async capture(input: string, opts: { projectPath?: string | null; natural?: boolean; mobile?: { id: string; tag: string } } = {}): Promise<CaptureResult> {
     if (!input.trim()) throw new VaultError("invalid", "Nada que capturar");
     let explicitProject: NoteRow | null = null;
     if (opts.projectPath !== undefined && opts.projectPath !== null) {
@@ -814,7 +814,8 @@ export class Kioku {
 
     const type: NoteType = p.kind === "note" ? "note" : "capture";
     const body = p.text !== p.title ? p.text + "\n" : "";
-    const note = await this.createNote({ title: p.title, type, body, parked: type === "capture" ? parkedId : null });
+    const fm = type === "capture" && opts.mobile ? { id: opts.mobile.id, mobile_capture: opts.mobile.tag } : undefined;
+    const note = await this.createNote({ title: p.title, type, body, fm, parked: type === "capture" ? parkedId : null });
     await this.log.record("capture", note.path, { kind: p.kind });
     return {
       kind: p.kind, path: note.path, parked: type === "capture" && !!parkedId, warnings,

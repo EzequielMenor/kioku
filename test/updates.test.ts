@@ -201,6 +201,58 @@ test("UpdateManager detecta actualizaciones, respeta caché TTL y ejecuta instal
   }
 });
 
+test("el canal estable usa releases numeradas y solo instala el commit de una versión superior", async () => {
+  const { root, cleanup } = tmpVault();
+  const appRoot = path.join(root, "stable-app");
+  mkdirSync(appRoot);
+  writeFileSync(path.join(appRoot, "build-info.json"), JSON.stringify({
+    version: "0.9.9", commit: SHA_OLD, ref: "@stable", repo: "EzequielMenor/kioku", channel: "linux-install",
+  }));
+  let release = { tag_name: "v0.9.8", draft: false, prerelease: false };
+  const requests: string[] = [];
+  const installs: Parameters<UpdateRunner>[0][] = [];
+  const manager = new UpdateManager({
+    home: root,
+    appRoot,
+    autoCheck: false,
+    fetcher: async (url) => {
+      requests.push(url);
+      if (url.endsWith("/releases/latest")) return Response.json(release);
+      return Response.json({ sha: SHA_NEW, date: "2026-12-17T12:00:00Z" });
+    },
+    runner: async (req) => { installs.push(req); return { ok: true }; },
+    onRestart: () => {},
+    restartDelayMs: 0,
+  });
+  try {
+    await assert.rejects(() => manager.startInstall(), /versión estable/);
+    assert.equal((await manager.checkNow()).updateAvailable, false);
+    release = { ...release, tag_name: "v0.9.9" };
+    assert.equal((await manager.checkNow()).updateAvailable, false);
+    release = { ...release, tag_name: "v0.9.10", prerelease: true };
+    assert.equal((await manager.checkNow()).updateAvailable, false);
+    await assert.rejects(() => manager.startInstall(), /versión estable/);
+    assert.deepEqual(requests, Array(3).fill("https://api.github.com/repos/EzequielMenor/kioku/releases/latest"));
+
+    release = { ...release, prerelease: false };
+    const status = await manager.checkNow();
+    assert.equal(status.updateAvailable, true);
+    assert.equal(status.latest?.version, "0.9.10");
+    assert.equal(status.latest?.url, "https://github.com/EzequielMenor/kioku/releases/tag/v0.9.10");
+    assert.equal(status.manualCommand, "");
+    assert.equal(requests.at(-1), "https://api.github.com/repos/EzequielMenor/kioku/commits/tags%2Fv0.9.10");
+    await assert.rejects(() => manager.startInstall(SHA_OLD), /ha cambiado/);
+    await manager.startInstall(SHA_NEW);
+    await manager.waitIdle();
+    assert.equal(installs.length, 1);
+    assert.equal(installs[0].ref, SHA_NEW);
+    assert.equal(installs[0].env.KIOKU_REF, SHA_NEW);
+    assert.equal(installs[0].env.KIOKU_TRACK_REF, "@stable");
+  } finally {
+    cleanup();
+  }
+});
+
 test("UpdateManager maneja fallo del instalador sin reiniciar y bloquea auto-actualización en checkout git", async () => {
   const { root, cleanup } = tmpVault();
   const gitRoot = path.join(root, "git-app");

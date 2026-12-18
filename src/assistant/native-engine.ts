@@ -440,12 +440,15 @@ export class NativeEngine implements AssistantEngine {
 
   async describe(): Promise<EngineInfo> {
     try {
-      const { settings, base } = await this.settings();
-      const u = new URL(base);
-      return { engine: "native", provider: settings.provider, model: settings.model ?? null, origin: u.origin, local: isTrustedHost(u.hostname) };
+      return this.modelInfo(await this.settings());
     } catch {
       return { engine: "native", provider: null, model: null, origin: null, local: false };
     }
+  }
+
+  private modelInfo({ settings, base }: Awaited<ReturnType<NativeEngine["settings"]>>): EngineInfo {
+    const u = new URL(base);
+    return { engine: "native", provider: settings.provider, model: settings.model ?? null, origin: u.origin, local: isTrustedHost(u.hostname) };
   }
 
   /** Modelos que ofrece el endpoint (`GET /models`), para elegir sin teclear el nombre. */
@@ -550,7 +553,6 @@ export class NativeEngine implements AssistantEngine {
     let cfg: Awaited<ReturnType<NativeEngine["settings"]>>;
     try { cfg = await this.settings(); }
     catch (e) { if (e instanceof ModelConfigError) throw new Error(e.message); throw e; }
-
     if (i.session.origin === "initiative") {
       // Solo los datos seleccionados: sin historial, herramientas ni el resumen habitual del espacio.
       const result = await this.complete(cfg, [
@@ -844,6 +846,7 @@ export class NativeEngine implements AssistantEngine {
   }
 
   private async completeOnce(cfg: Awaited<ReturnType<NativeEngine["settings"]>>, messages: ChatMessage[], tools: unknown[] | undefined, deadline: number, i: AskInput, thinkOverride?: boolean): Promise<Completion> {
+    if (i.authorizeModel) await i.authorizeModel(this.modelInfo(cfg));
     if (i.signal?.aborted) throw new Fatal("Consulta cancelada.");
     const left = deadline - Date.now();
     if (left <= 0) throw new Fatal("El asistente tardó demasiado y se canceló.");
@@ -865,6 +868,7 @@ export class NativeEngine implements AssistantEngine {
       const thinkEnv = (this.o.env ?? process.env).KIOKU_OLLAMA_THINK;
       const think = thinkOverride ?? this.o.think ?? (thinkEnv === "0" ? false : thinkEnv === "1" ? true : undefined);
       const openCode = new URL(cfg.base).origin === "https://opencode.ai";
+      const redirect = openCode || i.authorizeModel ? { redirect: "error" as const } : {};
       const headers = { ...cfg.headers };
       if (openCode) {
         const id = createHash("sha256").update(JSON.stringify([this.stateDir(i.session), i.conversation])).digest("hex");
@@ -873,11 +877,11 @@ export class NativeEngine implements AssistantEngine {
       }
       const r = ollama
         ? await this.fetch(`${cfg.base.replace(/\/v1$/, "")}/api/chat`, {
-          method: "POST", headers: cfg.headers, signal: ac.signal,
+          method: "POST", headers: cfg.headers, signal: ac.signal, ...redirect,
           body: JSON.stringify({ model: cfg.settings.model, messages: toOllamaMessages(messages), stream: true, options: { num_ctx: numCtx }, ...(think === undefined ? {} : { think }), ...(tools ? { tools } : {}) }),
         })
         : await this.fetch(`${cfg.base}/chat/completions`, {
-          method: "POST", headers, signal: ac.signal, ...(openCode ? { redirect: "error" } : {}),
+          method: "POST", headers, signal: ac.signal, ...redirect,
           body: JSON.stringify({ model: cfg.settings.model, messages: messages.map(toCompletionMessage), stream: true, ...(wantUsage ? { stream_options: { include_usage: true } } : {}), ...(tools ? { tools } : {}) }),
         });
       if (!r.ok) {

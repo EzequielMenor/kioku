@@ -21,6 +21,8 @@ export interface BuildInfo {
 
 export const DEFAULT_REPO = "EzequielMenor/kioku";
 export const DEFAULT_REF = "main";
+/** Valor reservado en build-info.json para seguir releases publicadas, en lugar de una rama. */
+export const STABLE_REF = "@stable";
 const SHA_RE = /^[0-9a-f]{40}$/i;
 
 const safeJson = (file: string): Record<string, unknown> | null => {

@@ -7,13 +7,13 @@ import type { AddressInfo } from "node:net";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Kioku, type TaskInput } from "../core/kioku.ts";
+import { FOLDERS, Kioku, type TaskInput } from "../core/kioku.ts";
 import { isLocalUrl } from "../core/llm.ts";
 import { VaultError } from "../core/vault.ts";
 import { KNOWLEDGE_TYPES, type NoteType, type TaskStatus } from "../core/index.ts";
 import { planNoteRename, RenamePlanError } from "../core/markdown.ts";
 import type { CalendarInput } from "../core/calendar-store.ts";
-import type { AssistantEngine } from "../assistant/engine.ts";
+import type { AssistantEngine, EngineInfo } from "../assistant/engine.ts";
 import { ModelConfigError } from "../assistant/model-config.ts";
 import { ModelManagementError } from "../assistant/model-management.ts";
 import { isExcludedPath, parseAssistantConfig } from "../assistant/policy.ts";
@@ -31,6 +31,7 @@ import { assertMobileItem, calendarDto, calendarRange, hiddenCalendarPaths, mobi
 import { OpsLedger, validOp } from "./ops.ts";
 import { MobileOperations, operationErrorStatus } from "./mobile-operations.ts";
 import { ASSISTANT_STREAM_TYPE, mobileAssistantStream } from "./mobile-assistant-stream.ts";
+import { allowedCaptureModel, captureModelID, mobileCaptureID, mobileCaptureOwner, savedCaptureConsent, setCaptureConsent, signMobileCapture } from "./mobile-capture.ts";
 import { keyMatches, newKey, presentedKey, readCompanionKey, readMobileKey } from "./key.ts";
 import { credentialDigest, DeviceError, Devices } from "./devices.ts";
 import { ConnectionError, PrivateConnection, savedRemoteHost, type ConnectionProbeFetch, type ConnectionRunner } from "./private-connection.ts";
@@ -39,7 +40,7 @@ import { CompanionHub, companionAllowed } from "./companion.ts";
 import { AssistantError } from "../assistant/policy.ts";
 import type { AgentStateOptions } from "../assistant/agent-state.ts";
 import { seedBuiltinSkills } from "../assistant/skills.ts";
-import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
+import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryFilters, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
 
 export const DEFAULT_PORT = 47800;
 
@@ -83,6 +84,25 @@ function userPath(p: unknown): string {
   if (typeof p !== "string" || !p.toLowerCase().endsWith(".md")) throw new HttpError(400, "Ruta de nota inválida");
   if (p.split("/").some((seg) => seg.startsWith(".") || seg === "..")) throw new HttpError(400, "Ruta no permitida");
   return p;
+}
+
+function noteFilters(q: URLSearchParams): { folder?: string; tag?: string } {
+  const folder = q.get("folder") ?? undefined;
+  const tag = q.get("tag") ?? undefined;
+  const invalid = (value: string) => Buffer.byteLength(value) > 1024 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value);
+  if (folder && (invalid(folder) || folder.includes("\\") || folder.split("/").some((part) => !part || part.startsWith(".")))) {
+    throw new HttpError(400, "Carpeta no válida");
+  }
+  if (tag !== undefined && (invalid(tag) || !tag.trim().replace(/^#+/, "").trim())) {
+    throw new HttpError(400, "Etiqueta no válida");
+  }
+  return { folder, tag };
+}
+
+function filteredLimit(q: URLSearchParams, max: number): number {
+  const limit = Number(q.get("limit") ?? max);
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new HttpError(400, "Límite no válido");
+  return Math.min(max, limit);
 }
 
 /** Petición de esquema: ruta de usuario y `op` objeto con etiqueta; la validación completa es del planificador. */
@@ -235,13 +255,14 @@ export async function startServer(
   const sessions = new SessionRegistry();
   const undo = new UndoStore(j);
   const hub = new CompanionHub(j, undo, opts.agentState);
+  const organizerIdle = () => {
+    const agent = hub.agent.snapshot();
+    return !agent.busy && agent.state !== "listening";
+  };
   const organizer = opts.assistant && opts.organize ? new Organizer({
-    pending: () => j.inbox().filter((n) => !isExcludedPath(n.path, exclude)).map((n) => ({ path: n.path, mtime: n.mtime })),
+    pending: () => j.inbox().filter((n) => n.fm.mobile_capture === undefined && !isExcludedPath(n.path, exclude)),
     ready: async () => (await opts.assistant!.engine.available().catch(() => ({ ok: false }))).ok,
-    idle: () => {
-      const agent = hub.agent.snapshot();
-      return !agent.busy && agent.state !== "listening";
-    },
+    idle: organizerIdle,
     organize: async (paths) => {
       await loadExclude();
       const sess = sessions.open("full", "", "organize"); // ordenar capturas no es programar rutinas: solo ve sus 8 herramientas
@@ -348,6 +369,60 @@ export async function startServer(
   /** Clave móvil con la que se abrió cada consulta del móvil: si se revoca o se rota mientras corre, sus herramientas y su respuesta dejan de valer. */
   const askedWith = new WeakMap<AssistantSession, string>();
   const stillPaired = (s: AssistantSession) => mobileCredential(askedWith.get(s));
+  const captureSessions = new WeakMap<AssistantSession, { path: string; authorize: () => Promise<void> }>();
+  const captureEngine = async () => await opts.assistant?.engine.describe?.().catch(() => null) ?? null;
+  const ownerPaired = (owner: string) => {
+    const legacy = readMobileKey(j.vault.root);
+    return (legacy !== null && credentialDigest(legacy) === owner) || devices.hasDigest(owner, "mobile");
+  };
+  const canOrganizeCapture = async (owner: string, model: EngineInfo | null) =>
+    ownerPaired(owner) && await allowedCaptureModel(j.vault, owner, model);
+  const mobileOrganizer = opts.assistant?.engine.isolatesMobile && opts.organize ? new Organizer({
+    pending: async () => {
+      const { exclude } = await mobileScope();
+      const pending = j.inbox().filter((note) => note.fm.mobile_capture !== undefined && !isPrivate(note.path, exclude));
+      if (!pending.length) return [];
+      const model = await captureEngine();
+      const owners = new Map<string, boolean>();
+      const allowed = [];
+      for (const note of pending) {
+        const owner = mobileCaptureOwner(key, note.uid, note.fm.mobile_capture);
+        if (!owner) continue;
+        if (!owners.has(owner)) owners.set(owner, await canOrganizeCapture(owner, model));
+        if (owners.get(owner)) allowed.push(note);
+      }
+      return allowed;
+    },
+    ready: async () => (await opts.assistant!.engine.available()).ok,
+    idle: () => organizerIdle() && mobileTurns.size === 0,
+    organize: async (paths) => {
+      for (const target of paths) {
+        const note = j.index.getNote(target);
+        if (!note || note.type !== "capture") continue;
+        const owner = mobileCaptureOwner(key, note.uid, note.fm.mobile_capture);
+        const { scope, exclude } = await mobileScope();
+        if (!owner || isPrivate(target, exclude)) continue;
+        const sess = sessions.open("mobile", scope, "organize");
+        sess.internet = false;
+        let model: EngineInfo | null = null;
+        const authorize = async () => {
+          if (!await canOrganizeCapture(owner, model) || (await mobileScope()).scope !== scope) {
+            throw new HttpError(409, "Cambió la privacidad o el permiso de Captura rápida");
+          }
+        };
+        captureSessions.set(sess, { path: target, authorize });
+        try {
+          await opts.assistant!.engine.ask({
+            message: organizePrompt([target], (await j.today()).date as string),
+            conversation: "kio-ordena-movil", session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
+            authorizeModel: async (current) => { model = current; await authorize(); },
+          });
+        } catch { /* queda en Bandeja para la siguiente pasada */ }
+        finally { sessions.close(sess.id); }
+      }
+    },
+    now: () => Date.now(),
+  }) : null;
   /** Consultas del móvil en marcha por conversación, aunque el móvil ya no esté escuchando. */
   const mobileTurns = new Map<string, Set<MobileTurn>>();
   const mobileStreams = new Set<{ abort: () => void }>();
@@ -507,7 +582,8 @@ export async function startServer(
       if (p === "/api/update/install" && m === "POST") {
         if (!localAdmin) throw new HttpError(403, "Abre Kioku en el propio ordenador para actualizarlo");
         if (body.confirm !== true) throw new HttpError(400, "Confirma que quieres actualizar Kioku ahora");
-        return sendJson(res, 202, { ...await updates.startInstall(), localAdmin });
+        const expectedCommit = typeof body.commit === "string" ? body.commit : undefined;
+        return sendJson(res, 202, { ...await updates.startInstall(expectedCommit), localAdmin });
       }
       throw new HttpError(405, "Método no permitido");
     }
@@ -578,8 +654,13 @@ export async function startServer(
         }
         case "/api/assistant/engine": {
           // Solo qué modelo y si corre en este equipo: lo justo para decidir si avisar de privacidad (también en el móvil).
-          const e = opts.assistant ? await opts.assistant.engine.describe?.().catch(() => null) ?? null : null;
-          return send(res, 200, e ? { model: e.model, local: e.local, origin: e.local ? null : e.origin } : { model: null, local: false, origin: null });
+          const e = await captureEngine();
+          const info = e ? { model: e.model, local: e.local, origin: e.local ? null : e.origin } : { model: null, local: false, origin: null };
+          if (role !== "mobile") return send(res, 200, info);
+          const captureModel = captureModelID(e);
+          const saved = await savedCaptureConsent(j.vault, credentialDigest(presentedKey(req.headers)!));
+          const captureAllowed = saved !== null && saved === captureModel;
+          return send(res, 200, { ...info, captureModel, captureAllowed, captureConsentSaved: saved !== null, captureOrganizer: !!mobileOrganizer });
         }
         case "/api/assistant/conversation": {
           if (role !== "mobile") return send(res, 200, await hub.conversation(q.get("id") ?? undefined));
@@ -620,9 +701,13 @@ export async function startServer(
         }
         case "/api/focus": return send(res, 200, j.focusState());
         case "/api/inbox": return send(res, 200, j.inbox().map((n) => ({ path: n.path, title: n.title, mtime: n.mtime, excerpt: n.body.trim().slice(0, 200) })));
-        case "/api/search": {
-          const paths = mobileLibrary ? mobileLibraryPaths(j.index, mobileExclude) : undefined;
-          return send(res, 200, j.index.search(q.get("q") ?? "", Number(q.get("limit") ?? 20), paths));
+        case "/api/search":
+        case "/api/search/filtered": {
+          const filtered = p === "/api/search/filtered";
+          if (filtered && !mobileLibrary) throw new HttpError(404, "No existe");
+          const paths = mobileLibrary ? mobileLibraryPaths(j.index, mobileExclude, filtered ? noteFilters(q) : undefined) : undefined;
+          const limit = filtered ? filteredLimit(q, 100) : Number(q.get("limit") ?? 20);
+          return send(res, 200, j.index.search(q.get("q") ?? "", limit, paths));
         }
         case "/api/ai": {
           const cfg = await j.aiConfig();
@@ -689,11 +774,19 @@ export async function startServer(
         }
         case "/api/resolve": return send(res, 200, { path: j.index.resolve(q.get("q") ?? "") });
         case "/api/suggest-links": return send(res, 200, j.index.suggestLinks(q.get("q") ?? "", 8));
-        case "/api/notes": {
+        case "/api/notes":
+        case "/api/notes/filtered": {
+          const filtered = p === "/api/notes/filtered";
+          if (filtered && !mobileLibrary) throw new HttpError(404, "No existe");
           const type = q.get("type") as NoteType | null;
-          const paths = mobileLibrary ? mobileLibraryPaths(j.index, mobileExclude) : undefined;
-          const notes = j.index.listNotes({ type: type ?? undefined, limit: Number(q.get("limit") ?? 2000), excerpt: true, paths });
+          const paths = mobileLibrary ? mobileLibraryPaths(j.index, mobileExclude, filtered ? noteFilters(q) : undefined) : undefined;
+          const limit = filtered ? filteredLimit(q, 501) : Number(q.get("limit") ?? 2000);
+          const notes = j.index.listNotes({ type: type ?? undefined, limit, excerpt: true, paths });
           return send(res, 200, mobileLibrary ? notes.map(({ path, title, type, excerpt }) => ({ path, title, type, excerpt })) : notes);
+        }
+        case "/api/notes/filters": {
+          if (!mobileLibrary) throw new HttpError(404, "No existe");
+          return send(res, 200, mobileLibraryFilters(j.index, mobileExclude));
         }
         case "/api/trash": return send(res, 200, { items: await j.listTrash() });
         case "/api/sync/manifest": return send(res, 200, j.index.listNotes({ limit: 1_000_000 }).map((n) => ({ path: n.path, mtime: n.mtime, hash: n.hash })));
@@ -817,6 +910,23 @@ export async function startServer(
           let id: string;
           try { id = validOp(Array.isArray(op) ? op[0] : op); } catch (e) { throw new HttpError(400, (e as Error).message); }
           return send(res, 200, await ops.run(id, run));
+        }
+        case "/api/mobile/quick-capture": {
+          if (role !== "mobile") throw new HttpError(403, "La captura móvil necesita un iPhone vinculado");
+          const text = str(body.text, "text");
+          let operation: string;
+          try { operation = validOp(String(req.headers["x-kioku-op"] ?? "")); }
+          catch (e) { throw new HttpError(400, (e as Error).message); }
+          if (isPrivate(`${FOLDERS.capture}/captura.md`, mobileExclude)) throw new HttpError(403, "La Bandeja es privada en el Mac");
+          const owner = credentialDigest(presentedKey(req.headers)!);
+          const id = mobileCaptureID(owner, operation);
+          return send(res, 200, await ops.run(id, async () => {
+            if (!ownerPaired(owner)) throw new HttpError(401, "El iPhone ya no está vinculado");
+            if (!j.index.getNoteByUid(id)) {
+              await j.capture(text, { natural: true, mobile: { id, tag: signMobileCapture(key, owner, id) } });
+            }
+            return { ok: true };
+          }));
         }
         case "/api/note/create": {
           let folder: string | undefined;
@@ -1005,12 +1115,17 @@ export async function startServer(
           if (sess.origin === "initiative") return send(res, 200, { isError: true, text: "Las sugerencias no usan herramientas" });
           if (sess.origin === "organize" && !ORGANIZE_TOOLS.has(str(body.name, "name"))) return send(res, 200, { isError: true, text: "El ordenado de capturas solo puede usar sus herramientas de conversión y lectura" });
           if (sess.role === "mobile") {
-            if (!stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
+            const capture = captureSessions.get(sess);
+            if (capture) await capture.authorize();
+            else if (!stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
             // Privacidad del móvil en CADA llamada (releída ahora), sin tocar la lista compartida del escritorio.
             const current = await mobileScope();
             if (current.scope !== sess.scope) return send(res, 200, { isError: true, text: "La privacidad cambió durante la consulta: volvé a preguntar." });
             const ex = current.exclude;
             const name = str(body.name, "name");
+            if (capture && name === "convert_capture" && capture.path !== (body.args as { path?: string } | null)?.path) {
+              return send(res, 200, { isError: true, text: "Solo se puede convertir la captura asignada" });
+            }
             if (body.quiet !== true) mobileAssistantProgress.get(sess)?.(name);
             const r = await assistantTools.call(sess, name, body.args, ex);
             if (r.isError) return send(res, 200, r);
@@ -1129,9 +1244,22 @@ export async function startServer(
           hub.setPresence(companion ? "desktop" : `web:${typeof body.id === "string" ? body.id.slice(0, 20) : ""}`, body.focused === true);
           return send(res, 200, { ok: true });
         }
+        case "/api/assistant/capture-consent": {
+          if (role !== "mobile") throw new HttpError(403, "El permiso se elige desde el iPhone vinculado");
+          const owner = credentialDigest(presentedKey(req.headers)!);
+          const model = body.model;
+          if (model !== null && (typeof model !== "string" || model !== captureModelID(await captureEngine()))) {
+            throw new HttpError(409, "Cambió el modelo de Kio. Comprueba el proveedor y vuelve a elegir.");
+          }
+          if (!ownerPaired(owner)) throw new HttpError(401, "El iPhone ya no está vinculado");
+          await setCaptureConsent(j.vault, owner, model);
+          return send(res, 200, { ok: true });
+        }
         case "/api/assistant/organize": {
           if (!organizer) throw new HttpError(503, "Kio no está ordenando ahora mismo. Tus capturas siguen en «Sin organizar».");
-          return send(res, 200, { organized: (await organizer.tick({ now: true })).length });
+          const regular = await organizer.tick({ now: true });
+          const mobile = await mobileOrganizer?.tick({ now: true }) ?? [];
+          return send(res, 200, { organized: regular.length + mobile.length });
         }
         case "/api/assistant/attachments/discard": await attachments.discard(str(body.id, "id")); return send(res, 200, { ok: true });
         case "/api/assistant/ask": {
@@ -1141,6 +1269,7 @@ export async function startServer(
           if (!opts.assistant) return unavailable("El asistente no está configurado");
           if (capture && j.focusState().active) return unavailable("Captura aplazada hasta terminar el foco");
           organizer?.noteUserActivity();
+          mobileOrganizer?.noteUserActivity();
           const mobile = role === "mobile";
           const withFiles = !mobile && Array.isArray(body.attachments) && body.attachments.length > 0;
           const message = withFiles && !String(body.message ?? "").trim() ? "Mira lo que te adjunto y dime lo importante." : str(body.message, "message").trim();
@@ -1179,6 +1308,14 @@ export async function startServer(
             }
           }
           const scope = await mobileScope();
+          const captureAuthorization = typeof body.captureAuthorization === "string" ? body.captureAuthorization : undefined;
+          const authorizeModel = captureAuthorization === undefined ? undefined : async (model: EngineInfo) => {
+            const credential = presentedKey(req.headers);
+            if (!credential || !mobileCredential(credential) || captureAuthorization !== captureModelID(model)
+              || !await allowedCaptureModel(j.vault, credentialDigest(credential), model)) {
+              throw new HttpError(409, "El permiso del modelo cambió antes de enviar el mensaje");
+            }
+          };
           const sess = sessions.open("mobile", scope.scope);
           askedWith.set(sess, presentedKey(req.headers) ?? "");
           const conversationId = mobileConversation(scope.scope, (typeof body.conversation === "string" && body.conversation ? body.conversation : "default").slice(0, 120));
@@ -1210,6 +1347,7 @@ export async function startServer(
               message, conversation: conversationId,
               context: capture ? [CAPTURE_CONTEXT, hub.contextLine(body.context, scope.exclude)].filter(Boolean).join("\n") : undefined,
               session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: stream?.event, signal: controller.signal,
+              authorizeModel,
             });
             const mine = await done();
             // Lo leído y lo hecho se vuelven a filtrar con la privacidad de AHORA (puede haber cambiado durante la consulta).
@@ -1351,6 +1489,7 @@ export async function startServer(
   boundPort = (server.address() as AddressInfo).port;
   port = boundPort;
   organizer?.start();
+  mobileOrganizer?.start();
   if (opts.routines) routineRunner?.start();
   if (opts.routines && opts.assistant) initiative.start();
   return {
@@ -1361,6 +1500,7 @@ export async function startServer(
       clearInterval(keepAlive);
       hub.close();
       organizer?.stop();
+      mobileOrganizer?.stop();
       routineRunner?.stop();
       initiative.stop();
       for (const s of mobileStreams) s.abort();

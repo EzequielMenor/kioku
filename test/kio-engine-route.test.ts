@@ -20,6 +20,9 @@ test("motor de Kio: el móvil puede saber qué modelo usa y si es local (para no
   try {
     const r = await fetch(srv.url + "/api/assistant/engine", { headers: { "x-kioku-key": loadOrCreateMobileKey(root) } });
     assert.equal(r.status, 200);
-    assert.deepEqual(await r.json(), { model: "motor de pruebas", local: true, origin: null });
+    assert.deepEqual(await r.json(), {
+      model: "motor de pruebas", local: true, origin: null,
+      captureModel: null, captureAllowed: false, captureConsentSaved: false, captureOrganizer: false,
+    });
   } finally { await srv.close(); j.close(); cleanup(); rmSync(web, { recursive: true, force: true }); }
 });

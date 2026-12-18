@@ -26,7 +26,8 @@ export function toolLabel(tool: string, path?: string | null, args: { query?: un
   if (tool === "read_web_page") return `Leyendo ${hostOf(args.url)}…`;
   if (tool === "read_attachment") return "Leyendo tu archivo…";
   const p = path ? ` ${path}` : "";
-  if (tool === "read_note" || tool === "get_project") return `Leyendo${p}…`;
+  if (tool === "read_note") return `Leyendo${p || " una nota"}…`;
+  if (tool === "get_project") return `Leyendo${p || " un proyecto"}…`;
   if (tool === "search") return "Buscando en tus notas…";
   if (tool === "recall") return "Consultando su memoria…";
   if (tool === "inbox") return "Revisando tu Bandeja…";
@@ -52,6 +53,9 @@ export function toolLabel(tool: string, path?: string | null, args: { query?: un
   if (tool === "remember" || tool === "forget") return "Actualizando lo que sabe de ti…";
   if (tool === "delete_notes") return "Preparando un borrado para que lo apruebes…";
   if (tool.endsWith("_routine") || tool === "list_routines") return "Gestionando rutinas…";
+  if (!path && tool === "create_note") return "Creando una nota…";
+  if (!path && tool === "create_task") return "Creando una tarea…";
+  if (!path && tool === "create_event") return "Creando un evento…";
   if (tool.startsWith("create_") || tool.startsWith("add_") || tool === "append_to_note") return `Escribiendo${p}…`;
   if (tool === "set_props" || tool === "set_task_status" || tool === "convert_capture") return `Actualizando${p}…`;
   return `Consultando (${tool})…`;

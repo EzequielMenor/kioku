@@ -4,7 +4,7 @@
 
 export interface OrganizerDeps {
   /** Capturas pendientes (sin las aparcadas por el foco). */
-  pending(): { path: string; mtime: number }[];
+  pending(): { path: string; mtime: number }[] | Promise<{ path: string; mtime: number }[]>;
   /** ¿Hay modelo que responda ahora? */
   ready(): Promise<boolean>;
   /** ¿Kio está libre (sin una consulta del usuario en curso)? */
@@ -48,15 +48,14 @@ export class Organizer {
     if (this.running) return [];
     const t = this.d.now();
     if (!o.now && (t - this.lastUser < QUIET_MS || !this.d.idle())) return [];
-    const key = (c: { path: string; mtime: number }) => `${c.path}@${c.mtime}`;
-    const due = this.d.pending()
-      .filter((c) => (o.now || t - c.mtime >= SETTLE_MS) && (this.attempts.get(key(c)) ?? 0) < MAX_ATTEMPTS)
-      .sort((a, b) => a.mtime - b.mtime)
-      .slice(0, ORGANIZE_BATCH);
-    if (!due.length) return [];
     this.running = true;
     try {
-      if (!(await this.d.ready())) return [];
+      const key = (c: { path: string; mtime: number }) => `${c.path}@${c.mtime}`;
+      const due = (await this.d.pending())
+        .filter((c) => (o.now || t - c.mtime >= SETTLE_MS) && (this.attempts.get(key(c)) ?? 0) < MAX_ATTEMPTS)
+        .sort((a, b) => a.mtime - b.mtime)
+        .slice(0, ORGANIZE_BATCH);
+      if (!due.length || !(await this.d.ready())) return [];
       for (const c of due) this.attempts.set(key(c), (this.attempts.get(key(c)) ?? 0) + 1);
       const paths = due.map((c) => c.path);
       try { await this.d.organize(paths); } catch { /* se reintenta en otra pasada, hasta MAX_ATTEMPTS */ }

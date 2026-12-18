@@ -41,6 +41,7 @@ export function exportVault(home: string, dest: string): { bytes: number; warnin
     "--exclude=.kioku/index.db", "--exclude=.kioku/index.db-wal", "--exclude=.kioku/index.db-shm",
     "--exclude=.kioku/memory.db", "--exclude=.kioku/memory.db-wal", "--exclude=.kioku/memory.db-shm", "--exclude=.kioku/memory.db-journal",
     "--exclude=.kioku/device-credentials.json", "--exclude=.kioku/device-credentials.json.*.tmp",
+    "--exclude=.kioku/mobile-capture-consent",
     "--exclude=.kioku/runtime.json", "--exclude=.kioku/daemon.log", "--exclude=.kioku/secret", "--exclude=.kioku/secret-mobile", "--exclude=.kioku/secret-companion",
     // Hermes: la memoria y las sesiones viajan; credenciales, cachés y logs no.
     ...["hermes", "hermes-mobile", "hermes-mobile/*"].flatMap((dir) =>

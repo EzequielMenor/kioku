@@ -4,6 +4,11 @@ import { toolLabel } from "../assistant/agent-state.ts";
 
 export const ASSISTANT_STREAM_TYPE = "application/x-ndjson";
 
+const thinkingLabel = {
+  queued: "Tu consulta está en cola…",
+  starting: "Iniciando el asistente…",
+};
+
 /**
  * Progreso de una petición. Los fragmentos nunca incluyen razonamiento ni resultados de herramientas.
  * Que se cierre la conexión NO cancela el turno: iOS la corta al salir de la app, y la respuesta queda guardada en la
@@ -16,6 +21,7 @@ export function mobileAssistantStream(res: ServerResponse, validate: () => Promi
   const maxPreview = 64_000;
   let pending = "";
   let label: string | undefined;
+  let activity: string | undefined;
   let previewSize = 0;
   let hideMarkup = false;
   let flushing = false;
@@ -39,8 +45,8 @@ export function mobileAssistantStream(res: ServerResponse, validate: () => Promi
     flushing = true;
     try {
       await validate();
-      if (res.destroyed || res.writableEnded) return;
-      const data = (label ? frame({ type: "status", label }) : "")
+      if (finished || res.destroyed || res.writableEnded) return;
+      const data = (label ? frame({ type: "status", label, activity }) : "")
         + (pending ? frame({ type: "delta", text: pending }) : "");
       label = undefined;
       pending = "";
@@ -84,10 +90,11 @@ export function mobileAssistantStream(res: ServerResponse, validate: () => Promi
     done: (reply: object) => end({ type: "done", ...reply }),
     tool: (name: string) => {
       const next = toolLabel(name);
-      status(next.startsWith("Consultando (") ? "Consultando Kioku…" : next);
+      activity = next.startsWith("Consultando (") ? "Consultando Kioku…" : next;
+      status(activity);
     },
     event: (event: EngineEvent) => {
-      if (event.type === "thinking") status("Kio está preparando la respuesta…");
+      if (event.type === "thinking") status(event.stage ? thinkingLabel[event.stage] : "Esperando al modelo…");
       if (event.type === "retry") status("Reconectando con el modelo…");
       if (event.type !== "delta" || hideMarkup || previewSize >= maxPreview) return;
       // Si un proveedor escribe una llamada de herramienta como texto, no se muestran sus argumentos.

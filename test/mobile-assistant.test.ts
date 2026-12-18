@@ -9,7 +9,7 @@ import { Kioku } from "../src/core/kioku.ts";
 import { startServer } from "../src/server/server.ts";
 import { loadOrCreateMobileKey, revokeMobileKey } from "../src/server/key.ts";
 import { mobileAllowed, mobileProposalVisible, mobileToolText } from "../src/server/mobile.ts";
-import type { AssistantEngine } from "../src/assistant/engine.ts";
+import type { AssistantEngine, EngineInfo } from "../src/assistant/engine.ts";
 import { tmpVault } from "./helpers.ts";
 
 const KEY = "a".repeat(64);
@@ -26,11 +26,13 @@ type Tool = (name: string, args?: unknown) => Promise<{ text: string; isError?: 
 type Script = (i: AskInput, tool: Tool) => Promise<string>;
 
 /** Motor falso: ejecuta un guion de llamadas a herramientas con el token de la sesión, como haría el puente MCP. */
-function fakeEngine(script: Script, isolatesMobile = true) {
+function fakeEngine(script: Script, isolatesMobile = true, describe?: () => Promise<EngineInfo>) {
   const asked: { conversation: string; role: string }[] = [];
   const engine: AssistantEngine & { isolatesMobile?: boolean } = {
+    describe,
     available: async () => ({ ok: true }),
     ask: async (i) => {
+      if (describe) await i.authorizeModel?.(await describe());
       asked.push({ conversation: i.conversation, role: i.session.role });
       const tool: Tool = async (name, args = {}) => (await fetch(`${i.daemonUrl}/api/assistant/tools/call`, {
         method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${i.session.token}` }, body: JSON.stringify({ name, args }),
@@ -42,7 +44,8 @@ function fakeEngine(script: Script, isolatesMobile = true) {
   return { engine, asked };
 }
 
-async function setup(opts: { script?: Script; isolates?: boolean; mobileExclude?: string[]; assistantExclude?: string[]; noEngine?: boolean } = {}) {
+async function setup(opts: { script?: Script; isolates?: boolean; mobileExclude?: string[]; assistantExclude?: string[];
+  noEngine?: boolean; organize?: boolean; describe?: () => Promise<EngineInfo> } = {}) {
   const { root, cleanup } = tmpVault(SEED);
   const web = mkdtempSync(path.join(tmpdir(), "kioku-web-"));
   writeFileSync(path.join(web, "index.html"), "<h1>hola</h1>");
@@ -51,8 +54,9 @@ async function setup(opts: { script?: Script; isolates?: boolean; mobileExclude?
   config("mobile.json", opts.mobileExclude ?? ["Privado/"]);
   if (opts.assistantExclude) config("assistant.json", opts.assistantExclude);
   const j = await Kioku.open({ root });
-  const fake = fakeEngine(opts.script ?? (async () => "ok"), opts.isolates ?? true);
-  const srv = await startServer(j, { port: 0, webDir: web, key: KEY, assistant: opts.noEngine ? undefined : { engine: fake.engine } });
+  const fake = fakeEngine(opts.script ?? (async () => "ok"), opts.isolates ?? true, opts.describe);
+  const srv = await startServer(j, { port: 0, webDir: web, key: KEY, organize: opts.organize,
+    assistant: opts.noEngine ? undefined : { engine: fake.engine } });
   const mk = loadOrCreateMobileKey(root);
   const call = async (method: string, p: string, body?: unknown, key: string | null = mk, headers: Record<string, string> = {}) => {
     const r = await fetch(srv.url + p, {
@@ -84,6 +88,54 @@ test("captura móvil: el contexto solo identifica la nota abierta si es visible 
   } finally { await s.done(); }
 });
 
+test("captura rápida móvil: guarda antes de Kio, deduplica y pide permiso persistente para el modelo externo", async () => {
+  let model = "modelo-1";
+  const s = await setup({
+    organize: true,
+    describe: async () => ({ engine: "native", provider: "custom", origin: "https://modelo.example", model, local: false }),
+    script: async (i, tool) => {
+      const target = /^- (.+\.md)$/m.exec(i.message)?.[1];
+      assert.equal(i.session.role, "mobile");
+      assert.equal(i.session.origin, "organize");
+      assert.equal((await tool("read_note", { path: "Privado/Secreto.md" })).isError, true);
+      assert.equal((await tool("convert_capture", { path: target, kind: "task", title: "Llamar a Marta" })).isError, undefined);
+      return "Organizado";
+    },
+  });
+  try {
+    const capture = (id: string) => s.call("POST", "/api/mobile/quick-capture", { text: "t Llamar a Marta" }, s.mk, { "x-kioku-op": id });
+    const organize = () => s.call("POST", "/api/assistant/organize", {}, KEY);
+    const consent = (id: string | null) => s.call("POST", "/api/assistant/capture-consent", { model: id });
+    assert.equal((await capture("0123456789")).status, 200);
+    assert.equal((await capture("0123456789")).status, 200);
+    assert.equal(s.j.inbox().length, 1);
+    assert.equal(s.asked.length, 0);
+    assert.equal((await organize()).json.organized, 0);
+    assert.equal(s.j.inbox().length, 1);
+    const { captureModel } = (await s.call("GET", "/api/assistant/engine")).json;
+    assert.match(captureModel, /^[0-9a-f]{64}$/);
+    assert.equal((await consent(captureModel)).status, 200);
+    assert.equal((await s.call("GET", "/api/assistant/engine")).json.captureAllowed, true);
+    assert.equal((await organize()).json.organized, 1);
+    assert.equal(s.j.inbox().length, 0);
+    assert.equal((await capture("0123456789")).status, 200);
+    assert.equal(s.j.inbox().length, 0, "una respuesta perdida no recrea la captura ya organizada");
+    assert.equal((await capture("1123456789")).status, 200);
+    model = "modelo-2";
+    const changed = (await s.call("GET", "/api/assistant/engine")).json;
+    assert.equal(changed.captureAllowed, false);
+    assert.equal(changed.captureConsentSaved, true, "se puede retirar el permiso aunque se haya cambiado de modelo");
+    const chat = await s.call("POST", "/api/assistant/ask", { message: "Hola", captureAuthorization: captureModel });
+    assert.equal(chat.status, 409);
+    assert.equal((await consent(captureModel)).status, 409);
+    assert.equal((await organize()).json.organized, 0);
+    assert.equal((await consent(null)).status, 200);
+    model = "modelo-1";
+    assert.equal((await organize()).json.organized, 0);
+    assert.equal(s.j.inbox().length, 1);
+  } finally { await s.done(); }
+});
+
 test("móvil: preguntar al asistente funciona y la consulta se identifica como móvil", async () => {
   const s = await setup({ script: async (_i, tool) => { await tool("read_note", { path: "Notas/Publica.md" }); return "Hay una nota pública."; } });
   try {
@@ -105,6 +157,7 @@ test("móvil: el texto llega antes de que termine el motor, sin razonamiento ni 
   const finished = new Promise<void>((resolve) => { finish = resolve; });
   const s = await setup({ script: async (i, tool) => {
     await tool("search", { query: "TEXTO DE LA BÚSQUEDA" });
+    i.onEvent?.({ type: "thinking" }); // El modelo sigue enseguida: la búsqueda no debe perderse en el lote.
     i.onEvent?.({ type: "reasoning", text: "RAZONAMIENTO INTERNO" });
     i.onEvent?.({ type: "delta", text: "Hola, " });
     await finished;
@@ -126,7 +179,9 @@ test("móvil: el texto llega antes de que termine el motor, sin razonamiento ni 
       seen += decoder.decode(value, { stream: true });
     }
     assert.match(seen, /Hola, /);
-    assert.match(seen, /Buscando en tus notas/);
+    const progress = seen.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    assert.ok(progress.some((event) => event.type === "status" && event.label === "Esperando al modelo…"
+      && event.activity === "Buscando en tus notas…"), "la espera del modelo conserva la última actividad de Kioku");
     assert.doesNotMatch(seen, /RAZONAMIENTO INTERNO|TEXTO DE LA BÚSQUEDA|actions|sources/);
     finish();
     for (;;) {

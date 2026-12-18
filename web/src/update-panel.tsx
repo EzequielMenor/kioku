@@ -19,6 +19,7 @@ export interface ClientUpdateStatus {
     title: string;
     date: string;
     url: string;
+    version?: string;
   } | null;
   checkedAt: string | null;
   updateAvailable: boolean;
@@ -159,7 +160,7 @@ async function checkUpdates() {
 async function installUpdate() {
   const s = state.data;
   if (!s) return;
-  const target = s.latest ? ` (${s.latest.shortCommit})` : "";
+  const target = s.latest ? ` ${s.latest.version ?? `(${s.latest.shortCommit})`}` : "";
   const ok = await askConfirm({
     title: `Actualizar Kioku${target}`,
     body: "Se descargará e instalará la última versión manteniendo tus notas, claves y dispositivos intactos, con copia de respaldo .anterior-. Al terminar se reiniciará Kioku automáticamente.",
@@ -169,7 +170,10 @@ async function installUpdate() {
   state = { ...state, busy: true, actionError: "" };
   notify();
   try {
-    const next = await deviceRequest<ClientUpdateStatus>("POST", "/api/update/install", { confirm: true });
+    const next = await deviceRequest<ClientUpdateStatus>("POST", "/api/update/install", {
+      confirm: true,
+      ...(s.latest && { commit: s.latest.commit }),
+    });
     setData(next, true);
   } catch (e) {
     state = { ...state, actionError: e instanceof Error ? friendlyError(e.message) : "No se pudo iniciar la actualización" };
@@ -276,6 +280,7 @@ export function UpdateSection() {
   if (!s) return null;
 
   const activeOp = s.phase === "installing" || s.phase === "restarting";
+  const stable = s.installed.ref === "@stable";
   const copyCmd = async () => {
     try { await navigator.clipboard.writeText(s.manualCommand); setCopied(true); setTimeout(() => setCopied(false), 2500); }
     catch { /* portapapeles no disponible */ }
@@ -298,12 +303,13 @@ export function UpdateSection() {
       <p>
         Instalado: <code>v{s.installed.version}</code>
         {s.installed.shortCommit ? <> · <code>{s.installed.shortCommit}</code></> : <> · sin marca de commit</>}
-        {" · "}{CHANNEL_LABEL[s.installed.channel]} (<code>{s.installed.repo}@{s.installed.ref}</code>)
+        {" · "}{CHANNEL_LABEL[s.installed.channel]} · {stable ? "Canal estable" : <code>{s.installed.repo}@{s.installed.ref}</code>}
       </p>
       {s.latest && (
         <p class="muted small">
-          Último en <code>{s.installed.ref}</code>: <code>{s.latest.shortCommit}</code> — {s.latest.title}
-          {s.latest.url && <> (<a href={s.latest.url} target="_blank" rel="noopener noreferrer">ver commit</a>)</>}
+          {s.latest.version ? <>Versión publicada: <code>v{s.latest.version}</code></>
+            : <>Último en <code>{s.installed.ref}</code>: <code>{s.latest.shortCommit}</code> — {s.latest.title}</>}
+          {s.latest.url && <> (<a href={s.latest.url} target="_blank" rel="noopener noreferrer">{s.latest.version ? "ver novedades" : "ver commit"}</a>)</>}
           {s.checkedAt && <> · comprobado: {new Date(s.checkedAt).toLocaleString()}</>}
         </p>
       )}
@@ -332,14 +338,14 @@ export function UpdateSection() {
         )}
       </div>
 
-      <details open={!s.canAutoUpdate && s.updateAvailable}>
+      {s.manualCommand && <details open={!s.canAutoUpdate && s.updateAvailable}>
         <summary>Actualizar manualmente desde terminal</summary>
         <p class="muted small">Conserva tus notas, claves y dispositivos; guarda copia <code>.anterior-...</code> antes de reemplazar.</p>
         <div class="row">
           <input class="wide-input" aria-label="Comando de actualización" value={s.manualCommand} readOnly onFocus={(e) => e.currentTarget.select()} />
           <button onClick={() => void copyCmd()}>{copied ? "Copiado" : "Copiar"}</button>
         </div>
-      </details>
+      </details>}
     </section>
   );
 }

@@ -126,6 +126,35 @@ test("móvil: Tus notas filtra antes del límite y deja las filas en Bases", asy
   } finally { await s.done(); }
 });
 
+test("móvil: carpetas y etiquetas se combinan con la búsqueda sin contar notas privadas", async () => {
+  const s = await setup({ exclude: ["Viajes/Privado/", "Privado/"] });
+  try {
+    const body = "planbrujula";
+    const target = await s.j.createNote({
+      title: "Mapa antiguo", folder: "Viajes/Portugal", fm: { tags: ["Café", "café"] }, body,
+    });
+    await s.j.createNote({ title: "Sin etiqueta", folder: "Viajes/Portugal", body });
+    await s.j.createNote({ title: "Carpeta parecida", folder: "Viajes privados", body: `${body} #café` });
+    await s.j.createNote({ title: "Otra nota", folder: "Notas", body: `${body} #cafe` });
+    await s.j.createNote({ title: "Oculta", folder: "Viajes/Privado", body: `${body} #café #secreto` });
+    writeFileSync(path.join(s.root, "Nota en raíz.md"), FM("type: note\n") + body);
+    await s.j.reindex();
+    const get = (route: string) => s.call("GET", route);
+    const facets = await get("/api/notes/filters?collection=notes");
+    assert.equal(facets.status, 200);
+    assert.doesNotMatch(facets.text, /Privado\/|secreto/);
+    assert.deepEqual(facets.json.folders.filter((f: { value: string }) => f.value === "Viajes"), [{ value: "Viajes", count: 2 }]);
+    assert.equal(facets.json.tags.find((t: { value: string }) => t.value === "café")?.count, 2);
+    assert.equal(facets.json.tags.find((t: { value: string }) => t.value === "cafe")?.count, 1);
+    const scope = "collection=notes&folder=Viajes&tag=caf%C3%A9&limit=1";
+    assert.deepEqual((await get(`/api/notes/filtered?${scope}`)).json.map((n: { path: string }) => n.path), [target.path]);
+    assert.deepEqual((await get(`/api/search/filtered?${scope}&q=${body}`)).json.map((n: { path: string }) => n.path), [target.path]);
+    assert.deepEqual((await get("/api/notes/filtered?collection=notes&folder=")).json.map((n: { path: string }) => n.path), ["Nota en raíz.md"]);
+    assert.equal((await get("/api/notes/filtered?collection=notes&folder=Viajes%2F..")).status, 400);
+    assert.equal((await get("/api/search/filtered?collection=notes&tag=%00&q=mapa")).status, 400);
+  } finally { await s.done(); }
+});
+
 test("móvil: solo puede leer y escribir lo permitido; borrar, memoria y herramientas del asistente, escritorio y mantenimiento → 403", async () => {
   const s = await setup();
   try {

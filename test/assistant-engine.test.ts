@@ -337,9 +337,14 @@ test("modelo: peticiones concurrentes siguen en cola (una a la vez) con proveedo
     const seen: Parameters<typeof recordingSpawn>[1] = [];
     const eng = new HermesEngine({ homeDir: e.home, userHome: e.userHome, bwrapBin: "/usr/bin/env", spawnFn: recordingSpawn(e.cfg, seen) });
     const s = new SessionRegistry().open();
-    const [a, b] = await Promise.all([ask(eng, s), ask(eng, s)]);
+    const stages: string[] = [];
+    const [a, b] = await Promise.all([ask(eng, s), eng.ask({
+      message: "hola", conversation: "c1", session: s, daemonUrl: "http://127.0.0.1:1",
+      onEvent: (event) => { if (event.type === "thinking") stages.push(event.stage ?? "model"); },
+    })]);
     assert.equal(a.answer, "Ok.");
     assert.equal(b.answer, "Ok.");
+    assert.deepEqual(stages, ["queued", "starting", "model"]);
     assert.ok(!seen[0].args.includes("--resume"));
     assert.equal(seen[1].args[seen[1].args.indexOf("--resume") + 1], "S1", "la segunda reanuda la sesión de la primera");
   } finally { e.done(); }

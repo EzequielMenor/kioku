@@ -83,7 +83,9 @@ export class Devices {
     return device ? device.access ?? "mobile" : null;
   }
   accepts(key: string | undefined, access: DeviceAccess = "mobile"): boolean { return this.accessOf(key) === access; }
-  hasDigest(digest: string): boolean { return this.read().some((d) => d.digest === digest); }
+  hasDigest(digest: string, access?: DeviceAccess): boolean {
+    return this.read().some((d) => d.digest === digest && (!access || (d.access ?? "mobile") === access));
+  }
   enrollment(access: unknown = "mobile") {
     if (access !== "mobile" && access !== "computer") throw new DeviceError(400, "Tipo de dispositivo inválido: «mobile» o «computer»");
     this.loadPending();

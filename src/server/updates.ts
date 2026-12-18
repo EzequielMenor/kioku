@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readBuildInfo, type BuildInfo } from "./build-info.ts";
+import { readBuildInfo, STABLE_REF, type BuildInfo } from "./build-info.ts";
 
 export interface RemoteCommit {
   commit: string;
@@ -11,6 +11,7 @@ export interface RemoteCommit {
   title: string;
   date: string;
   url: string;
+  version?: string;
 }
 
 export type UpdatePhase = "idle" | "checking" | "installing" | "restarting" | "error";
@@ -62,7 +63,7 @@ interface CacheFile {
   checkedAt: number;
   repo: string;
   ref: string;
-  latest: RemoteCommit;
+  latest: RemoteCommit | null;
 }
 
 /**
@@ -95,6 +96,15 @@ export function installProgress(line: string): { percent: number; step?: string 
 const DEFAULT_TTL_MS = 6 * 60 * 60 * 1000;
 const AUTO_POLL_MS = 6 * 60 * 60 * 1000;
 const SHA_RE = /^[0-9a-f]{40}$/i;
+const VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+function isNewerVersion(candidate: string, installed: string): boolean {
+  if (!VERSION_RE.test(candidate) || !VERSION_RE.test(installed)) return false;
+  const currentParts = installed.split(".").map(BigInt);
+  const candidateParts = candidate.split(".").map(BigInt);
+  const difference = candidateParts.findIndex((part, index) => part !== currentParts[index]);
+  return difference !== -1 && candidateParts[difference] > currentParts[difference];
+}
 
 function unescapeXml(s: string): string {
   return s
@@ -156,6 +166,25 @@ function validateRef(ref: string): string {
   return ref;
 }
 
+async function fetchStableRelease(fetcher: UpdateFetcher, info: BuildInfo, repo: string): Promise<RemoteCommit | null> {
+  const api = `https://api.github.com/repos/${repo}`;
+  const request = { signal: AbortSignal.timeout(8_000), headers: { accept: "application/vnd.github+json" } };
+  const response = await fetcher(`${api}/releases/latest`, request);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`No se pudo consultar la versión estable (HTTP ${response.status}).`);
+
+  const release = await response.json() as { tag_name?: unknown; draft?: unknown; prerelease?: unknown } | null;
+  if (release?.draft !== false || release.prerelease !== false || typeof release.tag_name !== "string") return null;
+  const tag = release.tag_name;
+  const version = tag.slice(1);
+  if (!tag.startsWith("v") || !isNewerVersion(version, info.version)) return null;
+  const tagRef = encodeURIComponent(`tags/${tag}`);
+  const commitResponse = await fetcher(`${api}/commits/${tagRef}`, request);
+  if (!commitResponse.ok) throw new Error(`No se pudo leer el commit de ${tag} (HTTP ${commitResponse.status}).`);
+  const commit = parseRemoteResponse(await commitResponse.text(), repo);
+  return { ...commit, version, title: `Kioku ${version}`, url: `https://github.com/${repo}/releases/tag/${tag}` };
+}
+
 function macAppBundleFromRoot(appRoot: string): string {
   const normalized = path.resolve(appRoot);
   const suffix = `${path.sep}Contents${path.sep}Resources${path.sep}app`;
@@ -164,6 +193,7 @@ function macAppBundleFromRoot(appRoot: string): string {
 }
 
 function defaultManualCommand(info: BuildInfo): string {
+  if (info.ref === STABLE_REF) return "";
   if (info.channel === "docker") return "git pull && docker compose up -d --build";
   if (info.channel === "git" || info.channel === "source") return "git pull && npm ci && npm run build:web";
   return `curl -fsSL https://raw.githubusercontent.com/${info.repo}/${info.ref}/scripts/install.sh | bash -s -- --yes`;
@@ -365,7 +395,8 @@ export class UpdateManager {
   private loadCache(): void {
     try {
       const raw = JSON.parse(readFileSync(this.cacheFile, "utf8")) as CacheFile;
-      if (raw && raw.repo === this.installed.repo && raw.ref === this.installed.ref && raw.latest && SHA_RE.test(raw.latest.commit)) {
+      if (raw && raw.repo === this.installed.repo && raw.ref === this.installed.ref &&
+          (raw.latest === null || (raw.latest && SHA_RE.test(raw.latest.commit)))) {
         this.latest = raw.latest;
         this.checkedAtMs = typeof raw.checkedAt === "number" ? raw.checkedAt : null;
       }
@@ -375,7 +406,7 @@ export class UpdateManager {
   }
 
   private saveCache(): void {
-    if (!this.latest || this.checkedAtMs === null) return;
+    if (this.checkedAtMs === null) return;
     try {
       mkdirSync(path.dirname(this.cacheFile), { recursive: true });
       const data: CacheFile = { checkedAt: this.checkedAtMs, repo: this.installed.repo, ref: this.installed.ref, latest: this.latest };
@@ -394,14 +425,15 @@ export class UpdateManager {
     this.installed = readBuildInfo(this.appRoot, { inDocker: this.inDocker });
     const reason = cannotAutoUpdateMessage(this.installed);
     const canAutoUpdate = reason === null;
-    const unknownInstalledCommit = this.installed.commit === null;
+    const stable = this.installed.ref === STABLE_REF;
+    const unknownInstalledCommit = !stable && this.installed.commit === null;
     // Un build local puede ir por delante de GitHub: si el commit publicado no es más reciente que el instalado, no hay nada que actualizar.
     const builtAt = Date.parse(this.installed.commitDate ?? "");
     const publishedAt = Date.parse(this.latest?.date ?? "");
     const remoteIsOlder = Number.isFinite(builtAt) && Number.isFinite(publishedAt) && publishedAt <= builtAt;
-    const updateAvailable = this.latest
-      ? (this.installed.commit ? this.installed.commit !== this.latest.commit && !remoteIsOlder : canAutoUpdate)
-      : false;
+    const updateAvailable = this.latest !== null && (stable
+      ? Boolean(this.latest.version && isNewerVersion(this.latest.version, this.installed.version) && this.latest.commit !== this.installed.commit)
+      : this.installed.commit ? this.installed.commit !== this.latest.commit && !remoteIsOlder : canAutoUpdate);
     return {
       installed: this.installed,
       latest: this.latest,
@@ -479,11 +511,15 @@ export class UpdateManager {
       }
       try {
         const repo = validateRepo(this.installed.repo);
-        const ref = validateRef(this.installed.ref);
-        const url = process.env.KIOKU_UPDATE_FEED_URL || `https://github.com/${repo}/commits/${ref}.atom`;
-        const res = await this.fetcher(url, { signal: AbortSignal.timeout(8_000), headers: { accept: "application/atom+xml, application/json" } });
-        if (!res.ok) throw new Error(`No se pudo consultar GitHub (HTTP ${res.status}).`);
-        this.latest = parseRemoteResponse(await res.text(), repo);
+        if (this.installed.ref === STABLE_REF) {
+          this.latest = await fetchStableRelease(this.fetcher, this.installed, repo);
+        } else {
+          const ref = validateRef(this.installed.ref);
+          const url = process.env.KIOKU_UPDATE_FEED_URL || `https://github.com/${repo}/commits/${ref}.atom`;
+          const res = await this.fetcher(url, { signal: AbortSignal.timeout(8_000), headers: { accept: "application/atom+xml, application/json" } });
+          if (!res.ok) throw new Error(`No se pudo consultar GitHub (HTTP ${res.status}).`);
+          this.latest = parseRemoteResponse(await res.text(), repo);
+        }
         this.checkedAtMs = this.now();
         this.saveCache();
         if (this.phase === "checking") {
@@ -507,13 +543,21 @@ export class UpdateManager {
     return this.checkPromise;
   }
 
-  async startInstall(): Promise<UpdateStatus> {
+  async startInstall(expectedCommit?: string): Promise<UpdateStatus> {
     if (this.installPromise || this.phase === "installing" || this.phase === "restarting") {
       throw new UpdateError(409, "Ya hay una actualización en curso.");
     }
     const snap = this.snapshot();
     if (!snap.canAutoUpdate) {
       throw new UpdateError(409, snap.cannotAutoUpdateReason || "Esta instalación no se actualiza desde la app.");
+    }
+    const stable = snap.installed.ref === STABLE_REF;
+    const exact = snap.latest?.commit && SHA_RE.test(snap.latest.commit) ? snap.latest.commit : null;
+    if (stable && (!snap.updateAvailable || !exact)) {
+      throw new UpdateError(409, "No hay una versión estable más reciente para instalar. Busca actualizaciones.");
+    }
+    if (expectedCommit !== undefined && expectedCommit !== exact) {
+      throw new UpdateError(409, "La actualización ha cambiado. Revisa la versión disponible y vuelve a confirmar.");
     }
     this.phase = "installing";
     this.error = null;
@@ -523,9 +567,7 @@ export class UpdateManager {
 
     this.installPromise = (async () => {
       try {
-        // Se descarga el commit exacto que se anunció, no «lo último de la rama»: GitHub sirve la rama con caché y,
-        // justo después de publicar, podía instalar una versión anterior. La rama se sigue apuntando para futuras comprobaciones.
-        const exact = snap.latest?.commit && SHA_RE.test(snap.latest.commit) ? snap.latest.commit : null;
+        // El código se descarga por SHA; se conserva el origen de futuras comprobaciones.
         const env: Record<string, string | undefined> = {
           KIOKU_REPO: snap.installed.repo,
           KIOKU_REF: exact ?? snap.installed.ref,
@@ -544,7 +586,8 @@ export class UpdateManager {
         const args = ["--yes", "--no-open"];
         if (snap.installed.channel === "linux-install") args.push("--no-service");
 
-        const result = await this.runner({ repo: snap.installed.repo, ref: snap.installed.ref, args, env }, (line) => this.advance(line));
+        const installerRef = stable && exact ? exact : snap.installed.ref;
+        const result = await this.runner({ repo: snap.installed.repo, ref: installerRef, args, env }, (line) => this.advance(line));
         if (!result.ok) {
           this.phase = "error";
           this.message = null;

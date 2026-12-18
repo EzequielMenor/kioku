@@ -33,7 +33,7 @@ export interface AssistantEngine {
 
 /** Progreso de una consulta, para que las interfaces reflejen la actividad real del agente. */
 export type EngineEvent =
-  | { type: "thinking" }
+  | { type: "thinking"; stage?: "queued" | "starting" }
   | { type: "delta"; text: string }
   /** Razonamiento tal como lo envía el proveedor. */
   | { type: "reasoning"; text: string }
@@ -51,6 +51,8 @@ export interface AskInput {
   /** Lo que el usuario adjunta a este mensaje, ya convertido en texto. */
   attachments?: AttachmentInput[];
   onEvent?: (e: EngineEvent) => void;
+  /** Autoriza la configuración que se va a usar, incluso si cambió mientras la petición esperaba en cola. */
+  authorizeModel?: (model: EngineInfo) => Promise<void>;
   /** Cancelación pedida por el usuario. */
   signal?: AbortSignal;
 }
@@ -244,6 +246,7 @@ export class HermesEngine implements AssistantEngine {
   /** Lee y escribe el override del modelo con el mismo `userHome` y entorno que usa el propio motor. */
   readonly modelManagement: ModelManagement;
   private queue: Promise<unknown> = Promise.resolve();
+  private pendingAsks = 0;
 
   constructor(o: HermesOptions) {
     this.o = o;
@@ -317,19 +320,26 @@ export class HermesEngine implements AssistantEngine {
 
   async describe(): Promise<EngineInfo> {
     const s = await resolveModelSettings({ homeDir: this.o.homeDir, userHome: this.userHome }).catch(() => null);
+    return this.modelInfo(s);
+  }
+
+  private modelInfo(s: ModelSettings | null): EngineInfo {
     const origin = s?.baseUrl ? new URL(s.baseUrl).origin : null;
     return { engine: "hermes", provider: s?.provider ?? null, model: s?.model ?? null, origin, local: !!origin && isTrustedHost(new URL(origin).hostname) };
   }
 
   ask(i: AskInput): Promise<{ answer: string }> {
     // Un único Hermes a la vez: comparten el binario, la jaula y la configuración del modelo.
-    const run = this.queue.then(() => this.run(i));
+    if (this.pendingAsks > 0) i.onEvent?.({ type: "thinking", stage: "queued" });
+    this.pendingAsks++;
+    const run = this.queue.then(() => this.run(i)).finally(() => { this.pendingAsks--; });
     this.queue = run.catch(() => undefined);
     return run;
   }
 
   private async run(i: AskInput): Promise<{ answer: string }> {
     if (i.signal?.aborted) throw new Error("Consulta cancelada.");
+    i.onEvent?.({ type: "thinking", stage: "starting" });
     const c = await this.check();
     if ("reason" in c) throw new Error(c.reason);
     const { settings, secrets } = c;
@@ -366,6 +376,8 @@ export class HermesEngine implements AssistantEngine {
     });
     try {
       const signal = proactive ? AbortSignal.any([AbortSignal.timeout(60_000), ...(i.signal ? [i.signal] : [])]) : i.signal;
+      if (i.authorizeModel) await i.authorizeModel(this.modelInfo(settings));
+      i.onEvent?.({ type: "thinking" });
       const out = this.useDocker
         ? await this.runDocker(dir, args, settings, secrets, signal)
         : await this.exec(this.o.bwrapBin ?? "bwrap", jail, secrets, false, undefined, signal);
