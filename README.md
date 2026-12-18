@@ -5,7 +5,7 @@
 **Tu segundo cerebro, local y tuyo.**
 Notas en Markdown, tareas, proyectos y bases de datos al estilo Notion, con un asistente que propone y tú apruebas.
 
-[![Versión](https://img.shields.io/badge/versión-0.8.0-7f9bd6)](CHANGELOG.md)
+[![Descargas](https://img.shields.io/badge/descargas-GitHub%20Releases-7f9bd6)](https://github.com/EzequielMenor/kioku/releases/latest)
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A5%2024-339933)](https://nodejs.org)
 [![Local-first](https://img.shields.io/badge/local--first-sin%20nube-2f6f4f)](#privacidad-y-seguridad)
@@ -67,9 +67,17 @@ En **Captura rápida** le cuentas a Kio lo que quieres guardar o cambiar. Kio or
 
 ## Instalación
 
+### iPhone (TestFlight)
+
+1. Instala **TestFlight** desde la App Store y abre la invitación de Kioku para instalarlo.
+2. Deja Kioku funcionando en tu Mac con acceso privado por Tailscale. En **Ajustes → Conexiones y sincronización → Añadir dispositivo**, genera un QR.
+3. En el iPhone, abre Kioku y escanea el QR. Las actualizaciones del iPhone aparecen en **TestFlight → Kioku**. Consulta las notas de cada build para saber si también tienes que actualizar el Mac. Si ya tienes un Mac emparejado que funciona, conserva esa instalación hasta que salga una versión de escritorio compatible con tu build.
+
+Más detalles en la [guía del iPhone](ios/README.md).
+
 ### macOS (Apple Silicon · sin terminal)
 
-1. Descarga **[Kioku-0.8.0-macos-arm64.dmg](https://github.com/EzequielMenor/kioku/releases/latest/download/Kioku-0.8.0-macos-arm64.dmg)** desde la [última release](https://github.com/EzequielMenor/kioku/releases/latest).
+1. Abre la [última versión publicada](https://github.com/EzequielMenor/kioku/releases/latest) y, en **Assets**, descarga **`Kioku-<versión>-macos-arm64.dmg`**.
 2. Ábrelo y arrastra **`Kioku.app`** a **`Aplicaciones`** (`/Applications`).
 3. La primera vez, abre `Kioku.app` con **clic derecho → Abrir** (o en *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente*, ya que la app usa firma local sin notarizar).
 4. En la ventana **Estado y configuración** que aparece al abrirla:
@@ -77,31 +85,27 @@ En **Captura rápida** le cuentas a Kio lo que quieres guardar o cambiar. Kio or
    - **Servicio y arranque:** activa el servicio en segundo plano (`launchd`) con un clic. Si alguna vez tuviste más de una copia de `Kioku.app`, la propia ventana ofrece **Usar esta copia** para alinear el servicio.
    - **Kio (asistente local):** instala [Ollama](https://ollama.com), descarga un modelo (recomendado: `qwen3.5:9b`) y selecciónalo en la app; Kio responde al momento desde el chat y desde la barra superior de macOS.
 
-### Linux o macOS Intel (un comando)
+### Linux o macOS Intel (desde una versión publicada)
+
+Usa el comando de instalación de la [última versión publicada](https://github.com/EzequielMenor/kioku/releases/latest). Para la versión histórica `v0.8.0`, cuyo instalador es anterior al canal estable:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/EzequielMenor/kioku/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/EzequielMenor/kioku/v0.8.0/scripts/install.sh | env KIOKU_REF=v0.8.0 bash
 ```
 
-Instala Kioku completo con la app de escritorio, **Kio** integrado, **Conexiones y sincronización** por Tailscale y el **motor nativo del agente** (listo para Ollama y modelos locales o compatibles con OpenAI sin Docker).
-
-- **macOS (Intel o compilación local):** también puedes descargar el [ZIP de `main`](https://codeload.github.com/EzequielMenor/kioku/zip/main), extraerlo y hacer doble clic en **`Instalar Kioku.command`**. Descarga un Node 24+ oficial verificado y crea `~/Applications/Kioku.app`.
-- **Linux:** instala en `~/.local/share/kioku`, añade el comando `kioku` en `~/.local/bin` (incluyendo un Node 24 privado si no lo tienes instalado), ofrece activar el servicio de usuario `systemd` y abre **Ajustes → Conexiones y sincronización**.
+- **macOS Intel:** instala `~/Applications/Kioku.app` y usa las herramientas de Xcode para compilar la app nativa.
+- **Linux:** instala en `~/.local/share/kioku`, añade `kioku` a `~/.local/bin`, prepara un Node privado si hace falta y ofrece activar el servicio de usuario `systemd`.
 
 ### Actualizar
 
-Desde el propio ordenador (en **macOS** y en **Linux**), Kioku comprueba automáticamente el historial público de `main` en GitHub (sin enviar ningún dato tuyo). Si hay cambios nuevos, muestra un aviso en la parte superior y en **Ajustes → Actualizaciones** con los botones **Buscar actualizaciones** y **Actualizar ahora**.
-
-Si prefieres actualizar desde terminal:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/EzequielMenor/kioku/main/scripts/install.sh | bash -s -- --yes
-```
+En **Mac y Linux**, abre **Ajustes → Actualizaciones** para ver lo que tienes instalado. Si pone **Canal estable**, Kioku avisa cuando sale una versión publicada con un número mayor. Pulsa **Actualizar ahora** desde el propio ordenador. Si en cambio ves `@main`, la instalación sigue la versión de desarrollo: para pasar a estable instala una release que incluya este canal, cuando esté disponible.
 
 Qué pasa al actualizar:
 - **Tus datos no se tocan:** mantiene intactas tus notas (tu bóveda elegida, p. ej. `~/Kioku` o `~/Documents/Kioku`), tus claves, tus conversaciones y tus dispositivos emparejados.
 - **En la misma ubicación y con respaldo:** en macOS actualiza `Kioku.app` en la misma carpeta donde ya está instalada (`/Applications` o `~/Applications`) para no duplicar copias, guarda la versión previa como `.anterior-...` y reinicia automáticamente el servicio (`launchd` en macOS, `systemd` en Linux).
 - **Si instalaste desde un clon de Git (`git clone`):** actualiza dentro de tu carpeta con `git pull && npm ci && npm run build:web`. Si administras manualmente una unidad `systemd` en Linux, tienes el procedimiento paso a paso con vuelta atrás en [docs/upgrade-and-recovery.md](docs/upgrade-and-recovery.md).
+
+¿Preparas una entrega de Kioku? Sigue la [guía de versiones y publicación](docs/releases.md).
 
 ### Requisitos (si instalas desde código)
 

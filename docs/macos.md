@@ -21,12 +21,7 @@ Arranque con macOS (launchd, solo para tu usuario):
 
 ## Instalar
 
-Necesitas macOS 13 o posterior, las herramientas de Xcode (`xcode-select --install`, gratis y sin cuenta de desarrollador) e Internet durante la instalación.
-
-```bash
-# Desde una copia del repositorio (o el ZIP de esta rama):
-KIOKU_REF=feat/kioku-macos ./Instalar\ Kioku.command
-```
+Necesitas macOS 13 o posterior. En Apple Silicon usa el DMG de la [guía de instalación](../README.md#instalación). En Intel o si necesitas construir la app desde código, usa el instalador de la versión elegida y las herramientas de Xcode (`xcode-select --install`).
 
 El instalador descarga un Node oficial (verifica su checksum), compila Kio en Swift, construye la app en una carpeta temporal y la coloca en `~/Applications/Kioku.app`. Si ya había una, primero la aparta como copia. No pide permisos de administrador, no instala nada global y no toca tus datos. Sin las herramientas de Xcode instala la versión antigua, que abre Kioku en el navegador y no incluye a Kio.
 

@@ -6,14 +6,14 @@ Kioku para iPhone es una app local-first que te permite consultar y editar tus n
 
 ## Qué datos recopila Kioku
 
-**Kioku para iPhone no recopila, transmite ni vende datos personales al desarrollador ni a terceros.** No incluye analítica, publicidad, rastreadores ni SDK de terceros.
+**El desarrollador de Kioku no recopila ni vende tus datos personales.** La app no incluye analítica, publicidad, rastreadores ni SDK de terceros.
 
 - La app se conecta únicamente al Mac que tú emparejas, a través de la dirección HTTPS de tu red privada Tailscale.
 - Las notas, tareas, conversaciones y cambios pendientes que ves en el iPhone se intercambian solo entre la app y tu Mac. La copia local se guarda cifrada por la protección de datos de iOS, se excluye de las copias de seguridad y se borra al desconectar el iPhone o cuando el Mac retira el acceso.
 - La credencial de emparejamiento se guarda en el llavero de iOS y solo se envía en la cabecera `x-kioku-key` hacia tu Mac.
 - La cámara solo se usa para leer el código QR de emparejamiento. La imagen se procesa en el dispositivo y no se guarda ni se envía.
 - La preferencia de apariencia de Kio se guarda localmente en el iPhone para mostrarla sin conexión.
-- Cuando conversas con Kio, el mensaje se envía a tu Mac. Si en tu Mac has configurado un proveedor externo para Kio, será tu Mac quien se comunique con ese proveedor según tu configuración y tus permisos; la app del iPhone no se conecta directamente a ningún proveedor externo.
+- Si autorizas un proveedor externo para Kio, tu Mac puede enviarle el mensaje o la captura y el contenido de las notas visibles que Kio necesite consultar. El permiso permanente para el modelo indicado también permite ordenar tus capturas en segundo plano. Puedes retirarlo desde **Ajustes → Kio y Captura rápida**. La app del iPhone solo se conecta a tu Mac; no contacta directamente al proveedor de IA.
 - La página de Kio que se muestra en la app se carga desde tu propio Mac en una vista web sin cookies ni almacenamiento persistente.
 
 ## Tus derechos y control
