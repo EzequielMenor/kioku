@@ -2,11 +2,13 @@
 .landing { min-height: 100%; background: var(--bg); color: var(--fg); display: flex; flex-direction: column; }
 .landing-nav { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); padding: 12px 24px; }
 .landing-nav-inner { max-width: 1060px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.landing-brand { padding: 0; font-size: 15px; letter-spacing: .02em; text-transform: none; }
+/* `.brand` de la app (app.css y desktop.css) lleva relleno inferior de 18-20px para la barra lateral: aquí lo anulamos con más peso. */
+.landing .landing-brand { padding: 0; margin: 0; font: 600 17px/1 var(--sans); letter-spacing: .01em; text-transform: none; color: var(--fg); gap: 9px; text-decoration: none; }
+.landing .landing-brand svg { width: 24px; height: 24px; }
 .landing-cta-group { display: flex; align-items: center; gap: 6px; }
 .landing .lp-theme { width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 0; background: none; color: var(--fg2); font-size: 18px; line-height: 1; transition: transform .35s, background .2s; }
 .landing .lp-theme:hover { background: var(--hover); transform: rotate(180deg); }
-.landing .lp-nav-cta { padding: 7px 14px; font-size: 14px; border-radius: 8px; margin-left: 2px; }
+.landing .lp-btn.lp-nav-cta { padding: 8px 14px; font-size: 14px; border-radius: 8px; margin-left: 2px; }
 
 /* Kio que te sigue por la página */
 .lp-follow { position: fixed; right: 22px; bottom: 22px; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; cursor: pointer;
@@ -103,7 +105,7 @@
 @media (max-width: 560px) {
   .landing-nav { padding: 10px 14px; }
   .landing-nav-inner { flex-wrap: nowrap; }
-  .landing-cta-group .lp-nav-cta,   .lp-follow { right: 12px; bottom: 12px; }
+  .lp-follow { right: 12px; bottom: 12px; }
   .lp-follow img { width: 52px; height: 52px; }
   .lp-follow-tip { display: none; }
   .landing-cta-group .primary { display: none; } /* la cabecera ya ofrece la demo: la barra cabe en una fila */
