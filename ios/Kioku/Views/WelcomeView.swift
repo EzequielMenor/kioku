@@ -61,6 +61,9 @@ struct WelcomeView: View {
             .accessibilityHint("Pega el enlace copiado del Mac, sin necesidad de escanear.")
             Text("¿No puedes escanear? Copia el enlace en el Mac y pulsa Pegar.")
                 .font(.footnote).foregroundStyle(.secondary)
+            Link("Política de privacidad", destination: PrivacyPolicy.url)
+                .font(.footnote)
+                .accessibilityHint("Abre la política de privacidad de Kioku")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
@@ -106,6 +109,11 @@ struct WelcomeView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Paso \(number). \(title). \(detail)")
     }
+}
+
+/// Enlace público de la política de privacidad (se muestra dentro de la app y en App Store Connect).
+enum PrivacyPolicy {
+    static let url = URL(string: "https://github.com/EzequielMenor/kioku/blob/main/docs/privacy-policy.md")!
 }
 
 /// Textos de la bienvenida con la concordancia correcta en singular y plural.

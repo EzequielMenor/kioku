@@ -41,6 +41,12 @@ struct ConnectedView: View {
                 Button("Desconectar este iPhone", role: .destructive) { confirmDisconnect = true }
                     .accessibilityHint("Borra el acceso guardado en este iPhone")
             }
+
+            Section {
+                Link("Política de privacidad", destination: PrivacyPolicy.url)
+            } footer: {
+                Text("Kioku no recopila tus datos ni usa analítica, publicidad o rastreadores. Tus notas se quedan en tu Mac y en este iPhone.")
+            }
         }
         .navigationTitle("Ajustes")
         .task {

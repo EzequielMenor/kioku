@@ -60,7 +60,7 @@ El editor lleva al pie, pegada al teclado, una barra de atajos: título (cicla `
 - La credencial solo viaja en la cabecera `x-kioku-key` (nunca en URL, query ni mensajes; las escrituras también la llevan solo ahí). La sesión es `URLSession` efímera, sin cookies ni caché, y **bloquea todas las redirecciones**.
 - Las lecturas (`KiokuClient.get`) solo existen para las rutas de `KiokuEndpoint`, que valida los parámetros antes de enviar nada (ruta de nota `.md` sin `..` ni segmentos ocultos, búsqueda de 1 a 200 caracteres, sin caracteres de control) y codifica los valores de la query con el conjunto estricto de caracteres no reservados (un `+` o un `&` en una ruta no se confunden con espacios ni separadores). Las respuestas de más de 8 MB se rechazan.
 - `GET /api/session` debe devolver `{"role":"mobile"}`; un 401 borra la credencial local y vuelve a la bienvenida.
-- La app tapa su contenido cuando la escena no está activa (selector de apps). Sin excepciones ATS. `PrivacyInfo.xcprivacy` declara sin tracking, sin datos recopilados y sin APIs de motivo obligatorio.
+- La app tapa su contenido cuando la escena no está activa (selector de apps). Sin excepciones ATS. `PrivacyInfo.xcprivacy` declara sin tracking, sin datos recopilados y solo `UserDefaults` con motivo `CA92.1` (caché local de la apariencia de Kio). `ITSAppUsesNonExemptEncryption` es `NO` porque solo usa HTTPS/TLS del sistema.
 - La cámara (`NSCameraUsageDescription`) solo sirve para leer el QR.
 
 ## Limitaciones conocidas
