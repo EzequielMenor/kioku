@@ -68,10 +68,14 @@ final class OutboxModelTests: XCTestCase {
         await model.start()
         monitor.emit(false)
         await eventually { !model.isOnline }
-        await model.capture("idea")
+        let id = UUID().uuidString.lowercased()
+        let saved = await model.capture("idea", quickID: id)
+        XCTAssertTrue(saved)
         XCTAssertEqual(model.toast?.text, "Guardada sin conexión · se enviará sola")
         await eventually { !model.isSending && transport.captures.count >= 1 }
         XCTAssertEqual(model.pendingCaptures.map(\.title), ["idea"])
+        XCTAssertEqual(model.pendingCaptures.first?.opId, id)
+        XCTAssertEqual(model.pendingCaptures.first?.quickCapture, true)
         XCTAssertEqual(model.unsentCount, 1)
     }
 

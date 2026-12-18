@@ -10,6 +10,7 @@ final class KioTests: XCTestCase {
                                           deviceName: "iPhone", credential: String(repeating: "e", count: 64))
         let fixture = """
         {"type":"status","label":"Buscando en tus notas…"}
+        {"type":"status","label":"Esperando al modelo…","activity":"Buscando en tus notas…"}
 
         {"type":"delta","text":"Una brújula"}
         {"type":"done","answer":"Una brújula y un mapa","reads":["Mapa.md"],"actions":[]}
@@ -23,11 +24,11 @@ final class KioTests: XCTestCase {
         var updates: [String] = []
         let reply = try await client.askAssistant(body: Data("{}".utf8), connection: connection, token: SessionToken()) {
             switch $0 {
-            case .status(let label): updates.append(label)
+            case .status(let label, let activity): updates.append(activity.map { "\(label) · \($0)" } ?? label)
             case .delta(let text): updates.append(text)
             }
         }
-        XCTAssertEqual(updates, ["Buscando en tus notas…", "Una brújula"])
+        XCTAssertEqual(updates, ["Buscando en tus notas…", "Esperando al modelo… · Buscando en tus notas…", "Una brújula"])
         XCTAssertEqual(reply.answer, "Una brújula y un mapa")
         XCTAssertEqual(reply.reads, ["Mapa.md"])
         XCTAssertEqual(StubURLProtocol.requests.count, 1)

@@ -101,12 +101,15 @@ actor ChangeQueue {
     // MARK: alta
 
     @discardableResult
-    func enqueueCapture(_ text: String) throws -> PendingChange {
+    func enqueueCapture(_ text: String, quickID: String? = nil) throws -> PendingChange {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw QueueError.invalid }
-        return try append(PendingChange(opId: newID(), kind: .capture, createdAt: now(), path: nil, title: Self.preview(trimmed),
+        if let quickID, let existing = snapshot().changes.first(where: { $0.opId == quickID && $0.quickCapture == true }) {
+            return existing
+        }
+        return try append(PendingChange(opId: quickID ?? newID(), kind: .capture, createdAt: now(), path: nil, title: Self.preview(trimmed),
                                         status: nil, text: trimmed, baseHash: nil, predecessor: nil, attempted: false,
-                                        state: .pending, receipt: nil, failure: nil, updatedAt: now()))
+                                        state: .pending, receipt: nil, failure: nil, updatedAt: now(), quickCapture: quickID == nil ? nil : true))
     }
 
     /// Cambia el estado de una tarea. El texto se materializa ya, sobre la copia que veía el usuario: `base` (la de la réplica local), el
@@ -395,7 +398,11 @@ actor ChangeQueue {
         do {
             switch change.kind {
             case .capture:
-                try await transport.capture(text: change.text ?? "", opId: change.opId)
+                if change.quickCapture == true {
+                    try await transport.quickCapture(text: change.text ?? "", opId: change.opId)
+                } else {
+                    try await transport.capture(text: change.text ?? "", opId: change.opId)
+                }
                 change.state = .applied
                 change.text = nil
                 report.applied += 1

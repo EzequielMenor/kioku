@@ -6,6 +6,10 @@ struct ConnectedView: View {
     let connection: StoredConnection
     @State private var confirmDisconnect = false
     @State private var confirmDiscardChain: PendingChange?
+    @State private var captureEngine: KioEngine?
+    @State private var capturePermissionError: String?
+    @State private var updatingCapturePermission = false
+    @State private var confirmCapturePermission = false
     /// Hasta completar la comprobación al abrir Ajustes no se pinta «Conectado» en verde aunque el estado anterior dijera que sí.
     @State private var verified = false
 
@@ -36,6 +40,7 @@ struct ConnectedView: View {
             }
 
             pendingSection
+            capturePermissionSection
 
             Section {
                 Button("Desconectar este iPhone", role: .destructive) { confirmDisconnect = true }
@@ -45,13 +50,14 @@ struct ConnectedView: View {
             Section {
                 Link("Política de privacidad", destination: PrivacyPolicy.url)
             } footer: {
-                Text("Kioku no recopila tus datos ni usa analítica, publicidad o rastreadores. Tus notas se quedan en tu Mac y en este iPhone.")
+                Text("Kioku no usa analítica, publicidad ni rastreadores. El iPhone solo se conecta a tu Mac, que puede compartir contenido con el modelo externo que autorices.")
             }
         }
         .navigationTitle("Ajustes")
         .task {
             await model.checkConnection()
             verified = true
+            await loadCaptureEngine()
         }
         .onChange(of: outbox.isOnline) { _, online in
             if !online {
@@ -75,6 +81,70 @@ struct ConnectedView: View {
             Button("Cancelar", role: .cancel) {}
         } message: {
             Text("Si hubo un conflicto, la copia que se guardó en el Mac se queda donde está; solo se olvida lo que tenías pendiente de esa nota en el iPhone.")
+        }
+        .confirmationDialog("¿Permitir este modelo externo?", isPresented: $confirmCapturePermission, titleVisibility: .visible) {
+            Button("Permitir siempre a este modelo") {
+                guard let id = captureEngine?.captureModel else { return }
+                Task { await changeCapturePermission(to: id) }
+            }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("\(captureEngine?.origin ?? "El proveedor") recibirá tus mensajes y capturas, además del contenido que Kio consulte para organizarlos. El permiso solo vale para este modelo.")
+        }
+    }
+
+    private var capturePermissionSection: some View {
+        Section {
+            if let engine = captureEngine {
+                if engine.captureConsentSaved == true {
+                    Button("Retirar permiso del modelo externo", role: .destructive) {
+                        Task { await changeCapturePermission(to: nil) }
+                    }
+                }
+                if engine.captureAllowed != true, engine.captureModel != nil {
+                    Button("Permitir este modelo externo…") { confirmCapturePermission = true }
+                }
+                if engine.captureOrganizer == true, engine.knownLocal {
+                    Text("Kio organiza las capturas con el modelo del Mac.")
+                } else if engine.captureOrganizer != true {
+                    Text("El Mac no tiene activo el ordenado automático.")
+                } else if engine.captureAllowed != true {
+                    Text("Las capturas se quedan en Bandeja hasta que haya un modelo autorizado.")
+                }
+                if let name = engine.model, let origin = engine.origin {
+                    LabeledContent(name, value: origin)
+                }
+            }
+            if let error = capturePermissionError {
+                Text(error).font(.footnote).foregroundStyle(.secondary)
+                Button("Consultar de nuevo") { Task { await loadCaptureEngine() } }
+            }
+        } header: {
+            Text("Kio y Captura rápida")
+        } footer: {
+            Text("Puedes seguir guardando capturas aunque Kio no esté disponible.")
+        }
+        .disabled(updatingCapturePermission)
+    }
+
+    private func loadCaptureEngine() async {
+        do {
+            captureEngine = try await model.read(.assistantEngine, as: KioEngine.self)
+            capturePermissionError = nil
+        } catch {
+            capturePermissionError = "No se pudo consultar el modelo de Kio."
+        }
+    }
+
+    private func changeCapturePermission(to id: String?) async {
+        updatingCapturePermission = true
+        defer { updatingCapturePermission = false }
+        do {
+            try await model.setCaptureConsent(model: id)
+            await loadCaptureEngine()
+        } catch {
+            await loadCaptureEngine()
+            capturePermissionError = "No se pudo cambiar el permiso. Comprueba el modelo actual y vuelve a intentarlo."
         }
     }
 

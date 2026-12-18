@@ -160,15 +160,16 @@ final class OutboxModel: ObservableObject {
 
     /// Guarda una captura en el iPhone y la manda en cuanto se pueda. `false` si no se pudo guardar.
     @discardableResult
-    func capture(_ text: String) async -> Bool {
+    func capture(_ text: String, quickID: String? = nil, openInbox: (@MainActor () -> Void)? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= Self.maxCaptureLength else { return false }
-        do { try await queue.enqueueCapture(trimmed) } catch {
+        guard !stopped, !trimmed.isEmpty, trimmed.count <= Self.maxCaptureLength else { return false }
+        do { try await queue.enqueueCapture(trimmed, quickID: quickID) } catch {
             show("No se ha podido guardar la captura en este iPhone. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
             return false
         }
         await refresh(announce: false)
-        show(isOnline ? "Captura guardada" : "Guardada sin conexión · se enviará sola", isProblem: false)
+        show(isOnline ? "Captura guardada" : "Guardada sin conexión · se enviará sola", isProblem: false,
+             actionTitle: openInbox == nil ? nil : "Bandeja", action: openInbox)
         Task { await flush() }
         return true
     }

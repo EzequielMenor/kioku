@@ -32,7 +32,9 @@ struct KioView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Modelo externo\(model.modelName.map { " · \($0)" } ?? " (proveedor no identificado)")", systemImage: "network")
                         .foregroundStyle(.secondary)
-                    if model.hasRememberedConsent {
+                    if model.hasPermanentConsent {
+                        Text("Permiso guardado · puedes retirarlo en Ajustes")
+                    } else if model.hasRememberedConsent {
                         Button("Retirar permiso de esta sesión") { model.forgetConsent() }
                     }
                 }
@@ -192,12 +194,18 @@ struct KioView: View {
         } message: { Text(pendingUndo?.summary ?? "") }
         .alert("Compartir datos con el proveedor externo", isPresented: $model.requiresExternalConsent) {
             Button("Enviar solo esta vez") { Task { await model.send(consent: .once) } }
-            if model.canRememberConsent {
+            if model.canAllowAlways {
+                Button("Permitir siempre a este modelo y enviar") { Task { await model.send(consent: .always) } }
+            } else if model.canRememberConsent {
                 Button("Permitir en esta sesión y enviar") { Task { await model.send(consent: .session) } }
             }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("El proveedor recibirá tu mensaje, la ruta de referencia y el contenido de las notas que Kio consulte para responder.")
+            if model.canAllowAlways, let origin = model.consentOrigin {
+                Text("\(origin) recibirá el mensaje y las notas que Kio consulte. Si eliges «Permitir siempre», también podrá organizar tus capturas en segundo plano. Puedes retirar el permiso en Ajustes.")
+            } else {
+                Text("El proveedor recibirá tu mensaje, la ruta de referencia y el contenido de las notas que Kio consulte para responder.")
+            }
         }
         .task {
             model.useDraftStore(drafts)
@@ -340,10 +348,15 @@ struct KioView: View {
                     .font(.title3.weight(.bold)).foregroundStyle(Color.kiokuInk)
                     .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                     .accessibilityHidden(true)
-                if model.liveText.isEmpty { Text(progressLabel).font(.subheadline).foregroundStyle(.secondary) }
+                Text(progressLabel).font(.subheadline).foregroundStyle(.secondary)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(progressLabel)
+            if let activity = model.liveActivity {
+                Text("Último paso: \(activity)").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let startedAt = model.replyStartedAt {
+                Text("Tiempo transcurrido: \(startedAt, style: .timer)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.kiokuPage, in: RoundedRectangle(cornerRadius: 16))
@@ -352,7 +365,8 @@ struct KioView: View {
     private var progressLabel: String {
         if !model.awaitingReply { return "Comprobando conexión…" }
         if !model.liveText.isEmpty { return "Kio está respondiendo…" }
-        return model.liveStatus.isEmpty ? "Kio está trabajando…" : model.liveStatus
+        if model.liveStatus.isEmpty { return "Esperando respuesta del Mac…" }
+        return model.liveStatus == model.liveActivity ? "Kio está trabajando…" : model.liveStatus
     }
 
     // MARK: - Escribir

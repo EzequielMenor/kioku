@@ -8,11 +8,17 @@ struct NoteRoute: Hashable {
 /// Pila de navegación de una pestaña: los wikilinks de una nota apilan la nota enlazada.
 @MainActor
 final class NoteNavigator: ObservableObject {
-    @Published var path: [NoteRoute] = []
+    enum Destination: Hashable {
+        case note(NoteRoute)
+        case graph
+    }
+
+    @Published var path: [Destination] = []
 
     func open(_ notePath: String) {
-        guard path.last?.path != notePath else { return }
-        path.append(NoteRoute(path: notePath))
+        let destination = Destination.note(NoteRoute(path: notePath))
+        guard path.last != destination else { return }
+        path.append(destination)
     }
 }
 

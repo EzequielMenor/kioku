@@ -5,6 +5,9 @@ import Foundation
 enum KiokuEndpoint: Equatable {
     case today
     case notes, projects, inbox, databases
+    case noteFilters
+    case filteredNotes(NoteLibraryFilter)
+    case graph(includeIsolated: Bool)
     case calendar(from: String, to: String)
     case database(path: String, view: String?)
     case assistantStatus, assistantEngine, assistantActions, assistantConversations
@@ -12,7 +15,7 @@ enum KiokuEndpoint: Equatable {
     case kioLook
     case assistantConversation(id: String)
     case tasks(statuses: [TaskStatus])
-    case search(query: String, limit: Int)
+    case search(query: String, limit: Int, filter: NoteLibraryFilter = .init())
     case note(path: String)
     case resolve(name: String)
 
@@ -33,12 +36,22 @@ enum KiokuEndpoint: Equatable {
             components.path = "/api/today"
         case .notes:
             components.path = "/api/notes"
-            items = [("collection", "notes"), ("limit", "500")]
+            items = [("collection", "notes"), ("limit", String(LibraryModel.noteLimit))]
+        case .noteFilters:
+            components.path = "/api/notes/filters"
+            items = [("collection", "notes")]
+        case .filteredNotes(let filter):
+            components.path = "/api/notes/filtered"
+            items = [("collection", "notes"), ("limit", String(LibraryModel.noteLimit + 1))]
+            items += try Self.filterItems(filter)
         case .projects:
             components.path = "/api/notes"
             items = [("type", "project")]
         case .inbox: components.path = "/api/inbox"
         case .databases: components.path = "/api/databases"
+        case .graph(let includeIsolated):
+            components.path = "/api/graph"
+            items = [("max", String(NoteGraph.limit)), ("isolated", includeIsolated ? "1" : "0")]
         case .calendar(let from, let to):
             guard let start = ISODay.number(from), let end = ISODay.number(to), (0...366).contains(end - start) else {
                 throw KiokuError.invalidRequest
@@ -68,13 +81,14 @@ enum KiokuEndpoint: Equatable {
             components.path = "/api/tasks"
             guard !statuses.contains(.unknown) else { throw KiokuError.invalidRequest }
             if !statuses.isEmpty { items.append(("status", statuses.map(\.rawValue).joined(separator: ","))) }
-        case .search(let query, let limit):
-            components.path = "/api/search"
+        case .search(let query, let limit, let filter):
+            components.path = filter.isEmpty ? "/api/search" : "/api/search/filtered"
             let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, text.count <= Self.maxQueryLength, !Self.hasControlCharacters(text), (1...100).contains(limit) else { throw KiokuError.invalidRequest }
             items.append(("q", text))
             items.append(("limit", String(limit)))
             items.append(("collection", "notes"))
+            items += try Self.filterItems(filter)
         case .note(let path):
             components.path = "/api/note"
             guard Self.isValidNotePath(path) else { throw KiokuError.invalidRequest }
@@ -97,14 +111,34 @@ enum KiokuEndpoint: Equatable {
 
     // MARK: validación
 
+    private static func filterItems(_ filter: NoteLibraryFilter) throws -> [(String, String)] {
+        var items: [(String, String)] = []
+        if let folder = filter.folder {
+            guard folder.isEmpty || isValidRelativePath(folder) else {
+                throw KiokuError.invalidRequest
+            }
+            items.append(("folder", folder))
+        }
+        if let tag = filter.tag {
+            guard !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  tag.utf8.count <= maxPathLength, !hasControlCharacters(tag) else { throw KiokuError.invalidRequest }
+            items.append(("tag", tag))
+        }
+        return items
+    }
+
     static func isLegacyMemory(_ path: String) -> Bool {
         path.lowercased() == "kio/memoria.md"
     }
 
     /// Ruta relativa de una nota: termina en `.md`, sin segmentos `..` ni ocultos, sin barra inicial ni caracteres de control.
     static func isValidNotePath(_ path: String) -> Bool {
-        guard !path.isEmpty, path.utf8.count <= maxPathLength, path.lowercased().hasSuffix(".md"),
-              !path.hasPrefix("/"), !path.contains("\\"), !hasControlCharacters(path) else { return false }
+        path.lowercased().hasSuffix(".md") && isValidRelativePath(path)
+    }
+
+    private static func isValidRelativePath(_ path: String) -> Bool {
+        guard !path.isEmpty, path.utf8.count <= maxPathLength,
+               !path.hasPrefix("/"), !path.contains("\\"), !hasControlCharacters(path) else { return false }
         return !path.split(separator: "/", omittingEmptySubsequences: false).contains { $0.isEmpty || $0.hasPrefix(".") }
     }
 

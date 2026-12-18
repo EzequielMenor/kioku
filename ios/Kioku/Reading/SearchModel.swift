@@ -21,6 +21,7 @@ final class SearchModel: ObservableObject {
     private let debounce: Duration
     private var task: Task<Void, Never>?
     private var generation = 0
+    private var filter = NoteLibraryFilter()
 
     init(reader: any KiokuReader, debounce: Duration = .milliseconds(300)) {
         self.reader = reader
@@ -28,6 +29,21 @@ final class SearchModel: ObservableObject {
     }
 
     var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func update(query: String, filter: NoteLibraryFilter) {
+        let changedScope = self.filter != filter
+        if changedScope {
+            self.filter = filter
+            results = []
+            answeredQuery = nil
+            hasMore = false
+        }
+        if self.query != query {
+            self.query = query
+        } else if changedScope {
+            queryChanged()
+        }
+    }
 
     private func queryChanged() {
         task?.cancel()
@@ -61,7 +77,8 @@ final class SearchModel: ObservableObject {
     private func run(_ text: String, generation mine: Int) async {
         guard mine == generation, !Task.isCancelled else { return }
         do {
-            let hits = try await reader.read(.search(query: text, limit: Self.limit + 1), as: LossyList<SearchHit>.self).items
+            let hits = try await reader.read(.search(query: text, limit: Self.limit + 1, filter: filter),
+                                             as: LossyList<SearchHit>.self).items
             guard mine == generation else { return }
             let cleaned = hits.filter { LibraryModel.isLibraryNote(path: $0.path, type: $0.type) }.map { hit in
                 SearchHit(path: hit.path, title: hit.title, type: hit.type, snippet: hit.snippet.map(Self.plainSnippet))

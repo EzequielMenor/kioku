@@ -7,7 +7,7 @@ extension KiokuEndpoint {
         case .today: return "today"
         case .tasks(let statuses): return "tasks:" + statuses.map(\.rawValue).sorted().joined(separator: ",")
         case .note(let path): return ReplicaStore.notePrefix + path
-        case .search, .resolve, .notes, .projects, .inbox, .databases, .database, .calendar,
+        case .search, .resolve, .notes, .noteFilters, .filteredNotes, .projects, .inbox, .databases, .database, .calendar, .graph,
              .assistantStatus, .assistantEngine, .assistantActions, .assistantConversations, .assistantConversation, .kioLook: return nil
         }
     }

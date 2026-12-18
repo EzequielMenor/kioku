@@ -1,6 +1,8 @@
 # Kioku para iPhone
 
-App nativa SwiftUI (iOS 17+). El Mac ejecuta Kioku y guarda la bóveda; el iPhone se conecta por HTTPS a través de Tailscale con permisos de móvil. **Sin conexión** puedes capturar ideas, consultar y editar notas ya abiertas con copia local. Los cambios se envían cuando vuelve la conexión.
+App nativa SwiftUI (iOS 17+). Instálala y actualízala desde **TestFlight** con tu invitación. El Mac ejecuta Kioku y guarda la bóveda; el iPhone se conecta por HTTPS a través de Tailscale con permisos de móvil. **Sin conexión** puedes capturar ideas, consultar y editar notas ya abiertas con copia local. Los cambios se envían cuando vuelve la conexión.
+
+La versión y el número de build se leen de [`Version.xcconfig`](Version.xcconfig). Consulta la [guía de entregas](../docs/releases.md#iphone-testflight) para preparar otra build.
 
 ## Cómo se conecta el usuario
 
@@ -13,7 +15,7 @@ App nativa SwiftUI (iOS 17+). El Mac ejecuta Kioku y guarda la bóveda; el iPhon
 Cada pestaña conserva su navegación:
 
 - **Hoy**: cuéntale algo a Kio en Captura rápida o retoma el siguiente paso de un proyecto. La rueda de ajustes muestra la conexión, los cambios pendientes y la opción de desconectar el iPhone.
-- **Notas**: abre en **Tus notas**, ordenadas por la última modificación. Con Kioku actualizado en el Mac, la lista y la búsqueda dejan fuera el diario de Kio, los documentos que exceden el límite de lectura y las filas de bases con carpeta propia. En **Explorar** están **Bandeja**, **Proyectos**, **Bases** y **En este iPhone**. Las vistas de Bases se consultan al elegir una base. El buscador consulta el Mac tras 300 ms sin escribir; en **En este iPhone** filtra las copias disponibles por ruta, título o texto local.
+- **Notas**: abre en **Tus notas**, ordenadas por la última modificación. Con Kioku actualizado en el Mac, la lista y la búsqueda dejan fuera el diario de Kio, los documentos que exceden el límite de lectura y las filas de bases con carpeta propia. En **Explorar** están **Bandeja**, **Proyectos**, **Bases**, **En este iPhone** y **Grafo**. Las vistas de Bases se consultan al elegir una base. El buscador consulta el Mac tras 300 ms sin escribir; en **En este iPhone** filtra las copias disponibles por ruta, título o texto local.
 - **Kio**: conversa, abre las fuentes de una respuesta y revisa o deshaz acciones móviles en Actividad. Cada conversación del iPhone se guarda en el Mac (con su rol y su huella de privacidad) y se puede volver a abrir desde **Conversaciones**; las del escritorio no aparecen en el iPhone. «Nueva conversación» empieza otro hilo.
 - **Tareas** (`GET /api/tasks`): agrupadas como en la web móvil (En curso, Vencidas, Hoy, Próximas, Sin fecha), con prioridad, vencimiento y filtro local. En el menú `…` puedes mostrar las completadas.
 - **Agenda**: elige un día para consultar eventos, bloques y tareas con vencimiento ese día.
@@ -27,11 +29,15 @@ El editor lleva al pie, pegada al teclado, una barra de atajos: título (cicla `
 
 **Preguntar a Kio** abre el chat con la referencia a la nota. Puedes quitarla o editar la pregunta antes de enviar. Al enviar se añade la ruta al mensaje; Kio consulta la versión del Mac, que puede diferir de una edición aún pendiente.
 
+**Grafo** (Notas → Explorar): dibuja hasta 120 notas y recursos visibles para el iPhone, con prioridad para los que más enlaces tienen. Toca un punto para resaltar sus conexiones y abrir la nota. Puedes arrastrar, pellizcar para acercar o usar los botones de zoom. En el menú puedes incluir notas sin enlaces o cambiar a una lista; con VoiceOver se usa la lista. Lee `/api/graph` del Mac emparejado y necesita conexión; el grafo no se guarda en la réplica ni requiere cambiar el servidor.
+
+**Carpetas y etiquetas** (Notas): puedes elegir una carpeta y sus subcarpetas, una etiqueta o ambas, y buscar dentro de esa selección. El Mac aplica los filtros sobre las notas visibles antes de limitar los resultados, por lo que también puedes encontrar notas antiguas. Los filtros son de consulta: no mueven archivos ni modifican etiquetas. Necesitan Kioku `0.9.0` en el Mac y conexión; las copias del iPhone conservan su buscador local.
+
 ### Conversar con Kio
 
 - Al enviar, el texto pasa a la conversación. Puedes preparar otro mensaje mientras Kio responde. Si el Mac no está disponible antes del envío, el borrador se queda en el campo. Si falla después, **Recuperar texto** lo vuelve a poner en el campo siempre que esté vacío.
 - Con el servidor actualizado, el chat muestra qué está haciendo Kio. Si el motor emite texto incremental, se ve como **respuesta en curso**. Las fuentes y las acciones aparecen con la respuesta final. Hermes sigue entregando el texto completo al terminar; las versiones anteriores del servidor también responden al final.
-- Con un proveedor externo identificado, puedes permitir el envío una vez o durante la sesión. Puedes retirar el permiso en el chat. Si cambia el modelo o el proveedor, se vuelve a pedir confirmación.
+- Con un proveedor externo identificado, puedes permitir el envío una vez o guardar el permiso para el chat y el ordenado de tus capturas. También puedes concederlo o retirarlo en **Ajustes → Kio y Captura rápida**. El permiso guardado no se aplica a otro modelo ni proveedor. En un Mac anterior, el chat sigue ofreciendo el permiso para la sesión.
 - El chat necesita que Kioku y Tailscale estén disponibles en el Mac. «Comprobar conexión» verifica el estado sin reenviar mensajes. Mientras Kio responde puedes salir de la app: el Mac termina y guarda la respuesta, y la app la recoge de la conversación (`GET /api/assistant/conversation`, por el `turn` que puso en la consulta) al volver o al recuperar la red, también si iOS la cerró. Solo lee, no reenvía. Necesita el Mac actualizado; con una versión anterior, la consulta se cancela al cortarse.
 - Pegar texto en el chat le da contexto al hilo. La memoria permanente de Kioku se gestiona en el Mac, incluida la nota de memoria de las versiones anteriores.
 
@@ -42,7 +48,7 @@ El editor lleva al pie, pegada al teclado, una barra de atajos: título (cicla `
 ## Guardar y sincronizar
 
 - **Lectura sin conexión.** Cada lectura en vivo de Hoy, Tareas y las notas guarda la última respuesta (hasta 30 notas abiertas). Si el Mac no responde, se muestra esa copia con su hora. La búsqueda global, la resolución de enlaces sin destino conocido, Agenda y Bases requieren conexión.
-- **Captura rápida** (en Hoy y en Tareas) es un único campo de texto: Kio crea o cambia lo que haga falta y su respuesta se ve en la misma hoja, donde puedes seguir hablando. Usa `POST /api/assistant/ask` con `surface: "capture"`, una sola vez. Si no hay red o el Mac responde `capture_unavailable` antes de empezar, el texto se guarda tal cual en la cola (`POST /api/capture` con `natural` y `x-kioku-op`: reenviar no duplica). Si el resultado es incierto no se reenvía: el texto sigue en pantalla y se avisa.
+- **Captura rápida** (en Hoy y en Tareas) se abre como hoja. **Guardar** escribe primero en el iPhone y cierra la hoja. Puedes ver lo pendiente en **Notas → Explorar → Bandeja** también sin conexión. La cola usa `POST /api/mobile/quick-capture` con `x-kioku-op` para guardar el texto una sola vez en el Mac. Kio lo organiza después, si hay un modelo local o uno externo autorizado. Si el modelo no está disponible, falla o no tiene permiso, el texto permanece en Bandeja. Si el Mac es anterior a `0.9.0`, conserva la captura en el iPhone y pulsa **Reintentar** después de actualizarlo. Las capturas que ya estaban en la cola conservan su ruta de envío anterior.
 - **Nueva nota**, al pie de Notas, es la única alta manual. Solo necesita un título; el texto es opcional. También se editan a mano los recursos y el diario; tareas, proyectos y citas se consultan.
 - **Crear una nota** requiere conexión. Si el Mac no confirma el resultado, comprueba si ya existe antes de reintentar. No pasa por la cola.
 - **Completar tareas.** La casilla de las filas de Tareas y de la sugerencia de Hoy marca «hecha» o «por hacer», también sin conexión. El cambio se ve al instante; si el Mac lo rechaza o hay conflicto, vuelve a lo que dice el Mac y se avisa. Usa `POST /api/mobile/operation` con `kind: "task"`.

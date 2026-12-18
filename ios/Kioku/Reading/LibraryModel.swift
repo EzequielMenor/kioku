@@ -1,5 +1,24 @@
 import Foundation
 
+struct NoteLibraryFilter: Hashable {
+    /// `nil`: todas las carpetas; `""`: notas directamente en la raíz.
+    var folder: String? = nil
+    var tag: String? = nil
+
+    var isEmpty: Bool { folder == nil && tag == nil }
+}
+
+struct NoteLibraryOptions: Decodable {
+    struct Option: Decodable, Identifiable {
+        let value: String
+        let count: Int
+        var id: String { value }
+    }
+
+    let folders: [Option]
+    let tags: [Option]
+}
+
 /// Fila ligera de la respuesta remota de `/api/notes`; no contiene ni presupone el cuerpo de una nota.
 struct LibraryNote: Decodable, Identifiable, Equatable {
     let path: String
@@ -29,6 +48,8 @@ struct LibraryNote: Decodable, Identifiable, Equatable {
 
 @MainActor
 final class LibraryModel: ObservableObject {
+    nonisolated static let noteLimit = 500
+
     enum Section: String, CaseIterable, Identifiable {
         case recent = "Tus notas", inbox = "Bandeja", projects = "Proyectos", onIPhone = "En este iPhone"
         var id: String { rawValue }
@@ -58,6 +79,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var isOffline = false
     @Published private(set) var error: KiokuError?
     @Published var filter = ""
+    @Published private(set) var noteFilter = NoteLibraryFilter()
+    @Published private(set) var hasMoreFilteredNotes = false
 
     private let reader: SyncedReader
     private var generation = 0
@@ -67,6 +90,20 @@ final class LibraryModel: ObservableObject {
     func notes(in section: Section) -> [LibraryNote] { remoteNotes[section] ?? [] }
 
     var filteredDeviceNotes: [NoteData] { Self.filtered(deviceNotes, query: filter) }
+
+    func setNoteFilter(_ selection: NoteLibraryFilter) {
+        guard selection != noteFilter else { return }
+        generation += 1
+        remoteNotes[.recent] = nil
+        hasMoreFilteredNotes = false
+        isLoading = true
+        error = nil
+        noteFilter = selection
+    }
+
+    func loadNoteOptions() async throws -> NoteLibraryOptions {
+        try await reader.read(.noteFilters, as: NoteLibraryOptions.self)
+    }
 
     private nonisolated static func isKioArchive(_ path: String) -> Bool {
         KiokuEndpoint.isLegacyMemory(path) || path.lowercased().hasPrefix("kio/diario/")
@@ -97,19 +134,28 @@ final class LibraryModel: ObservableObject {
         guard mine == generation else { return }
         deviceNotes = cached.filter { !Self.isKioArchive($0.path) }
         defer { if mine == generation { isLoading = false } }
-        guard let endpoint = section.endpoint else { return }
+        guard let defaultEndpoint = section.endpoint else { return }
+        let filtered = section == .recent && !noteFilter.isEmpty
+        let endpoint = filtered ? .filteredNotes(noteFilter) : defaultEndpoint
 
         do {
             let notes = try await reader.read(endpoint, as: LossyList<LibraryNote>.self).items
-            guard mine == generation else { return }
+            guard mine == generation, !Task.isCancelled else { return }
             let prepared = Self.prepared(notes, for: section, today: ISODay.today())
-            remoteNotes[section] = section == .recent ? prepared.filter { Self.isLibraryNote(path: $0.path, type: $0.type) } : prepared
+            if section == .recent {
+                let knowledge = prepared.filter { Self.isLibraryNote(path: $0.path, type: $0.type) }
+                hasMoreFilteredNotes = filtered && knowledge.count > Self.noteLimit
+                remoteNotes[section] = Array(knowledge.prefix(Self.noteLimit))
+            } else {
+                remoteNotes[section] = prepared
+            }
             isOffline = false
         } catch is CancellationError {
         } catch {
             guard mine == generation, !Task.isCancelled else { return }
             self.error = KiokuError.displayable(error)
             remoteNotes[section] = nil
+            if section == .recent { hasMoreFilteredNotes = false }
             switch self.error {
             case .notAllowed, .macOnly, .revoked, .wrongRole:
                 deviceNotes = []

@@ -66,6 +66,8 @@ struct PendingChange: Codable, Equatable, Identifiable, Sendable, CustomStringCo
     var updatedAt: Date
     /// La base se leyó del Mac al encolar (true) o se usó la copia local porque el Mac no respondía (false). Solo sirve para explicar el aviso.
     var verifiedBase: Bool? = nil
+    /// La captura nueva usa el endpoint protegido; las operaciones antiguas reintentan por su ruta original.
+    var quickCapture: Bool? = nil
 
     var id: String { opId }
 
@@ -115,6 +117,7 @@ enum ChangeFailure: Error, Equatable, Sendable {
 protocol ChangeTransport: Sendable {
     /// `POST /api/capture` con `x-kioku-op`: reenviar el mismo `opId` devuelve el mismo resultado sin duplicar.
     func capture(text: String, opId: String) async throws
+    func quickCapture(text: String, opId: String) async throws
     /// Texto y hash actuales de una nota (base de un cambio sin instantánea previa).
     func fetchNote(path: String) async throws -> NoteSnapshot
     /// `POST /api/mobile/operation`.

@@ -15,6 +15,18 @@ extension KiokuClient {
         guard response.statusCode == 200 else { throw Self.failure(status: response.statusCode, data: data) }
     }
 
+    func postQuickCapture(text: String, opId: String, connection: StoredConnection, token: SessionToken?) async throws {
+        var request = try jsonRequest(path: "/api/mobile/quick-capture", body: ["text": text], connection: connection)
+        request.setValue(opId, forHTTPHeaderField: Self.operationHeader)
+        let (data, response) = try await performChange(request, token: token)
+        if response.statusCode == 404 {
+            throw ChangeFailure.rejected("Actualiza Kioku en el Mac y luego pulsa «Reintentar». La captura está guardada en el iPhone.")
+        }
+        guard response.statusCode == 200 else { throw Self.failure(status: response.statusCode, data: data) }
+        struct Ack: Decodable { let ok: Bool }
+        guard (try? JSONDecoder().decode(Ack.self, from: data))?.ok == true else { throw ChangeFailure.retryLater }
+    }
+
     /// `POST /api/mobile/operation`: `200 applied` o `409 mobile-conflict`.
     func postOperation(_ body: MobileOperationBody, connection: StoredConnection, token: SessionToken? = nil) async throws -> ChangeOutcome {
         guard let json = try? KiokuClientEncoding.encode(body) else { throw ChangeFailure.rejected("Este cambio no es válido.") }
@@ -145,6 +157,10 @@ struct KiokuChangeTransport: ChangeTransport, @unchecked Sendable {
 
     func capture(text: String, opId: String) async throws {
         try await client.postCapture(text: text, opId: opId, connection: connection, token: session)
+    }
+
+    func quickCapture(text: String, opId: String) async throws {
+        try await client.postQuickCapture(text: text, opId: opId, connection: connection, token: session)
     }
 
     func fetchNote(path: String) async throws -> NoteSnapshot {

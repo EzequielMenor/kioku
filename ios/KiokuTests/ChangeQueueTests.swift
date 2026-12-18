@@ -28,6 +28,10 @@ final class FakeChangeTransport: ChangeTransport, @unchecked Sendable {
         try await captureHandler(text, opId)
     }
 
+    func quickCapture(text: String, opId: String) async throws {
+        try await capture(text: text, opId: opId)
+    }
+
     func fetchNote(path: String) async throws -> NoteSnapshot {
         lock.withLock { _fetches.append(path) }
         enter(); defer { leave() }

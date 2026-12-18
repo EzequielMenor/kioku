@@ -11,6 +11,24 @@ final class APIModelsTests: XCTestCase {
     {"path":"Tareas/Pagar IVA.md","title":"Pagar IVA","status":"todo","projectPath":"Proyectos/Gestoría.md","projectTitle":"Gestoría","due":"2026-11-19","priority":1,"doneAt":null,"mtime":1763630000000.5,"focus":null}
     """#
 
+    func testGraphKeepsVisibleConnectionsWhenItFiltersNodesOrReceivesInvalidEdges() throws {
+        let graph = try decode(NoteGraph.self, #"""
+        {"nodes":[{"path":"Notas/A.md","title":"A","type":"note","degree":2},
+                  {"path":"../Fuera.md","title":"Oculta","type":"note","degree":1},
+                  {"path":"Recursos/Café.md","title":"","type":"resource","degree":1},
+                  {"path":"Kio/Memoria.md","title":"Memoria","type":"note","degree":2}],
+         "edges":[[0,2],[2,0],[0,1],[0,3],[2,42],[2,2],[1,2,3]],"total":7,"isolated":3}
+        """#)
+        XCTAssertEqual(graph.nodes.map(\.displayTitle), ["A", "Café"])
+        XCTAssertEqual(graph.edges, [.init(first: 0, second: 1)])
+        XCTAssertEqual(graph.neighbors(of: 1), [0])
+        XCTAssertEqual(graph.total, 7)
+        let positions = NoteGraphLayout.positions(for: graph)
+        XCTAssertEqual(NoteGraphLayout.positions(for: graph), positions)
+        XCTAssertNotEqual(positions[0], positions[1])
+        XCTAssertTrue(positions.allSatisfy { abs($0.x) <= 0.5 && abs($0.y) <= 0.5 })
+    }
+
     // MARK: Hoy
 
     func testTodayDecodesRealShape() throws {

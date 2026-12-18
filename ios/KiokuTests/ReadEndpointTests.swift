@@ -76,6 +76,29 @@ final class ReadEndpointTests: XCTestCase {
         XCTAssertEqual(url.absoluteString, "https://mac.tail1234.ts.net/api/search?q=caf%C3%A9%20%2B%20t%C3%A9%20%26%20m%C3%A1s&limit=30&collection=notes")
     }
 
+    func testNotesFiltersKeepTheRootDistinctAndEncodeTheSelectedFolderAndTag() throws {
+        let root = try KiokuEndpoint.filteredNotes(.init(folder: "")).url(origin: origin)
+        XCTAssertEqual(root.absoluteString, "https://mac.tail1234.ts.net/api/notes/filtered?collection=notes&limit=501&folder=")
+        let selection = NoteLibraryFilter(folder: "Viajes/Portugal + café", tag: "tema/qué & cómo")
+        let scoped = try KiokuEndpoint.search(query: "mapa", limit: 31, filter: selection).url(origin: origin)
+        XCTAssertEqual(scoped.absoluteString,
+                       "https://mac.tail1234.ts.net/api/search/filtered?q=mapa&limit=31&collection=notes&folder=Viajes%2FPortugal%20%2B%20caf%C3%A9&tag=tema%2Fqu%C3%A9%20%26%20c%C3%B3mo")
+        XCTAssertEqual(try KiokuEndpoint.noteFilters.url(origin: origin).path, "/api/notes/filters")
+        XCTAssertNil(KiokuEndpoint.noteFilters.replicaKey)
+        XCTAssertThrowsError(try KiokuEndpoint.filteredNotes(.init(folder: "../Privado")).url(origin: origin))
+    }
+
+    func testGraphStaysOnThePairedMacAndIsNotCached() async throws {
+        reply(200, #"{"nodes":[],"edges":[],"total":3,"isolated":3}"#)
+        let endpoint = KiokuEndpoint.graph(includeIsolated: true)
+        let graph = try await makeClient().get(endpoint, as: NoteGraph.self, connection: connection)
+        XCTAssertEqual(graph.isolated, 3)
+        let request = try XCTUnwrap(StubURLProtocol.requests.first)
+        XCTAssertEqual(request.url?.absoluteString, "https://mac.tail1234.ts.net/api/graph?max=120&isolated=1")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-kioku-key"), credential)
+        XCTAssertNil(endpoint.replicaKey)
+    }
+
     func testTaskStatusQuery() throws {
         XCTAssertEqual(try KiokuEndpoint.tasks(statuses: [.todo, .doing]).url(origin: origin).absoluteString,
                        "https://mac.tail1234.ts.net/api/tasks?status=todo%2Cdoing")

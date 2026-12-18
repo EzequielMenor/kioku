@@ -55,7 +55,7 @@ final class ReadModelsTests: XCTestCase {
         let reader = FakeReader()
         var cancelled: [String] = []
         reader.handler = { endpoint in
-            guard case .search(let query, _) = endpoint else { return "[]" }
+            guard case .search(let query, _, _) = endpoint else { return "[]" }
             if query == "lenta" {
                 do { try await Task.sleep(for: .milliseconds(500)) } catch { await MainActor.run { cancelled.append(query) }; throw error }
                 return self.hit("Vieja")
@@ -81,6 +81,25 @@ final class ReadModelsTests: XCTestCase {
         model.searchNow()
         await settle(150)
         XCTAssertEqual(model.results.count, 1)
+    }
+
+    func testChangingFiltersReusesTheQueryWithoutDisplayingOldResults() async {
+        let reader = FakeReader()
+        reader.handler = { endpoint in
+            guard case .search(_, _, let filter) = endpoint else { return "[]" }
+            return self.hit(filter.isEmpty ? "Global" : "Café de viaje")
+        }
+        let model = SearchModel(reader: reader, debounce: .milliseconds(5))
+        model.query = "café"
+        await settle(120)
+        XCTAssertEqual(model.results.map(\.title), ["Global"])
+        let filter = NoteLibraryFilter(folder: "Viajes", tag: "café")
+        model.update(query: "café", filter: filter)
+        XCTAssertTrue(model.results.isEmpty)
+        await settle(120)
+        XCTAssertEqual(reader.requests.last, .search(query: "café", limit: SearchModel.limit + 1, filter: filter))
+        XCTAssertEqual(model.results.map(\.title), ["Café de viaje"])
+        XCTAssertEqual(model.answeredQuery, "café")
     }
 
     func testSearchErrorIsShownWithItsNextStep() async {
@@ -281,7 +300,14 @@ final class ReadModelsTests: XCTestCase {
         navigator.open("A.md")
         navigator.open("A.md")
         navigator.open("B.md")
-        XCTAssertEqual(navigator.path.map(\.path), ["A.md", "B.md"])
+        XCTAssertEqual(navigator.path, [.note(NoteRoute(path: "A.md")), .note(NoteRoute(path: "B.md"))])
+    }
+
+    func testOpeningANoteFromTheGraphKeepsTheGraphOnTheStack() {
+        let navigator = NoteNavigator()
+        navigator.path = [.graph]
+        navigator.open("Notas/Idea.md")
+        XCTAssertEqual(navigator.path, [.graph, .note(NoteRoute(path: "Notas/Idea.md"))])
     }
 
     func testCaptureAndDatabaseRowsHaveReadableLabels() {

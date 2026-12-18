@@ -292,21 +292,9 @@ final class ConnectionModel: ObservableObject {
         }
     }
 
-    /// Captura natural con Kio: solo en línea, con el token de la sesión y sin reintentos.
-    /// Un 401 retira el acceso local igual que en el resto de llamadas autenticadas.
-    func askCapture(message: String, conversation: String) async throws -> KioReply {
-        guard case .connected(let connection) = phase else { throw CaptureAskFailure.offline }
-        do {
-            let reply = try await client.askCapture(message: message, conversation: conversation, connection: connection, token: sessionToken)
-            guard phase == .connected(connection) else { throw CancellationError() }
-            return reply
-        } catch CaptureAskFailure.revoked {
-            if phase == .connected(connection) { forget(after: .accessRevoked) }
-            throw CaptureAskFailure.revoked
-        } catch let error as KiokuError where error == .revoked {
-            if phase == .connected(connection) { forget(after: .accessRevoked) }
-            throw CaptureAskFailure.revoked
-        }
+    func setCaptureConsent(model: String?) async throws {
+        let body = try JSONEncoder().encode(["model": model])
+        _ = try await assistantRequest(path: "/api/assistant/capture-consent", body: body, timeout: 15)
     }
 
     func assistantRequest(path: String, body: Data, timeout: TimeInterval) async throws -> Data {

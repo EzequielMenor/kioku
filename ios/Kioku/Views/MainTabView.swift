@@ -126,20 +126,18 @@ struct MainTabView: View {
             }
         }
         .animation(.default, value: outbox.toast)
-        .fullScreenCover(item: $workspace.capture) { route in
-            Group {
-                switch route {
-                case .quickCapture:
-                    CaptureSheet(connection: model) { reload() }
-                case .newNote:
-                    NoteCreateSheet(creator: model.makeCreator(for: connection)) { path in
-                        workspace.searchText = ""
-                        workspace.librarySection = .recent
-                        workspace.notesNav.path = [NoteRoute(path: path)]
-                        workspace.selection = .notes
-                        reload()
-                    }
-                }
+        .sheet(item: Binding(get: { workspace.capture == .quickCapture ? workspace.capture : nil },
+                             set: { workspace.capture = $0 })) { _ in
+            CaptureSheet().privacyShield()
+        }
+        .fullScreenCover(item: Binding(get: { workspace.capture == .newNote ? workspace.capture : nil },
+                                       set: { workspace.capture = $0 })) { _ in
+            NoteCreateSheet(creator: model.makeCreator(for: connection)) { path in
+                workspace.searchText = ""
+                workspace.librarySection = .recent
+                workspace.notesNav.path = [.note(NoteRoute(path: path))]
+                workspace.selection = .notes
+                reload()
             }
             .privacyShield()
         }
@@ -244,8 +242,11 @@ private struct NoteStack<Root: View>: View {
     var body: some View {
         NavigationStack(path: $navigator.path) {
             root
-                .navigationDestination(for: NoteRoute.self) { route in
-                    NoteView(route: route, reader: reader)
+                .navigationDestination(for: NoteNavigator.Destination.self) { destination in
+                    switch destination {
+                    case .note(let route): NoteView(route: route, reader: reader)
+                    case .graph: NoteGraphView(reader: reader)
+                    }
                 }
         }
         .environmentObject(navigator)

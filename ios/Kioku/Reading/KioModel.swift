@@ -142,14 +142,23 @@ struct KioEngine: Decodable, Equatable {
     let model: String?
     let local: Bool
     let origin: String?
+    let captureModel: String?
+    let captureAllowed: Bool?
+    let captureConsentSaved: Bool?
+    let captureOrganizer: Bool?
     var knownLocal: Bool { local && model?.isEmpty == false }
     var identified: Bool { origin?.isEmpty == false && model?.isEmpty == false }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model == rhs.model && lhs.local == rhs.local && lhs.origin == rhs.origin && lhs.captureModel == rhs.captureModel
+    }
 }
 
 private struct KioAsk: Encodable {
     let message: String
     let conversation: String
     let turn: String
+    var captureAuthorization: String? = nil
 }
 
 private struct KioCancel: Encodable {
@@ -171,7 +180,7 @@ private struct KioUndo: Encodable {
 
 @MainActor
 final class KioModel: ObservableObject {
-    enum Consent { case once, session }
+    enum Consent { case once, session, always }
 
     struct Draft {
         let text: String
@@ -215,6 +224,8 @@ final class KioModel: ObservableObject {
     @Published private(set) var stopping = false
     @Published private(set) var liveText = ""
     @Published private(set) var liveStatus = ""
+    @Published private(set) var liveActivity: String?
+    var replyStartedAt: Date? { pendingTurn?.sentAt }
     @Published private(set) var available: Bool?
     @Published private(set) var availabilityReason: String?
     @Published private var engine: KioEngine?
@@ -298,13 +309,9 @@ final class KioModel: ObservableObject {
     func stop() {
         refreshGeneration += 1
         task?.cancel()
-        task = nil
         pendingTurn = nil
-        busy = false
-        awaitingReply = false
+        finishWork()
         stopping = false
-        liveText = ""
-        liveStatus = ""
         messages = []
         conversations = []
         actions = []
@@ -416,6 +423,7 @@ final class KioModel: ObservableObject {
         awaitingReply = false
         liveText = ""
         liveStatus = ""
+        liveActivity = nil
         busy = false
         task = nil
     }
@@ -556,24 +564,46 @@ final class KioModel: ObservableObject {
                 try Task.checkCancellation()
                 self.engine = current
                 if self.approvedEngine != current { self.approvedEngine = nil }
-                guard current.knownLocal || authorized == current || self.approvedEngine == current else {
+                guard current.knownLocal || current.captureAllowed == true || authorized == current || self.approvedEngine == current else {
                     self.consentEngine = current
                     self.requiresExternalConsent = true
                     return
                 }
+                guard self.draft == sent.text, self.attachedPath == sent.notePath else { return }
+                var outgoing = body
+                if let id = current.captureModel, current.captureAllowed == true || consent == .always {
+                    if consent == .always {
+                        do {
+                            try await self.connection.setCaptureConsent(model: id)
+                            self.engine = try await self.connection.read(.assistantEngine, as: KioEngine.self)
+                        } catch {
+                            self.error = "No se pudo guardar el permiso. Comprueba el proveedor y vuelve a intentarlo."
+                            return
+                        }
+                    }
+                    var approvedRequest = request
+                    approvedRequest.captureAuthorization = id
+                    guard let encoded = try? JSONEncoder().encode(approvedRequest), encoded.count <= KiokuClient.maxAssistantRequestBytes else {
+                        self.error = Self.errorMessage(KioClientError.messageTooLarge)
+                        return
+                    }
+                    outgoing = encoded
+                }
+                try Task.checkCancellation()
                 guard self.draft == sent.text, self.attachedPath == sent.notePath else { return }
                 if consent == .session, authorized == current, current.identified { self.approvedEngine = current }
                 self.rememberConversation()
                 self.draft = ""
                 self.clearAttachment()
                 self.messages.append(Message(text: visibleText, fromAssistant: false, notePath: path))
-                self.awaitingReply = true
                 self.pendingTurn = turn
-                let reply = try await self.connection.askAssistant(body: body) { progress in
+                self.awaitingReply = true
+                let reply = try await self.connection.askAssistant(body: outgoing) { progress in
                     switch progress {
-                    case .status(let status):
+                    case .status(let status, let activity):
                         self.liveText = ""
                         self.liveStatus = status
+                        self.liveActivity = activity
                     case .delta(let text):
                         if self.liveText.count < 64_000 { self.liveText += text }
                     }
@@ -638,6 +668,9 @@ final class KioModel: ObservableObject {
 
     var shouldWarnAboutExternalData: Bool { available == true && engine?.knownLocal == false }
     var canRememberConsent: Bool { consentEngine?.identified == true }
+    var canAllowAlways: Bool { consentEngine?.captureModel != nil }
+    var hasPermanentConsent: Bool { engine?.captureAllowed == true }
+    var consentOrigin: String? { consentEngine?.origin }
     var hasRememberedConsent: Bool { approvedEngine != nil && approvedEngine == engine }
 
     func forgetConsent() { approvedEngine = nil }
@@ -661,7 +694,7 @@ final class KioModel: ObservableObject {
     static func errorMessage(_ error: Error) -> String {
         if let error = error as? KioClientError {
             switch error {
-            case .privacyChanged: return "La privacidad de la bóveda cambió durante la consulta. Recupera el texto si quieres volver a preguntar."
+            case .privacyChanged: return "Cambió la privacidad de la bóveda o el permiso del modelo. Recupera el texto si quieres volver a preguntar."
             case .timedOut: return "Se agotó la espera de la respuesta. El Mac podría seguir trabajando. Comprueba el resultado antes de volver a enviar."
             case .messageTooLarge: return "El mensaje es demasiado grande. Divídelo en varias partes y envía una cada vez."
             case .unavailable: return "El Mac no pudo atender la consulta de Kio."
