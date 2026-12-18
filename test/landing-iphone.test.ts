@@ -24,15 +24,11 @@ test("portada: solo un enlace público válido de TestFlight se muestra como bot
   if (TESTFLIGHT_URL.trim()) assert.ok(publicTestFlightUrl(TESTFLIGHT_URL), "TESTFLIGHT_URL debe ser un Public Link válido");
 });
 
-test("portada: bloque de iPhone con TestFlight, Tailscale y requisitos del Mac", () => {
-  assert.match(landing, /id="iphone"/);
-  assert.match(landing, /publicTestFlightUrl\(TESTFLIGHT_URL\)/);
-  assert.match(landing, /TESTFLIGHT_APP_STORE_URL/);
-  assert.match(landing, /tailscale/i);
-  assert.match(landing, /iOS 17/);
-  assert.match(landing, /0\.9\.0/);
+test("portada: la conversación con Kio recibe el enlace de TestFlight ya validado y abre los enlaces de forma segura", () => {
+  // el contenido del iPhone (TestFlight, Tailscale, iOS 17, 0.9.0) se comprueba en landing-chat.test.ts
+  assert.match(landing, /buildLandingChat\(publicTestFlightUrl\(TESTFLIGHT_URL\)\)/);
   assert.match(landing, /rel="noopener noreferrer"/);
-  assert.match(landing, /landing-phone-pending/);
+  assert.match(landing, /target="_blank"/);
   assert.equal(TESTFLIGHT_APP_STORE_URL, "https://apps.apple.com/app/testflight/id899247664");
   assert.equal(GITHUB_RELEASES_URL, "https://github.com/EzequielMenor/kioku/releases/latest");
 });

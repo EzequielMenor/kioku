@@ -73,17 +73,16 @@ test("app: no activa la demo por un 404 del daemon y pasa el estado real de la d
   assert.match(app, /UNAUTHORIZED_EVENT/);
 });
 
-test("portada: Kioku Cloud figura como planificado, sin precios, sin recogida de correos y con la URL de clonado canónica", () => {
-  const landing = read("web/src/landing.tsx");
-  assert.doesNotMatch(landing, /€/);
-  assert.doesNotMatch(landing, /type="email"/);
-  assert.doesNotMatch(landing, /waitlist|setItem|localStorage/i);
-  assert.doesNotMatch(landing, /Solicitar|Apuntado|Hemos guardado|activar tu instancia|Servidor gestionado|copias de seguridad automáticas/i);
-  assert.doesNotMatch(landing, /ezebellino/i);
-  assert.match(landing, /git clone https:\/\/github\.com\/EzequielMenor\/kioku\.git\\ncd kioku\\n/);
-  assert.match(landing, /planificad/i);
-  assert.match(landing, /no (existe|hay) (ningún )?servicio alojado/i);
-  assert.match(landing, /no (se )?(recoge|guarda|envía)[^.]*(correo|email)/i);
+test("portada: sin precios, sin servicio alojado, sin recogida de datos y sin campos para escribir", () => {
+  for (const rel of ["web/src/landing.tsx", "web/src/landing-chat.ts"]) {
+    const src = read(rel);
+    assert.doesNotMatch(src, /€/, rel);
+    assert.doesNotMatch(src, /Kioku Cloud/, `${rel}: la portada no anuncia un servicio alojado`);
+    assert.doesNotMatch(src, /<input|<textarea|type="email"/, `${rel}: la conversación se maneja solo con botones`);
+    assert.doesNotMatch(src, /waitlist|setItem|localStorage|fetch\(/i, `${rel}: no guarda ni envía nada`);
+    assert.doesNotMatch(src, /Solicitar|Apuntado|Hemos guardado|activar tu instancia|Servidor gestionado/i, rel);
+    assert.doesNotMatch(src, /ezebellino/i, rel);
+  }
 });
 
 test("demo: los datos y las respuestas de ejemplo no prometen un servicio alojado ni precios", async () => {
