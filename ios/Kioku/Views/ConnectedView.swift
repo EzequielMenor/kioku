@@ -87,13 +87,14 @@ struct ConnectedView: View {
 
     @ViewBuilder
     private var pendingSection: some View {
+        let pending = PendingChangesCopy.listed(outbox.changes)
         Section {
             if let notice = outbox.storageNotice { storageNotice(notice) }
-            if outbox.changes.isEmpty {
-                Label("No hay nada pendiente: todo lo que has hecho en el iPhone ya está en tu Mac.", systemImage: "checkmark.circle")
+            if pending.isEmpty {
+                Label(PendingChangesCopy.empty, systemImage: "checkmark.circle")
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(outbox.visibleChanges) { change in
+                ForEach(pending) { change in
                     PendingChangeRow(change: change, waiting: outbox.isWaiting(change), chainSize: outbox.blockedChainSize(change), hasDependents: outbox.hasDependents(change),
                                      retry: { Task { await outbox.retry(change) } },
                                      discard: { Task { await outbox.discard(change) } },
@@ -111,7 +112,9 @@ struct ConnectedView: View {
         } header: {
             Text("Cambios pendientes")
         } footer: {
-            Text("Pendiente es que aún no ha llegado al Mac; se envía solo al volver la conexión. Enviado es que el Mac ya lo tiene.")
+            if !pending.isEmpty {
+                Text(PendingChangesCopy.footer)
+            }
         }
     }
 
@@ -187,7 +190,7 @@ private struct PendingChangeRow: View {
     }
 
     private var stateText: String {
-        if waiting { return "Esperando a un cambio anterior de esta nota" }
+        if waiting { return "Primero tiene que enviarse otro cambio de esta nota" }
         return change.stateText
     }
 
@@ -218,5 +221,16 @@ private struct PendingChangeRow: View {
             Button("Descartar \(size == 1 ? "el cambio" : "los \(size) cambios") de esta nota", role: .destructive, action: discardChain)
                 .buttonStyle(.bordered)
         }
+    }
+}
+
+/// Lo que enseña Ajustes en «Cambios pendientes»: solo lo que aún no está en el Mac y textos sin tecnicismos.
+enum PendingChangesCopy {
+    static let empty = "No hay cambios pendientes: todo lo que has hecho en este iPhone ya está en tu Mac."
+    static let footer = "Estos cambios aún no han llegado al Mac. Se enviarán solos cuando vuelva la conexión; puedes pulsar «Enviar ahora» para intentarlo al momento."
+
+    /// Los ya enviados no se listan; los conflictos y rechazos sí, porque hay que decidir qué hacer con ellos.
+    static func listed(_ changes: [PendingChange]) -> [PendingChange] {
+        changes.reversed().filter { $0.state != .applied }
     }
 }

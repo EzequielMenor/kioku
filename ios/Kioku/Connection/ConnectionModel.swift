@@ -26,6 +26,8 @@ final class ConnectionModel: ObservableObject {
     @Published private(set) var notice: Notice?
     @Published private(set) var linkProblem: EnrollmentLink.ParseError?
     @Published private(set) var enrollmentError: KiokuError?
+    /// El Mac no ha respondido a tiempo al conectar: la pantalla lo explica con palabras claras y deja reintentar o cancelar.
+    @Published private(set) var enrollmentTimedOut = false
     @Published private(set) var isConnecting = false
     @Published private(set) var health: Health = .checking
     /// La desconexión no se pudo completar (borrado local o del llavero): se vuelve a intentar con «Reintentar».
@@ -42,6 +44,10 @@ final class ConnectionModel: ObservableObject {
     let localData: (any LocalDataWiping)?
     private var started = false
     private var checkGeneration = 0
+    private var connectGeneration = 0
+    private var connectTask: Task<Void, Never>?
+    private let enrollmentTimeout: Duration
+    private let sessionCheckInterval: Duration
     private var sessionStop: (@MainActor () -> Void)?
     private var retirementReason: Notice = .disconnected
     private var lostWhileRetiring: Set<String> = []
@@ -50,12 +56,15 @@ final class ConnectionModel: ObservableObject {
     private(set) var sessionToken = SessionToken()
 
     init(store: CredentialStore, client: KiokuClient, defaultDeviceName: String = "Mi iPhone", localData: (any LocalDataWiping)? = nil,
-         retirementMarker: (any RetirementMarking)? = nil) {
+         retirementMarker: (any RetirementMarking)? = nil, enrollmentTimeout: Duration = .seconds(15),
+         sessionCheckInterval: Duration = .seconds(60)) {
         self.retirementMarker = retirementMarker
         self.store = store
         self.client = client
         self.deviceName = defaultDeviceName
         self.localData = localData
+        self.enrollmentTimeout = enrollmentTimeout
+        self.sessionCheckInterval = sessionCheckInterval
     }
 
     /// Recupera la conexión guardada, si la hay. Solo actúa la primera vez.
@@ -110,11 +119,20 @@ final class ConnectionModel: ObservableObject {
         }
     }
 
+    /// Deja la pantalla de nombre y vuelve a la bienvenida. Si se estaba conectando, cancela la petición en curso.
     func cancelEnrollment() {
-        guard !isConnecting else { return }
+        if isConnecting {
+            connectGeneration += 1
+            connectTask?.cancel()
+            connectTask = nil
+            isConnecting = false
+        }
         enrollmentError = nil
+        enrollmentTimedOut = false
         phase = .welcome
     }
+
+    private struct ConnectTimeout: Error {}
 
     func connect() async {
         guard case .naming(let link) = phase, !isConnecting else { return }
@@ -122,11 +140,32 @@ final class ConnectionModel: ObservableObject {
             enrollmentError = .invalidName
             return
         }
+        connectGeneration += 1
+        let generation = connectGeneration
         isConnecting = true
         enrollmentError = nil
-        defer { isConnecting = false }
+        enrollmentTimedOut = false
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.performConnect(link: link, name: name, generation: generation)
+        }
+        connectTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if generation == connectGeneration {
+            connectTask = nil
+            isConnecting = false
+        }
+    }
+
+    private func performConnect(link: EnrollmentLink, name: String, generation: Int) async {
+        func isCurrent() -> Bool { generation == connectGeneration && isConnecting && !Task.isCancelled }
         do {
-            let enrollment = try await client.redeem(link: link, name: name)
+            let enrollment = try await redeemWithTimeout(link: link, name: name)
+            guard isCurrent() else { return }
             let connection = StoredConnection(origin: link.origin, deviceID: enrollment.deviceID,
                                               deviceName: enrollment.deviceName, credential: enrollment.credential,
                                               storageID: LocalDataStore.newStorageID())
@@ -135,32 +174,68 @@ final class ConnectionModel: ObservableObject {
             do {
                 try await client.verifySession(origin: connection.origin, credential: connection.credential)
             } catch let error as KiokuError where error == .wrongRole || error == .revoked {
+                guard isCurrent() else { return }
                 enrollmentError = error
                 return
             } catch is CancellationError {
                 return
             } catch {}
+            guard isCurrent() else { return }
             do { try store.save(connection) } catch {
+                guard isCurrent() else { return }
                 enrollmentError = .storage
                 return
             }
             health = .checking
             sessionToken = SessionToken()
             phase = .connected(connection)
+        } catch is ConnectTimeout {
+            guard isCurrent() else { return }
+            enrollmentError = .unreachable
+            enrollmentTimedOut = true
         } catch is CancellationError {
             return
         } catch let error as KiokuError {
+            guard isCurrent() else { return }
             enrollmentError = error
+            if error == .unreachable { enrollmentTimedOut = true }
         } catch {
+            guard isCurrent() else { return }
             enrollmentError = .unreachable
+            enrollmentTimedOut = true
         }
     }
 
-    func checkConnection() async {
+    /// Canjea el enlace sin esperar más de lo debido: a los 15 s se avisa de que el Mac no responde y se puede cancelar.
+    private func redeemWithTimeout(link: EnrollmentLink, name: String) async throws -> Enrollment {
+        let client = self.client
+        let timeout = enrollmentTimeout
+        return try await withThrowingTaskGroup(of: Enrollment.self) { group in
+            group.addTask { try await client.redeem(link: link, name: name) }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw ConnectTimeout()
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw ConnectTimeout() }
+            return first
+        }
+    }
+
+    /// Mientras la app está abierta comprueba de vez en cuando la sesión: si el Mac retira el acceso, se vuelve a la bienvenida sin tocar nada.
+    func watchSession() async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: sessionCheckInterval) } catch { return }
+            guard !Task.isCancelled else { return }
+            if case .connected = phase { await checkConnection(showChecking: false) }
+        }
+    }
+
+    func checkConnection(showChecking: Bool = true) async {
         guard case .connected(let connection) = phase else { return }
         checkGeneration += 1
         let generation = checkGeneration
-        health = .checking
+        if showChecking { health = .checking }
         func isCurrent() -> Bool { generation == checkGeneration && phase == .connected(connection) }
         do {
             try await client.verifySession(origin: connection.origin, credential: connection.credential, token: sessionToken)

@@ -11,6 +11,7 @@ import { exportVault } from "../src/core/portability.ts";
 import { spawnSync } from "node:child_process";
 import { createECDH } from "node:crypto";
 import { PushStore, pushChannel } from "../src/server/webpush.ts";
+import { credentialDigest, DeviceError, Devices } from "../src/server/devices.ts";
 
 async function fixture() {
   const { root, cleanup } = tmpVault();
@@ -155,6 +156,47 @@ test("enrollment: corrupt registry cannot make a committed desktop capture repor
     const timedOut = new Promise<string>((resolve) => timeout.addEventListener("abort", () => resolve("timed out"), { once: true }));
     assert.equal(await Promise.race([end, timedOut]), "closed", "corrupt mobile registry closes only the affected stream");
   } finally { abort.abort(); await f.done(); }
+});
+
+test("enrollment: pending codes survive a Mac restart as digests and expire at five minutes", () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "kioku-devices-"));
+  const t0 = 1_700_000_000_000;
+  const pendingFile = path.join(home, ".kioku", "device-credentials.json.enrollments.tmp");
+  try {
+    const first = new Devices(home, () => t0);
+    const code = first.enrollment();
+    assert.equal(Date.parse(code.expiresAt), t0 + 5 * 60_000);
+    const stored = readFileSync(pendingFile, "utf8");
+    assert.ok(!stored.includes(code.token), "el token nunca se guarda en claro");
+    assert.ok(stored.includes(credentialDigest(code.token)), "se guarda su huella");
+    assert.equal(statSync(pendingFile).mode & 0o777, 0o600);
+    const afterRestart = new Devices(home, () => t0 + 60_000);
+    const redeemed = afterRestart.redeem(code.token, "iPhone tras reinicio");
+    assert.equal(redeemed.device.name, "iPhone tras reinicio");
+    assert.throws(() => afterRestart.redeem(code.token, "Repetido"),
+      (e: unknown) => e instanceof DeviceError && e.status === 401, "el código es de un solo uso también tras reiniciar");
+    const second = new Devices(home, () => t0 + 120_000).enrollment();
+    const expired = new Devices(home, () => t0 + 120_000 + 5 * 60_000);
+    assert.throws(() => expired.redeem(second.token, "Tarde"),
+      (e: unknown) => e instanceof DeviceError && e.status === 401, "la caducidad se respeta tras reiniciar");
+    const third = new Devices(home, () => t0 + 120_000).enrollment();
+    const justInTime = new Devices(home, () => t0 + 120_000 + 5 * 60_000 - 1);
+    assert.equal(justInTime.redeem(third.token, "A tiempo").device.name, "A tiempo");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("enrollment: a corrupt pending-code registry fails closed without changing bytes", () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "kioku-devices-"));
+  const pendingFile = path.join(home, ".kioku", "device-credentials.json.enrollments.tmp");
+  try {
+    const first = new Devices(home);
+    first.enrollment();
+    writeFileSync(pendingFile, "{roto");
+    const before = readFileSync(pendingFile, "utf8");
+    assert.throws(() => new Devices(home).enrollment(),
+      (e: unknown) => e instanceof DeviceError && e.status === 503);
+    assert.equal(readFileSync(pendingFile, "utf8"), before);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
 test("enrollment: semantically corrupt stored names fail closed without changing bytes", async () => {

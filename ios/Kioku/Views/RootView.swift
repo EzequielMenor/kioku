@@ -17,6 +17,7 @@ enum RootScreen: Equatable {
 struct RootView: View {
     @ObservedObject var model: ConnectionModel
     let localData: LocalDataStore
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -35,6 +36,9 @@ struct RootView: View {
         .tint(.kiokuInk)
         .privacyShield()
         .task { model.start() }
+        // Mientras haya conexión, se comprueba la sesión de vez en cuando: si la retiran en el Mac, se sale a la bienvenida sin tocar nada.
+        // Cada minuto y solo con la app delante; al volver a primer plano ya se comprueba aparte.
+        .task(id: scenePhase == .active) { if scenePhase == .active { await model.watchSession() } }
     }
 }
 

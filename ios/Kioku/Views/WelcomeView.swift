@@ -5,46 +5,30 @@ struct WelcomeView: View {
     @State private var showScanner = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                if let notice = model.notice { noticeView(notice) }
-                if model.discardedChanges > 0 {
-                    ProblemView(message: "Se borraron \(plural(model.discardedChanges, "cambio", "cambios")) que no se habían enviado al Mac.",
-                                advice: "Estaban solo en este iPhone. Si eran importantes, vuelve a hacerlos desde el Mac o tras conectarte de nuevo.")
-                }
-                VStack(alignment: .leading, spacing: 18) {
-                    step(1, "Activa Tailscale", "Instala Tailscale en el Mac y en este iPhone e inicia sesión con la misma cuenta en los dos.")
-                    step(2, "Prepara el código en el Mac", "En Kioku para Mac, abre Conexiones y sincronización → Añadir dispositivo. Aparecerá un código QR que dura 5 minutos.")
-                    step(3, "Escanéalo aquí", "Pulsa «Escanear código QR» y apunta la cámara al QR del Mac.")
-                }
-                if let problem = model.linkProblem {
-                    ProblemView(message: problem.message, advice: problem.advice)
-                }
-                VStack(spacing: 12) {
-                    Button {
-                        model.clearLinkProblem()
-                        showScanner = true
-                    } label: {
-                        Label("Escanear código QR", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    header.id("inicio")
+                    if let notice = model.notice { noticeView(notice) }
+                    if model.discardedChanges > 0 {
+                        ProblemView(message: WelcomeCopy.discardedChanges(model.discardedChanges),
+                                    advice: WelcomeCopy.discardedAdvice(model.discardedChanges))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-
-                    PasteButton(payloadType: String.self) { strings in
-                        let text = strings.first ?? ""
-                        Task { @MainActor in model.accept(linkText: text) }
+                    if let problem = model.linkProblem {
+                        ProblemView(message: problem.message, advice: problem.advice)
                     }
-                    .labelStyle(.titleAndIcon)
-                    .buttonBorderShape(.roundedRectangle)
-                    .controlSize(.large)
-                    .accessibilityLabel("Pegar enlace")
-                    .accessibilityHint("Pega el enlace copiado del Mac, sin necesidad de escanear.")
-                    Text("¿No puedes escanear? Copia el enlace en el Mac y pulsa Pegar.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 18) {
+                        step(1, "Activa Tailscale", "Instala Tailscale en el Mac y en este iPhone e inicia sesión con la misma cuenta en los dos.")
+                        step(2, "Prepara el código en el Mac", "En Kioku para Mac, abre Conexiones y sincronización → Añadir dispositivo. Aparecerá un código QR que dura 5 minutos.")
+                        step(3, "Escanéalo aquí", "Pulsa «Escanear código QR» y apunta la cámara al QR del Mac.")
+                    }
                 }
+                .padding(24)
             }
-            .padding(24)
+            .safeAreaInset(edge: .bottom, spacing: 0) { actions }
+            .onChange(of: model.linkProblem) { _, problem in
+                if problem != nil { withAnimation { proxy.scrollTo("inicio", anchor: .top) } }
+            }
         }
         .background(Color.kiokuPaper.ignoresSafeArea())
         .navigationTitle("Kioku")
@@ -53,6 +37,36 @@ struct WelcomeView: View {
             ScanScreen(model: model, isPresented: $showScanner)
         }
         .onChange(of: model.phase) { _, _ in showScanner = false }
+    }
+
+    private var actions: some View {
+        VStack(spacing: 12) {
+            Button {
+                model.clearLinkProblem()
+                showScanner = true
+            } label: {
+                Label("Escanear código QR", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+
+            PasteButton(payloadType: String.self) { strings in
+                let text = strings.first ?? ""
+                Task { @MainActor in model.accept(linkText: text) }
+            }
+            .labelStyle(.titleAndIcon)
+            .buttonBorderShape(.roundedRectangle)
+            .controlSize(.large)
+            .accessibilityLabel("Pegar enlace")
+            .accessibilityHint("Pega el enlace copiado del Mac, sin necesidad de escanear.")
+            Text("¿No puedes escanear? Copia el enlace en el Mac y pulsa Pegar.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(Color.kiokuPaper)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private var header: some View {
@@ -91,5 +105,20 @@ struct WelcomeView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Paso \(number). \(title). \(detail)")
+    }
+}
+
+/// Textos de la bienvenida con la concordancia correcta en singular y plural.
+enum WelcomeCopy {
+    static func discardedChanges(_ count: Int) -> String {
+        count == 1
+            ? "Se borró 1 cambio que no se había enviado al Mac."
+            : "Se borraron \(count) cambios que no se habían enviado al Mac."
+    }
+
+    static func discardedAdvice(_ count: Int) -> String {
+        count == 1
+            ? "Estaba solo en este iPhone. Si era importante, vuelve a hacerlo desde el Mac o tras conectarte de nuevo."
+            : "Estaban solo en este iPhone. Si eran importantes, vuelve a hacerlos desde el Mac o tras conectarte de nuevo."
     }
 }

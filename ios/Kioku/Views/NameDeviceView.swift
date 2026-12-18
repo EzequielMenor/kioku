@@ -26,7 +26,12 @@ struct NameDeviceView: View {
                 }
 
                 if let error = model.enrollmentError {
-                    ProblemView(message: error.message, advice: error.advice)
+                    if model.enrollmentTimedOut {
+                        ProblemView(message: "Tu Mac no ha respondido a tiempo.",
+                                    advice: "Comprueba que el Mac está encendido y que Kioku y Tailscale funcionan en los dos. Puedes intentarlo otra vez o cancelar.")
+                    } else {
+                        ProblemView(message: error.message, advice: error.advice)
+                    }
                 }
 
                 if model.enrollmentError?.needsNewLink == true {
@@ -58,7 +63,7 @@ struct NameDeviceView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancelar") { model.cancelEnrollment() }.disabled(model.isConnecting)
+                Button("Cancelar") { model.cancelEnrollment() }
             }
         }
     }

@@ -24,6 +24,14 @@ private final class FailingDeleteStore: CredentialStore {
     }
 }
 
+/// Transporte que no responde hasta que lo cancelan o pasa mucho tiempo: simula un Mac colgado.
+private final class HangingTransport: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await Task.sleep(for: .seconds(60))
+        return (Data(), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
 /// Ejecuta código en el actor principal mientras la petición está en vuelo.
 private final class MidRequestTransport: HTTPTransport, @unchecked Sendable {
     var duringRequest: (@MainActor () -> Void)?
@@ -51,6 +59,11 @@ final class ConnectionModelTests: XCTestCase {
         transport.handler = { [credential] _ in
             (201, ["Set-Cookie": "kioku_key=\(credential); HttpOnly"], Data(#"{"id":"0123456789abcdef0123456789abcdef","name":"Mi iPhone"}"#.utf8))
         }
+    }
+
+    private func waitUntil(timeout: Double = 2, _ condition: @MainActor () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
     func testEnrollmentSavesConnectionAndShowsConnected() async {
@@ -187,5 +200,75 @@ final class ConnectionModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .welcome)
         XCTAssertEqual(model.notice, .disconnected)
         XCTAssertNil(try store.load())
+    }
+
+    func testCancelDuringEnrollmentStopsWaitingAndReturnsToWelcome() async throws {
+        let store = InMemoryCredentialStore()
+        let model = ConnectionModel(store: store, client: KiokuClient(transport: HangingTransport()))
+        XCTAssertTrue(model.accept(linkText: linkText))
+        let connecting = Task { await model.connect() }
+        await waitUntil { model.isConnecting }
+        XCTAssertTrue(model.isConnecting)
+        model.cancelEnrollment()
+        await connecting.value
+        XCTAssertEqual(model.phase, .welcome)
+        XCTAssertFalse(model.isConnecting)
+        XCTAssertNil(model.enrollmentError)
+        XCTAssertFalse(model.enrollmentTimedOut)
+        XCTAssertNil(try store.load())
+    }
+
+    func testEnrollmentTimeoutShowsClearWarningAndAllowsRetry() async throws {
+        let store = InMemoryCredentialStore()
+        let model = ConnectionModel(store: store, client: KiokuClient(transport: HangingTransport()),
+                                    enrollmentTimeout: .milliseconds(80))
+        model.accept(linkText: linkText)
+        let started = Date()
+        await model.connect()
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2, "no debe esperar los 15 s si el plazo ya venció")
+        XCTAssertEqual(model.enrollmentError, .unreachable)
+        XCTAssertTrue(model.enrollmentTimedOut)
+        XCTAssertFalse(model.isConnecting)
+        if case .naming = model.phase {} else { XCTFail("Debe poder reintentar o cancelar sin perder el código") }
+        XCTAssertNil(try store.load())
+    }
+
+    func testSessionWatchDetectsRevocationWithoutAnotherAction() async throws {
+        let connection = StoredConnection(origin: ServerOrigin(host: "mac.tail1234.ts.net")!, deviceID: "x", deviceName: "Mi iPhone", credential: credential)
+        let store = InMemoryCredentialStore(connection)
+        let transport = FakeTransport()
+        transport.handler = { _ in (401, [:], Data()) }
+        let model = ConnectionModel(store: store, client: KiokuClient(transport: transport),
+                                    sessionCheckInterval: .milliseconds(20))
+        model.start()
+        XCTAssertEqual(model.phase, .connected(connection))
+        let watching = Task { await model.watchSession() }
+        await waitUntil { model.phase == .welcome }
+        watching.cancel()
+        await watching.value
+        XCTAssertEqual(model.phase, .welcome)
+        XCTAssertEqual(model.notice, .accessRevoked)
+        XCTAssertNil(try store.load())
+        XCTAssertFalse(transport.requests.isEmpty)
+    }
+
+    func testWelcomeCopyAgreesInSingularAndPlural() {
+        XCTAssertEqual(WelcomeCopy.discardedChanges(1), "Se borró 1 cambio que no se había enviado al Mac.")
+        XCTAssertEqual(WelcomeCopy.discardedChanges(3), "Se borraron 3 cambios que no se habían enviado al Mac.")
+        XCTAssertTrue(WelcomeCopy.discardedAdvice(1).hasPrefix("Estaba solo en este iPhone."))
+        XCTAssertTrue(WelcomeCopy.discardedAdvice(2).hasPrefix("Estaban solo en este iPhone."))
+    }
+
+    func testPendingChangesListOmitsAlreadySentAndKeepsConflicts() {
+        func change(_ state: PendingChange.State, _ id: String) -> PendingChange {
+            PendingChange(opId: id, kind: .delete, createdAt: Date(), path: "A.md", title: "A", status: nil, text: nil,
+                          baseHash: nil, predecessor: nil, attempted: false, state: state, receipt: nil, failure: nil, updatedAt: Date())
+        }
+        let listed = PendingChangesCopy.listed([change(.applied, "enviado"), change(.pending, "pendiente"),
+                                                change(.conflict, "conflicto"), change(.failed, "rechazado")])
+        XCTAssertEqual(listed.map(\.opId), ["rechazado", "conflicto", "pendiente"])
+        XCTAssertTrue(PendingChangesCopy.listed([change(.applied, "enviado")]).isEmpty)
+        XCTAssertFalse(PendingChangesCopy.empty.contains("Enviado"))
+        XCTAssertFalse(PendingChangesCopy.footer.contains("Pendiente es"))
     }
 }
