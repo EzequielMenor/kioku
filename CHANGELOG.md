@@ -2,14 +2,29 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado [SemVer](https://semver.org/lang/es/).
 
+## [iOS 0.2.0 (1)] — 2026-12-18
+
+- **Progreso de Kio en el iPhone:** el chat muestra cuánto lleva la consulta, cuándo espera al modelo y la última actividad, como buscar notas o crear una tarea. Para ver el detalle completo, actualiza primero Kioku en el Mac a `0.9.0`. Con un Mac anterior, el chat sigue funcionando y el iPhone muestra el tiempo transcurrido.
+- **Carpetas y etiquetas en el iPhone:** en Notas puedes explorar la estructura de tu bóveda y combinar una carpeta, una etiqueta y el buscador. Las carpetas incluyen sus subcarpetas y los filtros no cambian tus archivos. Requiere Kioku `0.9.0` en el Mac; con un Mac anterior puedes seguir consultando y buscando sin filtros.
+- **Grafo en el iPhone:** entra en Notas → Explorar → Grafo para ver los enlaces entre tus notas y recursos. Puedes acercar, resaltar conexiones, abrir una nota o cambiar a la lista. Las notas privadas del Mac no aparecen. Necesita conexión con Kioku en el Mac, pero no una actualización del Mac para el grafo.
+- **Captura rápida en el iPhone:** escribe en una hoja compacta y vuelve a lo tuyo al guardar. Si el Mac no responde, la captura queda en el iPhone y se envía al volver la conexión. Si Kio no puede organizarla, sigue en Bandeja. El permiso de un modelo externo se elige una vez en Kio o Ajustes y se puede retirar desde Ajustes. Requiere actualizar primero Kioku en el Mac a `0.9.0` para el envío directo y el ordenado; con un Mac anterior, las capturas quedan en el iPhone para reintentarlas después de actualizar.
+
 ## [Sin publicar]
+
+## [0.9.0] — 2026-12-18
+
+### Portada actualizada
+- **Portada nueva, corta y viva:** arriba, un grafo de notas que sigue al puntero y Kio flotando (tócalo y el grafo se dispersa); debajo, una conversación con Kio que explica qué es Kioku, qué pasa con tus datos y cómo instalarlo en Mac, iPhone o Linux. Se maneja solo con botones de respuesta, sin escribir. «Instalar gratis» salta directo a elegir el dispositivo. Respeta el tema claro u oscuro y «reducir movimiento». Si el enlace público de TestFlight no es válido, Kio explica que la beta va por invitación y no muestra un botón roto.
+
+### Instalación y versiones (escritorio)
+- **Canal estable de Mac y Linux:** las instalaciones configuradas para seguir releases publicadas reciben avisos por número de versión y descargan el commit exacto de la etiqueta, sin instalar las versiones de prueba.
+- **Guía de instalación y publicación:** separa GitHub Releases en escritorio de TestFlight en iPhone y recoge cómo preparar cada actualización.
 
 ### Actualizar ahora instala lo que anuncia
 - «Actualizar ahora» descarga el commit exacto que te ofrece (antes pedía «lo último de main», que GitHub puede servir con caché justo después de publicar y acababa instalando una versión anterior). Cada instalación guarda la fecha de su versión, así que ya no ofrece «actualizar» a una más antigua que la tuya.
 
 ### iPhone: Kio no se corta al salir de la app
 - **Sal cuando quieras:** si sales, bloqueas el iPhone, pierdes la red o iOS cierra la app mientras Kio responde, el Mac termina la respuesta y la app la recoge al volver, con sus fuentes y sus acciones para deshacer. Nunca reenvía el mensaje. Retirar el acceso o cambiar la privacidad sigue cancelando la consulta.
-- **Lo que hace Kio, en la conversación:** el «Kio está preparando la respuesta…» ya no sale suelto abajo a la izquierda; aparece donde quedará su respuesta.
 - **Si algo falla de verdad**, se dice qué pasó y se ven los cambios que Kio llegó a hacer.
 - **Escribir notas en el iPhone, sin símbolos:** al editar ves títulos, negritas, listas y casillas ya formateados; las marcas solo asoman en gris en la línea donde escribes. La barra lleva nombres (Título, Negrita, Lista, Casilla y Más) y botones de Deshacer y Rehacer; pulsar otra vez un formato lo quita, y «Título» deja elegir el nivel. Intro sigue la lista o las casillas y un Intro en vacío sale. «Nueva nota» es el mismo editor. Las casillas se marcan con un toque también al leer, la nota abierta se actualiza si cambia en el Mac, y lo que escribes se recupera si la app se cierra.
 - **Tareas sin sobresaltos:** marcar una tarea que ya cambió en el Mac no crea copias; se puede marcar sin conexión aunque no abrieras su nota, y sale un aviso con «Deshacer». Hoy, Tareas y Agenda se actualizan solas al volver a la app o al recuperar la conexión.
@@ -20,7 +35,6 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 - **Chat con Kio en el iPhone:** al reabrir la app vuelves a tu conversación y a lo que estabas escribiendo; abrir otra conversación no borra tu borrador. Botón «Detener» mientras Kio responde (solo para ese iPhone; lo que ya hizo se queda, con su Deshacer). La respuesta se ve con formato mientras llega y solo te lleva al final si ya estabas abajo («Ir al final» si subiste a leer). Los mensajes larguísimos se recortan con «Ver todo» y ya no congelan la app. Preguntar desde una nota muestra su nombre, no la ruta del archivo.
 - **Escribir notas en el Mac, sin símbolos:** al editar ves la negrita, los títulos y las casillas ya formateados; los asteriscos y almohadillas solo asoman, en gris, en la línea donde escribes. Barra de botones encima del texto (Título, Negrita ⌘B, Cursiva ⌘I, Lista, Casilla, Cita, Enlace, Deshacer y Rehacer); pulsar otra vez un botón quita el formato. Intro sigue la lista o las casillas y dos Intro salen de ella. Las casillas se marcan con un clic también al leer.
 - **La nota conserva su nombre:** escribir un título dentro ya no la renombra, y en la lista y el buscador no salen símbolos.
-- **Captura rápida que no se atasca:** con un modelo externo ya se envía al dar permiso (antes volvía a preguntar sin fin). Si el Mac no responde en 25 s, avisa y puedes guardarla para después o seguir esperando, y «Cancelar» funciona mientras se envía. Lo escrito se guarda en el iPhone mientras escribes: si la app se cierra, sigue ahí al volver, y si se cerró a mitad de envío te avisa antes de mandarlo otra vez.
 - **Arreglo en el editor de notas:** los botones de formato (Título, Negrita, Lista…) ya no te mandan al final de la nota ni borran el historial de deshacer; el cursor se queda donde estaba.
 - **Arreglo:** continuar una conversación guardada desde el iPhone sigue el mismo hilo, en vez de empezar otro que no salía en la lista.
 
