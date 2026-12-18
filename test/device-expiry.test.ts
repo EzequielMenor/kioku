@@ -7,7 +7,7 @@ import { Kioku } from "../src/core/kioku.ts";
 import { startServer } from "../src/server/server.ts";
 import { tmpVault } from "./helpers.ts";
 
-test("device enrollment expires at five minutes, bounds pending codes, and rejects reuse/restart without changing inventory", async (t) => {
+test("device enrollment expires at five minutes, bounds pending codes, survives a restart once, and rejects reuse without changing inventory", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-12T10:00:00Z") });
   const { root, cleanup } = tmpVault();
   const web = mkdtempSync(path.join(os.tmpdir(), "kioku-expiry-web-"));
@@ -43,9 +43,13 @@ test("device enrollment expires at five minutes, bounds pending codes, and rejec
     const pending = await fresh.json();
     await srv.close();
     srv = await startServer(j, { port: 0, webDir: web, key: "a".repeat(64) });
+    // Un código vigente sigue valiendo tras reiniciar el Mac (solo se guarda su huella), pero una sola vez.
     const afterRestart = await call("/api/devices/redeem", { token: pending.token, name: "iPhone" }, false);
-    assert.equal(afterRestart.status, 401);
-    assert.equal(afterRestart.headers.get("set-cookie"), null);
-    assert.equal(await listing(), before);
+    assert.equal(afterRestart.status, 201);
+    const withPhone = await listing();
+    const reused = await call("/api/devices/redeem", { token: pending.token, name: "Otro" }, false);
+    assert.equal(reused.status, 401);
+    assert.equal(reused.headers.get("set-cookie"), null);
+    assert.equal(await listing(), withPhone);
   } finally { await srv.close(); j.close(); cleanup(); rmSync(web, { recursive: true, force: true }); }
 });

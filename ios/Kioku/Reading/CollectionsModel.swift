@@ -242,10 +242,11 @@ final class AgendaModel: ObservableObject {
         let request = generation
         let key = dayKey
         isLoading = true
-        error = nil
+        // El aviso de error sigue a la vista mientras se reintenta: así no parpadea entre «Cargando…» y el error.
         do {
             let snapshot = try await reader.readSnapshot(.calendar(from: key, to: key), as: CalendarDayData.self)
             guard request == generation, key == dayKey else { return }
+            error = nil
             data = snapshot.value
             cachedAt = snapshot.cachedAt
         } catch {

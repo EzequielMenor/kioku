@@ -60,7 +60,7 @@ struct AgendaView: View {
                         }
                     }
                 }
-            } else if model.isLoading || model.error == nil {
+            } else if model.error == nil {
                 Section {
                     ProgressView("Cargando…")
                         .frame(maxWidth: .infinity)

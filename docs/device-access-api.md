@@ -9,7 +9,7 @@ Todas las rutas mantienen las comprobaciones de Host y Origin. Las respuestas no
 | Método y ruta | Cuerpo | Respuesta |
 |---|---|---|
 | `GET /api/devices` | — | `{devices: [{id,name,createdAt}], legacyPaired: boolean}` |
-| `POST /api/devices/enrollments` | `{}` | 201 `{token,expiresAt}`; dura cinco minutos, un uso y se invalida al reiniciar |
+| `POST /api/devices/enrollments` | `{}` | 201 `{token,expiresAt}`; dura cinco minutos y un uso; sobrevive a un reinicio del Mac (en disco solo se guarda su huella) |
 | `POST /api/devices/redeem` | `{token,name}` | 201 `{id,name,createdAt}` y cookie móvil HttpOnly/SameSite=Strict; no exige autenticación previa |
 | `DELETE /api/devices/:id` | `{}` | 200 `{revoked:true}`; 404 si no existe |
 
