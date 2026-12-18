@@ -278,6 +278,21 @@ export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; s
     return () => window.clearInterval(t);
   }, [reduced]);
 
+  // Kio te acompaña: cuando el de la cabecera y la conversación quedan fuera de pantalla, aparece uno pequeño abajo a la derecha.
+  const [follow, setFollow] = useState(false);
+  useEffect(() => {
+    const hero = document.querySelector(".lp-kio");
+    const chat = document.getElementById("kio");
+    if (!hero || !chat || typeof IntersectionObserver === "undefined") return;
+    const seen = new Set<Element>();
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) (e.isIntersecting ? seen.add(e.target) : seen.delete(e.target));
+      setFollow(seen.size === 0);
+    });
+    io.observe(hero); io.observe(chat);
+    return () => io.disconnect();
+  }, []);
+
   const toChat = () => document.getElementById("kio")?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
   const install = () => { toChat(); setRequest((r) => ({ to: "install", label: "Quiero instalarlo", n: (r?.n ?? 0) + 1 })); };
 
@@ -287,15 +302,17 @@ export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; s
         <div class="landing-nav-inner">
           <a href="#/inicio" class="brand landing-brand"><Seal />Kioku</a>
           <div class="landing-cta-group">
+            <button type="button" class="lp-navlink" onClick={install}>Instalar</button>
             <button
               type="button"
-              class="mini"
+              class="lp-theme"
               onClick={() => setTheme(nextLandingTheme(theme, matchMedia("(prefers-color-scheme: dark)").matches))}
-              aria-label="Cambiar tema visual"
+              aria-label={`Cambiar tema visual (ahora: ${landingThemeLabel(theme)})`}
+              title={`Tema: ${landingThemeLabel(theme)}`}
             >
-              Tema: {landingThemeLabel(theme)}
+              ◐
             </button>
-            <button type="button" class="primary" onClick={() => onStartDemo("/hoy")}>Probar la demo</button>
+            <button type="button" class="lp-btn primary lp-nav-cta" onClick={() => onStartDemo("/hoy")}>Probar la demo</button>
           </div>
         </div>
       </header>
@@ -324,6 +341,11 @@ export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; s
 
         <KioChat script={script} reduced={reduced} request={request} onStartDemo={onStartDemo} />
       </main>
+
+      <button type="button" class={`lp-follow${follow ? " on" : ""}`} onClick={toChat} aria-label="Hablar con Kio" tabIndex={follow ? 0 : -1} aria-hidden={!follow}>
+        <span class="lp-follow-tip">¿Dudas?</span>
+        <img src={KIO_IMAGE} alt="" />
+      </button>
 
       <footer class="landing-footer">
         <div class="landing-nav-inner">

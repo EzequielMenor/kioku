@@ -2,8 +2,22 @@
 .landing { min-height: 100%; background: var(--bg); color: var(--fg); display: flex; flex-direction: column; }
 .landing-nav { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--bg) 82%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); padding: 12px 24px; }
 .landing-nav-inner { max-width: 1060px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.landing-brand { padding: 0; font-size: 13px; }
-.landing-cta-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.landing-brand { padding: 0; font-size: 15px; letter-spacing: .02em; text-transform: none; }
+.landing-cta-group { display: flex; align-items: center; gap: 6px; }
+.landing .lp-navlink { background: none; border: 0; color: var(--fg2); font: 500 14px/1 var(--sans); padding: 8px 12px; border-radius: 8px; }
+.landing .lp-navlink:hover { background: var(--hover); color: var(--fg); }
+.landing .lp-theme { width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 0; background: none; color: var(--fg2); font-size: 18px; line-height: 1; transition: transform .35s, background .2s; }
+.landing .lp-theme:hover { background: var(--hover); transform: rotate(180deg); }
+.landing .lp-nav-cta { padding: 8px 16px; font-size: 14px; border-radius: 999px; margin-left: 4px; }
+
+/* Kio que te sigue por la página */
+.lp-follow { position: fixed; right: 22px; bottom: 22px; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; cursor: pointer;
+  opacity: 0; transform: translateY(24px) scale(.8); pointer-events: none; transition: opacity .3s, transform .4s cubic-bezier(.3, 1.4, .5, 1); }
+.lp-follow.on { opacity: 1; transform: none; pointer-events: auto; }
+.lp-follow img { width: 64px; height: 64px; display: block; animation: lp-bob 2.8s ease-in-out infinite; }
+.lp-follow-tip { background: var(--surface); border: 1px solid var(--line2); color: var(--fg); font: 600 13px/1 var(--sans); padding: 8px 12px; border-radius: 999px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+.landing .lp-follow, .landing .lp-follow:hover { background: none; border: 0; }
+.lp-follow:hover img { transform: scale(1.08) rotate(-5deg); }
 .landing-footer { border-top: 1px solid var(--line); padding: 22px 24px; background: var(--side); }
 .landing-footer a.link { color: var(--fg2); text-decoration: none; }
 .landing-footer a.link:hover { color: var(--fg); }
@@ -91,6 +105,10 @@
 @media (max-width: 560px) {
   .landing-nav { padding: 10px 14px; }
   .landing-nav-inner { flex-wrap: nowrap; }
+  .landing-cta-group .lp-nav-cta, .landing .lp-navlink { display: none; }
+  .lp-follow { right: 12px; bottom: 12px; }
+  .lp-follow img { width: 52px; height: 52px; }
+  .lp-follow-tip { display: none; }
   .landing-cta-group .primary { display: none; } /* la cabecera ya ofrece la demo: la barra cabe en una fila */
   .lp-chat-head h2 { font-size: 17px; white-space: nowrap; }
   .lp-restart { white-space: nowrap; font-size: 12.5px; }
