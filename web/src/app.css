@@ -945,3 +945,5 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .capture-fab:hover { background: var(--accent); border-color: var(--accent); }
 .shell:has(.assistant-page, .cm-focused) .capture-fab { display: none; }
 @media (max-width: 720px) { .task .ttitle { min-width: 220px; } main > .page { padding-bottom: 76px; } .capture-fab ~ .toast { bottom: calc(130px + var(--nav-pad)); } }
+
+.brand-link { color: inherit; text-decoration: none; cursor: pointer; }

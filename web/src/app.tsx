@@ -344,7 +344,9 @@ function App() {
   return (
     <div class="shell">
       <nav class="sidebar" aria-label="Navegación">
-        <div class="brand"><Seal />Kioku</div>
+        {demo
+          ? <a class="brand brand-link" href="#/inicio" title="Volver al inicio"><Seal />Kioku</a>
+          : <div class="brand"><Seal />Kioku</div>}
         {wide && captureButton}
         <button class="side-search" onClick={() => setOverlay("palette")}><LineIcon name="search" /><span>Buscar</span><kbd>{MOD} K</kbd></button>
         {SIDE_GROUPS.map((g) => (

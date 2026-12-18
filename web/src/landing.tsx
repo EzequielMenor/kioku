@@ -303,7 +303,10 @@ export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; s
     <div class="landing">
       <header class="landing-nav">
         <div class="landing-nav-inner">
-          <a href="#/inicio" class="brand landing-brand"><Seal />Kioku</a>
+          <a href="#/inicio" class="brand landing-brand" onClick={(e) => {
+            // Ya estás en el inicio: el enlace no cambia nada, así que subimos arriba.
+            if (location.hash.startsWith("#/inicio")) { e.preventDefault(); scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" }); }
+          }}><Seal />Kioku</a>
           <div class="landing-cta-group">
             <button
               type="button"
