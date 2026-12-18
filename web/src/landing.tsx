@@ -1,6 +1,7 @@
 // Portada: cabecera con el grafo vivo de notas y una conversación con Kio que explica e instala Kioku solo con botones.
 import { useEffect, useMemo, useReducer, useRef, useState } from "preact/hooks";
 import { SEAL_PATH } from "./seal.ts";
+import { KioFace } from "./companion.tsx";
 import { landingThemeLabel, nextLandingTheme } from "./landing-theme.ts";
 import { GITHUB_RELEASES_URL, STACKD_BOT_FURY_URL, TESTFLIGHT_URL, publicTestFlightUrl } from "./landing-links.ts";
 import {
@@ -302,7 +303,6 @@ export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; s
         <div class="landing-nav-inner">
           <a href="#/inicio" class="brand landing-brand"><Seal />Kioku</a>
           <div class="landing-cta-group">
-            <button type="button" class="lp-navlink" onClick={install}>Instalar</button>
             <button
               type="button"
               class="lp-theme"
@@ -322,7 +322,7 @@ export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; s
           <GraphBackdrop theme={theme} reduced={reduced} burst={burst} />
           <div class="lp-hero-inner">
             <button type="button" class="lp-kio" onClick={() => setBurst((b) => b + 1)} aria-label="Kio">
-              <img src={KIO_IMAGE} alt="" />
+              <KioFace state="idle" size={112} watches animation={!reduced} />
             </button>
             <h1>
               <span class="lp-sr">Captura, conecta y recuerda.</span>

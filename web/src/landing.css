@@ -4,11 +4,9 @@
 .landing-nav-inner { max-width: 1060px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .landing-brand { padding: 0; font-size: 15px; letter-spacing: .02em; text-transform: none; }
 .landing-cta-group { display: flex; align-items: center; gap: 6px; }
-.landing .lp-navlink { background: none; border: 0; color: var(--fg2); font: 500 14px/1 var(--sans); padding: 8px 12px; border-radius: 8px; }
-.landing .lp-navlink:hover { background: var(--hover); color: var(--fg); }
 .landing .lp-theme { width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 0; background: none; color: var(--fg2); font-size: 18px; line-height: 1; transition: transform .35s, background .2s; }
 .landing .lp-theme:hover { background: var(--hover); transform: rotate(180deg); }
-.landing .lp-nav-cta { padding: 8px 16px; font-size: 14px; border-radius: 999px; margin-left: 4px; }
+.landing .lp-nav-cta { padding: 7px 14px; font-size: 14px; border-radius: 8px; margin-left: 2px; }
 
 /* Kio que te sigue por la página */
 .lp-follow { position: fixed; right: 22px; bottom: 22px; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; cursor: pointer;
@@ -40,9 +38,9 @@
 .lp-kio { position: relative; isolation: isolate; background: none; border: 0; padding: 0; cursor: pointer; border-radius: 50%; animation: lp-float 3.4s ease-in-out infinite; }
 .lp-kio::before { content: ""; position: absolute; z-index: -1; inset: -34%; border-radius: 50%; pointer-events: none;
   background: radial-gradient(circle, color-mix(in srgb, var(--accent) 34%, transparent) 0%, color-mix(in srgb, var(--accent) 12%, transparent) 42%, transparent 68%); }
-.lp-kio img { width: 112px; height: 112px; display: block; transition: transform .2s; }
-.lp-kio:hover img { transform: scale(1.06) rotate(-4deg); }
-.lp-kio:active img { transform: scale(.9); }
+.lp-kio .kio-face { display: block; transition: transform .2s; }
+.lp-kio:hover .kio-face { transform: scale(1.06); }
+.lp-kio:active .kio-face { transform: scale(.9); }
 @keyframes lp-float { 50% { transform: translateY(-10px) rotate(3deg); } }
 .lp-hero h1 { font: 700 clamp(40px, 8vw, 68px)/1.05 var(--sans); letter-spacing: -.03em; margin: 18px 0 12px; color: var(--accent); min-height: 1.05em; }
 .lp-word { display: inline-block; animation: lp-up .55s cubic-bezier(.3, 1.4, .5, 1); }
@@ -105,19 +103,17 @@
 @media (max-width: 560px) {
   .landing-nav { padding: 10px 14px; }
   .landing-nav-inner { flex-wrap: nowrap; }
-  .landing-cta-group .lp-nav-cta, .landing .lp-navlink { display: none; }
-  .lp-follow { right: 12px; bottom: 12px; }
+  .landing-cta-group .lp-nav-cta,   .lp-follow { right: 12px; bottom: 12px; }
   .lp-follow img { width: 52px; height: 52px; }
   .lp-follow-tip { display: none; }
   .landing-cta-group .primary { display: none; } /* la cabecera ya ofrece la demo: la barra cabe en una fila */
   .lp-chat-head h2 { font-size: 17px; white-space: nowrap; }
   .lp-restart { white-space: nowrap; font-size: 12.5px; }
-  .lp-kio img { width: 88px; height: 88px; }
   .lp-chat { padding: 40px 14px 56px; }
   .lp-msg { max-width: 92%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .lp-kio, .lp-chat-avatar, .lp-down, .lp-word, .lp-msg, .lp-pill, .lp-device, .lp-online::before, .lp-typing i { animation: none; }
-  .landing .lp-btn, .landing .lp-pill, .landing .lp-device, .landing .lp-link, .lp-kio img { transition: none; }
+  .landing .lp-btn, .landing .lp-pill, .landing .lp-device, .landing .lp-link { transition: none; }
 }
