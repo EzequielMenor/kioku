@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   GITHUB_RELEASES_URL,
+  STACKD_BOT_FURY_URL,
   TESTFLIGHT_APP_STORE_URL,
   TESTFLIGHT_URL,
   publicTestFlightUrl,
@@ -22,6 +23,14 @@ test("portada: solo un enlace público válido de TestFlight se muestra como bot
   assert.equal(publicTestFlightUrl(" https://testflight.apple.com/join/AbC123 "), "https://testflight.apple.com/join/AbC123");
   assert.equal(publicTestFlightUrl("https://testflight.apple.com/join/AbC_12-3"), "https://testflight.apple.com/join/AbC_12-3");
   if (TESTFLIGHT_URL.trim()) assert.ok(publicTestFlightUrl(TESTFLIGHT_URL), "TESTFLIGHT_URL debe ser un Public Link válido");
+});
+
+test("portada: el pie da crédito a StackD por el diseño de Kio con un enlace seguro", () => {
+  assert.equal(STACKD_BOT_FURY_URL, "https://www.stackd.codes/components/bot-fury");
+  assert.match(landing, /href=\{STACKD_BOT_FURY_URL\}[^>]*rel="noopener noreferrer"/);
+  assert.match(landing, /Bot Fury de StackD/);
+  const readme = readFileSync(path.join(import.meta.dirname, "..", "README.md"), "utf8");
+  assert.ok(readme.includes(STACKD_BOT_FURY_URL), "el README también lo cita");
 });
 
 test("portada: la conversación con Kio recibe el enlace de TestFlight ya validado y abre los enlaces de forma segura", () => {

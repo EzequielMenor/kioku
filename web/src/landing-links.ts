@@ -7,6 +7,9 @@ export const TESTFLIGHT_URL = "https://testflight.apple.com/join/vCg4EZW1";
 export const TESTFLIGHT_APP_STORE_URL = "https://apps.apple.com/app/testflight/id899247664";
 export const GITHUB_RELEASES_URL = "https://github.com/EzequielMenor/kioku/releases/latest";
 
+/** Autoría del diseño de Kio Clásico (el bot 3D de pelo corto). */
+export const STACKD_BOT_FURY_URL = "https://www.stackd.codes/components/bot-fury";
+
 const PUBLIC_TESTFLIGHT = /^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9_-]+$/;
 
 /** Solo un enlace público válido de TestFlight se muestra como botón de instalación. */

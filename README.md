@@ -411,4 +411,6 @@ Consulta el [CHANGELOG](CHANGELOG.md). Versión actual: **0.8.0**.
 
 [MIT](LICENSE) © 2026 Ezequiel
 
+Créditos: el diseño de Kio Clásico, el bot 3D de pelo corto, es **Bot Fury de [StackD](https://www.stackd.codes/components/bot-fury)**. Kioku lo usa adaptado; el diseño y el kit original son suyos.
+
 Tipografías y marca: los títulos usan [Shippori Mincho](https://fonts.google.com/specimen/Shippori+Mincho) y el sello 記 está dibujado a partir de [Noto Serif CJK](https://github.com/notofonts/noto-cjk); ambas bajo licencia [SIL OFL 1.1](https://openfontlicense.org).

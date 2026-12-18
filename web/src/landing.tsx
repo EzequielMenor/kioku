@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "preact/hooks";
 import { SEAL_PATH } from "./seal.ts";
 import { landingThemeLabel, nextLandingTheme } from "./landing-theme.ts";
-import { GITHUB_RELEASES_URL, TESTFLIGHT_URL, publicTestFlightUrl } from "./landing-links.ts";
+import { GITHUB_RELEASES_URL, STACKD_BOT_FURY_URL, TESTFLIGHT_URL, publicTestFlightUrl } from "./landing-links.ts";
 import {
   INITIAL_CHAT,
   buildLandingChat,
@@ -327,7 +327,10 @@ export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; s
 
       <footer class="landing-footer">
         <div class="landing-nav-inner">
-          <span class="muted small"><strong>Kioku (記)</strong> · Gratis y de código abierto (MIT)</span>
+          <span class="muted small">
+            <strong>Kioku (記)</strong> · Gratis y de código abierto (MIT) · Diseño de Kio:{" "}
+            <a class="link" href={STACKD_BOT_FURY_URL} target="_blank" rel="noopener noreferrer">Bot Fury de StackD ↗</a>
+          </span>
           <div class="row" style="margin:0">
             <a class="link small" href={GITHUB_RELEASES_URL} target="_blank" rel="noopener noreferrer">Descargas en GitHub ↗</a>
             <span class="muted">·</span>

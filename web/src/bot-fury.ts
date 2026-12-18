@@ -1,4 +1,5 @@
 // El Kio «Clásico»: el bot como un sólido 3D con una capa corta de pelo, como la de un gato (three.js / WebGL).
+// Diseño de StackD: https://www.stackd.codes/components/bot-fury (créditos en el README).
 // Adaptado del kit BotFury de StackD: los cuerpos, el pelo y la luz son los del kit; el movimiento y el dibujo
 // encajan en `companion-face.ts` (que pone el estado, el aura, los efectos y la animación del conjunto).
 //
