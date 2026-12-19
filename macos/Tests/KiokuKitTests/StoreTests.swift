@@ -220,6 +220,19 @@ final class StoreTests: XCTestCase {
         XCTAssertFalse(KioText.peekStates.contains("idle"))
     }
 
+    func testChangesFoldIntoOneLine() {
+        func msg(_ undone: [Bool]) -> Message {
+            Message(JSON(any: ["id": "m", "role": "assistant", "text": "",
+                               "actions": undone.enumerated().map { i, u -> [String: Any] in u ? ["id": "a\(i)", "summary": "s", "undone": "2026-12-19T10:00:00Z"] : ["id": "a\(i)", "summary": "s"] }]))
+        }
+        XCTAssertNil(msg([]).changesSummary)
+        XCTAssertEqual(msg([false]).changesSummary, "1 cambio · Ver detalle y deshacer")
+        XCTAssertEqual(msg([false, false, false]).changesSummary, "3 cambios · Ver detalle y deshacer")
+        XCTAssertEqual(msg([true, false]).changesSummary, "2 cambios · 1 deshecho · Ver detalle")
+        XCTAssertEqual(msg([true, true]).changesSummary, "2 cambios · deshechos")
+        XCTAssertEqual(msg([true]).changesSummary, "1 cambio · deshecho")
+    }
+
     func testUndoneIsTheDaemonsTimestamp() {
         let m = Message(JSON(any: ["id": "m", "role": "assistant", "text": "",
                                    "actions": [["id": "a1", "summary": "x", "undone": "2026-11-15T10:00:00Z"], ["id": "a2", "summary": "y"]]]))

@@ -69,6 +69,8 @@ struct ConversationView: View {
     @State private var picking = false
     /// Respuesta con «Deshacer todo» armado (pide una segunda pulsación).
     @State private var undoing: String? = nil
+    /// Respuestas con sus cambios desplegados (por defecto van plegados en una línea).
+    @State private var expanded: Set<String> = []
     let spec: CharacterSpec
 
     private var pal: Palette { Palette.of(scheme) }
@@ -234,22 +236,7 @@ struct ConversationView: View {
             SourcesView(steps: m.steps, pal: pal)
             // Las respuestas antiguas no guardan pasos: al menos, qué notas leyó.
             if m.steps.isEmpty, let reads = m.readsText { Text(reads).font(.system(size: 11.5)).foregroundColor(pal.muted) }
-            ForEach(m.actions) { a in
-                VStack(spacing: 0) {
-                    Rectangle().fill(pal.line).frame(height: 1).padding(.bottom, 6)
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(a.summary).font(.system(size: 12)).foregroundColor(pal.fg2).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        Button(a.undone ? "Deshecho" : "Deshacer") { s.undo(a.id) }
-                            .buttonStyle(KioButtonStyle(kind: .mini, pal: pal)).disabled(a.undone)
-                    }
-                }.padding(.top, 3)
-            }
-            if let job = m.undoableJob {
-                Button(undoing == m.id ? "Confirmar: deshacer \(job.count) cambios" : "Deshacer todo (\(job.count))") {
-                    if undoing == m.id { undoing = nil; s.undoJob(job.session) } else { undoing = m.id }
-                }.buttonStyle(KioButtonStyle(kind: .mini, pal: pal)).disabled(s.busy).padding(.top, 2)
-            }
+            if let summary = m.changesSummary { changes(m, summary: summary) }
             ForEach(m.proposals) { p in proposal(p) }
         }
         .padding(.horizontal, 11).padding(.vertical, 8)
@@ -260,6 +247,42 @@ struct ConversationView: View {
             content
             if !user { Spacer(minLength: 8) }
         }
+    }
+
+    /// Los cambios con Deshacer, plegados bajo una línea; al desplegar, cada uno con su Deshacer y «Deshacer todo».
+    private func changes(_ m: Message, summary: String) -> some View {
+        let open = expanded.contains(m.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(pal.line).frame(height: 1).padding(.bottom, 5)
+            Button {
+                if open { expanded.remove(m.id); if undoing == m.id { undoing = nil } } else { expanded.insert(m.id) }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                    Text(open ? summary.replacingOccurrences(of: " · Ver detalle y deshacer", with: "").replacingOccurrences(of: " · Ver detalle", with: "") : summary)
+                        .font(.system(size: 12))
+                }
+                .foregroundColor(pal.fg2).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(open ? "Ocultar los cambios" : "Ver los cambios y deshacerlos")
+            .accessibilityLabel(summary)
+            if open {
+                ForEach(m.actions) { a in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(a.summary).font(.system(size: 12)).foregroundColor(pal.fg2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button(a.undone ? "Deshecho" : "Deshacer") { s.undo(a.id) }
+                            .buttonStyle(KioButtonStyle(kind: .mini, pal: pal)).disabled(a.undone)
+                    }.padding(.top, 6)
+                }
+                if let job = m.undoableJob {
+                    Button(undoing == m.id ? "Confirmar: deshacer \(job.count) cambios" : "Deshacer todo (\(job.count))") {
+                        if undoing == m.id { undoing = nil; s.undoJob(job.session) } else { undoing = m.id }
+                    }.buttonStyle(KioButtonStyle(kind: .mini, pal: pal)).disabled(s.busy).padding(.top, 6)
+                }
+            }
+        }.padding(.top, 3)
     }
 
     private func proposal(_ p: Proposal) -> some View {

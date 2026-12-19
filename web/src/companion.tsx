@@ -9,6 +9,7 @@ import { createCompanionStore, faceState, viewContext, type CompanionEvent, type
 import { askConfirm } from "./dialogs.tsx";
 import { OpView } from "./proposal-ops.tsx";
 import { UndoJobButton } from "./kio-job.tsx";
+import { changesSummary } from "./kio-trace.ts";
 import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
 import type { CompanionMode, MessageView, Proposal, UndoRecord } from "./types.ts";
 import { DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE, kioSizePx, type KioAppearance } from "../../src/assistant/kio-appearance.ts";
@@ -263,8 +264,13 @@ function PanelMessage({ m, say, busy }: { m: MessageView; say: Say; busy: boolea
       <AttachmentTags list={m.attachments} />
       <Sources steps={m.steps} />
       {!m.steps?.length && !!m.reads?.length && <div class="kio-reads muted small">Leyó {m.reads.length} {m.reads.length === 1 ? "nota" : "notas"}: {m.reads.slice(0, 3).map((p, i) => <span key={p}>{i > 0 && ", "}<a href={`#/nota/${encodeURI(p)}`}>{p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/, "")}</a></span>)}{m.reads.length > 3 && "…"}</div>}
-      {m.actions.map((a) => <PanelAction key={a.id} a={a} say={say} />)}
-      {m.actions.length > 1 && <UndoJobButton actions={m.actions} say={say} onDone={() => companion.reload()} />}
+      {!!m.actions.length && (
+        <details class="kio-changes">
+          <summary>{changesSummary(m.actions)}</summary>
+          {m.actions.map((a) => <PanelAction key={a.id} a={a} say={say} />)}
+          {m.actions.length > 1 && <UndoJobButton actions={m.actions} say={say} onDone={() => companion.reload()} />}
+        </details>
+      )}
       {m.proposals.map((p) => <PanelProposal key={p.id} p={p} say={say} busy={busy} />)}
     </div>
   );

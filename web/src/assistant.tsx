@@ -10,6 +10,7 @@ import { isAdmin, isMobile } from "./role.ts";
 import { useOffline } from "./offline/runtime.ts";
 import { AssistantProposals } from "./assistant-proposals.tsx";
 import { UndoJobButton } from "./kio-job.tsx";
+import { changesSummary } from "./kio-trace.ts";
 import { MEMORY_SECTIONS, groupBySection, type MemoriesResponse, type MemoryRecord, type MemorySection } from "./kio-memory.ts";
 import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
 import type { MessageView } from "./types.ts";
@@ -209,8 +210,13 @@ function Bubble({ m, say }: { m: Msg; say: Say }) {
           <ul>{m.reads.map((p) => <li key={p}><a href={`#/nota/${enc(p)}`}>{p}</a></li>)}</ul>
         </details>
       )}
-      {m.actions?.map((a) => <ActionRow key={a.id} a={a} say={say} />)}
-      {!!m.actions?.length && <UndoJobButton actions={m.actions} say={say} onDone={() => companion.reload()} />}
+      {!!m.actions?.length && (
+        <details class="kio-changes">
+          <summary>{changesSummary(m.actions)}</summary>
+          {m.actions.map((a) => <ActionRow key={a.id} a={a} say={say} />)}
+          <UndoJobButton actions={m.actions} say={say} onDone={() => companion.reload()} />
+        </details>
+      )}
 
     </div>
   );
@@ -226,11 +232,10 @@ function ActionRow({ a, say }: { a: UndoRecord; say: Say }) {
     finally { setBusy(false); }
   };
   return (
-    <details class={`action${undone ? " undone" : ""}`}>
-      <summary>Cambio automático · {undone ? "Deshecho" : "Ver detalle y deshacer"}</summary>
-      <p>{a.summary}</p>
+    <div class={`action${undone ? " undone" : ""}`}>
+      <span>{a.summary}</span>
       <button class="mini" disabled={undone || busy} onClick={() => void undo()}>{undone ? "Deshecho" : "Deshacer"}</button>
-    </details>
+    </div>
   );
 }
 

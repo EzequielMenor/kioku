@@ -947,3 +947,10 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 @media (max-width: 720px) { .task .ttitle { min-width: 220px; } main > .page { padding-bottom: 76px; } .capture-fab ~ .toast { bottom: calc(130px + var(--nav-pad)); } }
 
 .brand-link { color: inherit; text-decoration: none; cursor: pointer; }
+
+/* Cambios de Kio con Deshacer: plegados en una línea bajo la respuesta (JARV-4). */
+.kio-changes { margin-top: 9px; border-top: 1px solid var(--line); padding-top: 6px; }
+.kio-changes > summary { cursor: pointer; font-size: 12.5px; color: var(--muted); padding: 4px 0; }
+.kio-changes[open] > summary { color: var(--fg2); }
+@media (pointer: coarse) { .kio-changes > summary { min-height: 44px; display: list-item; padding: 12px 0; } }
+.kio-changes .undo-job { margin-top: 8px; }

@@ -32,3 +32,13 @@ export function sourcesOf(steps: Step[] = []): { host: string; url: string }[] {
 
 /** Parte de la ventana ocupada (0…1), solo si se conocen las dos cifras. */
 export const contextFill = (u: Usage | null | undefined): number | null => (u?.context && u.window ? Math.min(1, u.context / u.window) : null);
+
+/** Resumen plegado de los cambios con Deshacer (una línea, igual que en el Mac): «3 cambios · Ver detalle y deshacer». */
+export function changesSummary(actions: { undone?: string | null }[]): string | null {
+  if (!actions.length) return null;
+  const n = actions.length, undone = actions.filter((a) => !!a.undone).length;
+  const what = n === 1 ? "1 cambio" : `${n} cambios`;
+  if (undone === n) return `${what} · ${n === 1 ? "deshecho" : "deshechos"}`;
+  if (undone > 0) return `${what} · ${undone} ${undone === 1 ? "deshecho" : "deshechos"} · Ver detalle`;
+  return `${what} · Ver detalle y deshacer`;
+}

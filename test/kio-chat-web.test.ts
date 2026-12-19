@@ -1,7 +1,7 @@
 // El chat web de Kio: cómo se resume un trabajo, qué llega en vivo y qué pasa con los adjuntos.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contextFill, durationText, sourcesOf, tokensText, traceSummary } from "../web/src/kio-trace.ts";
+import { changesSummary, contextFill, durationText, sourcesOf, tokensText, traceSummary } from "../web/src/kio-trace.ts";
 import { createCompanionStore, type CompanionEvent } from "../web/src/companion-store.ts";
 import { eyeMotion } from "../web/src/companion-face.ts";
 import type { Step } from "../src/assistant/steps.ts";
@@ -94,4 +94,14 @@ test("un estado incompleto (p. ej. la demo sin daemon) no deja al agente sin def
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(s.getState().agent.busy, false);
   assert.equal(typeof s.getState().companion.mode, "string");
+});
+
+test("los cambios con Deshacer se pliegan en una línea, con el mismo texto que en el Mac", () => {
+  const a = (undone: boolean) => ({ undone: undone ? "2026-12-19T10:00:00Z" : null });
+  assert.equal(changesSummary([]), null);
+  assert.equal(changesSummary([a(false)]), "1 cambio · Ver detalle y deshacer");
+  assert.equal(changesSummary([a(false), a(false), a(false)]), "3 cambios · Ver detalle y deshacer");
+  assert.equal(changesSummary([a(true), a(false)]), "2 cambios · 1 deshecho · Ver detalle");
+  assert.equal(changesSummary([a(true), a(true)]), "2 cambios · deshechos");
+  assert.equal(changesSummary([a(true)]), "1 cambio · deshecho");
 });

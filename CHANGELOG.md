@@ -11,6 +11,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+- **Escritorio 0.10.0 · Cambios de Kio plegados:** cuando Kio cambia algo, debajo de su respuesta aparece una sola línea, por ejemplo «3 cambios · Ver detalle y deshacer». Al pulsarla ves cada cambio con su «Deshacer» y «Deshacer todo», que sigue pidiendo confirmación. La respuesta de Kio queda arriba y se lee sin desplazarte. Funciona igual en el panel de Kio del Mac y en el chat web.
+
 ## [0.9.0] — 2026-12-18
 
 ### Portada actualizada

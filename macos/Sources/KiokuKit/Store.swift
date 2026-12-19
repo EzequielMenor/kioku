@@ -138,6 +138,16 @@ public struct Message: Equatable, Identifiable {
         return (s, live.count)
     }
 
+    /// Resumen plegado de los cambios con Deshacer (una línea): «3 cambios · Ver detalle y deshacer», «2 cambios · deshechos».
+    public var changesSummary: String? {
+        guard !actions.isEmpty else { return nil }
+        let n = actions.count, undone = actions.filter(\.undone).count
+        let what = n == 1 ? "1 cambio" : "\(n) cambios"
+        if undone == n { return "\(what) · \(n == 1 ? "deshecho" : "deshechos")" }
+        if undone > 0 { return "\(what) · \(undone) \(undone == 1 ? "deshecho" : "deshechos") · Ver detalle" }
+        return "\(what) · Ver detalle y deshacer"
+    }
+
     /// «Leyó 2 notas: A, B»
     public var readsText: String? {
         guard !reads.isEmpty else { return nil }
