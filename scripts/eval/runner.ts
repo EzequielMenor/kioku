@@ -56,6 +56,8 @@ export interface CaseResult {
   firstIn: number | null;
   totalIn: number;
   totalOut: number;
+  /** De `totalIn`, los que salieron de la caché del proveedor (solo si lo dice). */
+  totalCached?: number;
   /** Tokens de entrada por vuelta, de media. */
   inPerTurn: number | null;
   tools: string[];
@@ -151,6 +153,7 @@ export async function runCase(c: EvalCase, run: number, o: RunOptions, D: EvalDa
       const turns = turnsOf(usage);
       const totalIn = usage.at(-1)?.input ?? 0, totalOut = usage.at(-1)?.output ?? 0;
       const sumOf = (f: (t: TurnTrace) => number | null | undefined) => traces.reduce((a, t) => a + (f(t) ?? 0), 0);
+      const cachedTraces = traces.filter((t) => t.cached !== undefined);
       const chunks = traces.map((t) => t.firstChunkMs).filter((x): x is number => x !== null);
       const timing = traces.length ? {
         turnTraces: traces, modelMs: sumOf((t) => t.ms), toolMs: sumOf((t) => t.toolMs),
@@ -162,6 +165,7 @@ export async function runCase(c: EvalCase, run: number, o: RunOptions, D: EvalDa
         ...timing,
         id: c.id, group: c.group, run, ok: checks.every((k) => k.ok), checks, status, ms,
         ttftMs: ttfts.length ? Math.round(ttfts.reduce((a, b) => a + b, 0) / ttfts.length) : null,
+        ...(cachedTraces.length ? { totalCached: sumOf((t) => t.cached) } : {}),
         turns: turns.length, firstIn: turns[0]?.in ?? null, totalIn, totalOut, inPerTurn: turns.length ? Math.round(totalIn / turns.length) : null,
         tools, toolErrors, answer, error,
       };
@@ -232,6 +236,8 @@ export interface Stats {
   meanFirstIn: number | null;
   totalIn: number;
   totalOut: number;
+  /** De `totalIn`, los de la caché del proveedor; null si ningún encargo lo informa. */
+  totalCached: number | null;
   /** Por vuelta del modelo (solo con trazas): mediana de duración y del primer fragmento, razonamiento medio. */
   medianTurnMs: number | null;
   medianFirstChunkMs: number | null;
@@ -264,6 +270,7 @@ export function stats(rows: CaseResult[]): Stats {
     meanInPerTurn: orNull(mean(rows.map((r) => r.inPerTurn).filter((x): x is number => x !== null))),
     meanFirstIn: orNull(mean(rows.map((r) => r.firstIn).filter((x): x is number => x !== null))),
     totalIn: rows.reduce((a, r) => a + r.totalIn, 0), totalOut: rows.reduce((a, r) => a + r.totalOut, 0),
+    totalCached: rows.some((r) => r.totalCached !== undefined) ? rows.reduce((a, r) => a + (r.totalCached ?? 0), 0) : null,
     ...turnStats(rows),
   };
 }
@@ -313,7 +320,7 @@ export function formatSummary(sum: Summary): string {
     `${name.padEnd(12)} ${String(g.cases ?? "").padStart(5)} ${String(g.runs).padStart(5)} ${`${g.passRate}%`.padStart(8)} ${s(g.medianMs).padStart(8)} ${s(g.meanMs).padStart(7)} ${s(g.meanTtftMs).padStart(8)} ${String(g.meanTurns).padStart(7)} ${n(g.meanInPerTurn).padStart(10)}`;
   for (const [g, st] of Object.entries(sum.groups)) lines.push(line(g, st));
   lines.push(line("TOTAL", { ...sum.overall, cases: sum.cases.length }));
-  lines.push(`Primera palabra: media ${s(sum.overall.meanTtftMs)}, mediana ${s(sum.overall.medianTtftMs)} · 1ª vuelta media ${n(sum.overall.meanFirstIn)} tok · tokens ${sum.overall.totalIn} entrada / ${sum.overall.totalOut} salida`);
+  lines.push(`Primera palabra: media ${s(sum.overall.meanTtftMs)}, mediana ${s(sum.overall.medianTtftMs)} · 1ª vuelta media ${n(sum.overall.meanFirstIn)} tok · tokens ${sum.overall.totalIn} entrada / ${sum.overall.totalOut} salida${sum.overall.totalCached !== null && sum.overall.totalIn ? ` · caché ${sum.overall.totalCached} (${Math.round((sum.overall.totalCached / sum.overall.totalIn) * 100)} %)` : ""}`);
   const o = sum.overall;
   if (o.share) lines.push(`Por vuelta: mediana ${s(o.medianTurnMs)}, primer fragmento ${s(o.medianFirstChunkMs)}, razonamiento ${n(o.meanReasoningTokensPerTurn)} tok · Tiempo: modelo ${o.share.model}%, herramientas ${o.share.tools}%, resto ${o.share.other}%`);
   lines.push("", "=== Casos que fallan ===");

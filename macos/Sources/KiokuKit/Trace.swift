@@ -24,11 +24,14 @@ public struct Step: Equatable, Identifiable {
 /// Tokens que dice el proveedor. Lo que no dice, no está: nunca se estima.
 public struct Usage: Equatable {
     public let input, output: Int
+    /// De `input`, los que salieron de la caché del proveedor; solo si el proveedor lo dice.
+    public let cached: Int?
     public let context, window: Int?
     public init?(_ j: JSON) {
         guard let i = j["input"].int, let o = j["output"].int else { return nil }
         input = i
         output = o
+        cached = j["cached"].int
         context = j["context"].int
         window = j["window"].int
     }
@@ -51,11 +54,43 @@ public struct Attachment: Equatable, Identifiable {
 }
 
 public enum Trace {
-    /// «812» · «8,2k» · «120k»
+    /// «812» · «8,2k» · «120k» · «1M»
+    private static func pct(_ f: Double) -> String { f > 0 && f < 0.01 ? "<1 %" : "\(Int((f * 100).rounded())) %" }
+
+    /// Texto junto al anillo: «8,3k · <1 %», o «8,3k tokens» sin ventana conocida. Igual que `contextLabel` de la web.
+    public static func contextLabel(_ u: Usage) -> String {
+        guard let c = u.context else { return "" }
+        guard let f = u.fill else { return "\(tokens(c)) tokens" }
+        return "\(tokens(c)) · \(pct(f))"
+    }
+
+    /// Qué mide el indicador, con las cifras del proveedor. Igual que `contextTip` de la web.
+    public static func contextTip(_ u: Usage) -> String {
+        guard let c = u.context else { return "" }
+        let used: String
+        if let f = u.fill, let w = u.window {
+            used = "Contexto: la última respuesta de Kio ocupó \(tokens(c)) de \(tokens(w)) tokens (\(f < 0.01 ? "menos del 1 %" : pct(f))) de la ventana del modelo."
+        } else {
+            used = "Contexto: la última respuesta de Kio ocupó \(tokens(c)) tokens. El proveedor no dice cuántos caben en el modelo."
+        }
+        var cache = ""
+        if let k = u.cached {
+            cache = k == 0 ? " En este encargo el modelo leyó \(tokens(u.input)) tokens; ninguno venía de la caché del proveedor."
+                : " En este encargo el modelo leyó \(tokens(u.input)) tokens: \(tokens(k)) (\(Int((Double(k) / Double(max(1, u.input)) * 100).rounded())) %) venían de la caché del proveedor, que responde antes."
+        }
+        return "\(used) Crece con la conversación.\(cache) Si se llena, el modelo olvida el principio o falla: empieza una conversación nueva."
+    }
+
     public static func tokens(_ n: Int) -> String {
         if n < 1000 { return "\(n)" }
+        // Redondeo a una décima explícito, igual que en la web: 8.250 → «8,3k» en las dos.
+        func tenth(_ x: Double) -> String { String(format: "%.1f", (x * 10).rounded() / 10).replacingOccurrences(of: ".", with: ",").replacingOccurrences(of: ",0", with: "") }
+        if n >= 999_500 {
+            let m = Double(n) / 1_000_000
+            return m < 99.95 ? tenth(m) + "M" : "\(Int(m.rounded()))M"
+        }
         let k = Double(n) / 1000
-        return k < 99.95 ? String(format: "%.1f", k).replacingOccurrences(of: ".", with: ",").replacingOccurrences(of: ",0", with: "") + "k" : "\(Int(k.rounded()))k"
+        return k < 99.95 ? tenth(k) + "k" : "\(Int(k.rounded()))k"
     }
 
     /// «12 s» · «2 min 5 s»

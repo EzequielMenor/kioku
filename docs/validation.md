@@ -411,6 +411,18 @@ Media: de 11,8 s a 7,0 s (−41 %). p90: de 21,6 s a 13,6 s; máximo: de 53,5 s 
 
 **Casos difíciles (JARV-66)**, 17 casos × 3: con el código anterior, 98 % (`referencias-ponle-fecha` puso prioridad 3 en vez de 1, «alta»); con el de JARV-33, 100 % y mediana de 13,0 s a 7,9 s. Resultados: [antes](eval/2026-12-19-dificiles-antes.json) · [después](eval/2026-12-19-dificiles-despues.json).
 
+## Indicador de contexto (escritorio 0.10.0, JARV-5)
+
+Causa del «1 % fijo»: el dato era real. Command Code da a deepseek/deepseek-v4.1-flash una ventana de 1.000.000 tokens (`/models`, `context_length`) y cada vuelta ocupa unos 8.000, o sea, un 0,8 %, que se redondeaba a «1 %». El cálculo (última vuelta, entrada + salida, frente a la ventana) era correcto. Lo que faltaba era información.
+
+- El indicador muestra siempre los tokens y el porcentaje sin redondear a «1 %»: «8,3k · <1 %», «250k · 25 %», o «8,3k tokens» si el proveedor no da la ventana. Los millones se escriben «1M».
+- La caché del proveedor se lee de `prompt_tokens_details.cached_tokens` (OpenAI y compatibles, como Command Code), `prompt_cache_hit_tokens` (DeepSeek) o `cache_read_input_tokens` (Anthropic). Se suma en `usage.cached` y solo aparece si el proveedor la informa; nunca se estima.
+- El tooltip explica qué mide (lo que ocupó la última respuesta en la ventana del modelo), que crece con la conversación, cuánto salió de la caché en ese encargo y qué hacer si se llena.
+- Las mismas funciones están en la web (`contextLabel`/`contextTip` en `web/src/kio-trace.ts`) y en el Mac (`Trace.contextLabel`/`contextTip` en `KiokuKit`), con el mismo redondeo; antes, 8.250 salía «8,3k» en la web y «8,2k» en el Mac. La app del iPhone no muestra el indicador: ahí no aplica.
+- `eval:kio` añade la caché al resumen («caché N (X %)»).
+
+Probado con commandcode/deepseek-v4.1-flash en el hilo `hilo-tareas` (3 mensajes y 6 vueltas): 49.098 tokens de entrada, de ellos 31.488 (64 %) de la caché. La primera vuelta del segundo mensaje no acertó en la caché (0 de 8.321) y la del tercero sí (7.936 de 8.135). Queda anotado como observación del proveedor.
+
 ## Fallos de Kio destapados por la evaluación (escritorio 0.10.0, JARV-66)
 
 Correcciones, con pruebas:

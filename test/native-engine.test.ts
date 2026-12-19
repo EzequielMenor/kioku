@@ -1135,3 +1135,29 @@ test("ordenado de capturas: solo ve y puede usar las herramientas de su encargo;
   } finally { await s.done(); }
 });
 
+
+test("usage: la caché del proveedor se suma (cached_tokens, prompt_cache_hit_tokens o cache_read_input_tokens) y context es la última vuelta", async () => {
+  const s = await setup([
+    { tool_calls: [{ name: "create_task", args: { title: "Comprar leche" } }], usage: { prompt_tokens: 1000, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 900 } } },
+    { tool_calls: [{ name: "create_task", args: { title: "Comprar pan" } }], usage: { prompt_tokens: 1100, completion_tokens: 10, prompt_cache_hit_tokens: 1000 } },
+    { content: "Hecho.", usage: { prompt_tokens: 1200, completion_tokens: 5, cache_read_input_tokens: 1100 } },
+  ]);
+  try {
+    const events: any[] = [];
+    const session = s.srv.sessions.open();
+    await s.engine.ask({ session, message: "crea dos tareas", conversation: "c-usage", daemonUrl: s.srv.url, onEvent: (e: any) => { if (e.type === "usage") events.push(e.usage); } });
+    assert.equal(events.length, 3);
+    assert.deepEqual(events.map((u) => u.cached), [900, 1900, 3000]);
+    assert.deepEqual(events.at(-1), { input: 3300, output: 35, cached: 3000, context: 1205 });
+  } finally { await s.done(); }
+});
+
+test("usage: sin dato de caché no hay campo cached (nunca se estima)", async () => {
+  const s = await setup([{ content: "Hola.", usage: { prompt_tokens: 100, completion_tokens: 5 } }]);
+  try {
+    const events: any[] = [];
+    const session = s.srv.sessions.open();
+    await s.engine.ask({ session, message: "hola", conversation: "c-usage2", daemonUrl: s.srv.url, onEvent: (e: any) => { if (e.type === "usage") events.push(e.usage); } });
+    assert.deepEqual(events, [{ input: 100, output: 5, context: 105 }]);
+  } finally { await s.done(); }
+});

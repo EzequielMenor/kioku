@@ -1,7 +1,7 @@
 // El chat web de Kio: cómo se resume un trabajo, qué llega en vivo y qué pasa con los adjuntos.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { changesSummary, contextFill, durationText, sourcesOf, tokensText, traceSummary } from "../web/src/kio-trace.ts";
+import { changesSummary, contextFill, contextLabel, contextTip, durationText, sourcesOf, tokensText, traceSummary } from "../web/src/kio-trace.ts";
 import { createCompanionStore, type CompanionEvent } from "../web/src/companion-store.ts";
 import { eyeMotion } from "../web/src/companion-face.ts";
 import type { Step } from "../src/assistant/steps.ts";
@@ -15,6 +15,24 @@ test("resumen del trabajo: mismas cifras que en el Mac y nada inventado", () => 
   assert.deepEqual([950, 8000, 99_960, 120_400].map(tokensText), ["950", "8k", "100k", "120k"]);
   assert.equal(contextFill({ input: 1, output: 1, context: 50 }), null);
   assert.equal(contextFill({ input: 1, output: 1, context: 50, window: 200 }), 0.25);
+  assert.deepEqual([1_000_000, 1_048_576, 2_500_000].map(tokensText), ["1M", "1M", "2,5M"]);
+  assert.deepEqual([8_250, 8_249, 1_250_000].map(tokensText), ["8,3k", "8,2k", "1,3M"], "mismo redondeo que Swift");
+});
+
+test("indicador de contexto: tokens siempre, porcentaje sin redondear a «1 %» y caché solo si el proveedor la dice", () => {
+  // deepseek-v4.1-flash por Command Code: ventana de 1M, ~8k por vuelta → antes «1 %» fijo.
+  const real = { input: 24_600, output: 140, cached: 21_900, context: 8_250, window: 1_000_000 };
+  assert.equal(contextLabel(real), "8,3k · <1 %");
+  assert.equal(contextLabel({ ...real, context: 250_000 }), "250k · 25 %");
+  assert.equal(contextLabel({ input: 1, output: 1, context: 8_250 }), "8,3k tokens");
+  assert.equal(contextLabel({ input: 1, output: 1 }), "");
+  const tip = contextTip(real);
+  assert.match(tip, /^Contexto: la última respuesta de Kio ocupó 8,3k de 1M tokens \(menos del 1 %\) de la ventana del modelo\./);
+  assert.match(tip, /En este encargo el modelo leyó 24,6k tokens: 21,9k \(89 %\) venían de la caché del proveedor/);
+  assert.match(tip, /Si se llena/);
+  assert.doesNotMatch(contextTip({ input: 100, output: 1, context: 101, window: 1000 }), /caché/, "sin dato del proveedor no se habla de caché");
+  assert.match(contextTip({ input: 100, output: 1, cached: 0, context: 101, window: 1000 }), /ninguno venía de la caché/);
+  assert.match(contextTip({ input: 100, output: 1, context: 101 }), /El proveedor no dice cuántos caben/);
   assert.deepEqual(sourcesOf([step("a", "done", "https://www.uno.es/x"), step("b", "done", "https://www.uno.es/x"), step("c", "error", "https://dos.es/"), step("d", "done", "javascript:x")]), [{ url: "https://www.uno.es/x", host: "uno.es" }]);
 });
 

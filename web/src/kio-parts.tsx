@@ -7,7 +7,7 @@ import { api } from "./api.ts";
 import { companion } from "./companion.tsx";
 import type { CompanionState } from "./companion-store.ts";
 import { askConfirm } from "./dialogs.tsx";
-import { contextFill, durationText, sourcesOf, tokensText, traceSummary } from "./kio-trace.ts";
+import { contextFill, contextLabel, contextTip, durationText, sourcesOf, tokensText, traceSummary } from "./kio-trace.ts";
 import type { MessageView } from "./types.ts";
 import { isAdmin } from "./role.ts";
 
@@ -52,11 +52,10 @@ export function LiveSteps({ s }: { s: CompanionState }) {
 function ContextRing({ usage }: { usage: Usage | null }) {
   if (!usage?.context) return null;
   const fill = contextFill(usage);
-  const tip = fill === null ? `La conversación ocupa ${tokensText(usage.context)} tokens. El proveedor no dice cuántos caben.`
-    : `Contexto: ${tokensText(usage.context)} de ${tokensText(usage.window!)} tokens. Si se llena, empieza una conversación nueva.`;
+  const tip = contextTip(usage);
   return (
     <span class={`kio-ring ${fill !== null && fill > 0.85 ? "full" : ""}`} title={tip} aria-label={tip}>
-      {fill === null ? `${tokensText(usage.context)} tokens` : <><i style={{ background: `conic-gradient(currentColor ${Math.max(2, fill * 100)}%, var(--line2) 0)` }} aria-hidden="true" />{Math.round(fill * 100)} %</>}
+      {fill !== null && <i style={{ background: `conic-gradient(currentColor ${Math.max(2, fill * 100)}%, var(--line2) 0)` }} aria-hidden="true" />}{contextLabel(usage)}
     </span>
   );
 }

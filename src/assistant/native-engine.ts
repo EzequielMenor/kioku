@@ -41,7 +41,7 @@ export function modelFacts(m: Record<string, unknown>): ModelFacts {
 }
 
 /** Tokens de una vuelta. */
-export interface TurnUsage { input: number; output: number; /** Tokens de razonamiento, si el proveedor los da. */ reasoning?: number }
+export interface TurnUsage { input: number; output: number; /** Tokens de razonamiento, si el proveedor los da. */ reasoning?: number; /** De la entrada, los que salieron de la caché del proveedor, si lo dice. */ cached?: number }
 
 /** Cómo fue una vuelta del modelo (solo medición: la usa la evaluación de Kio para separar proveedor, razonamiento y herramientas). */
 export interface TurnTrace {
@@ -57,6 +57,8 @@ export interface TurnTrace {
   reasoningTokens?: number;
   input?: number;
   output?: number;
+  /** De `input`, los que salieron de la caché del proveedor. */
+  cached?: number;
   tools: string[];
   /** Argumentos de cada llamada (recortados a 200 caracteres), para ver repeticiones. */
   args?: string[];
@@ -268,7 +270,11 @@ function turnUsage(u: unknown): TurnUsage | undefined {
   const input = positive(o.prompt_tokens), output = positive(o.completion_tokens);
   const details = o.completion_tokens_details && typeof o.completion_tokens_details === "object" ? (o.completion_tokens_details as Record<string, unknown>) : {};
   const reasoning = positive(details.reasoning_tokens);
-  return input ? { input, output: output ?? 0, ...(reasoning ? { reasoning } : {}) } : undefined;
+  // Cada proveedor lo dice a su manera: OpenAI y compatibles (Command Code, OpenRouter), DeepSeek directo y Anthropic.
+  const prompt = o.prompt_tokens_details && typeof o.prompt_tokens_details === "object" ? (o.prompt_tokens_details as Record<string, unknown>) : {};
+  const cachedRaw = [prompt.cached_tokens, o.prompt_cache_hit_tokens, o.cache_read_input_tokens].find((v) => typeof v === "number" && Number.isFinite(v) && v >= 0) as number | undefined;
+  const cached = input && cachedRaw !== undefined ? Math.min(cachedRaw, input) : undefined;
+  return input ? { input, output: output ?? 0, ...(reasoning ? { reasoning } : {}), ...(cached !== undefined ? { cached } : {}) } : undefined;
 }
 
 /**
@@ -723,6 +729,7 @@ export class NativeEngine implements AssistantEngine {
           reasoningMs: timing.firstReasoning !== undefined && timing.lastReasoning !== undefined ? timing.lastReasoning - timing.firstReasoning : null,
           ...(res.usage?.reasoning ? { reasoningTokens: res.usage.reasoning } : {}),
           ...(res.usage ? { input: res.usage.input, output: res.usage.output } : {}),
+          ...(res.usage?.cached !== undefined ? { cached: res.usage.cached } : {}),
           tools: calls.map((c) => c.function.name), args: calls.map((c) => c.function.arguments.slice(0, 200)), toolMs,
         });
       };
@@ -731,6 +738,7 @@ export class NativeEngine implements AssistantEngine {
       if (res.usage) {
         usage.input += res.usage.input;
         usage.output += res.usage.output;
+        if (res.usage.cached !== undefined) usage.cached = (usage.cached ?? 0) + res.usage.cached;
         usage.context = res.usage.input + res.usage.output;
         i.onEvent?.({ type: "usage", usage: { ...usage } });
       }

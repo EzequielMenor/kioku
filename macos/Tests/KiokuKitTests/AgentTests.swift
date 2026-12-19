@@ -47,9 +47,27 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual(Trace.summary(steps: 3, ms: 12_300, usage: Usage(JSON(any: ["input": 8000, "output": 200]))), "3 pasos · 12 s · 8,2k tokens")
         XCTAssertEqual(Trace.summary(steps: 1, ms: 125_000, usage: nil), "1 paso · 2 min 5 s")
         XCTAssertEqual([950, 8000, 99_960, 120_400].map(Trace.tokens), ["950", "8k", "100k", "120k"])
+        XCTAssertEqual([1_000_000, 1_048_576, 2_500_000].map(Trace.tokens), ["1M", "1M", "2,5M"])
+        XCTAssertEqual([8_250, 8_249, 1_250_000].map(Trace.tokens), ["8,3k", "8,2k", "1,3M"], "mismo redondeo que la web")
         let steps = [("a", "done", "https://www.uno.es/x"), ("b", "done", "https://www.uno.es/x"), ("c", "error", "https://dos.es/"), ("d", "done", "javascript:x")]
             .compactMap { Step(JSON(any: ["id": $0.0, "label": "l", "status": $0.1, "url": $0.2])) }
         XCTAssertEqual(Trace.sources(steps).map(\.host), ["uno.es"])
+    }
+
+    /// Mismas cifras y textos que `contextLabel`/`contextTip` de la web (test/kio-chat-web.test.ts).
+    func testContextIndicatorShowsTokensAndCache() {
+        let real = Usage(JSON(any: ["input": 24_600, "output": 140, "cached": 21_900, "context": 8_250, "window": 1_000_000]))!
+        XCTAssertEqual(real.cached, 21_900)
+        XCTAssertEqual(Trace.contextLabel(real), "8,3k · <1 %")
+        XCTAssertEqual(Trace.contextLabel(Usage(JSON(any: ["input": 1, "output": 1, "context": 250_000, "window": 1_000_000]))!), "250k · 25 %")
+        XCTAssertEqual(Trace.contextLabel(Usage(JSON(any: ["input": 1, "output": 1, "context": 8_250]))!), "8,3k tokens")
+        let tip = Trace.contextTip(real)
+        XCTAssertTrue(tip.hasPrefix("Contexto: la última respuesta de Kio ocupó 8,3k de 1M tokens (menos del 1 %) de la ventana del modelo."), tip)
+        XCTAssertTrue(tip.contains("En este encargo el modelo leyó 24,6k tokens: 21,9k (89 %) venían de la caché del proveedor"), tip)
+        XCTAssertTrue(tip.contains("Si se llena"))
+        XCTAssertFalse(Trace.contextTip(Usage(JSON(any: ["input": 100, "output": 1, "context": 101, "window": 1000]))!).contains("caché"))
+        XCTAssertTrue(Trace.contextTip(Usage(JSON(any: ["input": 100, "output": 1, "cached": 0, "context": 101, "window": 1000]))!).contains("ninguno venía de la caché"))
+        XCTAssertTrue(Trace.contextTip(Usage(JSON(any: ["input": 100, "output": 1, "context": 101]))!).contains("El proveedor no dice cuántos caben"))
     }
 
     func testAttachmentsTravelByIdAndAreNotLostIfTheMessageFails() {

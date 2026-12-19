@@ -14,7 +14,7 @@ import {
 } from "../scripts/eval/checks.ts";
 import { NOT_THERE, buildCases, buildHardCases, datesFrom, seed, type EvalCase } from "../scripts/eval/cases.ts";
 import { diffStates, parseNoteText, snapshot, type VaultState } from "../scripts/eval/state.ts";
-import { rescore, runEval, summarize, type CaseResult } from "../scripts/eval/runner.ts";
+import { formatSummary, rescore, runEval, summarize, type CaseResult } from "../scripts/eval/runner.ts";
 
 const state = (notes: [string, string][] = [], extra: Partial<VaultState> = {}): VaultState => ({
   notes: new Map(notes.map(([p, t]) => [p, parseNoteText(p, t)])), memory: [], routines: [], proposals: [], trash: [], ...extra,
@@ -211,6 +211,10 @@ test("summarize separa acierto de rendimiento: medias de duración, primera pala
   assert.equal(sum.groups.g1.passRate, 50);
   assert.equal(sum.groups.g2.meanTtftMs, null);
   assert.deepEqual(sum.worst.map((c) => c.id), ["b"]);
+  assert.equal(sum.overall.totalCached, null, "sin dato del proveedor no hay caché");
+  const cached = summarize([{ ...row("a", "g1", true, 1000, 500, 100), totalCached: 150 }, row("c", "g2", true, 2000, null, null)]);
+  assert.equal(cached.overall.totalCached, 150);
+  assert.match(formatSummary(cached), /caché 150 \(75 %\)/);
 });
 
 test("runEval con el motor nativo contra el Ollama simulado: herramientas, primera palabra y acierto", async () => {

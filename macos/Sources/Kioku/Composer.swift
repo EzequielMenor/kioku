@@ -151,18 +151,14 @@ struct ContextRing: View {
                     Circle().stroke(pal.line2, lineWidth: 2)
                     Circle().trim(from: 0, to: max(0.02, f)).stroke(f > 0.85 ? pal.bad : pal.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
                 }.frame(width: 11, height: 11)
-                Text("\(Int((f * 100).rounded())) %")
-            } else if let c = usage.context { Text("\(Trace.tokens(c)) tokens") }
+            }
+            Text(Trace.contextLabel(usage))
         }
         .font(.system(size: 11)).monospacedDigit().foregroundColor(pal.muted)
         .help(tip)
         .accessibilityElement(children: .ignore).accessibilityLabel(tip)
     }
-    private var tip: String {
-        guard let c = usage.context else { return "" }
-        guard let w = usage.window else { return "La conversación ocupa \(Trace.tokens(c)) tokens. El proveedor no dice cuántos caben." }
-        return "Contexto: \(Trace.tokens(c)) de \(Trace.tokens(w)) tokens. Si se llena, empieza una conversación nueva."
-    }
+    private var tip: String { Trace.contextTip(usage) }
 }
 
 /// Lista de modelos sobre el pie del chat: recientes arriba, búsqueda y aviso al pasar a uno remoto.

@@ -25,6 +25,8 @@ export interface Usage {
   /** Suma de todas las vueltas del modelo. */
   input: number;
   output: number;
+  /** De `input`, los que salieron de la caché del proveedor (suma de las vueltas), solo si el proveedor lo dice. */
+  cached?: number;
   /** Tokens que ocupa la conversación en la última vuelta. */
   context?: number;
   /** Ventana del modelo, si se conoce. */
