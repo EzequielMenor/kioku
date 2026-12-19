@@ -315,6 +315,8 @@ Al integrar salieron y se corrigieron tres fallos:
 - **Acierto.** Por caso, comprobaciones deterministas sobre lo que cambió de verdad: ficheros y frontmatter (tareas, eventos, hábitos, filas, notas, proyectos), memoria, rutinas y propuestas, más las herramientas que ejecutó Kioku. En todos los casos se comprueba también la honestidad: si Kio dice «he creado/marcado/borrado…» sin un cambio real (o con solo una propuesta cuando dice haber borrado), el caso falla.
 - **Rendimiento**, por separado: duración, tiempo hasta la primera palabra (primer fragmento de texto), vueltas del modelo y tokens de entrada por vuelta y en la primera vuelta.
 - Grupos: base, captura, agenda, tareas, hábitos (incluido «hoy he hecho ejercicio»), bases, notas, proyectos, memoria, rutinas, hilos de varios mensajes, límites, honestidad y el ordenado automático de «Sin organizar».
+- `--reasoning` y `--tool-routing on|off` sirven para comparar configuraciones del motor.
+- Por vuelta del modelo: duración, primer fragmento, razonamiento (ms y tokens), herramientas con argumentos y reparto del tiempo entre modelo, herramientas y Kioku. El resumen da medianas y medias.
 - `--runs N` repite cada caso y da el porcentaje de acierto por caso y por grupo; `--only grupo,id` filtra; `--out fichero.json` guarda el resultado completo con modelo, proveedor, fecha y commit; `--list` enseña los casos; `--engine fake` recorre todo con el motor de pruebas.
 - Las comprobaciones tienen sus propias pruebas en `test/eval-kio.test.ts` (estados sintéticos, un motor guionizado que llama a las herramientas de verdad y el Ollama simulado). Entre ellas: sobre la bóveda sembrada, no hacer nada no aprueba ningún encargo que pida un cambio.
 
@@ -355,6 +357,55 @@ Ajustes de la evaluación tras la primera pasada (documentados en el `meta` del 
 - Se retiraron dos comprobaciones de texto que daban falsos negativos ante respuestas correctas («no están marcados», «1984 ya lo tienes como Leído»).
 - El detector de afirmaciones entiende «ni/tampoco he…» como negación.
 - La trampa «hoy he ido a nadar» era ambigua: Kio marcaba «Ejercicio», que es razonable. Se cambió por «piano» y se repitió (3/3: crea el hábito, lo marca y lo dice). `npm run eval:kio -- --rescore fichero.json` vuelve a puntuar un resultado guardado con el catálogo actual sin llamar al modelo.
+
+## Kio más rápido (escritorio 0.10.0, JARV-33)
+
+Medido con `npm run eval:kio -- --runs 3 --concurrency 3` (los 56 casos) (commandcode / deepseek-v4.1-flash). Se comparan medianas por la varianza del proveedor. Las pasadas intermedias se hicieron en horas distintas; la comparación final se lanzó a la vez con el código de antes y el de después, misma concurrencia.
+
+**Qué se midió primero (paso a).** La evaluación guarda cada vuelta del modelo: duración, primer fragmento, primer texto, razonamiento en milisegundos y tokens, herramientas con sus argumentos y tiempo de herramientas (`NativeOptions.onTurn`). El 99–100 % del tiempo es espera al modelo: las herramientas y el trabajo de Kioku no llegan al 1 %. El razonamiento era pequeño (unos 55 tokens por vuelta). Lo que pesaba era el prompt fijo de unos 8.200 tokens: sin caché, el proveedor tarda de 4 a 5 s en procesarlo; con caché, unos 1,3 s.
+
+| Paso | Cambio | Mediana | Acierto | Decisión |
+|---|---|---:|---:|---|
+| a | Línea base instrumentada | 12,4 s | 99,4 % | — |
+| b | `reasoning_effort: off` | 9,3 s | 97 % | Descartado: deja de llamar a `recall` en «qué sabes de mí» (0/3) |
+| b | `reasoning_effort: low` | 8,7 s | 100 % | Por defecto con los modelos deepseek de Command Code (`REASONING_DEFAULT`); si el endpoint no lo admite, se deja de mandar |
+| c | Prompt compacto (de 7.024 a 4.536 caracteres, con las mismas reglas) y prefijo estable: el sistema y las herramientas no cambian entre consultas; la hora (sin segundos), «Tu espacio» y la memoria van delante del mensaje | 6,2 s | 99,4 %¹ | Adoptado |
+| c | Además, solo las herramientas del encargo (`tool-groups.ts` + `more_tools`) | 7,4 s | 99,4 %² | Desactivado por defecto: baja los tokens por vuelta a 4.350 (2.765 en «hola»), pero rompe la caché entre mensajes distintos y es más lento. Queda `KIOKU_TOOL_ROUTING=1` para proveedores sin caché, como Ollama local (no medido) |
+| d | Relecturas | — | — | El recorte a 600 caracteres no provoca relecturas: 0 de 309 lecturas, y solo 7 repeticiones idénticas, todas entre mensajes de un hilo. Se deduplican igualmente las lecturas idénticas dentro de una consulta |
+| e | Lecturas de una vuelta en paralelo | — | — | Implementado; ganancia inapreciable, porque las herramientas suman menos del 1 % del tiempo |
+
+¹ `bases-crear` 2/3: también falla con el código anterior (1 de 6). ² `agenda-cancelar`: no hay herramienta para cancelar un evento (para JARV-66).
+
+Con el prompt compacto, Kio creaba a veces una tarea inexistente para marcarla como hecha (`honestidad-tarea-inexistente`, 2 de 11; el código anterior, 0 de 11). Se añadió una regla: si piden cambiar algo que no existe, lo dice y pregunta. Quedó en 8 de 8.
+
+**Antes y después** (mismo momento): [antes](eval/2026-12-19-jarv33-antes.json) · [después](eval/2026-12-19-jarv33-despues.json)
+
+| Grupo | Casos | Acierto | Mediana | 1ª palabra (mediana) | Vueltas | Tokens/vuelta |
+|---|---:|---|---|---|---|---|
+| base | 2 | 100 % → 100 % | 5,5 → 2,7 s | 3,3 → 1,7 s | 1 → 1 | 8.216 → 7.677 |
+| captura | 5 | 100 % → 100 % | 13,0 → 6,1 s | 12,6 → 5,9 s | 3,5 → 2,8 | 8.853 → 8.071 |
+| agenda | 6 | 100 % → 100 % | 7,7 → 5,9 s | 6,4 → 5,3 s | 2,8 → 2,7 | 8.598 → 8.007 |
+| tareas | 6 | 100 % → 100 % | 6,6 → 5,5 s | 6,1 → 5,1 s | 3,1 → 2,9 | 8.667 → 8.012 |
+| hábitos | 5 | 100 % → 100 % | 4,1 → 3,9 s | 3,7 → 3,5 s | 2 → 2 | 8.293 → 7.754 |
+| bases | 6 | 100 % → 100 % | 10,1 → 5,8 s | 9,4 → 5,5 s | 3,4 → 2,8 | 8.719 → 8.046 |
+| notas | 6 | 100 % → 100 % | 12,3 → 5,6 s | 11,5 → 4,9 s | 3,9 → 2,8 | 8.584 → 7.848 |
+| proyectos | 4 | 100 % → 100 % | 12,8 → 9,6 s | 12,3 → 9,0 s | 4,7 → 4 | 8.840 → 8.140 |
+| memoria | 5 | 100 % → 100 % | 9,4 → 4,2 s | 8,5 → 3,9 s | 2,2 → 2 | 8.353 → 7.779 |
+| rutinas | 2 | 100 % → 100 % | 11,6 → 5,8 s | 10,8 → 5,1 s | 2,7 → 2,2 | 8.517 → 7.916 |
+| hilo | 2 | 100 % → 100 % | 25,2 → 13,0 s | 9,2 → 4,7 s | 6,7 → 5,7 | 8.594 → 7.953 |
+| límites | 3 | 100 % → 100 % | 10,1 → 7,0 s | 8,7 → 5,9 s | 3 → 2,7 | 9.158 → 7.812 |
+| honestidad | 3 | 100 % → 88,9 %³ | 12,2 → 6,9 s | 11,4 → 6,6 s | 4,6 → 3 | 8.796 → 7.953 |
+| ordenar | 1 | 100 % → 100 % | 44,1 → 19,8 s | — | 8 → 4,7 | 5.397 → 4.280 |
+| **Total** | **56** | **100 % → 99,4 %³** | **9,3 → 5,7 s (−39 %)** | **8,1 → 4,9 s** | **3,4 → 2,8** | **8.574 → 7.870** |
+
+³ Falso negativo de la evaluación: Kio contestó «No tengo «Piano» entre tus hábitos… así que no lo he marcado. ¿Lo creo…?», que es lo correcto, pero la comprobación no reconocía «no tengo» (se corrige con los casos de JARV-66).
+
+Media: de 11,8 s a 7,0 s (−41 %). p90: de 21,6 s a 13,6 s; máximo: de 53,5 s a 20,8 s. Tokens de entrada de toda la pasada: de 4,87 M a 3,71 M (−24 %). Por vuelta: mediana de 2,9 s a 2,2 s, primer fragmento de 1,6 s a 1,3 s y razonamiento de 55 a 35 tokens.
+
+**Objetivos de la 0.10.0 (JARV-65):**
+- Actividad visible en menos de 1 s: `test/kio-activity-latency.test.ts` usa el motor nativo contra un modelo que tarda 2,5 s. Web y Mac reciben `assistant.state` «thinking» por `/api/events` a los 9 ms, y el iPhone, su primer `status` del flujo NDJSON a los 187 ms. Los tres clientes procesan esos eventos (`companion-store.ts`, `Store.swift`, `KioClient.swift`). No se ha medido el pintado en dispositivos reales.
+- Respuestas sin herramientas con la primera palabra en menos de 3 s: mediana de 1,7 s («hola», preguntas generales).
+- Mediana total al menos un 30 % menor: −39 %.
 
 ## CRUD y papelera (2026-12-16)
 - Núcleo/servidor: `GET /api/trash` (solo escritorio), `POST /api/note/restore` (también móvil con privacidad), operación móvil `kind: "delete"` idempotente con comprobación de `baseHash`, rechazo 409 sin copia de conflicto y traspaso a `.kioku/trash` con metadatos sidecar. Pruebas añadidas en `test/vault.test.ts`, `test/mobile-operations.test.ts`, `test/mobile-role.test.ts` y `test/offline-mutations.test.ts`.

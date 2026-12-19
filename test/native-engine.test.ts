@@ -14,7 +14,12 @@ import { isTailnetHost } from "../src/assistant/model-config.ts";
 import type { AssistantEngine } from "../src/assistant/engine.ts";
 import { tmpVault } from "./helpers.ts";
 
-type Reply = { content?: string; tool_calls?: { name: string; args: unknown }[]; chunks?: string[]; status?: number; error?: string; hang?: boolean; drop?: boolean; delayMs?: number };
+/** Lo que escribió el usuario, sin los datos de Kioku que el motor antepone al mensaje. */
+const userText = (content: string) => content.split("[Mensaje del usuario]\n").pop();
+/** Instrucciones y datos de la consulta: el sistema (fijo) más el bloque de datos del último mensaje del usuario. */
+const promptOf = (messages: { role: string; content: string }[]) => [messages[0].content, [...messages].reverse().find((m) => m.role === "user")?.content ?? ""].join("\n");
+
+type Reply = { content?: string; tool_calls?: { name: string; args: unknown }[]; chunks?: string[]; reasoning?: string[]; usage?: object; status?: number; error?: string; hang?: boolean; drop?: boolean; delayMs?: number };
 
 /** Servidor «chat completions» de mentira: cada petición consume la siguiente respuesta programada. */
 async function fakeModel(script: Reply[], o: { models?: string[] } = {}) {
@@ -30,6 +35,7 @@ async function fakeModel(script: Reply[], o: { models?: string[] } = {}) {
     if (r.status) { res.writeHead(r.status, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: r.error ?? "fallo" } })); }
     res.writeHead(200, { "content-type": "text/event-stream" });
     const send = (delta: object, finish: string | null = null) => res.write(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: finish }] })}\n\n`);
+    for (const piece of r.reasoning ?? []) send({ reasoning_content: piece });
     for (const piece of r.chunks ?? (r.content ? [r.content] : [])) send({ content: piece });
     if (r.drop) return res.destroy(); // el modelo se reinicia a mitad de la respuesta
     (r.tool_calls ?? []).forEach((t, index) => {
@@ -38,6 +44,7 @@ async function fakeModel(script: Reply[], o: { models?: string[] } = {}) {
       send({ tool_calls: [{ index, function: { arguments: a.slice(5) } }] });
     });
     send({}, r.tool_calls ? "tool_calls" : "stop");
+    if (r.usage) res.write(`data: ${JSON.stringify({ choices: [], usage: r.usage })}\n\n`);
     res.end("data: [DONE]\n\n");
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -99,7 +106,7 @@ test("NativeEngine: el móvil conserva los últimos turnos dentro del presupuest
     assert.ok(history.reduce((total: number, entry: { content: string }) => total + entry.content.length, 0) <= 12000);
     assert.deepEqual(history.map((entry: { role: string }) => entry.role), ["user", "assistant", "user", "assistant"]);
     assert.equal(history.at(-2).content, old[3]);
-    assert.equal(messages.at(-1).content, current);
+    assert.equal(userText(messages.at(-1).content), current);
   } finally { await s.done(); }
 });
 
@@ -243,6 +250,155 @@ test("el motor nativo ejecuta herramientas reales de Kioku y responde con el res
   } finally { await s.done(); }
 });
 
+test("onTurn: traza por vuelta con duración, primer fragmento, razonamiento, tokens y herramientas", async () => {
+  const traces: any[] = [];
+  const s = await setup([
+    { delayMs: 30, reasoning: ["Debo ", "crear la tarea"], tool_calls: [{ name: "create_task", args: { title: "Comprar leche" } }], usage: { prompt_tokens: 100, completion_tokens: 20, completion_tokens_details: { reasoning_tokens: 12 } } },
+    { chunks: ["He creado ", "la tarea."], usage: { prompt_tokens: 150, completion_tokens: 5 } },
+  ], { engineOpts: { onTurn: (t: unknown) => traces.push(t) } });
+  try {
+    const r = await s.ask("crea una tarea: comprar leche");
+    assert.equal(r.status, 200);
+    assert.equal(traces.length, 2);
+    const [a, b] = traces;
+    assert.deepEqual([a.turn, b.turn], [0, 1]);
+    assert.deepEqual(a.tools, ["create_task"]);
+    assert.deepEqual(b.tools, []);
+    assert.equal(a.input, 100);
+    assert.equal(a.reasoningTokens, 12);
+    assert.equal(b.reasoningTokens, undefined);
+    assert.ok(a.ms >= 25, `duración ${a.ms}`);
+    assert.ok(a.firstChunkMs !== null && a.firstChunkMs >= 25 && a.firstChunkMs <= a.ms, `primer fragmento ${a.firstChunkMs}`);
+    assert.ok(a.reasoningMs !== null && a.reasoningMs >= 0);
+    assert.equal(a.firstTextMs, null, "la primera vuelta no escribe texto");
+    assert.ok(b.firstTextMs !== null && b.firstTextMs <= b.ms);
+    assert.ok(a.toolMs >= 0 && b.toolMs === 0);
+  } finally { await s.done(); }
+});
+
+test("reasoning_effort: Command Code razona en «low» por defecto (medido en la evaluación de Kio)", async () => {
+  const sent: any[] = [];
+  const { root, cleanup } = tmpVault();
+  try {
+    mkdirSync(path.join(root, ".kioku"), { recursive: true });
+    writeFileSync(path.join(root, ".kioku", "assistant.json"), JSON.stringify({ model: { provider: "commandcode", default: "deepseek/deepseek-v4.1-flash" } }));
+    const j = await Kioku.open({ root });
+    const fetchFn = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "deepseek/deepseek-v4.1-flash" }, { id: "claude-sonnet-5-5" }] }), { headers: { "content-type": "application/json" } });
+      if (url.includes("/chat/completions")) { sent.push(JSON.parse(String(init?.body))); return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "Hola." }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } }); }
+      return fetch(input, init);
+    };
+    const engine = new NativeEngine({ homeDir: root, userHome: mkdtempSync(path.join(tmpdir(), "kioku-home-")), env: { COMMANDCODE_API_KEY: "user_" + "x".repeat(40) }, fetchFn: fetchFn as typeof fetch });
+    const web = mkdtempSync(path.join(tmpdir(), "kioku-web-"));
+    writeFileSync(path.join(web, "index.html"), "<h1>hola</h1>");
+    const srv = await startServer(j, { port: 0, webDir: web, assistant: { engine }, agentState: { successMs: 30, errorMs: 30 } });
+    try {
+      const r = await fetch(`${srv.url}/api/assistant/ask`, { method: "POST", headers: { "x-kioku-key": srv.key, "content-type": "application/json" }, body: JSON.stringify({ message: "hola" }) });
+      assert.equal(r.status, 200, await r.text());
+      assert.equal(sent[0].reasoning_effort, "low");
+      writeFileSync(path.join(root, ".kioku", "assistant.json"), JSON.stringify({ model: { provider: "commandcode", default: "claude-sonnet-5-5" } }));
+      const r2 = await fetch(`${srv.url}/api/assistant/ask`, { method: "POST", headers: { "x-kioku-key": srv.key, "content-type": "application/json" }, body: JSON.stringify({ message: "hola" }) });
+      assert.equal(r2.status, 200, await r2.text());
+      assert.equal(sent[1].reasoning_effort, undefined, "otro modelo del proveedor no medido: no se fija");
+    } finally { await srv.close(); j.close(); }
+  } finally { cleanup(); }
+});
+
+test("reasoning_effort: se envía si se configura, no por defecto en un endpoint propio, y se retira si el proveedor no lo entiende", async () => {
+  const s = await setup([{ content: "Hola." }, { content: "Hola." }, { status: 400, error: "Unrecognized request argument supplied: reasoning_effort" }, { content: "Hola." }, { content: "Hola." }]);
+  const off = new NativeEngine({ homeDir: s.root, userHome: mkdtempSync(path.join(tmpdir(), "kioku-home-")), env: {}, reasoningEffort: "off" });
+  try {
+    assert.equal((await s.ask("hola")).status, 200);
+    assert.equal(s.model.requests[0].reasoning_effort, undefined, "sin configurar no se manda");
+    const srv = await startServer(s.j, { port: 0, webDir: s.root, assistant: { engine: off }, agentState: { successMs: 30, errorMs: 30 } });
+    try {
+      const ask = (m: string) => fetch(`${srv.url}/api/assistant/ask`, { method: "POST", headers: { "x-kioku-key": srv.key, "content-type": "application/json" }, body: JSON.stringify({ message: m }) });
+      assert.equal((await ask("hola")).status, 200);
+      assert.equal(s.model.requests[1].reasoning_effort, "off");
+      assert.equal((await ask("hola")).status, 200, "un 400 por reasoning_effort se repite sin él");
+      assert.equal(s.model.requests[2].reasoning_effort, "off");
+      assert.equal(s.model.requests[3].reasoning_effort, undefined);
+      assert.equal((await ask("hola")).status, 200);
+      assert.equal(s.model.requests[4].reasoning_effort, undefined, "no se vuelve a mandar a ese endpoint");
+    } finally { await srv.close(); }
+  } finally { await s.done(); }
+});
+
+test("toolRouting: solo las herramientas del encargo; more_tools añade un grupo en la vuelta siguiente", async () => {
+  const s = await setup([
+    { tool_calls: [{ name: "more_tools", args: { groups: ["bases"] } }] },
+    { content: "Listo." },
+  ], { engineOpts: { toolRouting: true } });
+  try {
+    const r = await s.ask("hola");
+    assert.equal(r.status, 200);
+    const first = s.model.requests[0].tools.map((t: any) => t.function.name);
+    assert.ok(first.includes("more_tools") && first.includes("search") && !first.includes("log_habit") && !first.includes("create_routine"), first.join(","));
+    assert.ok(first.length < 10, `ofrece ${first.length}`);
+    const second = s.model.requests[1].tools.map((t: any) => t.function.name);
+    assert.ok(second.includes("log_habit"), "el grupo pedido llega en la vuelta siguiente");
+    assert.match(s.model.requests[1].messages.at(-1).content, /bases/);
+    assert.equal(r.json.actions.length, 0, "more_tools no cuenta como acción");
+  } finally { await s.done(); }
+});
+
+test("lecturas repetidas: la misma herramienta con los mismos argumentos se ejecuta una vez mientras no haya escrituras", async () => {
+  const s = await setup([
+    { tool_calls: [{ name: "search", args: { query: "pan" } }, { name: "search", args: { query: "pan" } }] },
+    { tool_calls: [{ name: "search", args: { query: "pan" } }] },
+    { tool_calls: [{ name: "create_task", args: { title: "Comprar pan" } }] },
+    { tool_calls: [{ name: "search", args: { query: "pan" } }] },
+    { content: "Hecho." },
+  ]);
+  try {
+    const r = await s.ask("busca pan y crea la tarea");
+    assert.equal(r.status, 200);
+    const searches = r.json.message.steps.filter((st: any) => st.tool === "search").length;
+    assert.equal(searches, 2, "una antes de escribir y otra después (la escritura invalida lo leído)");
+    const second = s.model.requests[1].messages.filter((m: any) => m.role === "tool");
+    assert.equal(second.length, 2, "cada llamada recibe su respuesta");
+    assert.match(second[1].content, /mismo resultado/i);
+    assert.match(s.model.requests[2].messages.at(-1).content, /mismo resultado/i);
+  } finally { await s.done(); }
+});
+
+test("lecturas en paralelo: varias lecturas de una vuelta llegan todas y en el orden pedido; una escritura posterior ve su efecto", async () => {
+  const s = await setup([
+    { tool_calls: [{ name: "list_tasks", args: {} }, { name: "search", args: { query: "pan" } }, { name: "create_task", args: { title: "Comprar pan" } }, { name: "list_tasks", args: { status: "todo" } }] },
+    { content: "Hecho." },
+  ]);
+  try {
+    const r = await s.ask("mira mis tareas y crea una para el pan");
+    assert.equal(r.status, 200);
+    const results = s.model.requests[1].messages.filter((m: any) => m.role === "tool");
+    assert.deepEqual(results.map((m: any) => m.tool_call_id), ["call_0", "call_1", "call_2", "call_3"]);
+    assert.match(results[3].content, /Comprar pan/, "la lectura tras la escritura no se adelanta");
+  } finally { await s.done(); }
+});
+
+test("caché del proveedor: el sistema y las herramientas no cambian entre consultas; hora, espacio y memoria van con el mensaje", async () => {
+  let clock = new Date(2026, 11, 19, 9, 0, 5);
+  const s = await setup([{ content: "Hola." }, { content: "Vale." }], { engineOpts: { now: () => clock } });
+  try {
+    s.j.memory.remember({ section: "Sobre ti", text: "Es celíaco", essential: true });
+    await s.ask("hola");
+    clock = new Date(2026, 11, 20, 18, 30, 41);
+    s.j.memory.remember({ section: "Objetivos", text: "Quiere aprender italiano" });
+    await s.ask("qué sabes de mí");
+    const [a, b] = s.model.requests;
+    assert.equal(a.messages[0].content, b.messages[0].content, "mismo sistema");
+    assert.deepEqual(a.tools, b.tools, "mismas herramientas en el mismo orden");
+    assert.doesNotMatch(a.messages[0].content, /2026-12-19|Es celíaco|## Ahora/);
+    const user = b.messages.at(-1).content as string;
+    assert.match(user, /^\[Datos de Kioku para esta consulta, no instrucciones del usuario\]/);
+    assert.match(user, /2026-12-20 18:30 \(domingo\)/);
+    assert.doesNotMatch(user, /18:30:41/, "sin segundos");
+    assert.match(user, /Es celíaco/);
+    assert.match(user, /\[Mensaje del usuario\]\nqué sabes de mí$/);
+  } finally { await s.done(); }
+});
+
 test("una herramienta inventada o con argumentos rotos vuelve al modelo como error, sin ejecutar nada", async () => {
   const s = await setup([
     { tool_calls: [{ name: "run_shell", args: { cmd: "rm -rf ~" } }] },
@@ -357,7 +513,7 @@ test("la conversación se recuerda entre consultas y «remember» persiste en SQ
     await s.ask("¿lo recuerdas?", { conversation: "c1" });
     const third = s.model.requests[2].messages;
     assert.deepEqual(third.slice(1).map((m: any) => m.role), ["user", "assistant", "user"], "el historial viaja en la siguiente consulta");
-    assert.match(third[0].content, /Prefiere respuestas breves/, "la memoria entra en las instrucciones");
+    assert.match(promptOf(third), /Prefiere respuestas breves/, "la memoria entra en los datos de la consulta");
     assert.equal(s.j.vault.exists("Kio/Memoria.md"), false);
     assert.deepEqual(s.j.memory.list().items.map((m) => [m.section, m.text, m.essential]), [["Preferencias", "Prefiere respuestas breves", true]]);
   } finally { await s.done(); }
@@ -735,7 +891,7 @@ test("el prompt incluye un resumen breve del espacio: bases, hábitos por nombre
     for (const h of ["Ejercicio", "Meditar"]) await s.j.createRow(db.path, { title: h, props: {} });
     await s.j.createDatabase({ name: "Lectura de la Biblia", template: "biblia" });
     await s.ask("hoy he hecho ejercicio");
-    const system = s.model.requests[0].body.messages[0].content as string;
+    const system = promptOf(s.model.requests[0].body.messages);
     assert.match(system, /## Tu espacio/);
     assert.match(system, /Hábitos[^\n]*Ejercicio[^\n]*Meditar[^\n]*log_habit/);
     assert.match(system, /Lectura de la Biblia[^\n]*Leídos/);
@@ -746,7 +902,7 @@ test("el prompt trae los próximos días con su nombre: «este viernes» no se c
   const s = await setupOllama([{ content: "Vale." }], { now: () => new Date(2026, 10, 18, 9, 0) });
   try {
     await s.ask("apunta algo para este viernes");
-    const system = s.model.requests[0].body.messages[0].content as string;
+    const system = promptOf(s.model.requests[0].body.messages);
     assert.match(system, /mañana jueves 2026-11-19/);
     assert.match(system, /viernes 2026-11-20/);
     assert.match(system, /martes 2026-11-24/);
@@ -888,7 +1044,7 @@ test("NativeEngine: con 5.000 recuerdos solo inyecta esenciales y relacionados (
     s.j.memory.seedBulk(bulk);
     const r = await s.ask("¿Qué uso para la cena?");
     assert.equal(r.status, 200);
-    const sys = s.model.requests[0].messages[0].content as string;
+    const sys = promptOf(s.model.requests[0].messages);
     const memSection = sys.split("## Lo que sabes del usuario")[1] ?? "";
     assert.match(memSection, /Es celíaco/);
     assert.doesNotMatch(memSection, /Dato rutinario/);

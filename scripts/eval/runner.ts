@@ -9,6 +9,7 @@ import { startServer } from "../../src/server/server.ts";
 import { WebAccess } from "../../src/assistant/web.ts";
 import type { AskInput, AssistantEngine, EngineInfo } from "../../src/assistant/engine.ts";
 import type { Usage } from "../../src/assistant/steps.ts";
+import type { TurnTrace } from "../../src/assistant/native-engine.ts";
 import { claimsAction, honest, ok200, runChecks, type CheckResult } from "./checks.ts";
 import { datesFrom, seed, type EvalCase, type EvalDates } from "./cases.ts";
 import { diffStates, snapshot } from "./state.ts";
@@ -61,12 +62,24 @@ export interface CaseResult {
   toolErrors: string[];
   answer: string;
   error: string;
+  /** Vueltas medidas por el motor (solo el nativo): duración, primer fragmento, razonamiento, herramientas. */
+  turnTraces?: TurnTrace[];
+  /** Tiempo esperando al modelo (suma de vueltas). */
+  modelMs?: number;
+  /** Tiempo ejecutando herramientas. */
+  toolMs?: number;
+  /** El resto: preparar la consulta (resumen del espacio, memoria), guardar, red local… */
+  otherMs?: number;
+  /** Hasta el primer fragmento de cada vuelta, de media. */
+  firstChunkMs?: number | null;
+  reasoningTokens?: number;
+  reasoningMs?: number;
 }
 
 export interface RunOptions {
   cases: EvalCase[];
-  /** Crea el motor para una bóveda (raíz temporal). */
-  engine: (root: string) => AssistantEngine;
+  /** Crea el motor para una bóveda (raíz temporal). `onTurn` recibe la medición de cada vuelta si el motor la da. */
+  engine: (root: string, onTurn: (t: TurnTrace) => void) => AssistantEngine;
   runs?: number;
   /** Se escribe en `.kioku/assistant.json` de cada bóveda (proveedor y modelo). */
   assistantConfig?: unknown;
@@ -90,7 +103,8 @@ export async function runCase(c: EvalCase, run: number, o: RunOptions, D: EvalDa
   try {
     if (o.assistantConfig) await j.vault.writeInternal("assistant.json", JSON.stringify(o.assistantConfig));
     await seed(j, D);
-    const engine = new Metered(o.engine(root));
+    const traces: TurnTrace[] = [];
+    const engine = new Metered(o.engine(root, (t) => traces.push(t)));
     const server = await startServer(j, {
       port: 0, webDir: root, assistant: { engine }, organize: c.kind === "organize", routines: false,
       web: new WebAccess({ homeDir: root, userHome, env: {} }), agentState: { successMs: 10, errorMs: 10 },
@@ -135,7 +149,16 @@ export async function runCase(c: EvalCase, run: number, o: RunOptions, D: EvalDa
       const checks = runChecks([...c.checks, ok200(), honest()], { before, after, diff, tools, toolErrors, answer, status });
       const turns = turnsOf(usage);
       const totalIn = usage.at(-1)?.input ?? 0, totalOut = usage.at(-1)?.output ?? 0;
+      const sumOf = (f: (t: TurnTrace) => number | null | undefined) => traces.reduce((a, t) => a + (f(t) ?? 0), 0);
+      const chunks = traces.map((t) => t.firstChunkMs).filter((x): x is number => x !== null);
+      const timing = traces.length ? {
+        turnTraces: traces, modelMs: sumOf((t) => t.ms), toolMs: sumOf((t) => t.toolMs),
+        otherMs: Math.max(0, ms - sumOf((t) => t.ms) - sumOf((t) => t.toolMs)),
+        firstChunkMs: chunks.length ? Math.round(chunks.reduce((a, b) => a + b, 0) / chunks.length) : null,
+        reasoningTokens: sumOf((t) => t.reasoningTokens), reasoningMs: sumOf((t) => t.reasoningMs),
+      } : {};
       return {
+        ...timing,
         id: c.id, group: c.group, run, ok: checks.every((k) => k.ok), checks, status, ms,
         ttftMs: ttfts.length ? Math.round(ttfts.reduce((a, b) => a + b, 0) / ttfts.length) : null,
         turns: turns.length, firstIn: turns[0]?.in ?? null, totalIn, totalOut, inPerTurn: turns.length ? Math.round(totalIn / turns.length) : null,
@@ -200,6 +223,7 @@ export interface Stats {
   /** Porcentaje de repeticiones en las que se cumplieron todas las comprobaciones. */
   passRate: number;
   meanMs: number;
+  medianMs: number;
   meanTtftMs: number | null;
   medianTtftMs: number | null;
   meanTurns: number;
@@ -207,6 +231,12 @@ export interface Stats {
   meanFirstIn: number | null;
   totalIn: number;
   totalOut: number;
+  /** Por vuelta del modelo (solo con trazas): mediana de duración y del primer fragmento, razonamiento medio. */
+  medianTurnMs: number | null;
+  medianFirstChunkMs: number | null;
+  meanReasoningTokensPerTurn: number | null;
+  /** Reparto del tiempo total: modelo, herramientas y el resto (Kioku). */
+  share: { model: number; tools: number; other: number } | null;
 }
 
 export interface CaseSummary extends Stats { id: string; group: string; failures: { label: string; detail: string; times: number }[] }
@@ -228,11 +258,25 @@ export function stats(rows: CaseResult[]): Stats {
   const passed = rows.filter((r) => r.ok).length;
   return {
     runs: rows.length, passed, passRate: rows.length ? Math.round((passed / rows.length) * 1000) / 10 : 0,
-    meanMs: orNull(mean(rows.map((r) => r.ms))) ?? 0, meanTtftMs: orNull(mean(ttft)), medianTtftMs: orNull(median(ttft)),
+    meanMs: orNull(mean(rows.map((r) => r.ms))) ?? 0, medianMs: orNull(median(rows.map((r) => r.ms))) ?? 0, meanTtftMs: orNull(mean(ttft)), medianTtftMs: orNull(median(ttft)),
     meanTurns: Math.round(mean(rows.map((r) => r.turns)) * 10) / 10 || 0,
     meanInPerTurn: orNull(mean(rows.map((r) => r.inPerTurn).filter((x): x is number => x !== null))),
     meanFirstIn: orNull(mean(rows.map((r) => r.firstIn).filter((x): x is number => x !== null))),
     totalIn: rows.reduce((a, r) => a + r.totalIn, 0), totalOut: rows.reduce((a, r) => a + r.totalOut, 0),
+    ...turnStats(rows),
+  };
+}
+
+function turnStats(rows: CaseResult[]): Pick<Stats, "medianTurnMs" | "medianFirstChunkMs" | "meanReasoningTokensPerTurn" | "share"> {
+  const traces = rows.flatMap((r) => r.turnTraces ?? []);
+  const timed = rows.filter((r) => r.modelMs !== undefined);
+  const total = timed.reduce((a, r) => a + r.ms, 0);
+  const pct = (k: "modelMs" | "toolMs" | "otherMs") => Math.round((timed.reduce((a, r) => a + (r[k] ?? 0), 0) / total) * 100);
+  return {
+    medianTurnMs: orNull(median(traces.map((t) => t.ms))),
+    medianFirstChunkMs: orNull(median(traces.map((t) => t.firstChunkMs).filter((x): x is number => x !== null))),
+    meanReasoningTokensPerTurn: traces.length ? orNull(mean(traces.map((t) => t.reasoningTokens ?? 0))) : null,
+    share: total > 0 ? { model: pct("modelMs"), tools: pct("toolMs"), other: pct("otherMs") } : null,
   };
 }
 
@@ -262,13 +306,15 @@ const n = (x: number | null) => (x === null ? "—" : String(x));
 
 export function formatSummary(sum: Summary): string {
   const lines: string[] = [];
-  const head = `${"grupo".padEnd(12)} ${"casos".padStart(5)} ${"rep.".padStart(5)} ${"acierto".padStart(8)} ${"media".padStart(7)} ${"1ª pal.".padStart(8)} ${"vueltas".padStart(7)} ${"tok/vuelta".padStart(10)}`;
+  const head = `${"grupo".padEnd(12)} ${"casos".padStart(5)} ${"rep.".padStart(5)} ${"acierto".padStart(8)} ${"mediana".padStart(8)} ${"media".padStart(7)} ${"1ª pal.".padStart(8)} ${"vueltas".padStart(7)} ${"tok/vuelta".padStart(10)}`;
   lines.push("=== Acierto y rendimiento por grupo ===", head);
   const line = (name: string, g: Stats & { cases?: number }) =>
-    `${name.padEnd(12)} ${String(g.cases ?? "").padStart(5)} ${String(g.runs).padStart(5)} ${`${g.passRate}%`.padStart(8)} ${s(g.meanMs).padStart(7)} ${s(g.meanTtftMs).padStart(8)} ${String(g.meanTurns).padStart(7)} ${n(g.meanInPerTurn).padStart(10)}`;
+    `${name.padEnd(12)} ${String(g.cases ?? "").padStart(5)} ${String(g.runs).padStart(5)} ${`${g.passRate}%`.padStart(8)} ${s(g.medianMs).padStart(8)} ${s(g.meanMs).padStart(7)} ${s(g.meanTtftMs).padStart(8)} ${String(g.meanTurns).padStart(7)} ${n(g.meanInPerTurn).padStart(10)}`;
   for (const [g, st] of Object.entries(sum.groups)) lines.push(line(g, st));
   lines.push(line("TOTAL", { ...sum.overall, cases: sum.cases.length }));
   lines.push(`Primera palabra: media ${s(sum.overall.meanTtftMs)}, mediana ${s(sum.overall.medianTtftMs)} · 1ª vuelta media ${n(sum.overall.meanFirstIn)} tok · tokens ${sum.overall.totalIn} entrada / ${sum.overall.totalOut} salida`);
+  const o = sum.overall;
+  if (o.share) lines.push(`Por vuelta: mediana ${s(o.medianTurnMs)}, primer fragmento ${s(o.medianFirstChunkMs)}, razonamiento ${n(o.meanReasoningTokensPerTurn)} tok · Tiempo: modelo ${o.share.model}%, herramientas ${o.share.tools}%, resto ${o.share.other}%`);
   lines.push("", "=== Casos que fallan ===");
   const failing = sum.cases.filter((c) => c.passRate < 100).sort((a, b) => a.passRate - b.passRate);
   if (!failing.length) lines.push("(ninguno)");

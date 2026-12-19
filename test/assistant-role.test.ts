@@ -33,3 +33,7 @@ test("rol de escritorio: importa un perfil adjunto solo si el usuario lo pide en
   assert.match(text, /usa `remember`.*un recuerdo por dato/);
   assert.match(text, /confirma solo los recuerdos que la herramienta haya guardado/i);
 });
+
+test("rol central: si piden cambiar algo que no existe, lo dice y pregunta antes de crearlo (evaluación de Kio)", () => {
+  assert.match(soulText(), /Si te piden cambiar algo que no existe[^\n]*dilo y pregunta si quieres que lo cree; no lo crees por tu cuenta/);
+});

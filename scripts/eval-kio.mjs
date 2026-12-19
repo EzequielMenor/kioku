@@ -4,7 +4,7 @@
 //
 //   npm run eval:kio -- [--provider commandcode] [--model deepseek/deepseek-v4.1-flash] [--base-url URL]
 //        [--runs 3] [--only habitos,agenda-crear] [--concurrency 1] [--out docs/eval/x.json] [--keep] [--list]
-//        [--engine fake] [--rescore resultado.json]
+//        [--engine fake] [--rescore resultado.json] [--reasoning off|low|medium|high] [--tool-routing on|off]
 //
 // Por caso comprueba el ACIERTO (lo que cambió de verdad en disco, memoria, rutinas y propuestas, las herramientas que
 // ejecutó Kioku y si dice haber hecho algo que no hizo) y mide el RENDIMIENTO (duración, primera palabra, vueltas y
@@ -25,6 +25,8 @@ const ENGINE = flag("engine", "native");
 const MODEL = flag("model", "deepseek/deepseek-v4.1-flash");
 const PROVIDER = flag("provider", "commandcode");
 const BASE_URL = flag("base-url", "");
+const REASONING = flag("reasoning", "");
+const ROUTING = flag("tool-routing", "");
 const RUNS = Math.max(1, Number(flag("runs", "1")) || 1);
 const CONCURRENCY = Math.max(1, Number(flag("concurrency", "1")) || 1);
 const ONLY = (flag("only", "") ?? "").split(",").filter(Boolean);
@@ -55,10 +57,10 @@ if (!cases.length) { console.error(`Ningún caso coincide con --only ${ONLY.join
 // Solo las claves de proveedor viajan al motor: nada más del entorno del usuario.
 const providerKeys = new Set(describeProviders().flatMap((p) => p.keys));
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => providerKeys.has(k)));
-const engine = ENGINE === "fake" ? () => new FakeEngine() : (root) => {
+const engine = ENGINE === "fake" ? () => new FakeEngine() : (root, onTurn) => {
   const userHome = path.join(root, ".kioku", "eval-home");
   mkdirSync(userHome, { recursive: true });
-  return new NativeEngine({ homeDir: root, userHome, env });
+  return new NativeEngine({ homeDir: root, userHome, env, onTurn, ...(REASONING ? { reasoningEffort: REASONING } : {}), ...(ROUTING ? { toolRouting: ROUTING === "on" } : {}) });
 };
 const model = { provider: PROVIDER, default: MODEL, ...(BASE_URL ? { base_url: BASE_URL } : {}) };
 let commit = "desconocido";
@@ -67,7 +69,7 @@ try {
   if (execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim()) commit += "+cambios";
 } catch { /* sin git */ }
 
-console.log(`Evaluación de Kio · ${ENGINE === "fake" ? "motor de pruebas" : `${PROVIDER} / ${MODEL}`} · ${cases.length} casos × ${RUNS} · commit ${commit}`);
+console.log(`Evaluación de Kio · ${ENGINE === "fake" ? "motor de pruebas" : `${PROVIDER} / ${MODEL}${REASONING ? ` (razonamiento ${REASONING})` : ""}`} · ${cases.length} casos × ${RUNS} · commit ${commit}`);
 const started = new Date();
 let done = 0;
 const results = await runEval({
@@ -76,7 +78,9 @@ const results = await runEval({
   onResult: (r) => {
     done++;
     const failed = r.checks.filter((k) => !k.ok);
-    console.log(`${r.ok ? "✓" : "✗"} [${String(done).padStart(3)}/${cases.length * RUNS}] ${r.id}#${r.run} · ${(r.ms / 1000).toFixed(1)} s · 1ª pal. ${r.ttftMs === null ? "—" : `${(r.ttftMs / 1000).toFixed(1)} s`} · ${r.turns} vueltas · ${r.inPerTurn ?? "—"} tok/vuelta · ${r.tools.join(" → ") || "(sin herramientas)"}`);
+    const sec = (ms) => `${(ms / 1000).toFixed(1)} s`;
+    const split = r.modelMs === undefined ? "" : ` (modelo ${sec(r.modelMs)}, herr. ${sec(r.toolMs)}, resto ${sec(r.otherMs)}; razon. ${r.reasoningTokens} tok)`;
+    console.log(`${r.ok ? "✓" : "✗"} [${String(done).padStart(3)}/${cases.length * RUNS}] ${r.id}#${r.run} · ${sec(r.ms)}${split} · 1ª pal. ${r.ttftMs === null ? "—" : sec(r.ttftMs)} · ${r.turns} vueltas · ${r.inPerTurn ?? "—"} tok/vuelta · ${r.tools.join(" → ") || "(sin herramientas)"}`);
     for (const k of failed) console.log(`      ✗ ${k.label}: ${(k.detail ?? "").replace(/\s+/g, " ").slice(0, 220)}`);
     if (failed.length) console.log(`      respuesta: ${r.answer.replace(/\s+/g, " ").slice(0, 220)}`);
   },
@@ -86,7 +90,7 @@ console.log(`\n${formatSummary(summary)}`);
 if (OUT) {
   mkdirSync(path.dirname(path.resolve(OUT)), { recursive: true });
   const meta = {
-    engine: ENGINE, provider: ENGINE === "fake" ? null : PROVIDER, model: ENGINE === "fake" ? null : MODEL,
+    engine: ENGINE, reasoning: REASONING || null, toolRouting: ROUTING || null, provider: ENGINE === "fake" ? null : PROVIDER, model: ENGINE === "fake" ? null : MODEL,
     date: started.toISOString(), commit, runs: RUNS, cases: cases.length, node: process.version, platform: `${os.platform()} ${os.arch()}`,
     durationS: Math.round((Date.now() - started.getTime()) / 1000),
   };

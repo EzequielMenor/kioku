@@ -179,6 +179,9 @@ test("summarize separa acierto de rendimiento: medias de duración, primera pala
   const sum = summarize([row("a", "g1", true, 1000, 500, 100), row("b", "g1", false, 3000, 1500, 300), row("c", "g2", true, 2000, null, null)]);
   assert.equal(sum.overall.passRate, 66.7);
   assert.equal(sum.overall.meanMs, 2000);
+  assert.equal(sum.overall.medianMs, 2000);
+  assert.equal(sum.groups.g1.medianMs, 2000);
+  assert.equal(sum.overall.share, null, "sin trazas no hay reparto");
   assert.equal(sum.overall.meanTtftMs, 1000);
   assert.equal(sum.overall.meanInPerTurn, 200);
   assert.equal(sum.groups.g1.passRate, 50);
@@ -197,11 +200,17 @@ test("runEval con el motor nativo contra el Ollama simulado: herramientas, prime
     const c: EvalCase = { id: "mock-tarea", group: "tareas", message: "crea una tarea: Comprar pilas", checks: [task({ title: /comprar pilas/, created: true })] };
     const [r] = await runEval({
       cases: [c], assistantConfig: { engine: "native", model: { provider: "ollama", default: "qwen3.5:9b", base_url: base } },
-      engine: (root) => { const h = mkdtempSync(path.join(tmpdir(), "kioku-home-")); homes.push(h); return new NativeEngine({ homeDir: root, userHome: h, env: {} }); },
+      engine: (root, onTurn) => { const h = mkdtempSync(path.join(tmpdir(), "kioku-home-")); homes.push(h); return new NativeEngine({ homeDir: root, userHome: h, env: {}, onTurn }); },
     });
     for (const h of homes) rmSync(h, { recursive: true, force: true });
     assert.equal(r.ok, true, JSON.stringify(r));
     assert.ok(r.tools.includes("create_task"), r.tools.join(","));
     assert.ok(r.ttftMs !== null, "sin primera palabra");
+    assert.equal(r.turnTraces?.length, 2, "una vuelta con create_task y otra con la respuesta");
+    assert.deepEqual(r.turnTraces?.map((t) => t.tools), [["create_task"], []]);
+    assert.ok((r.modelMs ?? 0) > 0 && (r.modelMs ?? 0) + (r.toolMs ?? 0) + (r.otherMs ?? 0) <= r.ms + 1);
+    const st = summarize([r]).overall;
+    assert.ok(st.share && st.share.model + st.share.tools + st.share.other >= 98, JSON.stringify(st.share));
+    assert.ok(st.medianTurnMs !== null && st.medianFirstChunkMs !== null);
   } finally { mock.kill(); }
 });

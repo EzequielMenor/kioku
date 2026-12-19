@@ -38,7 +38,8 @@ function chat(body, res0, native) {
   const msgs = body.messages ?? [];
   const tools = new Set((body.tools ?? []).map((t) => t.function?.name));
   const lastUser = msgs.map((m, i) => [m, i]).filter(([m]) => m.role === "user").pop();
-  const text = String(lastUser?.[0]?.content ?? "");
+  // Kio antepone al mensaje los datos de la consulta (hora, espacio, memoria): el simulador solo mira lo que escribió el usuario.
+  const text = String(lastUser?.[0]?.content ?? "").split("[Mensaje del usuario]\n").pop();
   const after = msgs.slice((lastUser?.[1] ?? -1) + 1);
   const calledTools = after.filter((m) => m.role === "assistant").flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name);
   const lastTool = [...after].reverse().find((m) => m.role === "tool");
