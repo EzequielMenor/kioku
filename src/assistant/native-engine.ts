@@ -433,7 +433,7 @@ const DONE_LABEL: Record<string, string> = {
   convert_capture: "Captura convertida", append_to_note: "Texto añadido",
   remember: "Guardado en la memoria", forget: "Olvidado", create_database: "Base creada", create_rows: "Filas añadidas", update_notes: "Notas actualizadas",
   edit_note: "Nota reescrita", replace_in_note: "Nota editada", move_note: "Nota movida", move_notes: "Notas movidas", edit_database: "Base cambiada", create_project: "Proyecto creado",
-  create_routine: "Rutina creada", update_routine: "Rutina cambiada", delete_routine: "Rutina quitada",
+  create_routine: "Rutina creada", update_routine: "Rutina cambiada", delete_routine: "Rutina quitada", delete_event: "Actividad cancelada (en la papelera)",
 };
 
 /** «mañana jueves 2026-11-19, viernes 2026-11-20, …»: los 7 días siguientes con su nombre, en hora local. */

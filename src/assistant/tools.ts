@@ -436,14 +436,39 @@ const CALENDAR_WRITE_DEFS: Def[] = [
       };
     },
   ),
+  writeDef(
+    {
+      name: "delete_event",
+      description: "Cancela (borra) un evento o bloque del calendario cuando el usuario lo pide («cancela la cita», «quita la reunión»): va a la papelera de Kioku y se puede deshacer. Usa path y hash tal como los devuelve list_events. No renombres el evento a «cancelado»: bórralo con esta herramienta.",
+      inputSchema: obj({ path: S, hash: S }, ["path", "hash"]),
+    },
+    async (c, a) => {
+      const { path, hash, note, block } = await calendarTarget(c, a, "cancelarla");
+      const label = block.kind === "event" ? "el evento" : "el bloque";
+      return {
+        summary: `Cancelar ${label} «${note.title}» (${block.start})`, touches: [path],
+        ops: async () => [{ op: "trash", path, before: hash }],
+        apply: async () => { await c.j.calendar.remove(path, hash); return { out: { deleted: path, title: note.title } }; },
+      };
+    },
+  ),
 ];
 
 const TASK_STATUSES = ["todo", "doing", "done", "dropped"];
+/** Prioridad de una tarea: el modelo dice «alta | media | baja» (o 1–3, como antes) y se guarda como 1, 2 o 3. */
+const PRIORITY_WORDS: Record<string, number> = { alta: 1, media: 2, baja: 3 };
+function taskPriority(v: unknown): number {
+  const word = typeof v === "string" ? v.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase() : "";
+  const n = Object.hasOwn(PRIORITY_WORDS, word) ? PRIORITY_WORDS[word] : Number(v);
+  if (![1, 2, 3].includes(n)) throw new AssistantError("invalid", "«priority» debe ser alta, media o baja");
+  return n;
+}
+const PRIORITY_SCHEMA = { type: "string", enum: ["alta", "media", "baja"], description: "alta, media o baja" };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const WRITE_DEFS: Def[] = [
   writeDef(
-    { name: "create_task", description: "Crea una tarea (opcionalmente en un proyecto, con fecha AAAA-MM-DD y prioridad 1-3).", inputSchema: obj({ title: S, project: S, due: S, priority: { type: "number" } }, ["title"]) },
+    { name: "create_task", description: "Crea una tarea (opcionalmente en un proyecto, con fecha AAAA-MM-DD y prioridad alta, media o baja).", inputSchema: obj({ title: S, project: S, due: S, priority: PRIORITY_SCHEMA }, ["title"]) },
     async (c, a) => {
       const title = argStr(a, "title");
       const fm: Record<string, unknown> = { status: "todo" };
@@ -451,10 +476,7 @@ const WRITE_DEFS: Def[] = [
       if (proj) fm.project = `[[${c.j.index.getNote(projectPath(c, proj))!.title}]]`;
       const due = argOpt(a, "due");
       if (due) { if (!DATE_RE.test(due)) throw new AssistantError("invalid", "«due» debe ser AAAA-MM-DD"); fm.due = due; }
-      if (a.priority !== undefined) {
-        if (![1, 2, 3].includes(Number(a.priority))) throw new AssistantError("invalid", "«priority» debe ser 1, 2 o 3");
-        fm.priority = Number(a.priority);
-      }
+      if (a.priority !== undefined) fm.priority = taskPriority(a.priority);
       const opts = { title, type: "task" as NoteType, fm };
       const { rel } = c.j.buildNote(opts);
       return {
@@ -576,11 +598,12 @@ const WRITE_DEFS: Def[] = [
     },
   ),
   writeDef(
-    { name: "set_props", description: "Cambia propiedades de una nota (status, due, priority, tags… o cualquier propiedad propia, p. ej. las columnas de una base). Valores simples (texto, número, true/false, lista de simples); null quita la propiedad. No se pueden tocar id, created, type ni la definición de una base.", inputSchema: obj({ path: S, props: { type: "object" } }, ["path", "props"]) },
+    { name: "set_props", description: "Cambia propiedades de una nota (status, due, priority —en tareas: alta, media o baja—, tags… o cualquier propiedad propia, p. ej. las columnas de una base). Valores simples (texto, número, true/false, lista de simples); null quita la propiedad. No se pueden tocar id, created, type ni la definición de una base.", inputSchema: obj({ path: S, props: { type: "object" } }, ["path", "props"]) },
     async (c, a) => {
       const path = existingNote(c, a.path);
       const props = filterProps(a.props, { database: c.j.index.getNote(path)?.type === "database" });
       if (!Object.keys(props).length) throw new AssistantError("props", "«props» está vacío");
+      if (c.j.index.getNote(path)?.type === "task" && props.priority !== undefined && props.priority !== null) props.priority = taskPriority(props.priority);
       return {
         summary: `Cambiar propiedades de «${path}» (${Object.keys(props).join(", ")})`, touches: [path],
         ops: async () => [{ op: "setProp", path, before: await hashOf(c, path), props }],
@@ -725,8 +748,14 @@ const BULK_DEFS: Def[] = [
   writeDef(
     {
       name: "create_database",
-      description: "Crea una base de datos (tabla) y, si quieres, sus filas en la misma llamada. template: vacía (base propia), tareas, proyectos, libros, hábitos o biblia. Base propia: properties {Nombre: {type, options}}, columns (orden), board_by (propiedad select), folder y rows [{title, props}].",
-      inputSchema: obj({ name: S, template: S, folder: S, properties: { type: "object" }, columns: { type: "array", items: S }, board_by: S, rows: { type: "array", items: { type: "object" } } }, ["name"]),
+      description: "Crea una base de datos (tabla) y, si quieres, sus filas en la misma llamada. template: vacía (base propia), tareas, proyectos, libros, hábitos o biblia. Cada fila tiene siempre un title, que es el nombre de cada fila (la nota). Base propia: properties {Columna: {type, options}}, columns (orden), board_by (propiedad select), folder y rows [{title, props}].",
+      inputSchema: obj({
+        name: S, template: S, folder: S,
+        properties: { type: "object", description: "Columnas además del title de cada fila: {Columna: {type: text|number|select|date|checkbox, options}}. Crea aquí todas las columnas que nombre el usuario («concepto, importe y categoría» → Concepto, Importe, Categoría), aunque parezca el título." },
+        columns: { type: "array", items: S, description: "Orden de las columnas en la tabla; \"title\" es el nombre de cada fila." },
+        board_by: S,
+        rows: { type: "array", items: { type: "object", description: "{title: el nombre de la fila, props: {Columna: valor}}" } },
+      }, ["name"]),
     },
     async (c, a) => {
       const name = argStr(a, "name").trim().slice(0, 120);

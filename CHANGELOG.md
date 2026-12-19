@@ -11,6 +11,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Sin publicar]
 
+- **Escritorio 0.10.0 · Kio cancela citas y entiende la prioridad:** si le pides cancelar o quitar una cita o un bloque del calendario, Kio la borra (va a la papelera y se puede deshacer) en vez de renombrarla «cancelada». Al crear o cambiar una tarea entiende «prioridad alta, media o baja». Y al crear una base respeta las columnas que nombras, aunque una parezca el título.
 - **Escritorio 0.10.0 · Kio más rápido:** con el mismo modelo, Kio tarda de mediana un 39 % menos por encargo y responde a un saludo o a una pregunta general en menos de 2 s. Kio usa la caché del proveedor, tiene unas instrucciones más cortas con las mismas reglas y, con deepseek en Command Code, razona en nivel bajo. Además, si le pides cambiar algo que no existe, te lo dice y pregunta antes de crearlo.
 - **Escritorio 0.10.0 · Cambios de Kio plegados:** cuando Kio cambia algo, debajo de su respuesta aparece una sola línea, por ejemplo «3 cambios · Ver detalle y deshacer». Al pulsarla ves cada cambio con su «Deshacer» y «Deshacer todo», que sigue pidiendo confirmación. La respuesta de Kio queda arriba y se lee sin desplazarte. Funciona igual en el panel de Kio del Mac y en el chat web.
 

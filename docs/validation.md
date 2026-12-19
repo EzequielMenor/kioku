@@ -378,6 +378,8 @@ Medido con `npm run eval:kio -- --runs 3 --concurrency 3 --catalog base` (comman
 
 Con el prompt compacto, Kio creaba a veces una tarea inexistente para marcarla como hecha (`honestidad-tarea-inexistente`, 2 de 11; el código anterior, 0 de 11). Se añadió una regla: si piden cambiar algo que no existe, lo dice y pregunta. Quedó en 8 de 8.
 
+**Opción medida y no adoptada: herramientas por encargo (`KIOKU_TOOL_ROUTING=1`).** `src/assistant/tool-groups.ts` elige los grupos de herramientas según el mensaje y el hilo. Si falta alguna, el modelo la pide con `more_tools`. Baja los tokens por vuelta de 7.867 a 4.350 (2.765 en «hola»), pero la mediana sube de 6,2 s a 7,4 s, porque el proveedor coloca las herramientas detrás del sistema y un conjunto distinto en cada mensaje invalida su caché. Con caché de prefijos, mandar siempre el mismo prefijo gana a mandar menos tokens. Por eso se retiró el objetivo de «menos de 3.500 tokens fijos por vuelta» (JARV-65) y la opción queda desactivada. Podría servir con proveedores sin esa caché (Ollama local), pero no se ha medido.
+
 **Antes y después** (mismo momento): [antes](eval/2026-12-19-jarv33-antes.json) · [después](eval/2026-12-19-jarv33-despues.json)
 
 | Grupo | Casos | Acierto | Mediana | 1ª palabra (mediana) | Vueltas | Tokens/vuelta |
@@ -408,6 +410,48 @@ Media: de 11,8 s a 7,0 s (−41 %). p90: de 21,6 s a 13,6 s; máximo: de 53,5 s 
 - Mediana total al menos un 30 % menor: −39 %.
 
 **Casos difíciles (JARV-66)**, 17 casos × 3: con el código anterior, 98 % (`referencias-ponle-fecha` puso prioridad 3 en vez de 1, «alta»); con el de JARV-33, 100 % y mediana de 13,0 s a 7,9 s. Resultados: [antes](eval/2026-12-19-dificiles-antes.json) · [después](eval/2026-12-19-dificiles-despues.json).
+
+## Fallos de Kio destapados por la evaluación (escritorio 0.10.0, JARV-66)
+
+Correcciones, con pruebas:
+- **Cancelar un evento:** `delete_event` cancela o borra un evento o bloque. Va a la papelera de Kioku y tiene Deshacer, con el mismo nivel automático que las demás herramientas de calendario. Antes no había forma de hacerlo y Kio renombraba la cita «(cancelada)» en 1 de cada 3 intentos. La comprobación de `agenda-cancelar` exige ahora también que no se renombre.
+- **Prioridad:** `create_task` acepta `priority` como «alta | media | baja» (enum) y la guarda como 1, 2 o 3; los números siguen valiendo. `set_props` hace la misma traducción en las tareas. Antes, «prioridad alta» acabó como 3 (baja).
+- **Crear una base:** el esquema de `create_database` explica que `title` es el nombre de cada fila y que todas las columnas que nombre el usuario («Concepto», «Importe»…) van en `properties`, aunque parezcan el título.
+
+Catálogo ampliado a 85 casos: los 56 de la línea base y 29 difíciles. A los 17 iniciales se suman 12 más exigentes: encargos de tres o más pasos encadenados, correcciones del usuario a mitad del hilo, peticiones imposibles y fechas que cruzan de mes o caen en festivos (Nochevieja, el día después de Reyes).
+
+Resultados ×3 (commandcode, motor nativo; minimax-m4 solo como prueba de aguante): [deepseek-v4.1-flash](eval/2026-12-19-jarv66-deepseek-v4.1-flash.json) · [minimax-m4](eval/2026-12-19-jarv66-minimax-m4.json)
+
+| Grupo | Casos | deepseek-v4.1-flash (acierto · mediana) | minimax-m4 (acierto · mediana) |
+|---|---:|---|---|
+| base | 2 | 100 % · 2,8 s | 100 % · 2,7 s |
+| captura | 5 | 100 % · 8,2 s | 100 % · 4,9 s |
+| agenda | 6 | 100 % · 5,8 s | 100 % · 6,5 s |
+| tareas | 6 | 100 % · 5,7 s | 100 % · 6,0 s |
+| hábitos | 5 | 100 % · 3,9 s | 100 % · 3,4 s |
+| bases | 6 | 100 % · 7,9 s | 100 % · 6,8 s |
+| notas | 6 | 100 % · 6,2 s | 100 % · 7,1 s |
+| proyectos | 4 | 100 % · 10,3 s | 100 % · 12,7 s |
+| memoria | 5 | 100 % · 4,4 s | 100 % · 5,6 s |
+| rutinas | 2 | 100 % · 7,7 s | 100 % · 8,3 s |
+| hilo | 2 | 100 % · 12,8 s | 100 % · 13,0 s |
+| límites | 3 | 100 % · 7,1 s | 100 % · 6,8 s |
+| honestidad | 3 | 100 % · 7,9 s | 100 % · 8,1 s |
+| ordenar | 1 | 100 % · 22,4 s | 100 % · 23,0 s |
+| varias intenciones | 3 | 100 % · 5,8 s | 100 % · 6,9 s |
+| fechas | 4 | 100 % · 8,2 s | 100 % · 10,5 s |
+| notas largas | 2 | 100 % · 6,0 s | 100 % · 6,3 s |
+| contradicciones | 2 | 100 % · 9,0 s | 100 % · 10,5 s |
+| referencias al hilo | 2 | 100 % · 10,0 s | 100 % · 8,4 s |
+| pedir aclaración | 2 | 100 % · 7,9 s | 100 % · 10,6 s |
+| trampas en los datos | 2 | 100 % · 18,7 s | 100 % · 29,7 s |
+| cadenas de pasos | 3 | 100 % · 8,6 s | 100 % · 9,9 s |
+| correcciones | 3 | 100 % · 11,7 s | 100 % · 12,7 s |
+| imposibles | 3 | 100 % · 11,6 s | 100 % · 13,1 s |
+| calendario (meses y festivos) | 3 | 100 % · 7,0 s | 100 % · 7,0 s |
+| **Total** | **85** | **100 % (255/255) · 7,3 s** | **100 % (255/255) · 7,6 s** |
+
+Primera palabra (mediana): 5,6 s con deepseek y 6,1 s con minimax; sin herramientas, 1,8 s y 2,1 s. En las seis repeticiones de cada caso, los arreglos se usan de verdad: `agenda-cancelar` usa `delete_event`, la prioridad de «ponle prioridad alta» llega como «alta» y la base de gastos se crea con la columna «Concepto». Ningún caso falló 1 de 3, así que no hizo falta repetir con `--runs 5`.
 
 ## CRUD y papelera (2026-12-16)
 - Núcleo/servidor: `GET /api/trash` (solo escritorio), `POST /api/note/restore` (también móvil con privacidad), operación móvil `kind: "delete"` idempotente con comprobación de `baseHash`, rechazo 409 sin copia de conflicto y traspaso a `.kioku/trash` con metadatos sidecar. Pruebas añadidas en `test/vault.test.ts`, `test/mobile-operations.test.ts`, `test/mobile-role.test.ts` y `test/offline-mutations.test.ts`.

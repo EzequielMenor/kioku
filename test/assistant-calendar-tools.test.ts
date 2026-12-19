@@ -127,3 +127,32 @@ test("update_event y complete_event respetan exclusiones y privacidad móvil sin
   const done = await tools.call(s, "complete_event", { path: item.path, hash: out.hash });
   assert.ok(!done.isError, done.text);
 });
+
+test("delete_event cancela un evento o bloque: a la papelera, con Deshacer, misma política que las demás herramientas de calendario", async (t) => {
+  const { j, call, undo, tools, s } = await setup(t);
+  const item = await j.calendar.create({ ...activity, id: "cita-0006" });
+  const note = await j.createNote({ title: "Nota" });
+  const before = await j.readNote(item.path);
+  for (const [args, expected] of [
+    [{ path: item.path, hash: "0".repeat(64) }, /cambió/],
+    [{ path: item.path }, /hash/i],
+    [{ path: note.path, hash: note.hash }, /calendario/i],
+  ] as const) {
+    const bad = await call("delete_event", args);
+    assert.equal(bad.isError, true, bad.text);
+    assert.match(bad.text, expected);
+  }
+  assert.equal(s.touched.size, 0);
+  assert.deepEqual(await undo.list(), []);
+  const r = await call("delete_event", { path: item.path, hash: item.hash });
+  assert.ok(r.undoId, r.text);
+  assert.equal(tools.specs().find((x) => x.name === "delete_event")?.level, "auto");
+  assert.deepEqual(j.calendar.range(day, day).items, [], "ya no está en la agenda");
+  assert.ok((await j.listTrash()).some((x) => x.path === item.path), "está en la papelera");
+  assert.equal(JSON.parse(r.text).deleted, item.path);
+  const [rec] = await undo.list();
+  assert.match(rec.summary, /Cancelar el evento «Reunión»/);
+  await undo.undo(r.undoId!);
+  assert.equal((await j.readNote(item.path)).text, before.text, "Deshacer la devuelve igual");
+  assert.equal(j.calendar.range(day, day).items.length, 1);
+});

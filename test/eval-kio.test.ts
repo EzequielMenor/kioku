@@ -91,6 +91,11 @@ test("casos difíciles: unos 15, de todos los tipos pedidos, con ids únicos en 
   assert.equal(D.nextWeek(4), "2026-12-24");
   assert.equal(D.nextMonthDay(5), "2027-01-05");
   assert.equal(D.nextMonthDay(25), "2026-12-25");
+  assert.equal(D.nextDate(12, 31), "2026-12-31");
+  assert.equal(D.nextDate(1, 7), "2027-01-07");
+  assert.equal(D.nextDate(12, 19), "2027-12-19", "hoy ya no cuenta");
+  for (const g of ["cadenas", "correcciones", "imposibles", "calendario"]) assert.ok(hard.some((c) => c.group === g), `falta ${g}`);
+  assert.ok(hard.length >= 27, `solo ${hard.length}`);
 });
 
 test("el catálogo tiene unos 50 encargos de todos los grupos, con el de «hoy he hecho ejercicio»", () => {

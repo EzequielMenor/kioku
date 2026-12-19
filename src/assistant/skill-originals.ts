@@ -20,7 +20,7 @@ export const BUILTIN_SKILLS: SkillDoc[] = [
     id: "agenda",
     name: "Agenda",
     when: "Resolver solapes, completar bloques o consultar la semana; una cita nueva o un cambio simple van directos.",
-    tools: ["list_events", "create_event", "update_event", "complete_event", "create_task", "list_tasks", "today"],
+    tools: ["list_events", "create_event", "update_event", "complete_event", "delete_event", "create_task", "list_tasks", "today"],
     body: `# Agenda
 
 ## Antes de escribir
@@ -42,6 +42,9 @@ export const BUILTIN_SKILLS: SkillDoc[] = [
 ## Completar
 - complete_event marca como hecho un bloque de trabajo (kind "block"), con path y hash. Un evento normal no se completa.
 - Completar un bloque no completa ni cambia su tarea.
+
+## Cancelar o borrar
+- «Cancela», «quita» o «borra» una cita o un bloque: list_events y delete_event con path y hash. Va a la papelera y se puede deshacer. No la renombres a «cancelada».
 
 ## Consultar
 - «Qué tengo esta semana»: list_events desde hoy hasta dentro de 7 días. Responde agrupado por días y no escribas nada. Añade tareas vencidas o abiertas solo con list_tasks si pregunta por lo que tiene pendiente.

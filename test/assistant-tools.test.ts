@@ -433,3 +433,45 @@ test("herramientas: related_notes sugiere notas afines sin enlazar y respeta las
     j.close();
   } finally { cleanup(); }
 });
+
+test("prioridad: create_task y set_props aceptan «alta | media | baja» y la guardan como 1, 2 o 3; los números siguen valiendo", async () => {
+  const { j, call, tools, cleanup } = await setup();
+  try {
+    const spec = tools.specs().find((x) => x.name === "create_task")!;
+    const prio = (spec.inputSchema as { properties: Record<string, { enum?: string[]; description?: string }> }).properties.priority;
+    assert.deepEqual(prio.enum, ["alta", "media", "baja"]);
+    for (const [given, saved] of [["alta", 1], ["Media", 2], ["baja", 3], [1, 1], ["3", 3]] as const) {
+      const r = await call("create_task", { title: `Tarea ${given}`, priority: given });
+      assert.ok(!r.isError, r.text);
+      assert.equal(j.index.getNote(r.json.path)!.fm.priority, saved, String(given));
+    }
+    const bad = await call("create_task", { title: "Rara", priority: "altísima" });
+    assert.equal(bad.isError, true);
+    assert.match(bad.text, /alta, media o baja/);
+    const t = (await call("create_task", { title: "Cambiar" })).json.path;
+    assert.ok(!(await call("set_props", { path: t, props: { priority: "alta" } })).isError);
+    assert.equal(j.index.getNote(t)!.fm.priority, 1);
+    assert.ok(!(await call("set_props", { path: t, props: { priority: 2 } })).isError);
+    assert.equal(j.index.getNote(t)!.fm.priority, 2);
+    assert.match(tools.specs().find((x) => x.name === "set_props")!.description, /priority.*alta, media o baja/);
+    j.close();
+  } finally { cleanup(); }
+});
+
+test("create_database: el esquema distingue el título de cada fila de las columnas que pide el usuario", async () => {
+  const { j, tools, call, cleanup } = await setup();
+  try {
+    const spec = tools.specs().find((x) => x.name === "create_database")!;
+    const props = (spec.inputSchema as { properties: Record<string, { description?: string; items?: { description?: string } }> }).properties;
+    assert.match(spec.description, /title.*nombre de cada fila/i);
+    assert.match(props.properties.description ?? "", /columnas que nombre el usuario.*aunque parezca el título/i);
+    assert.match(props.columns.description ?? "", /"title"/);
+    assert.match(props.rows.items?.description ?? "", /title: el nombre de la fila/);
+    // Lo que pide el usuario («concepto, importe y categoría») queda como columnas reales, además del título.
+    const r = await call("create_database", { name: "Gastos", properties: { Concepto: { type: "text" }, Importe: { type: "number" } }, columns: ["title", "Concepto", "Importe"] });
+    assert.ok(!r.isError, r.text);
+    const fm = j.index.getNote(r.json.path)!.fm as { properties: Record<string, unknown> };
+    assert.deepEqual(Object.keys(fm.properties), ["Concepto", "Importe"]);
+    j.close();
+  } finally { cleanup(); }
+});
