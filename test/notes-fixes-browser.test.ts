@@ -122,7 +122,7 @@ test("navegador · notas: Sin título-2 se nombra sola, collision usa -2, Escape
 
     // Escape cierra el modal «Renombrar o mover».
     await t.p.ev(`location.hash = "#/nota/" + ${JSON.stringify("Notas/Duplicada-2.md".split("/").map(encodeURIComponent).join("/"))}`);
-    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-reading")`), "nota Duplicada-2 abierta");
+    await until(() => t.p.ev<boolean>(`decodeURIComponent(location.hash).endsWith("/nota/Notas/Duplicada-2.md") && !!document.querySelector(".note-edit")`), "nota Duplicada-2 abierta");
     await until(() => t.p.ev<boolean>(`!!document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]')`), "opciones de la nota");
     await t.p.ev(`document.querySelector('.note-head button.row-more[aria-label="Opciones de la nota"]').click()`);
     await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".pop-list button")].some((b) => b.textContent.includes("Renombrar o mover"))`), "menú Duplicada-2");

@@ -9,6 +9,7 @@ import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, plac
 import { tags as t } from "@lezer/highlight";
 import type { SyntaxNode } from "@lezer/common";
 import { api } from "./api.ts";
+import { clampCursor, type Cursor } from "./note-session.ts";
 
 const FM_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 
@@ -327,6 +328,10 @@ export interface EditorHandle {
   getBody(): string;
   setBody(body: string): void;
   focus(): void;
+  /** Selección actual (posiciones en el cuerpo). */
+  getCursor(): Cursor;
+  /** Vuelve a un punto (ajustado si el texto es más corto), lo enseña y pone el foco. */
+  setCursor(c: Cursor): void;
   destroy(): void;
   format(kind: FormatKind): void;
   undo(): void;
@@ -402,6 +407,12 @@ export function createEditor(
       annotations: diskUpdate.of(true),
     }),
     focus: () => view.focus(),
+    getCursor: () => ({ anchor: view.state.selection.main.anchor, head: view.state.selection.main.head }),
+    setCursor: (c) => {
+      const { anchor, head } = clampCursor(c, view.state.doc.length);
+      view.dispatch({ selection: { anchor, head }, scrollIntoView: true });
+      view.focus();
+    },
     destroy: () => view.destroy(),
     format: (kind) => {
       formatCommand(kind)(view);

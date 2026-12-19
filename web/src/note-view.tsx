@@ -14,6 +14,7 @@ import { loadMutations, persistDraft, readDraft, submitMutation, deleteNote as d
 import { trashNote, type TrashGuard, type TrashSay } from "./trash.ts";
 import type { StoredMutation } from "./offline/store.ts";
 import { backFallback, navBack, navPrevious, navRename, navReplace, routeLabel } from "./nav-history.ts";
+import { editingCursor, forgetEditing, moveEditing, rememberEditing } from "./note-session.ts";
 import { isKioJournal, isUntitledPath, titleFromBody, needsTitleHeading } from "./notes-model.ts";
 import { sendToKio } from "./assistant.tsx";
 import { MOD } from "./keys.ts";
@@ -59,7 +60,7 @@ async function renameUntitled(path: string, title: string, hash: string): Promis
     const candidate = attempt === 1 ? title : `${title}-${attempt}`;
     try {
       const res = await api<{ path?: string }>("POST", "/api/note/rename", { path, title: candidate, fileName: cleanSlugName(candidate), hash });
-      if (res?.path && res.path !== path) navRename(`/nota/${path}`, `/nota/${res.path}`);
+      if (res?.path && res.path !== path) { navRename(`/nota/${path}`, `/nota/${res.path}`); moveEditing(path, res.path); }
       return true;
     } catch (e) {
       if (e instanceof ApiError && (e.code === "exists" || (e.status === 409 && /Ya existe/i.test(e.message)))) continue;
@@ -88,12 +89,14 @@ async function finishUntitledMobile(path: string, body: string, fallbackHash: st
     // Sin red: el borrado se encola detrás de la edición pendiente y se rebasa cuando se sincroniza.
     await deleteOffline(path, fallbackHash);
     navRename(`/nota/${path}`, "/notas");
+    forgetEditing(path);
     return;
   }
   let hash = fallbackHash;
   try { hash = (await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)).hash; } catch { /* sin red: se usa la última conocida */ }
   await deleteOffline(path, hash);
   navRename(`/nota/${path}`, "/notas");
+  forgetEditing(path);
 }
 
 function RenameModal({
@@ -278,7 +281,10 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
   const [info, setInfo] = useState<NoteInfo | null>(null);
   const [reading, setReading] = useState("");
   const [writable, setWritable] = useState(false);
-  const [editing, setEditing] = useState(() => isUntitledPath(path));
+  const [editing, setEditing] = useState(() => isUntitledPath(path) || editingCursor(path) !== null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const dropSessionRef = useRef(false);
   const [clean, setClean] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const panelId = useId();
@@ -322,6 +328,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
       setWritable(canWrite);
       if (!canWrite) {
         setEditing(false);
+        forgetEditing(path);
         setLabel("Solo lectura");
         void api("POST", "/api/note/open", { path }).catch(() => {});
         return;
@@ -333,8 +340,12 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
       setLabel(operations.some(o => o.body.path === path && o.state === "conflict") ? "Conflicto" : draft ? "Pendiente de sincronizar" : "Guardado");
       editor = createEditor(host.current, draftParts.body, { onChange: change, onSave: enqueue, onFollow: target => void followNoteTarget(target, go),
         ...(isUntitledPath(path) ? { placeholder: "Empieza a escribir: la primera línea será el título de la nota" } : {}) });
-      if (isUntitledPath(path)) editor.focus();
       editorRef.current = editor;
+      if (editingRef.current) {
+        const savedCursor = editingCursor(path);
+        if (savedCursor) editor.setCursor(savedCursor);
+        else if (isUntitledPath(path)) editor.focus();
+      }
       const toggleReading = (line: number, checked: boolean) => {
         const cur = splitNote(latest);
         const body = toggleTaskInBody(cur.body, line, checked);
@@ -367,6 +378,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     window.addEventListener("kioku:mutations", onMutations);
     return () => {
       const ed = editor;
+      if (editingRef.current && ed && !deletingRef.current && !dropSessionRef.current) rememberEditing(path, ed.getCursor());
       const autoName = !deletingRef.current && !renamedRef.current && isUntitledPath(path) && !!ed;
       const body = ed?.getBody() ?? "";
       const hashAtLeave = hash;
@@ -380,6 +392,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     if (editing) {
       setReading(editorRef.current?.getBody() ?? reading);
       flush.current?.();
+      forgetEditing(path);
     } else requestAnimationFrame(() => editorRef.current?.focus());
     setEditing(!editing);
   };
@@ -393,6 +406,8 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     setDeleting(true);
     const ok = await trashNote(path, n.title || path, guard, say);
     if (!ok) { deletingRef.current = false; setDeleting(false); return; }
+    dropSessionRef.current = true;
+    forgetEditing(path);
     go("/hoy");
   };
   const handleMobileRename = async (payload: { title?: string; fileName?: string; folder?: string }) => {
@@ -405,7 +420,16 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     const cur = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     const res = await api<{ path: string; title: string; hash: string }>("POST", "/api/note/rename", { path, ...payload, hash: cur.hash });
     renamedRef.current = true;
-    if (res.path !== path) { navReplace(`${n?.type === "project" ? "/proyecto" : "/nota"}/${res.path}`); return; }
+    if (res.path !== path) {
+      if (editingRef.current) {
+        const cursor = editorRef.current?.getCursor();
+        if (cursor) rememberEditing(path, cursor);
+        moveEditing(path, res.path);
+      }
+      dropSessionRef.current = true;
+      navReplace(`${n?.type === "project" ? "/proyecto" : "/nota"}/${res.path}`);
+      return;
+    }
     const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     setInfo(fresh);
   };
@@ -502,7 +526,10 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const [info, setInfo] = useState<NoteInfo | null>(null);
   const [reading, setReading] = useState("");
   const [writable, setWritable] = useState(false);
-  const [editing, setEditing] = useState(() => isUntitledPath(path));
+  const [editing, setEditing] = useState(() => isUntitledPath(path) || editingCursor(path) !== null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const dropSessionRef = useRef(false);
   const [clean, setClean] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const panelId = useId();
@@ -550,6 +577,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     if (editing) {
       setReading(c.editor?.getBody() ?? reading);
       if (c.dirty) void save();
+      forgetEditing(path);
     } else requestAnimationFrame(() => c.editor?.focus());
     setEditing(!editing);
   };
@@ -577,7 +605,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
       await saving;
       if (!t) {
         const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
-        if (!splitNote(d.text).body.trim()) { await api("POST", "/api/note/delete", { path }); navRename(`/nota/${path}`, "/notas"); }
+        if (!splitNote(d.text).body.trim()) { await api("POST", "/api/note/delete", { path }); navRename(`/nota/${path}`, "/notas"); forgetEditing(path); }
         return;
       }
       await renameUntitled(path, t, s.current.hash);
@@ -600,6 +628,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
         setWritable(canWrite);
         if (!canWrite) {
           setEditing(false);
+          forgetEditing(path);
           void api("POST", "/api/note/open", { path }).catch(() => {});
           return;
         }
@@ -611,7 +640,11 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
           onFollow: target => void followNoteTarget(target, go),
         });
         void api("POST", "/api/note/open", { path });
-        if (isUntitledPath(path)) c.editor.focus();
+        if (editingRef.current) {
+          const savedCursor = editingCursor(path);
+          if (savedCursor) c.editor.setCursor(savedCursor);
+          else if (isUntitledPath(path)) c.editor.focus();
+        }
       },
       (e: Error) => { if (!dead) setLoadErr(e.message); },
     );
@@ -619,6 +652,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
       dead = true;
       const ed = c.editor;
       const body = ed?.getBody() ?? "";
+      if (editingRef.current && ed && !dropSessionRef.current) rememberEditing(path, ed.getCursor());
       // Si se sale mientras se guarda, lo escrito después de empezar ese guardado se envía al terminar.
       const finish = async () => {
         if (!c.savePromise) { if (c.dirty) await save(); return; }
@@ -669,6 +703,12 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     s.current.dirty = false;
     handledRef.current = true;
     if (res.path !== path) {
+      if (editingRef.current) {
+        const cursor = s.current.editor?.getCursor();
+        if (cursor) rememberEditing(path, cursor);
+        moveEditing(path, res.path);
+      }
+      dropSessionRef.current = true;
       navReplace(`${info?.note?.type === "project" ? "/proyecto" : "/nota"}/${res.path}`);
       return;
     }
@@ -701,6 +741,8 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     if (!writable) return;
     const ok = await trashNote(path, info?.note?.title ?? path, guard, say);
     if (!ok) return;
+    dropSessionRef.current = true;
+    forgetEditing(path);
     handledRef.current = true;
     s.current.dirty = false;
     clearTimeout(s.current.timer);

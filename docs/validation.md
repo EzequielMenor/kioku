@@ -420,6 +420,12 @@ Media: de 11,8 s a 7,0 s (−41 %). p90: de 21,6 s a 13,6 s; máximo: de 53,5 s 
 
 Pruebas: `test/nav-history.test.ts` (5). En el navegador, con una bóveda temporal y un proyecto largo: proyecto → scroll hasta el enlace → nota → «‹ Kioku» devuelve al proyecto con el enlace en la misma posición (y = 747). También vuelve con ⌘[. Al renombrar la nota, la dirección pasa a la nueva, «Atrás» vuelve al proyecto y «Adelante» abre la nota renombrada. A ancho estrecho funciona igual.
 
+## Seguir en edición al volver a una nota (escritorio 0.10.0, JARV-3)
+
+`web/src/note-session.ts` guarda por pestaña (`sessionStorage`) qué nota se estaba editando y en qué punto del cuerpo (`anchor`/`head`), con un máximo de 20 entradas. Al montar una nota, si hay una sesión recordada para su ruta, arranca en edición y el editor (`getCursor`/`setCursor` en `web/src/editor.ts`) recupera la selección y el foco; si el texto cambió fuera y es más corto, el cursor se ajusta hasta el final. Al salir de una nota en edición se recuerda; al pasar a lectura o mandarla a la papelera se olvida; al renombrarla o nombrar una «Sin título» la sesión sigue a la nueva ruta. Una nota distinta sin sesión propia se abre en lectura.
+- **Escritorio y móvil:** `DesktopNoteView` y `MobileNoteView` en `web/src/note-view.tsx` aplican el mismo criterio, incluido el móvil con su borrador y cola offline.
+- **Pruebas:** `test/note-session.test.ts` (recuerdo, olvido, renombrado, límite y cursor ajustado) y `test/note-session-browser.test.ts` en Chromium real con una bóveda temporal: escritura → otra sección → volver con atrás o «‹ Notas»/desde Notas → sigue en edición en la misma nota, continúa escribiendo en el cursor restaurado y guarda en disco; otra nota se abre en lectura y pasar a lectura olvida la sesión. En móvil, el mismo recorrido con el rol móvil a 390 px.
+
 ## Diario de Kio aparte (escritorio 0.10.0, JARV-6)
 
 Criterio común: una nota en `Kio/Diario/` es el registro de lo que Kio cambió, no una nota del usuario. Sigue siendo una nota normal (tipo `note`, no `journal`, que es el diario del propio usuario), así que no se rompen las notas que ya existen.
