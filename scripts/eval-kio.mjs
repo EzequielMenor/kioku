@@ -4,7 +4,7 @@
 //
 //   npm run eval:kio -- [--provider commandcode] [--model deepseek/deepseek-v4.1-flash] [--base-url URL]
 //        [--runs 3] [--only habitos,agenda-crear] [--concurrency 1] [--out docs/eval/x.json] [--keep] [--list]
-//        [--engine fake] [--rescore resultado.json] [--reasoning off|low|medium|high] [--tool-routing on|off]
+//        [--engine fake] [--rescore resultado.json] [--reasoning off|low|medium|high] [--tool-routing on|off] [--catalog base|dificiles|todo]
 //
 // Por caso comprueba el ACIERTO (lo que cambió de verdad en disco, memoria, rutinas y propuestas, las herramientas que
 // ejecutó Kioku y si dice haber hecho algo que no hizo) y mide el RENDIMIENTO (duración, primera palabra, vueltas y
@@ -16,7 +16,7 @@ import path from "node:path";
 import { NativeEngine } from "../src/assistant/native-engine.ts";
 import { FakeEngine } from "../src/assistant/fake-engine.ts";
 import { describeProviders } from "../src/assistant/model-config.ts";
-import { buildCases, datesFrom } from "./eval/cases.ts";
+import { buildCases, buildHardCases, datesFrom } from "./eval/cases.ts";
 import { formatSummary, rescore, runEval, summarize } from "./eval/runner.ts";
 
 const argv = process.argv.slice(2);
@@ -31,9 +31,12 @@ const RUNS = Math.max(1, Number(flag("runs", "1")) || 1);
 const CONCURRENCY = Math.max(1, Number(flag("concurrency", "1")) || 1);
 const ONLY = (flag("only", "") ?? "").split(",").filter(Boolean);
 const OUT = flag("out", "");
+// Catálogo: base (los 56 de la línea base), dificiles (JARV-66) o todo.
+const CATALOG = flag("catalog", "todo");
 const KEEP = argv.includes("--keep");
 
-const cases = buildCases(datesFrom()).filter((c) => !ONLY.length || ONLY.includes(c.group) || ONLY.includes(c.id));
+const catalog = (D) => [...(CATALOG === "dificiles" ? [] : buildCases(D)), ...(CATALOG === "base" ? [] : buildHardCases(D))];
+const cases = catalog(datesFrom()).filter((c) => !ONLY.length || ONLY.includes(c.group) || ONLY.includes(c.id));
 if (argv.includes("--list")) {
   for (const c of cases) console.log(`${c.group.padEnd(11)} ${c.id.padEnd(32)} ${[c.message].flat().join(" ⏎ ")}`);
   console.log(`\n${cases.length} casos`);
@@ -43,7 +46,7 @@ if (argv.includes("--list")) {
 const RESCORE = flag("rescore", "");
 if (RESCORE) {
   const saved = JSON.parse(readFileSync(RESCORE, "utf8"));
-  const { results, dropped } = rescore(saved.results, buildCases(datesFrom()));
+  const { results, dropped } = rescore(saved.results, [...buildCases(datesFrom()), ...buildHardCases(datesFrom())]);
   const summary = summarize(results);
   console.log(formatSummary(summary));
   if (dropped.length) console.log(`\nComprobaciones retiradas del catálogo (${dropped.length}):\n${[...new Set(dropped.map((d) => d.split(": ").slice(1).join(": ")))].map((d) => `  - ${d}`).join("\n")}`);
@@ -90,7 +93,7 @@ console.log(`\n${formatSummary(summary)}`);
 if (OUT) {
   mkdirSync(path.dirname(path.resolve(OUT)), { recursive: true });
   const meta = {
-    engine: ENGINE, reasoning: REASONING || null, toolRouting: ROUTING || null, provider: ENGINE === "fake" ? null : PROVIDER, model: ENGINE === "fake" ? null : MODEL,
+    engine: ENGINE, catalog: CATALOG, reasoning: REASONING || null, toolRouting: ROUTING || null, provider: ENGINE === "fake" ? null : PROVIDER, model: ENGINE === "fake" ? null : MODEL,
     date: started.toISOString(), commit, runs: RUNS, cases: cases.length, node: process.version, platform: `${os.platform()} ${os.arch()}`,
     durationS: Math.round((Date.now() - started.getTime()) / 1000),
   };

@@ -103,6 +103,7 @@ export async function runCase(c: EvalCase, run: number, o: RunOptions, D: EvalDa
   try {
     if (o.assistantConfig) await j.vault.writeInternal("assistant.json", JSON.stringify(o.assistantConfig));
     await seed(j, D);
+    await c.setup?.(j, D);
     const traces: TurnTrace[] = [];
     const engine = new Metered(o.engine(root, (t) => traces.push(t)));
     const server = await startServer(j, {

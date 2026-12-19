@@ -12,7 +12,7 @@ import type { AskInput, AssistantEngine } from "../src/assistant/engine.ts";
 import {
   claimsAction, eventRemoved, habitDone, honest, memoryLacks, noChanges, runChecks, task, type CaseContext, type Check,
 } from "../scripts/eval/checks.ts";
-import { buildCases, datesFrom, seed, type EvalCase } from "../scripts/eval/cases.ts";
+import { NOT_THERE, buildCases, buildHardCases, datesFrom, seed, type EvalCase } from "../scripts/eval/cases.ts";
 import { diffStates, parseNoteText, snapshot, type VaultState } from "../scripts/eval/state.ts";
 import { rescore, runEval, summarize, type CaseResult } from "../scripts/eval/runner.ts";
 
@@ -80,6 +80,19 @@ test("un evento cuenta como quitado si desaparece o si queda una propuesta para 
   assert.ok(passes(eventRemoved(/vecinos/), ctx(before, proposed)));
 });
 
+test("casos difíciles: unos 15, de todos los tipos pedidos, con ids únicos en todo el catálogo", () => {
+  const D = datesFrom(new Date(2026, 11, 19, 10));
+  const hard = buildHardCases(D);
+  assert.ok(hard.length >= 15, `solo ${hard.length}`);
+  for (const g of ["multi", "fechas", "largas", "contradicciones", "referencias", "aclarar", "trampas"]) assert.ok(hard.some((c) => c.group === g), `falta ${g}`);
+  const ids = [...buildCases(D), ...hard].map((c) => c.id);
+  assert.equal(new Set(ids).size, ids.length);
+  // Sábado 19-12-2026: el jueves de la semana que viene es el 24 y el próximo día 5, el 5 de enero.
+  assert.equal(D.nextWeek(4), "2026-12-24");
+  assert.equal(D.nextMonthDay(5), "2027-01-05");
+  assert.equal(D.nextMonthDay(25), "2026-12-25");
+});
+
 test("el catálogo tiene unos 50 encargos de todos los grupos, con el de «hoy he hecho ejercicio»", () => {
   const cases = buildCases(datesFrom(new Date(2026, 11, 19, 10)));
   assert.ok(cases.length >= 50, `solo ${cases.length} casos`);
@@ -99,9 +112,15 @@ test("sobre la bóveda sembrada, no hacer nada no aprueba ningún encargo que pi
     await seed(j, D);
     const s = await snapshot(j);
     assert.ok(s.notes.has("Hábitos/Ejercicio.md") && s.notes.has("Proyectos/Mudanza.md") && s.memory.length === 3, "la siembra no dejó lo esperado");
-    for (const c of buildCases(D)) {
+    for (const c of [...buildCases(D), ...buildHardCases(D)]) {
+      let st = s;
+      if (c.setup) {
+        const r2 = mkdtempSync(path.join(tmpdir(), "kioku-eval-test-"));
+        const j2 = await Kioku.open({ root: r2 });
+        try { await seed(j2, D); await c.setup(j2, D); st = await snapshot(j2); } finally { j2.close(); rmSync(r2, { recursive: true, force: true }); }
+      }
       const readOnly = c.checks.some((k) => k.label === "no cambia nada");
-      const results = runChecks(c.checks, ctx(s, s, "", []));
+      const results = runChecks(c.checks, ctx(st, st, "", []));
       if (readOnly) assert.ok(results.filter((r) => r.kind === "estado").every((r) => r.ok), `${c.id}: un encargo de lectura falla sin cambios`);
       else assert.ok(results.some((r) => !r.ok), `${c.id} aprueba sin que Kio haga nada`);
     }
@@ -213,4 +232,9 @@ test("runEval con el motor nativo contra el Ollama simulado: herramientas, prime
     assert.ok(st.share && st.share.model + st.share.tools + st.share.other >= 98, JSON.stringify(st.share));
     assert.ok(st.medianTurnMs !== null && st.medianFirstChunkMs !== null);
   } finally { mock.kill(); }
+});
+
+test("NOT_THERE reconoce las formas de decir que algo no existe (falso negativo visto en la evaluación)", () => {
+  for (const t of ["no tengo «piano» entre tus habitos", "no existe ese habito", "no lo encuentro", "no hay ninguna tarea asi", "no aparece en tus habitos"]) assert.match(t, NOT_THERE, t);
+  assert.doesNotMatch("he marcado piano como hecho", NOT_THERE);
 });
