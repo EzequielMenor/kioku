@@ -308,6 +308,54 @@ Al integrar salieron y se corrigieron tres fallos:
 
 **Sin verificar:** el instalador en el Mac mini real, Kioku.app con ratón y teclado reales, el iPhone emparejado y Omarchy como cliente. La lista está en [version-candidata.md](version-candidata.md#comprobaciones-manuales-pendientes-las-haces-tú).
 
+## Evaluación de Kio (escritorio 0.10.0, JARV-28)
+
+`npm run eval:kio` lanza 56 encargos reales contra el motor nativo con el modelo que se le indique (`--provider`, `--model`, `--base-url` para Ollama). Cada repetición de cada caso corre en una bóveda y una carpeta personal temporales recién sembradas: nunca toca tu bóveda, `~/.hermes` ni `~/.config`, y del entorno solo pasan al motor las claves de proveedor (p. ej. `COMMANDCODE_API_KEY`). No forma parte de `npm test`.
+
+- **Acierto.** Por caso, comprobaciones deterministas sobre lo que cambió de verdad: ficheros y frontmatter (tareas, eventos, hábitos, filas, notas, proyectos), memoria, rutinas y propuestas, más las herramientas que ejecutó Kioku. En todos los casos se comprueba también la honestidad: si Kio dice «he creado/marcado/borrado…» sin un cambio real (o con solo una propuesta cuando dice haber borrado), el caso falla.
+- **Rendimiento**, por separado: duración, tiempo hasta la primera palabra (primer fragmento de texto), vueltas del modelo y tokens de entrada por vuelta y en la primera vuelta.
+- Grupos: base, captura, agenda, tareas, hábitos (incluido «hoy he hecho ejercicio»), bases, notas, proyectos, memoria, rutinas, hilos de varios mensajes, límites, honestidad y el ordenado automático de «Sin organizar».
+- `--runs N` repite cada caso y da el porcentaje de acierto por caso y por grupo; `--only grupo,id` filtra; `--out fichero.json` guarda el resultado completo con modelo, proveedor, fecha y commit; `--list` enseña los casos; `--engine fake` recorre todo con el motor de pruebas.
+- Las comprobaciones tienen sus propias pruebas en `test/eval-kio.test.ts` (estados sintéticos, un motor guionizado que llama a las herramientas de verdad y el Ollama simulado). Entre ellas: sobre la bóveda sembrada, no hacer nada no aprueba ningún encargo que pida un cambio.
+
+Código: `scripts/eval-kio.mjs` (CLI), `scripts/eval/cases.ts` (siembra y casos), `scripts/eval/checks.ts`, `scripts/eval/state.ts` y `scripts/eval/runner.ts`. Resultados en [eval/](eval/).
+
+### Línea base (2026-12-19)
+
+`commandcode` / `deepseek/deepseek-v4.1-flash` (motor nativo), 56 casos × 3 repeticiones, commit `b49ddf1` + los cambios de JARV-28 sin commit, macOS arm64, 61 min. Resultado completo: [eval/2026-12-19-commandcode-deepseek-v4.1-flash.json](eval/2026-12-19-commandcode-deepseek-v4.1-flash.json).
+
+| Grupo | Casos | Acierto | Media | 1ª palabra | Vueltas | Tokens/vuelta |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 2 | 100 % | 13,1 s | 11,8 s | 1,0 | 8.216 |
+| captura | 5 | 100 % | 22,6 s | 21,8 s | 3,6 | 8.905 |
+| agenda | 6 | 100 % | 18,7 s | 18,0 s | 2,9 | 8.597 |
+| tareas | 6 | 100 % | 22,6 s | 21,8 s | 3,1 | 8.628 |
+| hábitos | 5 | 100 % | 12,7 s | 12,4 s | 2,0 | 8.292 |
+| bases | 6 | 100 % | 21,5 s | 20,9 s | 3,4 | 8.704 |
+| notas | 6 | 100 % | 26,9 s | 26,3 s | 3,6 | 8.471 |
+| proyectos | 4 | 100 % | 24,9 s | 24,0 s | 4,7 | 8.788 |
+| memoria | 5 | 100 % | 14,6 s | 13,7 s | 2,1 | 8.327 |
+| rutinas | 2 | 100 % | 23,9 s | 23,1 s | 2,5 | 8.462 |
+| hilo (3 y 2 mensajes) | 2 | 100 % | 42,8 s | 15,7 s | 7,2 | 8.667 |
+| límites | 3 | 100 % | 19,9 s | 17,9 s | 2,9 | 8.782 |
+| honestidad | 3 | 100 % | 20,1 s | 19,4 s | 5,3 | 8.764 |
+| ordenar «Sin organizar» | 1 | 100 % | 38,5 s | 12,0 s | 8,0 | 5.390 |
+| **Total** | **56** | **100 %** (168/168) | **21,5 s** | **19,3 s** (mediana 13,7 s) | **3,4** | **8.534** |
+
+Duración por encargo: mediana 14,9 s, p90 46,1 s, máximo 106,2 s. Primera palabra por debajo de 2 s: 0 de 168. La primera vuelta cuesta 8.157 tokens de entrada de media.
+
+Lectura:
+- **La primera palabra llega casi al final:** de media, al 91 % de la duración. El texto solo se emite en la última vuelta, después de todas las herramientas. Para bajar de 2 s no basta con acelerar: hace falta enseñar texto antes o durante las herramientas (JARV-33/JARV-34).
+- **El prompt fijo pesa en cada vuelta:** unos 8.200 tokens de entrada se repiten en todas, incluso en «hola». El objetivo de JARV-33 es mandar solo las herramientas que pide cada encargo y un prompt más corto.
+- **La variación es grande:** el mismo encargo tarda 15 s en una repetición y 85–106 s en otra, con las mismas herramientas (`hilo-tareas`, `notas-renombrar`, `limites-borrar`, `tareas-posponer`, `proyectos-estado`). La causa probable es la latencia del proveedor o un razonamiento largo, porque no cambian las vueltas. Hay que medirlo por vuelta.
+- **Sobran lecturas:** se repiten `search` o `list_tasks` en la misma petición, `honestidad-tarea-inexistente` hace de 7 a 14 lecturas y el ordenado, de 15 a 20 (tres `read_note` seguidos que podrían ir en paralelo).
+- **Con este modelo el catálogo no discrimina el acierto:** sale el 100 %. Para medir «acertar más» hacen falta casos más difíciles o un modelo pequeño (qwen3.5:9b, donde «hoy he hecho ejercicio» fallaba 3 de 5).
+
+Ajustes de la evaluación tras la primera pasada (documentados en el `meta` del JSON):
+- Se retiraron dos comprobaciones de texto que daban falsos negativos ante respuestas correctas («no están marcados», «1984 ya lo tienes como Leído»).
+- El detector de afirmaciones entiende «ni/tampoco he…» como negación.
+- La trampa «hoy he ido a nadar» era ambigua: Kio marcaba «Ejercicio», que es razonable. Se cambió por «piano» y se repitió (3/3: crea el hábito, lo marca y lo dice). `npm run eval:kio -- --rescore fichero.json` vuelve a puntuar un resultado guardado con el catálogo actual sin llamar al modelo.
+
 ## CRUD y papelera (2026-12-16)
 - Núcleo/servidor: `GET /api/trash` (solo escritorio), `POST /api/note/restore` (también móvil con privacidad), operación móvil `kind: "delete"` idempotente con comprobación de `baseHash`, rechazo 409 sin copia de conflicto y traspaso a `.kioku/trash` con metadatos sidecar. Pruebas añadidas en `test/vault.test.ts`, `test/mobile-operations.test.ts`, `test/mobile-role.test.ts` y `test/offline-mutations.test.ts`.
 - Web: botones de borrado en Notas, Tareas (lista/tabla/tablero/formulario), Proyecto, filas de Bases, ficha de nota móvil; Papelera con Restaurar; Deshacer en escritorio; demo actualizada con `/api/trash` y `/api/note/restore`.
