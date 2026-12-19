@@ -14,7 +14,7 @@ import { loadMutations, persistDraft, readDraft, submitMutation, deleteNote as d
 import { trashNote, type TrashGuard, type TrashSay } from "./trash.ts";
 import type { StoredMutation } from "./offline/store.ts";
 import { backFallback, navBack, navPrevious, navRename, navReplace, routeLabel } from "./nav-history.ts";
-import { isUntitledPath, titleFromBody, needsTitleHeading } from "./notes-model.ts";
+import { isKioJournal, isUntitledPath, titleFromBody, needsTitleHeading } from "./notes-model.ts";
 import { sendToKio } from "./assistant.tsx";
 import { MOD } from "./keys.ts";
 import { KIO_NOTE_ACTIONS, kioNotePrompt, type KioNoteAction } from "./kio-actions.ts";
@@ -419,6 +419,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     {renaming && n && writable && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleMobileRename} />}
     {message && <div class="banner warn" role="alert">{message}</div>}
     {label === "Conflicto" && <div class="banner warn">El original se conservó. Revisa la copia y resuelve el conflicto en Más.</div>}
+    {isKioJournal(path) && <KioJournalBanner />}
     {n && (n.type === "task" || n.type === "capture" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
     {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} onToggleTask={writable ? (line, checked) => toggleReadingRef.current?.(line, checked) : undefined} />}
     {editing && writable && <FormatBar
@@ -467,6 +468,15 @@ function BackButton({ go, type }: { go(route: string): void; type?: string }) {
   const label = routeLabel(to);
   const tip = `Volver a ${label === "la pantalla anterior" ? label : `«${label}»`} (⌘[ o ⌥←)`;
   return <button type="button" class="back subtle note-back" title={tip} aria-label={tip} aria-keyshortcuts="Meta+BracketLeft Alt+ArrowLeft" onClick={() => navBack(go, to)}>‹ {label}</button>;
+}
+
+/** En una nota del diario de Kio: quién la escribe, que no es del usuario y qué puede hacer con ella (JARV-6). */
+function KioJournalBanner() {
+  return (
+    <p class="banner kio-journal-note" role="note">
+      <span><b>Diario de Kio.</b> Lo escribe Kio solo, con lo que cambió en tu espacio: no es una nota tuya ni sale entre tus notas. Cada cambio se deshace en <a href="#/asistente/actividad">Lo que ha hecho Kio</a>, y puedes mandar este día a la papelera sin perder nada más.</span>
+    </p>
+  );
 }
 
 function ReadOnlyProps({ fm, type }: { fm: Record<string, unknown>; type: string }) {
@@ -730,6 +740,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
           </div>
         )}
         {n?.fmError && <div class="banner warn">El frontmatter YAML de esta nota es inválido; Kioku no lo modificará.</div>}
+        {isKioJournal(path) && <KioJournalBanner />}
         {n && !isUntitledPath(path) && (n.type === "capture" || n.type === "task" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
         {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} onToggleTask={writable ? toggleReadingTask : undefined} />}
         {editing && writable && <FormatBar

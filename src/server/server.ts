@@ -24,7 +24,7 @@ import { AttachmentStore, MAX_ATTACHMENT_BYTES } from "../assistant/attachments.
 import { WebAccess, urlsIn } from "../assistant/web.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
 import { RoutineRunner, RoutineStore, describeSchedule, routinePrompt, routineLinks } from "../assistant/routines.ts";
-import { KioJournal } from "../assistant/journal.ts";
+import { JOURNAL_FOLDER, KioJournal } from "../assistant/journal.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
 import type { PushStore } from "./webpush.ts";
 import { assertMobileItem, calendarDto, calendarRange, hiddenCalendarPaths, mobileAreaCreateDenied, mobileCreateDenied } from "./calendar.ts";
@@ -769,7 +769,8 @@ export async function startServer(
             max: Number(q.get("max") ?? 400),
             types,
             includeIsolated: q.get("isolated") === "1",
-            skip,
+            // El diario de Kio es su registro, no conocimiento del usuario: fuera del grafo (JARV-6; el resto de la limpieza, JARV-7).
+            skip: (x: string) => x.normalize("NFC").toLowerCase().startsWith(`${JOURNAL_FOLDER.toLowerCase()}/`) || (skip?.(x) ?? false),
           }));
         }
         case "/api/resolve": return send(res, 200, { path: j.index.resolve(q.get("q") ?? "") });

@@ -113,3 +113,22 @@ test("rutas del cliente: codificar una vez por segmentos admite nombres con % y 
   assert.equal(decodeRoute("#/nota/Notas/Nota%20Origen.md"), "/nota/Notas/Nota Origen.md", "compatible con hashes ya codificados");
   assert.equal(decodeRoute("#/nota/Notas/100%.md"), "/nota/Notas/100%.md", "un % suelto no rompe la ruta");
 });
+
+test("diario de Kio: Kio/Diario/ sale de «Tus notas» y se cuenta aparte; el diario personal y otras carpetas no cambian", async () => {
+  const { isKioJournal, splitKioJournal } = await import("../web/src/notes-model.ts");
+  assert.equal(isKioJournal("Kio/Diario/2026-12-19.md"), true);
+  assert.equal(isKioJournal("kio/diario/2026-12-19.md"), true, "sin distinguir mayúsculas, como el iPhone");
+  assert.equal(isKioJournal("Kio/Diarios/x.md"), false);
+  assert.equal(isKioJournal("Diario/2026-12-19.md"), false, "el diario del usuario es suyo");
+  assert.equal(isKioJournal("Notas/Kio/Diario/x.md"), false);
+  const items = [
+    { path: "Notas/Viaje.md", title: "Viaje", type: "note", mtime: 1 },
+    { path: "Kio/Diario/2026-12-18.md", title: "2026-12-18", type: "note", mtime: 2 },
+    { path: "Kio/Diario/2026-12-19.md", title: "2026-12-19", type: "note", mtime: 3 },
+    { path: "Kio/Ideas.md", title: "Ideas", type: "note", mtime: 4 },
+  ];
+  const r = splitKioJournal(items);
+  assert.deepEqual(r.notes.map((n) => n.path), ["Notas/Viaje.md", "Kio/Ideas.md"]);
+  assert.deepEqual(r.journal.map((n) => n.path), ["Kio/Diario/2026-12-19.md", "Kio/Diario/2026-12-18.md"], "el más reciente primero");
+  assert.ok(!extractFolders(r.notes).some((f) => f.folder === "Kio/Diario"), "sin ficha «Kio/Diario · N» en los filtros");
+});

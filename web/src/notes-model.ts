@@ -79,6 +79,19 @@ export function splitBaseRows<T extends { path: string }>(
   return { notes, bases: withFolder.filter((b) => b.count > 0).map(({ path, title, count }) => ({ path, title, count })) };
 }
 
+/** Diario de Kio (`Kio/Diario/`): el registro automático de lo que Kio cambió. Mismo criterio que el iPhone (`LibraryModel`). */
+export const KIO_JOURNAL_FOLDER = "Kio/Diario";
+export function isKioJournal(path: string): boolean {
+  return path.normalize("NFC").replace(/\\/g, "/").toLowerCase().startsWith(`${KIO_JOURNAL_FOLDER.toLowerCase()}/`);
+}
+
+/** Aparta el diario de Kio de las notas del usuario: se enseña aparte, el día más reciente primero. */
+export function splitKioJournal<T extends { path: string; mtime: number }>(items: readonly T[]): { notes: T[]; journal: T[] } {
+  const notes: T[] = [], journal: T[] = [];
+  for (const n of items) (isKioJournal(n.path) ? journal : notes).push(n);
+  return { notes, journal: journal.sort((a, b) => b.path.localeCompare(a.path)) };
+}
+
 /** ¿Hay que enseñar el título encima del texto? Sí, salvo que la nota ya empiece por `# <ese título>` (como en Apple Notes, el título siempre se ve). */
 export function needsTitleHeading(text: string, title: string): boolean {
   const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");

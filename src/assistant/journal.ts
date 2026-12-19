@@ -5,6 +5,8 @@ import type { Kioku } from "../core/kioku.ts";
 import type { UndoStore } from "./undo.ts";
 
 export const JOURNAL_FOLDER = "Kio/Diario";
+/** Cabecera de cada día: quién lo escribe, que no es una nota del usuario y qué puede hacer con él. */
+export const JOURNAL_INTRO = "Este diario lo escribe Kio solo: apunta lo que cambió en tu espacio y por qué. No es una nota tuya ni sale entre tus notas. Cada cambio se puede deshacer en «Lo que ha hecho Kio», y puedes borrar el diario sin perder nada más.";
 const MAX_ITEMS = 6;
 
 /** Una línea de texto plano: sin nada que un visor cargue solo al abrir la nota (imágenes, HTML). */
@@ -54,7 +56,7 @@ export class KioJournal {
         : oneLine(i.request, 160);
     const entry = `- ${localTime(now)} — ${head}\n${shown.length ? `${shown.join("\n")}\n` : ""}`;
     if (!this.j.vault.exists(rel)) {
-      await this.j.createNote({ title: day, folder: JOURNAL_FOLDER, body: `# Diario de Kio — ${day}\n\nLo que Kio hizo hoy en tu espacio. Cada cambio se puede deshacer en «Lo que ha hecho Kio».\n\n${entry}` });
+      await this.j.createNote({ title: day, folder: JOURNAL_FOLDER, body: `# Diario de Kio — ${day}\n\n${JOURNAL_INTRO}\n\n${entry}` });
       return rel;
     }
     const cur = await this.j.vault.read(rel);

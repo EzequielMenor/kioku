@@ -32,7 +32,7 @@ import { KioRecent } from "./kio-box.tsx";
 import { KioNudge } from "./kio-nudge.tsx";
 import { HabitsToday } from "./db-trackers.tsx";
 import { navPrevious, navSaveScroll, navSavedScroll } from "./nav-history.ts";
-import { UNTITLED, extractFolders, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows } from "./notes-model.ts";
+import { UNTITLED, extractFolders, isKioJournal, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows, splitKioJournal } from "./notes-model.ts";
 import { TrashView } from "./trash-view.tsx";
 import { trashNote } from "./trash.ts";
 import { priorityLabel } from "./priority.ts";
@@ -873,16 +873,50 @@ function editedAgo(mtime: number): string {
   return new Date(mtime).toLocaleDateString("es-ES", { day: "numeric", month: "short", ...(d > 300 ? { year: "numeric" } : {}) });
 }
 
+/** El diario de Kio: un día por nota, escrito por Kio. Se lee, se abre y se borra; no se mezcla con tus notas. */
+function KioJournalList({ journal, go, guard, say, onBack }: { journal: NoteListItem[]; go: Go; guard: Guard; say: Say; onBack(): void }) {
+  return (
+    <div class="page">
+      <header class="page-head">
+        <h1>Diario de Kio</h1>
+        <div class="row"><button class="ghost" onClick={onBack}>Volver a tus notas</button><a class="pill" href="#/asistente/actividad">Lo que ha hecho Kio</a></div>
+      </header>
+      <p class="banner kio-journal-note">Lo escribe Kio solo: un día por nota con lo que cambió en tu espacio y por qué. No es una nota tuya. Cada cambio se deshace en «Lo que ha hecho Kio», y puedes mandar cualquier día a la papelera sin perder nada más.</p>
+      <ul class="rows">
+        {journal.map((n) => (
+          <li key={n.path} class="note-row" onClick={rowClick(() => go(`/nota/${n.path}`))}>
+            <div class="note-row-main">
+              <div class="note-row-top"><a href={`#/nota/${enc(n.path)}`}>{n.title}</a></div>
+              {n.excerpt && <div class="note-row-excerpt">{n.excerpt}</div>}
+            </div>
+            <div class="note-row-meta">
+              <span title={new Date(n.mtime).toLocaleString()}>{editedAgo(n.mtime)}</span>
+              <RowMenu label={`Opciones de «${n.title}»`} items={[
+                ...commonActions(n.path, go),
+                { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trashNote(n.path, n.title, guard, say) },
+              ]} />
+            </div>
+          </li>
+        ))}
+      </ul>
+      {journal.length === 0 && <div class="empty">Kio todavía no ha cambiado nada en tu espacio.</div>}
+    </div>
+  );
+}
+
 function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go: Go; onNew(folder?: string): void; onJournal(): void; guard: Guard; say: Say }) {
   const { data } = useApi<NoteListItem[]>("/api/notes", rev);
   const [type, setType] = useState<"all" | "note" | "resource">("all");
   const [folder, setFolder] = useState("all");
   const [q, setQ] = useState("");
+  const [kioJournal, setKioJournal] = useState(false);
   const label: Record<string, string> = { all: "Todas", note: "Notas", resource: "Recursos" };
   const { data: bases } = useApi<{ path: string; title: string; source?: { folder: string | null } }[]>("/api/databases", rev);
   // Las filas de una base con carpeta propia (los 66 libros de «Biblia/», cada hábito…) se ven en Bases, no aquí.
   const split = splitBaseRows((data ?? []).filter(isKnowledgeNote), bases ?? []);
-  const knowledge = split.notes;
+  // El diario de Kio es su registro, no una nota tuya: se cuenta aparte y se abre en su propia lista (JARV-6).
+  const { notes: knowledge, journal } = splitKioJournal(split.notes);
+  if (kioJournal) return <KioJournalList journal={journal} go={go} guard={guard} say={say} onBack={() => setKioJournal(false)} />;
   const folders = extractFolders(knowledge);
   const activeFolder = folder !== "all" && folders.some((f) => f.folder === folder) ? folder : "all";
   const createFolder = activeFolder !== "all" && activeFolder !== "(Raíz)" ? activeFolder : undefined;
@@ -910,6 +944,11 @@ function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go:
           </div>
         )}
       </div>
+      {journal.length > 0 && (
+        <p class="muted small base-rows-hint">
+          El <button type="button" class="link" onClick={() => setKioJournal(true)}>diario de Kio</button> ({journal.length} {journal.length === 1 ? "día" : "días"}) está aparte: es lo que Kio cambió en tu espacio, no una nota tuya.
+        </p>
+      )}
       {split.bases.length > 0 && (
         <p class="muted small base-rows-hint">
           Las filas de tus bases están en <a href="#/bases">Bases</a>: {split.bases.map((b, i) => <span key={b.path}>{i ? " · " : ""}<a href={`#/bases/${enc(b.path)}`}>{b.title}</a> ({b.count})</span>)}.

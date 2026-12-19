@@ -420,6 +420,16 @@ Media: de 11,8 s a 7,0 s (−41 %). p90: de 21,6 s a 13,6 s; máximo: de 53,5 s 
 
 Pruebas: `test/nav-history.test.ts` (5). En el navegador, con una bóveda temporal y un proyecto largo: proyecto → scroll hasta el enlace → nota → «‹ Kioku» devuelve al proyecto con el enlace en la misma posición (y = 747). También vuelve con ⌘[. Al renombrar la nota, la dirección pasa a la nueva, «Atrás» vuelve al proyecto y «Adelante» abre la nota renombrada. A ancho estrecho funciona igual.
 
+## Diario de Kio aparte (escritorio 0.10.0, JARV-6)
+
+Criterio común: una nota en `Kio/Diario/` es el registro de lo que Kio cambió, no una nota del usuario. Sigue siendo una nota normal (tipo `note`, no `journal`, que es el diario del propio usuario), así que no se rompen las notas que ya existen.
+- **Escritorio y web móvil:** /notas la aparta (`splitKioJournal` en `web/src/notes-model.ts`): sin ficha «Kio/Diario · N» y con una línea que abre la lista «Diario de Kio», con su explicación, «Volver a tus notas» y la papelera de cada día. Cada nota del diario muestra un aviso (`KioJournalBanner`).
+- **Grafo:** `/api/graph` deja fuera `Kio/Diario/` con cualquier filtro de tipo; el foco en un día del diario responde `not-in-graph`. Vale también para el grafo del iPhone. El resto de la limpieza del grafo (filas de bases y fichas de filtro) es JARV-7.
+- **iPhone:** ya apartaba `kio/diario/` de «Tus notas» y de la búsqueda (`LibraryModel.isLibraryNote`) y el servidor lo filtra en la biblioteca móvil. No necesita cambios.
+- **Texto del diario:** cada día nuevo empieza con `JOURNAL_INTRO`: quién lo escribe, que no es una nota del usuario, dónde se deshacen los cambios y que se puede borrar.
+
+Pruebas: `test/notes-model.test.ts` (sin distinguir mayúsculas; `Diario/` del usuario y `Notas/Kio/Diario/` no cuentan) y `test/kio-journal-separate.test.ts` (grafo con `types=all` e `isolated=1`, foco y texto del diario). Revisión visual en una bóveda temporal, al ancho del móvil: Notas, la lista del diario, la nota con el aviso y el grafo, que muestra 2 notas sin el diario.
+
 ## Indicador de contexto (escritorio 0.10.0, JARV-5)
 
 Causa del «1 % fijo»: el dato era real. Command Code da a deepseek/deepseek-v4.1-flash una ventana de 1.000.000 tokens (`/models`, `context_length`) y cada vuelta ocupa unos 8.000, o sea, un 0,8 %, que se redondeaba a «1 %». El cálculo (última vuelta, entrada + salida, frente a la ventana) era correcto. Lo que faltaba era información.
