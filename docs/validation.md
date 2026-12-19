@@ -411,6 +411,15 @@ Media: de 11,8 s a 7,0 s (−41 %). p90: de 21,6 s a 13,6 s; máximo: de 53,5 s 
 
 **Casos difíciles (JARV-66)**, 17 casos × 3: con el código anterior, 98 % (`referencias-ponle-fecha` puso prioridad 3 en vez de 1, «alta»); con el de JARV-33, 100 % y mediana de 13,0 s a 7,9 s. Resultados: [antes](eval/2026-12-19-dificiles-antes.json) · [después](eval/2026-12-19-dificiles-despues.json).
 
+## Volver atrás desde una nota (escritorio 0.10.0, JARV-2)
+
+`web/src/nav-history.ts`: cada entrada del historial del navegador lleva su número en `history.state`, y la lista de rutas y su scroll se guarda en `sessionStorage`. Así se sabe si «Atrás» vuelve a una pantalla de Kioku, a cuál y con qué scroll; la navegación sigue siendo por hash.
+- **Nota en el escritorio:** botón «‹ <pantalla anterior>» (`BackButton`), accesible con el teclado y con ⌘[ o ⌥← (fuera de los campos de texto). Sin pantalla anterior va a la sección de la nota (`backFallback`). En el móvil, «‹ Atrás» usa la misma lógica (antes miraba `history.length`).
+- **Scroll:** al volver con atrás o adelante se recupera el de la vista principal; una visita nueva empieza arriba. Los reintentos usan `setTimeout`, que también funciona con la ventana en segundo plano.
+- **Renombrados:** renombrar la nota abierta sustituye la entrada (`navReplace`). El nombre automático de «Sin título» al salir y el borrado de una nota vacía reescriben el historial (`navRename`). Si el navegador vuelve a una dirección vieja, manda la guardada.
+
+Pruebas: `test/nav-history.test.ts` (5). En el navegador, con una bóveda temporal y un proyecto largo: proyecto → scroll hasta el enlace → nota → «‹ Kioku» devuelve al proyecto con el enlace en la misma posición (y = 747). También vuelve con ⌘[. Al renombrar la nota, la dirección pasa a la nueva, «Atrás» vuelve al proyecto y «Adelante» abre la nota renombrada. A ancho estrecho funciona igual.
+
 ## Indicador de contexto (escritorio 0.10.0, JARV-5)
 
 Causa del «1 % fijo»: el dato era real. Command Code da a deepseek/deepseek-v4.1-flash una ventana de 1.000.000 tokens (`/models`, `context_length`) y cada vuelta ocupa unos 8.000, o sea, un 0,8 %, que se redondeaba a «1 %». El cálculo (última vuelta, entrada + salida, frente a la ventana) era correcto. Lo que faltaba era información.

@@ -13,6 +13,7 @@ import { isMobile } from "./role.ts";
 import { loadMutations, persistDraft, readDraft, submitMutation, deleteNote as deleteOffline, flushEditsFor } from "./offline/runtime.ts";
 import { trashNote, type TrashGuard, type TrashSay } from "./trash.ts";
 import type { StoredMutation } from "./offline/store.ts";
+import { backFallback, navBack, navPrevious, navRename, navReplace, routeLabel } from "./nav-history.ts";
 import { isUntitledPath, titleFromBody, needsTitleHeading } from "./notes-model.ts";
 import { sendToKio } from "./assistant.tsx";
 import { MOD } from "./keys.ts";
@@ -57,7 +58,8 @@ async function renameUntitled(path: string, title: string, hash: string): Promis
   for (let attempt = 1; attempt < 1000; attempt++) {
     const candidate = attempt === 1 ? title : `${title}-${attempt}`;
     try {
-      await api("POST", "/api/note/rename", { path, title: candidate, fileName: cleanSlugName(candidate), hash });
+      const res = await api<{ path?: string }>("POST", "/api/note/rename", { path, title: candidate, fileName: cleanSlugName(candidate), hash });
+      if (res?.path && res.path !== path) navRename(`/nota/${path}`, `/nota/${res.path}`);
       return true;
     } catch (e) {
       if (e instanceof ApiError && (e.code === "exists" || (e.status === 409 && /Ya existe/i.test(e.message)))) continue;
@@ -85,11 +87,13 @@ async function finishUntitledMobile(path: string, body: string, fallbackHash: st
   if (ops.some((o) => o.state === "pending")) {
     // Sin red: el borrado se encola detrás de la edición pendiente y se rebasa cuando se sincroniza.
     await deleteOffline(path, fallbackHash);
+    navRename(`/nota/${path}`, "/notas");
     return;
   }
   let hash = fallbackHash;
   try { hash = (await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)).hash; } catch { /* sin red: se usa la última conocida */ }
   await deleteOffline(path, hash);
+  navRename(`/nota/${path}`, "/notas");
 }
 
 function RenameModal({
@@ -382,7 +386,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
   const n = info?.note;
   const canRename = writable && !!n && n.type !== "block" && n.type !== "area";
   const mobileIcon = typeof n?.fm.icon === "string" && n.fm.icon ? n.fm.icon : "";
-  const back = () => { if (history.length > 1) history.back(); else go("/hoy"); };
+  const back = () => navBack(go, backFallback(n?.type));
   const trashMobile = async () => {
     if (deleting || !n || !writable) return;
     deletingRef.current = true;
@@ -401,7 +405,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     const cur = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     const res = await api<{ path: string; title: string; hash: string }>("POST", "/api/note/rename", { path, ...payload, hash: cur.hash });
     renamedRef.current = true;
-    if (res.path !== path) { go(`${n?.type === "project" ? "/proyecto" : "/nota"}/${res.path}`); return; }
+    if (res.path !== path) { navReplace(`${n?.type === "project" ? "/proyecto" : "/nota"}/${res.path}`); return; }
     const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     setInfo(fresh);
   };
@@ -454,6 +458,15 @@ function KioNoteActions({ path, go, beforeAsk }: { path: string; go(route: strin
       {error && <p class="notice bad small" role="alert">{error}</p>}
     </section>
   );
+}
+
+/** «‹ Kioku»: vuelve a la pantalla de la que se vino (el proyecto, la lista…), con su scroll; sin historial, a su sección (JARV-2). */
+function BackButton({ go, type }: { go(route: string): void; type?: string }) {
+  const prev = navPrevious();
+  const to = prev ?? backFallback(type);
+  const label = routeLabel(to);
+  const tip = `Volver a ${label === "la pantalla anterior" ? label : `«${label}»`} (⌘[ o ⌥←)`;
+  return <button type="button" class="back subtle note-back" title={tip} aria-label={tip} aria-keyshortcuts="Meta+BracketLeft Alt+ArrowLeft" onClick={() => navBack(go, to)}>‹ {label}</button>;
 }
 
 function ReadOnlyProps({ fm, type }: { fm: Record<string, unknown>; type: string }) {
@@ -554,7 +567,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
       await saving;
       if (!t) {
         const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
-        if (!splitNote(d.text).body.trim()) await api("POST", "/api/note/delete", { path });
+        if (!splitNote(d.text).body.trim()) { await api("POST", "/api/note/delete", { path }); navRename(`/nota/${path}`, "/notas"); }
         return;
       }
       await renameUntitled(path, t, s.current.hash);
@@ -646,7 +659,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     s.current.dirty = false;
     handledRef.current = true;
     if (res.path !== path) {
-      go(`${info?.note?.type === "project" ? "/proyecto" : "/nota"}/${res.path}`);
+      navReplace(`${info?.note?.type === "project" ? "/proyecto" : "/nota"}/${res.path}`);
       return;
     }
     const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
@@ -694,6 +707,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
       <div class="note-main">
         <header class="note-head">
           <div class="note-head-left">
+            {!embedded && <BackButton go={go} type={n?.type} />}
             <div class="crumbs" title={path}>{folderCrumb(path)}</div>
           </div>
           <div class="note-head-right">

@@ -31,6 +31,7 @@ import { NoteView, TYPE_LABEL } from "./note-view.tsx";
 import { KioRecent } from "./kio-box.tsx";
 import { KioNudge } from "./kio-nudge.tsx";
 import { HabitsToday } from "./db-trackers.tsx";
+import { navPrevious, navSaveScroll, navSavedScroll } from "./nav-history.ts";
 import { UNTITLED, extractFolders, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows } from "./notes-model.ts";
 import { TrashView } from "./trash-view.tsx";
 import { trashNote } from "./trash.ts";
@@ -154,9 +155,19 @@ function App() {
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => setItem(null), [route, wide]);
   useEffect(() => {
-    // Cada pantalla empieza arriba. El panel de la nota en escritorio tiene su propio scroll (.note-main) y no se toca.
-    if (mainRef.current) mainRef.current.scrollTop = 0;
-    else if (typeof window !== "undefined") window.scrollTo(0, 0);
+    // Una visita nueva empieza arriba; al volver con «Atrás» se recupera el scroll que tenía (JARV-2). Los datos llegan
+    // después del primer pintado, así que se reintenta unos fotogramas hasta que la página es lo bastante alta.
+    // El panel de la nota en escritorio tiene su propio scroll (.note-main) y no se toca.
+    const el = mainRef.current;
+    const set = (y: number) => { if (el) el.scrollTop = y; else if (typeof window !== "undefined") window.scrollTo(0, y); };
+    const y = navSavedScroll();
+    set(0);
+    if (!y) return;
+    // setTimeout y no requestAnimationFrame: también funciona con la ventana en segundo plano.
+    let tries = 0, timer = 0;
+    const attempt = () => { set(y); const now = el ? el.scrollTop : window.scrollY; if (Math.abs(now - y) > 2 && ++tries < 60) timer = window.setTimeout(attempt, 25); };
+    timer = window.setTimeout(attempt, 0);
+    return () => clearTimeout(timer);
   }, [route]);
   useEffect(() => {
     const open = () => { if (isAdmin()) setOverlay("assistant-management"); };
@@ -240,6 +251,8 @@ function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setOverlay("palette"); return; }
       const t = e.target as HTMLElement;
       const typing = t.closest("input, textarea, select, .cm-editor");
+      // Atrás: ⌘[ (como Safari y Finder) o ⌥←, fuera de un campo de texto y sin diálogos abiertos.
+      if (!typing && !overlay && !document.querySelector(".scrim, dialog[open]") && ((e.metaKey && e.key === "[") || (e.altKey && e.key === "ArrowLeft")) && navPrevious() !== null) { e.preventDefault(); history.back(); return; }
       if (e.key === "Escape" && overlay) { setOverlay(null); return; }
       if (e.key === "Escape" && item && !document.querySelector(".scrim, dialog[open]")) { setItem(null); return; }
       if (typing || e.ctrlKey || e.metaKey || e.altKey || overlay) return;
@@ -370,7 +383,7 @@ function App() {
         {demo && <DemoBar onReset={resetDemo} onLanding={() => setRoute("/inicio")} onExit={canExitDemo ? exitDemo : undefined} />}
         {!mobile && !demo && !isLanding && isAdmin() && <UpdateBanner go={setRoute} />}
         {focus?.active && !mobile && <FocusBar focus={focus} onEnd={() => setOverlay("endfocus")} go={setRoute} />}
-        <main class={sectionClass} ref={mainRef}>{mobile && !off.online && <div class="offline-bar" role="status">{off.lastSync ? `Sin conexión · datos de ${formatAgo(off.lastSync, Date.now())}` : "Sin conexión · aún sin copia"}</div>}{tabs && <SectionTabs tabs={tabs} active={subRoute!} />}{view}</main>
+        <main class={sectionClass} ref={mainRef} onScroll={(e) => navSaveScroll(e.currentTarget.scrollTop)}>{mobile && !off.online && <div class="offline-bar" role="status">{off.lastSync ? `Sin conexión · datos de ${formatAgo(off.lastSync, Date.now())}` : "Sin conexión · aún sin copia"}</div>}{tabs && <SectionTabs tabs={tabs} active={subRoute!} />}{view}</main>
       </div>
       {item && openItem && <ItemPanel key={item} path={item} rev={rev} go={setRoute} onClose={() => setItem(null)}
         onFocus={focus?.active ? undefined : startFocus} />}

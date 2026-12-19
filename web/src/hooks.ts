@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { api, onChange, type ChangeEvent } from "./api.ts";
 import { isStaticDemoHost } from "./demo/engine.ts";
+import { navEnter } from "./nav-history.ts";
 
 /** Contador que sube con cada cambio del vault (SSE) para refrescar las vistas. */
 export function useRevision(onEvent?: (e: ChangeEvent) => void): number {
@@ -72,7 +73,8 @@ export function decodeRoute(hash: string): string {
 /** Ruta del cliente basada en el hash: "#/nota/Notas/x.md" → "/nota/Notas/x.md". */
 export function useRoute(): [string, (r: string) => void] {
   const defaultRoute = () => (isPublicWebHost() && new URLSearchParams(location.search).get("demo") !== "1" ? "/inicio" : "/hoy");
-  const read = () => decodeRoute(location.hash) || defaultRoute();
+  // Cada ruta leída entra en el historial propio (número de entrada, pantalla anterior, scroll): ver nav-history.ts.
+  const read = () => navEnter(decodeRoute(location.hash) || defaultRoute());
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const h = () => setRoute(read());

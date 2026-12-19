@@ -264,6 +264,8 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .kio-note-actions .pill:disabled { opacity: .55; cursor: default; }
 .note-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 .note-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.note-back { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px 4px 0; color: var(--accent); }
+.note-back:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
 .note-head .save { margin-inline-start: auto; }
 .note-actions { display: flex; gap: 6px; margin-inline-start: auto; }
 .note-actions button { padding: 4px 10px; white-space: nowrap; }
