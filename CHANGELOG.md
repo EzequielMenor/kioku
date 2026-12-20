@@ -9,7 +9,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 - **Grafo en el iPhone:** entra en Notas → Explorar → Grafo para ver los enlaces entre tus notas y recursos. Puedes acercar, resaltar conexiones, abrir una nota o cambiar a la lista. Las notas privadas del Mac no aparecen. Necesita conexión con Kioku en el Mac, pero no una actualización del Mac para el grafo.
 - **Captura rápida en el iPhone:** escribe en una hoja compacta y vuelve a lo tuyo al guardar. Si el Mac no responde, la captura queda en el iPhone y se envía al volver la conexión. Si Kio no puede organizarla, sigue en Bandeja. El permiso de un modelo externo se elige una vez en Kio o Ajustes y se puede retirar desde Ajustes. Requiere actualizar primero Kioku en el Mac a `0.9.0` para el envío directo y el ordenado; con un Mac anterior, las capturas quedan en el iPhone para reintentarlas después de actualizar.
 
-## [Sin publicar]
+## [0.10.0] — 2026-12-19
 
 - **Escritorio 0.10.0 · Seguir escribiendo al volver a una nota:** si sales de una nota mientras escribes y vuelves por «Atrás» o desde Notas, se abre directamente en edición, en la misma nota y con el cursor donde lo dejaste. Pasar a lectura olvida ese estado. Funciona igual en el móvil y sigue al renombrar la nota.
 - **Escritorio 0.10.0 · Volver atrás desde una nota:** si abres una nota desde un proyecto (o desde cualquier pantalla), arriba tienes «‹ Kioku», con el nombre de la pantalla de la que vienes. Te devuelve allí con el scroll que tenías. También funciona con ⌘[ o ⌥←. Si renombras la nota, «Atrás» sigue llevando al proyecto. Si no hay pantalla anterior, te lleva a su sección (Notas, Proyectos o Tareas).
