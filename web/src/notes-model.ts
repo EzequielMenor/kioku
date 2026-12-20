@@ -30,6 +30,54 @@ export function extractFolders(items: readonly { path: string; type: string }[])
     .map(([folder, count]) => ({ folder, count }));
 }
 
+export const ROOT_FOLDER = "(Raíz)";
+
+/** Una carpeta del árbol de Notas: `count` son sus notas directas y `total` incluye las de sus subcarpetas. */
+export interface FolderNode {
+  name: string;
+  path: string;
+  count: number;
+  total: number;
+  children: FolderNode[];
+}
+
+/** Convierte la lista plana de `extractFolders` en un árbol; crea las carpetas intermedias que no tienen notas propias. */
+export function buildFolderTree(folders: readonly { folder: string; count: number }[]): FolderNode[] {
+  const top: FolderNode[] = [];
+  const byPath = new Map<string, FolderNode>();
+  const node = (path: string): FolderNode => {
+    let n = byPath.get(path);
+    if (n) return n;
+    const cut = path.lastIndexOf("/");
+    n = { name: cut >= 0 ? path.slice(cut + 1) : path, path, count: 0, total: 0, children: [] };
+    byPath.set(path, n);
+    (cut >= 0 ? node(path.slice(0, cut)).children : top).push(n);
+    return n;
+  };
+  for (const { folder, count } of folders) {
+    node(folder).count += count;
+    for (let p: string | null = folder; p; p = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : null) node(p).total += count;
+  }
+  const sort = (list: FolderNode[]) => {
+    list.sort((a, b) => {
+      for (const first of [ROOT_FOLDER, "Notas"]) {
+        if (a.path === first && b.path !== first) return -1;
+        if (b.path === first && a.path !== first) return 1;
+      }
+      return a.name.localeCompare(b.name, "es");
+    });
+    for (const n of list) sort(n.children);
+  };
+  sort(top);
+  return top;
+}
+
+/** Carpetas que contienen a `folder` (de fuera a dentro), sin incluirla: `A/B/C` → `A`, `A/B`. */
+export function folderAncestors(folder: string): string[] {
+  const parts = folder.split("/");
+  return parts.slice(0, -1).map((_, i) => parts.slice(0, i + 1).join("/"));
+}
+
 export interface NotesFilterOpts {
   subType: "all" | "note" | "resource";
   folder: string;

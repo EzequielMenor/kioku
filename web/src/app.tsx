@@ -1,4 +1,4 @@
-import { render } from "preact";
+import { render, type JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "./typography.css";
 import "./app.css";
@@ -31,7 +31,7 @@ import type { QueuedCapture, StoredMutation } from "./offline/store.ts";
 import { NoteView } from "./note-view.tsx";
 import { KioBox, KioRecent } from "./kio-box.tsx";
 import { HabitsToday } from "./db-trackers.tsx";
-import { UNTITLED, extractFolders, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows } from "./notes-model.ts";
+import { ROOT_FOLDER, UNTITLED, buildFolderTree, extractFolders, folderAncestors, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows, type FolderNode } from "./notes-model.ts";
 import { TrashView } from "./trash-view.tsx";
 import { trashNote } from "./trash.ts";
 import { priorityLabel } from "./priority.ts";
@@ -724,80 +724,153 @@ function editedAgo(mtime: number): string {
 
 function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go: Go; onNew(type: "note" | "resource", folder?: string): void; onJournal(): void; guard: Guard; say: Say }) {
   const { data } = useApi<NoteListItem[]>("/api/notes", rev);
-  const [type, setType] = useState<"all" | "note" | "resource">("all");
   const [folder, setFolder] = useState("all");
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [q, setQ] = useState("");
   const label: Record<string, string> = { all: "Todas", note: "Notas", resource: "Recursos" };
   const { data: bases } = useApi<{ path: string; title: string; source?: { folder: string | null } }[]>("/api/databases", rev);
   // Las filas de una base con carpeta propia (los 66 libros de «Biblia/», cada hábito…) se ven en Bases, no aquí.
   const split = splitBaseRows((data ?? []).filter(isKnowledgeNote), bases ?? []);
   const knowledge = split.notes;
-  const folders = extractFolders(knowledge);
-  const activeFolder = folder !== "all" && folders.some((f) => f.folder === folder) ? folder : "all";
-  const createFolder = activeFolder !== "all" && activeFolder !== "(Raíz)" ? activeFolder : undefined;
-  const list = listKnowledgeNotes(knowledge, { subType: type, folder: activeFolder, query: q });
-  const reset = () => { setType("all"); setFolder("all"); setQ(""); };
+  const tree = buildFolderTree(extractFolders(knowledge));
+  const nodes = new Map<string, FolderNode>();
+  const index = (list: FolderNode[]) => { for (const n of list) { nodes.set(n.path, n); index(n.children); } };
+  index(tree);
+  const activeFolder = folder !== "all" && nodes.has(folder) ? folder : "all";
+  const current = activeFolder === "all" ? null : nodes.get(activeFolder)!;
+  const createFolder = activeFolder !== "all" && activeFolder !== ROOT_FOLDER ? activeFolder : undefined;
+  const searching = q.trim() !== "";
+  // Dentro de una carpeta se ven sus notas directas; al buscar, también las de sus subcarpetas.
+  const inScope = (path: string) => {
+    if (activeFolder === "all") return true;
+    const f = noteFolder(path);
+    return f === activeFolder || (searching && activeFolder !== ROOT_FOLDER && f.startsWith(`${activeFolder}/`));
+  };
+  const list = listKnowledgeNotes(knowledge, { subType: "all", folder: "all", query: q }).filter((n) => inScope(n.path));
+  const subfolders = current && !searching ? current.children : [];
+  const select = (path: string) => {
+    setFolder(path);
+    if (path !== "all") setOpen((prev) => new Set([...prev, ...folderAncestors(path), path]));
+  };
+  const toggle = (path: string) => setOpen((prev) => {
+    const next = new Set(prev);
+    if (next.has(path)) next.delete(path); else next.add(path);
+    return next;
+  });
+  const reset = () => { setFolder("all"); setQ(""); };
+  const shown = (path: string) => open.has(path) || activeFolder === path || activeFolder.startsWith(`${path}/`);
+  const branch = (list: FolderNode[], depth: number): JSX.Element => (
+    <ul class="folder-tree" role={depth ? "group" : "tree"} aria-label={depth ? undefined : "Carpetas"}>
+      {list.map((n) => {
+        const expanded = n.children.length > 0 && shown(n.path);
+        return (
+          <li key={n.path} role="treeitem" aria-expanded={n.children.length ? expanded : undefined} aria-selected={activeFolder === n.path}>
+            <div class={`folder-item ${activeFolder === n.path ? "on" : ""}`} style={{ paddingLeft: `${6 + depth * 14}px` }}>
+              {n.children.length > 0
+                ? <button type="button" class="folder-caret" aria-label={expanded ? `Plegar ${n.name}` : `Desplegar ${n.name}`} onClick={() => toggle(n.path)}>{expanded ? "▾" : "▸"}</button>
+                : <span class="folder-caret" aria-hidden="true" />}
+              <button type="button" class="folder-name" title={n.path} onClick={() => select(n.path)}>
+                <FolderGlyph open={activeFolder === n.path} /><span>{n.name}</span><small>{n.total}</small>
+              </button>
+            </div>
+            {expanded && branch(n.children, depth + 1)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  const crumbs = activeFolder === "all" || activeFolder === ROOT_FOLDER ? [] : [...folderAncestors(activeFolder), activeFolder];
   return (
-    <div class="page">
+    <div class="page full notes-page">
       <header class="page-head">
         <h1>Notas</h1>
         <div class="row">
-          <input class="search" placeholder="Filtrar por título o #etiqueta…" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+          <input class="search" placeholder={current ? `Buscar en ${current.name}…` : "Filtrar por título o #etiqueta…"} value={q} onInput={(e) => setQ(e.currentTarget.value)} />
           <button class="ghost" onClick={onJournal}>Diario de hoy</button>
           <button class="primary" onClick={() => onNew("note", createFolder)}>Nueva nota</button>
         </div>
       </header>
-      <div class="notes-filters">
-        {folders.length > 1 && (
-          <div class="chips">
-            <button class={`chip btn ${activeFolder === "all" ? "on" : ""}`} onClick={() => setFolder("all")}>Todas las carpetas ({knowledge.length})</button>
-            {folders.map((f) => (
-              <button key={f.folder} class={`chip btn folder-chip ${activeFolder === f.folder ? "on" : ""}`} onClick={() => setFolder(f.folder)}>
-                {f.folder} · {f.count}
-              </button>
-            ))}
+      <div class="notes-browser">
+        <nav class="notes-folders" aria-label="Carpetas de notas">
+          <div class={`folder-item all ${activeFolder === "all" ? "on" : ""}`}>
+            <button type="button" class="folder-name" onClick={() => select("all")}>
+              <span>Todas las notas</span><small>{knowledge.length}</small>
+            </button>
           </div>
-        )}
-      </div>
-      {split.bases.length > 0 && (
-        <p class="muted small base-rows-hint">
-          Las filas de tus bases están en <a href="#/bases">Bases</a>: {split.bases.map((b, i) => <span key={b.path}>{i ? " · " : ""}<a href={`#/bases/${enc(b.path)}`}>{b.title}</a> ({b.count})</span>)}.
-        </p>
-      )}
-      <ul class="rows">
-        {list.slice(0, 400).map((n) => {
-          const fld = noteFolder(n.path);
-          return (
-            <li key={n.path} class="note-row">
-              {n.icon && <span class="note-row-icon" aria-hidden="true">{n.icon}</span>}
-              <div class="note-row-main">
-                <div class="note-row-top">
-                  <a href={`#/nota/${enc(n.path)}`}>{n.title}</a>
-                  {n.type === "resource" && <span class="chip">{label[n.type]}</span>}
-                  <span class="tags-inline">
-                    {(n.tags ?? []).slice(0, 3).map((t) => (
-                      <button key={t} type="button" class="chip btn" onClick={() => setQ(`#${t}`)}>#{t}</button>
-                    ))}
-                  </span>
+          {branch(tree, 0)}
+        </nav>
+        <section class="notes-list" aria-label={current ? `Notas de ${current.name}` : "Todas las notas"}>
+          <div class="notes-crumbs">
+            <button type="button" class="link" onClick={() => select("all")}>Todas</button>
+            {activeFolder === ROOT_FOLDER && <><span aria-hidden="true">/</span><b>{ROOT_FOLDER}</b></>}
+            {crumbs.map((c, i) => (
+              <span key={c} class="crumb"><span aria-hidden="true">/</span>
+                {i === crumbs.length - 1 ? <b>{nodes.get(c)?.name ?? c}</b> : <button type="button" class="link" onClick={() => select(c)}>{nodes.get(c)?.name ?? c}</button>}
+              </span>
+            ))}
+            <span class="muted small">{plural(list.length, "nota", "notas")}</span>
+          </div>
+          {split.bases.length > 0 && activeFolder === "all" && (
+            <p class="muted small base-rows-hint">
+              Las filas de tus bases están en <a href="#/bases">Bases</a>: {split.bases.map((b, i) => <span key={b.path}>{i ? " · " : ""}<a href={`#/bases/${enc(b.path)}`}>{b.title}</a> ({b.count})</span>)}.
+            </p>
+          )}
+          <ul class="rows">
+            {subfolders.map((f) => (
+              <li key={`dir:${f.path}`} class="note-row folder-row">
+                <span class="note-row-icon" aria-hidden="true"><FolderGlyph /></span>
+                <div class="note-row-main">
+                  <button type="button" class="link folder-open" onClick={() => select(f.path)}>{f.name}</button>
                 </div>
-                {n.excerpt && <div class="note-row-excerpt">{n.excerpt}</div>}
-              </div>
-              <div class="note-row-meta">
-                <span title={new Date(n.mtime).toLocaleString()}>{editedAgo(n.mtime)}</span>
-                {folders.length > 1 && <button type="button" class="link small folder-chip" onClick={() => setFolder(fld === activeFolder ? "all" : fld)} title="Filtrar por carpeta">{fld}</button>}
-                <button type="button" class="mini danger" title="Mover a la papelera" aria-label={`Borrar «${n.title}»`} onClick={() => void trashNote(n.path, n.title, guard, say)}>Borrar</button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {data && knowledge.length === 0 && <div class="empty">Todavía no hay notas ni recursos de conocimiento.</div>}
-      {data && knowledge.length > 0 && list.length === 0 && (
-        <div class="empty">
-          Nada coincide con el filtro actual. <button class="ghost" onClick={reset}>Ver todas</button>
-        </div>
-      )}
+                <div class="note-row-meta"><span>{plural(f.total, "nota", "notas")}</span></div>
+              </li>
+            ))}
+            {list.slice(0, 400).map((n) => {
+              const fld = noteFolder(n.path);
+              return (
+                <li key={n.path} class="note-row">
+                  {n.icon && <span class="note-row-icon" aria-hidden="true">{n.icon}</span>}
+                  <div class="note-row-main">
+                    <div class="note-row-top">
+                      <a href={`#/nota/${enc(n.path)}`}>{n.title}</a>
+                      {n.type === "resource" && <span class="chip">{label[n.type]}</span>}
+                      <span class="tags-inline">
+                        {(n.tags ?? []).slice(0, 3).map((t) => (
+                          <button key={t} type="button" class="chip btn" onClick={() => setQ(`#${t}`)}>#{t}</button>
+                        ))}
+                      </span>
+                    </div>
+                    {n.excerpt && <div class="note-row-excerpt">{n.excerpt}</div>}
+                  </div>
+                  <div class="note-row-meta">
+                    <span title={new Date(n.mtime).toLocaleString()}>{editedAgo(n.mtime)}</span>
+                    {fld !== activeFolder && <button type="button" class="link small folder-chip" onClick={() => select(fld)} title="Abrir la carpeta">{fld}</button>}
+                    <button type="button" class="mini danger" title="Mover a la papelera" aria-label={`Borrar «${n.title}»`} onClick={() => void trashNote(n.path, n.title, guard, say)}>Borrar</button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {data && knowledge.length === 0 && <div class="empty">Todavía no hay notas ni recursos de conocimiento.</div>}
+          {data && knowledge.length > 0 && list.length === 0 && subfolders.length === 0 && (
+            <div class="empty">
+              {searching ? "Nada coincide con la búsqueda." : "Esta carpeta está vacía."} <button class="ghost" onClick={reset}>Ver todas</button>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
+  );
+}
+
+/** Carpeta dibujada con trazo, del mismo peso que los iconos de la barra lateral. */
+function FolderGlyph({ open }: { open?: boolean }) {
+  return (
+    <svg class="folder-glyph" viewBox="0 0 24 24" aria-hidden="true">
+      {open
+        ? <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H7.5a2 2 0 0 0-1.9 1.4L3 19zm0 12 2.6-7.6A2 2 0 0 1 7.5 10H21l-2.6 7.6A2 2 0 0 1 16.5 19z" />
+        : <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />}
+    </svg>
   );
 }
 

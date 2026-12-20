@@ -44,13 +44,18 @@ test("navegador · /notas separa notas de conocimiento, filtra por carpeta y agr
     assert.ok(titles.includes("Subnota"));
     assert.ok(!titles.some((s) => /oculta|oculto/.test(s)), `no debe listar tareas/proyectos/capturas/eventos: ${titles.join(", ")}`);
 
-    // Filtra por subcarpeta
-    await t.p.ev(`(() => { const b = [...document.querySelectorAll(".folder-chip")].find((x) => x.textContent.includes("Notas/Temas")); b.click(); })()`);
-    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".rows li").length === 1`), "filtro por subcarpeta");
+    // Árbol de carpetas a la izquierda: «Notas» contiene la subcarpeta «Temas»
+    const pick = (name: string) => t.p.ev(`(() => { const b = [...document.querySelectorAll(".notes-folders .folder-name")].find((x) => x.querySelector("span")?.textContent === ${JSON.stringify(name)}); b.click(); })()`);
+    await pick("Notas");
+    await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".notes-folders .folder-name span")].some((s) => s.textContent === "Temas")`), "la carpeta se despliega");
+    assert.ok(await t.p.ev<boolean>(`[...document.querySelectorAll(".rows .folder-open")].some((b) => b.textContent === "Temas")`), "la subcarpeta se ve dentro de su carpeta");
+    await pick("Temas");
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".rows li").length === 1`), "contenido de la subcarpeta");
     assert.equal(await t.p.ev<string>(`document.querySelector(".rows a")?.textContent`), "Subnota");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".notes-crumbs b")?.textContent`), "Temas");
 
-    // Vuelve a todas: sin filtro de subtipo (simplificación), el recurso se distingue por su etiqueta
-    await t.p.ev(`(() => { const b = [...document.querySelectorAll(".notes-filters button")].find((x) => x.textContent.startsWith("Todas las carpetas")); b.click(); })()`);
+    // Vuelve a todas: el recurso se distingue por su etiqueta
+    await t.p.ev(`(() => { const b = [...document.querySelectorAll(".notes-folders .folder-name")].find((x) => x.textContent.startsWith("Todas las notas")); b.click(); })()`);
     await until(() => t.p.ev<boolean>(`document.querySelectorAll(".rows li").length >= 3`), "todas las carpetas");
     const chips = await t.p.ev<string[]>(`[...document.querySelectorAll(".rows li")].filter((li) => li.querySelector("a")?.textContent === "Recurso Enlazado").map((li) => li.textContent ?? "")`);
     assert.match(chips[0] ?? "", /Recursos/);
@@ -60,14 +65,18 @@ test("navegador · /notas separa notas de conocimiento, filtra por carpeta y agr
       const { left, width } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
       return [left, width];
     })()`);
+    // Notas ocupa todo el ancho de la zona de contenido; sus pestañas se alinean con ella.
     const notes = await bounds("main > .page");
-    const tabs = await bounds(".section-tabs");
+    const main = await bounds("main");
+    assert.ok(notes[1]! >= main[1]! - 20, `Notas a todo el ancho: ${notes[1]} de ${main[1]}`);
+    assert.deepEqual(await bounds(".section-tabs"), notes);
+    const sub: number[][] = [];
     for (const [route, selector] of [["bandeja", "main > .page"], ["grafo", ".graph-page"]]) {
       await t.p.ev(`document.querySelector('.section-tabs a[href="#/${route}"]').click()`);
       await until(() => t.p.ev(`document.querySelector('.section-tabs a[href="#/${route}"]').getAttribute('aria-current') === 'page'`), route);
-      assert.deepEqual(await bounds(selector), notes);
-      assert.deepEqual(await bounds(".section-tabs"), tabs);
+      sub.push(await bounds(selector), await bounds(".section-tabs"));
     }
+    for (const b of sub) assert.deepEqual(b, sub[0], "Sin organizar y Grafo comparten ancho y pestañas");
 
     await t.p.ev(`document.querySelector('.sidebar a[href="#/proyectos"]').click()`);
     await until(() => t.p.ev(`document.querySelector("main h1")?.textContent === "Proyectos"`), "acceso directo a Proyectos");

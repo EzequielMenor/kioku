@@ -91,3 +91,24 @@ test("needsTitleHeading: si la primera línea ya es el título (nota nombrada so
   assert.equal(needsTitleHeading("**Ideas** para el viaje\nmás", "Ideas para el viaje"), false);
   assert.equal(needsTitleHeading("Otra cosa\nIdeas", "Ideas"), true);
 });
+
+test("buildFolderTree: las carpetas forman un árbol con recuento propio y total, y las intermedias existen aunque estén vacías", async () => {
+  const { buildFolderTree, folderAncestors } = await import("../web/src/notes-model.ts");
+  const tree = buildFolderTree([
+    { folder: "Notas", count: 2 },
+    { folder: "Notas/Diseño", count: 1 },
+    { folder: "Proyectos/Kioku/Ideas", count: 3 },
+    { folder: "(Raíz)", count: 1 },
+  ]);
+  assert.deepEqual(tree.map((n) => n.path), ["(Raíz)", "Notas", "Proyectos"], "la raíz primero; luego como extractFolders");
+  const notas = tree[1]!;
+  assert.equal(notas.count, 2);
+  assert.equal(notas.total, 3);
+  assert.deepEqual(notas.children.map((c) => [c.name, c.path, c.count, c.total]), [["Diseño", "Notas/Diseño", 1, 1]]);
+  const proy = tree[2]!;
+  assert.equal(proy.count, 0, "carpeta intermedia sin notas propias");
+  assert.equal(proy.total, 3);
+  assert.equal(proy.children[0]!.children[0]!.path, "Proyectos/Kioku/Ideas");
+  assert.deepEqual(folderAncestors("Proyectos/Kioku/Ideas"), ["Proyectos", "Proyectos/Kioku"]);
+  assert.deepEqual(folderAncestors("(Raíz)"), []);
+});
