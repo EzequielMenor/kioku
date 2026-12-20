@@ -943,10 +943,10 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .undo-job { margin-top: 6px; }
 
 /* ── Notas como explorador de carpetas: árbol a la izquierda, contenido a la derecha, a todo el ancho ── */
-.page.full { max-width: none; }
-.section-tabs:has(+ .page.full) { max-width: none; }
+/* Todas las pestañas de Notas comparten el mismo ancho (todo el disponible): al cambiar de pestaña nada se mueve. */
+.page.full, .notes-section > :is(.page, .section-tabs, .graph-page) { max-width: none; }
 @media (width > 720px) {
-  .shell main > .page.full, .shell main > .section-tabs:has(+ .page.full) { max-width: none; }
+  .shell main.notes-section > :is(.page, .section-tabs, .graph-page) { max-width: none; }
 }
 .notes-browser { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 0 28px; align-items: start; }
 .notes-folders { position: sticky; top: 12px; max-height: calc(100vh - 140px); overflow-y: auto; padding: 6px 6px 6px 0; border-right: 1px solid var(--line); scrollbar-width: thin; }

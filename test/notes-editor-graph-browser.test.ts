@@ -65,18 +65,18 @@ test("navegador · /notas separa notas de conocimiento, filtra por carpeta y agr
       const { left, width } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
       return [left, width];
     })()`);
-    // Notas ocupa todo el ancho de la zona de contenido; sus pestañas se alinean con ella.
+    // Notas ocupa todo el ancho de la zona de contenido, y todas sus pestañas comparten ese ancho: al cambiar nada se mueve.
     const notes = await bounds("main > .page");
     const main = await bounds("main");
     assert.ok(notes[1]! >= main[1]! - 20, `Notas a todo el ancho: ${notes[1]} de ${main[1]}`);
-    assert.deepEqual(await bounds(".section-tabs"), notes);
-    const sub: number[][] = [];
-    for (const [route, selector] of [["bandeja", "main > .page"], ["grafo", ".graph-page"]]) {
+    const tabs = await bounds(".section-tabs");
+    assert.deepEqual(tabs, notes);
+    for (const [route, selector] of [["reuniones", "main > .page"], ["bandeja", "main > .page"], ["grafo", ".graph-page"], ["papelera", "main > .page"]]) {
       await t.p.ev(`document.querySelector('.section-tabs a[href="#/${route}"]').click()`);
       await until(() => t.p.ev(`document.querySelector('.section-tabs a[href="#/${route}"]').getAttribute('aria-current') === 'page'`), route);
-      sub.push(await bounds(selector), await bounds(".section-tabs"));
+      assert.deepEqual(await bounds(selector), notes, `${route} con el mismo ancho que Notas`);
+      assert.deepEqual(await bounds(".section-tabs"), tabs, `pestañas quietas en ${route}`);
     }
-    for (const b of sub) assert.deepEqual(b, sub[0], "Sin organizar y Grafo comparten ancho y pestañas");
 
     await t.p.ev(`document.querySelector('.sidebar a[href="#/proyectos"]').click()`);
     await until(() => t.p.ev(`document.querySelector("main h1")?.textContent === "Proyectos"`), "acceso directo a Proyectos");
