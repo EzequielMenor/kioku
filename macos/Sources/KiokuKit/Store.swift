@@ -85,6 +85,17 @@ public struct ProposalOp: Equatable {
     public var text: String { Proposals.opText(raw) }
 }
 
+/// Opción tocable de una respuesta de Kio. El texto de la respuesta conserva la lista numerada como alternativa.
+public struct KioChoice: Equatable {
+    public let number: Int
+    public let label: String
+    init?(_ j: JSON) {
+        guard let label = j["label"].string, !label.isEmpty else { return nil }
+        number = j["number"].int ?? 0
+        self.label = label
+    }
+}
+
 public struct Proposal: Equatable, Identifiable {
     public let id: String
     public let title: String
@@ -109,9 +120,11 @@ public struct Message: Equatable, Identifiable {
     public let model: String?
     public let ms: Int?
     public let attachments: [Attachment]
+    public let choices: [KioChoice]
 
     public init(_ j: JSON) {
         steps = j["steps"].array.compactMap(Step.init)
+        choices = j["choices"].array.compactMap(KioChoice.init)
         thinking = j["thinking"].string
         usage = Usage(j["usage"])
         model = j["model"].string

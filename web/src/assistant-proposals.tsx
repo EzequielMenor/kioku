@@ -51,9 +51,10 @@ export function AssistantProposals({ rev, busy, offline }: { rev: number; busy: 
         {problem && <p class="bad-text" role="alert">{problem}</p>}
         {!pending.length && <p>No hay propuestas pendientes.</p>}
         {pending.map((p) => <section class="assistant-review-item" key={p.id}>
-          <div class="eyebrow">{p.source}</div><h3>{p.title}</h3><p class="muted">{p.rationale}</p>
-          {p.ops.map((op, i) => <OpView key={i} op={op} />)}
-          <div class="row"><button class="primary" disabled={offline || acting} onClick={() => void act(p, "apply")}>Aplicar</button><button disabled={offline || acting} onClick={() => void act(p, "reject")}>Descartar</button></div>
+          <div class="eyebrow">{p.source}</div><h3>{p.title}</h3>
+          <p class="muted small">{p.rationale}</p>
+          <div class="ops-list">{p.ops.map((op, i) => <OpView key={i} op={op} />)}</div>
+          <div class="row"><button class="primary" disabled={offline || acting} onClick={() => void act(p, "apply")}>Aplicar estos cambios</button><button disabled={offline || acting} onClick={() => void act(p, "reject")}>Descartar</button></div>
         </section>)}
       </div>
     </div>}

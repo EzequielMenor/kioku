@@ -104,7 +104,7 @@ test("asistente API: ask con motor falso devuelve answer, reads y actions, y cie
   });
   try {
     await s.j.createNote({ title: "Cocina", body: "lentejas\n" });
-    const r = await s.call("POST", "/api/assistant/ask", { message: "haz algo", conversation: "c1" });
+    const r = await s.call("POST", "/api/assistant/ask", { message: "crea una tarea para comprar lentejas", conversation: "c1" });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.equal(r.json.answer, "Hecho.");
     assert.deepEqual(r.json.reads, ["Notas/Cocina.md"]);
@@ -264,7 +264,7 @@ test("asistente API (escritorio sin cambios): la conversación viaja tal cual, l
   });
   try {
     await s.j.createNote({ title: "Cocina", body: "lentejas\n" });
-    const r = await s.call("POST", "/api/assistant/ask", { message: "haz algo", conversation: "c1" });
+    const r = await s.call("POST", "/api/assistant/ask", { message: "añade al final de la nota Cocina que hay que comprar más", conversation: "c1" });
     assert.deepEqual(seen.map((x) => [x.conversation, x.role]), [["c1", "full"]]);
     assert.match(seen[0].id, /^[0-9a-f]{16}$/, "sin prefijo de móvil");
     assert.equal(r.json.actions[0].files[0].beforeText.includes("lentejas"), true, "el escritorio sigue viendo la instantánea previa");

@@ -1,7 +1,7 @@
 // Kioku Companion dentro de Kioku: el personaje (Kio) flotando en una esquina y un panel compacto para hablarle.
 // Es una vista más del mismo agente: conversación, estado y ajustes vienen del daemon (companion-store), así que
 // lo que se haga aquí aparece igual en la página Asistente y en el compañero de escritorio.
-import { ChatText } from "./chat-text.tsx";
+import { ChatText, KioChoices } from "./chat-text.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, lsGet, lsSet, onChange, uploadAttachment } from "./api.ts";
 import { CHARACTER_NAME, createFace, themePalette, type Face, type FaceState } from "./companion-face.ts";
@@ -245,7 +245,7 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
             <p class="muted small">Veo que estás en <b>{ctx.label}</b>. También puedes pegarme o arrastrarme archivos.</p>
           </div>
         )}
-        {s.msgs.map((m) => <PanelMessage key={m.id} m={m} say={say} busy={busy} />)}
+        {s.msgs.map((m) => <PanelMessage key={m.id} m={m} say={say} busy={busy} onChoose={(t) => void send(t)} />)}
         {busy && <div class="kio-live-job"><LiveSteps s={s} />{s.streaming && <ChatText text={`${s.streaming} ▍`} markdown />}</div>}
         {s.problem && <div class="notice bad" role="alert">{s.problem} <button class="mini" onClick={() => companion.dismissProblem()}>Vale</button></div>}
         <div ref={bottom} />
@@ -256,11 +256,12 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
   );
 }
 
-function PanelMessage({ m, say, busy }: { m: MessageView; say: Say; busy: boolean }) {
+function PanelMessage({ m, say, busy, onChoose }: { m: MessageView; say: Say; busy: boolean; onChoose(text: string): void }) {
   return (
     <div class={`bubble ${m.role}${m.error ? " error" : ""}`}>
       {m.role !== "user" && <MessageTrace m={m} />}
       <ChatText text={m.text} markdown={m.role !== "user" && !m.error} />
+      {m.role !== "user" && <KioChoices choices={m.choices} onPick={onChoose} disabled={busy} />}
       <AttachmentTags list={m.attachments} />
       <Sources steps={m.steps} />
       {!m.steps?.length && !!m.reads?.length && <div class="kio-reads muted small">Leyó {m.reads.length} {m.reads.length === 1 ? "nota" : "notas"}: {m.reads.slice(0, 3).map((p, i) => <span key={p}>{i > 0 && ", "}<a href={`#/nota/${encodeURI(p)}`}>{p.slice(p.lastIndexOf("/") + 1).replace(/\.md$/, "")}</a></span>)}{m.reads.length > 3 && "…"}</div>}
@@ -313,8 +314,8 @@ function PanelProposal({ p, say, busy }: { p: Proposal; say: Say; busy: boolean 
       <div class="eyebrow">{done ? (p.status === "applied" ? "Aplicada" : p.status === "rejected" ? "Descartada" : "No se pudo aplicar") : "Necesita tu confirmación"}</div>
       <strong>{p.title}</strong>
       <p class="muted small">{p.rationale}</p>
-      <details><summary>{p.ops.length} {p.ops.length === 1 ? "cambio" : "cambios"}</summary>{p.ops.map((op, i) => <OpView key={i} op={op} />)}</details>
-      {!done && <div class="row"><button class="primary" disabled={working || busy} onClick={() => void act("apply")}>Aplicar</button><button disabled={working || busy} onClick={() => void act("reject")}>Descartar</button></div>}
+      <details open={p.status === "pending"}><summary>{p.ops.length} {p.ops.length === 1 ? "cambio" : "cambios"}</summary>{p.ops.map((op, i) => <OpView key={i} op={op} />)}</details>
+      {!done && <div class="row"><button class="primary" disabled={working || busy} onClick={() => void act("apply")}>Aplicar estos cambios</button><button disabled={working || busy} onClick={() => void act("reject")}>Descartar</button></div>}
     </div>
   );
 }

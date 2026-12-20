@@ -1,0 +1,263 @@
+// Confirmaciones del asistente: distinguir una respuesta de confirmación de una elección o ajuste,
+// extraer opciones numeradas legibles y describir los cambios de un borrador sin escribir nada.
+import type { Op } from "../core/proposals.ts";
+import { parseNote } from "../core/markdown.ts";
+
+export type WriteMode = "direct" | "confirm" | "readonly";
+
+/** Normaliza para comparar intención: minúsculas, sin tildes, espacios simples. */
+export function normalizeIntent(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[’‘]/g, "'")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Qué significa un mensaje corto cuando hay un borrador esperando:
+ * `apply`: «aplícalo», «aplica estos cambios», «adelante», «hazlo», «confirmo»…
+ * `reject`: «descartarlo», «no», «cancela el borrador»…
+ * `null`: es otra cosa (una pregunta, una opción, un ajuste…).
+ */
+export function confirmationIntent(text: string): "apply" | "reject" | null {
+  let t = normalizeIntent(text);
+  t = t.replace(/^[¡¿"'“”«».,;:!?\s]+/, "").replace(/[¡¿"'“”«».,;:!?\s]+$/, "");
+  t = t.replace(/\s+(?:por favor|gracias)$/u, "").replace(/^(?:por favor|gracias)[, ]+/u, "").trim();
+  if (!t) return null;
+  const apply = /^(?:(?:si|vale|ok|de acuerdo|perfecto|claro|bueno)[, ]+)?(?:aplicalo|aplica(?:lo| esto| estos cambios| los cambios| el borrador| los cambios propuestos)?|aplicar(?: esto| estos cambios| los cambios| cambios)?|adelante|hazlo|confirmo|confirmado|confirmar|apruebo(?:lo)?|ejecutalo|guardar(?: esto| estos cambios| los cambios)?|guardalo)$/u;
+  if (apply.test(t)) return "apply";
+  const reject = /^(?:(?:no|mejor no)[, ]+)?(?:descartar(?:lo| el borrador)?|descartalo|descarta(?:lo| el borrador)?|cancelar(?:lo)?|cancelalo|cancela(?:lo| el borrador)?|rechazar(?:lo)?|rechazalo|rechaza(?:lo)?|no(?:[ ,]+(?:lo )?apliques| aplicar)?|no gracias|dejalo|olvidalo)$/u;
+  if (reject.test(t)) return "reject";
+  return null;
+}
+
+/** El mensaje elige una opción o pide ajustar el borrador: no es una confirmación del borrador anterior. */
+export function looksLikeChoiceOrRevision(text: string): boolean {
+  const t = normalizeIntent(text);
+  if (/^(?:opcion\s+)?(?:\d+|[a-d])(?:\b|[.):,-])/u.test(t)) return true;
+  const bare = t.replace(/^[¿¡]+/u, "");
+  if (/[?¿]/u.test(text) && /^(?:por que|que|como|cuando|donde|cual|quien|cuanto|me explicas|puedes explicar)\b/u.test(bare)) return false;
+  return /\b(?:opcion|opciones|alternativa|mejor|en vez|en lugar|cambia|cambiar|ajusta|ajustar|quita|quitar|anade|anadir|pon|poner|prefiero|hazlo con|sin |solo |solamente|otra|otro)\b/u.test(t);
+}
+
+/** Preguntas de solo lectura u otras preguntas: nunca habilitan escrituras directas. */
+export function isQuestionLike(text: string): boolean {
+  if (/[?¿]/u.test(text)) return true;
+  const t = normalizeIntent(text).replace(/^(?:kio|kioku)[, ]+/u, "").replace(/^por favor[, ]+/u, "");
+  return /^(?:que|como|cuando|donde|cual|cuales|quien|quienes|cuanto|cuanta|cuantos|cuantas|por que|puedes|podrias|me puedes|me podrias|me ayudas|sabes|hay|tienes|tengo|esta|estan|es|son|sera|seran|hubo|significa|explica|cuentame|dime)\b/u.test(t);
+}
+
+/**
+ * Consulta de solo lectura: pregunta por información o estado sin pedir un cambio.
+ * En este modo no se permite escribir ni siquiera dejando una propuesta pendiente.
+ */
+export function isReadOnlyQuery(text: string): boolean {
+  if (!isQuestionLike(text)) return false;
+  const raw = normalizeIntent(text).replace(/^(?:kio|kioku)[, ]+/u, "").replace(/^por favor[, ]+/u, "");
+  if (!raw) return false;
+  // Si la pregunta pide una acción («¿Puedes crear…?», «¿Me ayudas a organizar…?») puede ser un encargo en borrador.
+  if (/\b(?:crea\w*|apunta\w*|anad\w*|marca\w*|muev\w*|cancel\w*|renombr\w*|registr\w*|convert\w*|bloque\w*|reserv\w*|recordar|recuerd\w*|guard\w*|actualiz\w*|cambi\w*|edit\w*|reescrib\w*|sustitu\w*|quit\w*|borr\w*|elimin\w*|archiv\w*|complet\w*|program\w*|organiz\w*|orden\w*|prepar\w*|planific\w*|arregl\w*|haz\w*|hacer|hazme|dame|poner|pon\w*|usa(?:r)?|utiliza(?:r)?|propone\w*|sugier\w*|decid\w*)\b/u.test(raw)) return false;
+  return true;
+}
+
+/** ¿Parece una orden concreta y pequeña (no una respuesta de disponibilidad ni un ajuste conversacional)? */
+export function isConcreteSmallOrder(text: string): boolean {
+  if (!text || isQuestionLike(text)) return false;
+  return isDirectOrder(normalizeIntent(text));
+}
+
+/** Órdenes concretas reconocidas que sí pueden ejecutarse directamente (bajo impacto). */
+function isDirectOrder(raw: string): boolean {
+  if (!raw) return false;
+  // Procesos explícitos y conocidos sobre «Sin organizar»: se mantienen directos.
+  if (/\b(?:organiza|ordena|clasifica)\s+(?:la\s+)?bandeja\b/u.test(raw) || /\b(?:ordena|organiza)\s+lo que tengo sin organizar\b/u.test(raw)) return true;
+  if (/^(?:por favor[, ]+)?(?:kio[, ]+)?ordena\s+(?:la|el)\s+(?:vista|tabla|lista)\s+de\s+la\s+base\b/u.test(raw)) return true;
+  const base = raw.replace(/^(?:por favor[, ]+|kio[, ]+|kioku[, ]+)+/u, "");
+  // Preferencia o regla explícita de fuentes para la memoria («usa solo jw.org…»): directa y acotada.
+  if (/\b(?:usa|usar|utiliza|utilizar)\s+(?:solo|solamente|unicamente|exclusivamente)\b/u.test(base)) return true;
+  // Hechos personales claros en primera persona que acompañan una petición pequeña («Soy celíaco, hazme una cena»).
+  if (/^(?:soy|somos|me llamo|vivo|trabajo|estudio)\b/u.test(base)) return true;
+  // Órdenes concretas sobre la memoria del usuario («corrige la preferencia…», «olvida el dato…»).
+  if (/^(?:corrige|corregir)\s+(?:la\s+|el\s+|mi\s+|mis\s+)?(?:preferencia|recuerdo|dato)/u.test(base)) return true;
+  if (/^(?:olvida|olvidar)\s+(?:la\s+|el\s+|esta\s+|este\s+|mi\s+|mis\s+)?(?:preferencia|recuerdo|dato)/u.test(base)) return true;
+  // Órdenes imperativas concretas de bajo impacto (con o sin pronombre enclítico).
+  if (/^(?:crea|apunta|anade|marca|mueve|cancela|renombra|registra|convierte|bloquea|reserva|recuerdame|recuerda|guarda|actualiza|cambia|edita|reescribe|sustituye|quita|borra|elimina|archiva|completa|programa)(?:me|lo|la|los|las|le|les)?\b/u.test(base)) return true;
+  // Hechos inequívocos del día que ya se registraban como captura de bajo impacto.
+  if (/^(?:he|hemos)\s+(?:leido|terminado|empezado|comenzado|hecho|meditado|practicado|ido|corrido|nadado|completado|visto|acabado|comprado|pagado|llamado|reservado|enviado)\b/u.test(base)) return true;
+  if (/^(?:hoy|ayer|esta manana|esta tarde|anoche)\s+(?:he|me|ya|fui|hice|lei|medite|practique|corri|nade|vi|termine|empece|acabe)\b/u.test(base)) return true;
+  if (/^(?:ya|acabo de)\s+(?:he|termine|empece|acabe|lei|hice|medite|practique|corri|nade|vi|compre|pague|llame)\b/u.test(base)) return true;
+  return false;
+}
+
+/**
+ * Clasifica el encargo del usuario antes de dejar escribir al modelo.
+ * `direct`: solo captura rápida o una orden concreta de bajo impacto reconocida; se aplica con Deshacer.
+ * `confirm`: por defecto para preguntas, peticiones no reconocidas, encargos exploratorios, ambiguos,
+ * con lotes o que mezclan secciones; no se toca el espacio hasta una confirmación explícita.
+ */
+export function classifyWriteRequest(message: string, o: { capture?: boolean; origin?: string } = {}): { mode: WriteMode; reason: string } {
+  if (o.capture || (o.origin && o.origin !== "user" && o.origin !== "computer")) return { mode: "direct", reason: "captura o encargo automático" };
+  const raw = normalizeIntent(message);
+  const direct = { mode: "direct" as const, reason: "orden concreta y pequeña" };
+  const confirm = (reason: string) => ({ mode: "confirm" as const, reason });
+  if (!raw) return confirm("mensaje sin orden concreta");
+  if (isReadOnlyQuery(message)) return { mode: "readonly", reason: "consulta de solo lectura" };
+  if (isQuestionLike(message)) return confirm("pregunta: no permite escrituras directas");
+
+  // 1. Invitación a pensar, planificar u organizar (no es una orden de guardar).
+  if (/\b(?:ayudame|ayudar(?:me)?|me ayudas|nos ayudas|ayudanos|me ayudarias)\b/u.test(raw)
+      || /\b(?:quiero|necesito|vamos a|podemos|me gustaria|te pido)\s+(?:organizar|planificar|preparar|ordenar|estructurar|montar|disenar|pensar|hacer un plan)\b/u.test(raw)
+      || /\b(?:como|de que manera)\s+(?:organizo|planifico|ordeno|preparo|estructuro|enfoco|lo hago)\b/u.test(raw)
+      || /\b(?:prepara(?:me)?|planifica(?:me)?|planea(?:me)?|organiza(?:me)?|ordena(?:me)?|estructura(?:me)?|propon(?:me)?|sugiere(?:me)?|dame|busca(?:me)?)\s+(?:un|una|el|la|mis|mi|lo|las|los)?\s*(?:plan|horario|agenda|semana|rutina|calendario|ideas?|opciones|alternativas|propuesta|borrador|reorganizacion|orden|huecos?)\b/u.test(raw)
+      || /\b(?:planificar|organizar|ordenar|reorganizar)\s+(?:mi|mis|la|las|el|los|lo)\b/u.test(raw)
+      || /\bprepara(?:me|r)?\s+(?:la|el|mi|mis|un|una|los|las)\b/u.test(raw)
+      || /\b(?:poner orden|pongas orden|tengo que organizar|quiero organizar|necesito organizar|necesito planificar|quisiera organizar)\b/u.test(raw)
+      || /\b(?:revisa(?:r)?|revisame)\s+(?:mi|el|lo)\s+espacio\b/u.test(raw)
+      || /\b(?:arregla(?:r)?|deja(?:\s+lista?)?)\s+(?:todo|lo que)\b/u.test(raw)) {
+    return confirm("petición exploratoria o de planificación");
+  }
+
+  // 2. Lotes y plurales que piden más de un cambio.
+  if (/\b(?:todas?|todos?)\s+(?:mis|las|los|estas|esos|esas|el resto)\b/u.test(raw)
+      || /\b(?:varias?|varios?)\s+(?:notas|tareas|eventos?|citas?|cosas|filas|entradas|registros|cambios|secciones?|libros|capitulos?)\b/u.test(raw)
+      || /\b(?:estas|esas)\s+(?:notas|tareas|cosas)\b/u.test(raw)
+      || /\b(?:el resto de|en bloque|por lotes?|cada una de|cada uno de)\b/u.test(raw)
+      || /\b(?:todas?|todos?)\s+(?:las|los)\s+(?:notas|tareas|eventos?|citas?|filas|libros|capitulos?|habitos?|proyectos?)\b/u.test(raw)
+      || /\b(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+)\s+(?:notas?|tareas?|eventos?|citas?|filas|cosas|cambios|secciones?|libros)\b/u.test(raw)) {
+    return confirm("lote de cambios");
+  }
+
+  // 3. Varias acciones encadenadas o varias secciones con una conjunción.
+  const action = String.raw`(?:crea\w*|anad\w*|apunt\w*|pon\w*|muev\w*|cambi\w*|actualiz\w*|marc\w*|registr\w*|conviert\w*|bloque\w*|reserv\w*|recuerd\w*|organiz\w*|orden\w*|prepar\w*|planific\w*|haz|hacer|dame|arregl\w*)`;
+  if (new RegExp(`\\b${action}\\b[^.;!?\\n]{0,140}(?:,|\\by\\b|\\be\\b)[^.;!?\\n]{0,100}\\b${action}\\b`, "u").test(raw)) {
+    return confirm("varias acciones en el mismo encargo");
+  }
+  const section = String.raw`(?:notas?|tareas?|agenda|calendario|eventos?|citas?|bases?|habitos?|proyectos?)`;
+  if (new RegExp(`\\b${section}\\b[^.;!?\\n]{0,60}\\b(?:y|e|o|,)\\b[^.;!?\\n]{0,60}\\b${section}\\b`, "u").test(raw)) {
+    return confirm("varias secciones en el mismo encargo");
+  }
+
+  // 4. Datos que faltan, referencias vagas o encargos abiertos.
+  if (/\b(?:eso|esto|aquello|lo de (?:antes|ayer|la otra vez)|lo que (?:falta|haga falta|veas|creas|quieras|tenia|quedo)|lo que sea|algo|alguna|algun|unas|unos|varias|varios|muchas?|muchos?|cualquier(?:a)?|cosas?|asuntos?|encargos?|todo|toda|todos|todas)\b/u.test(raw)
+      || /\b(?:arreglalo|organizalo|ordenalo|resuelvelo|ocupate|encargate|hazte cargo)\b/u.test(raw)
+      || /\b(?:deja(?:r)?|pon(?:er)?)\s+(?:todo\s+)?(?:listo|en orden|arreglado)\b/u.test(raw)
+      || /\b(?:sin (?:fecha|hora|decir|saber|datos)|cuando puedas|no se (?:cuando|como|donde|que)|donde (?:creas|veas|corresponda)|por ahi|mas o menos|un poco)\b/u.test(raw)) {
+    return confirm("encargo ambiguo o con datos pendientes");
+  }
+  // 5. Por defecto, solo una orden concreta reconocida puede escribir directamente.
+  if (isDirectOrder(raw)) return direct;
+  return confirm("no se reconoce como orden concreta");
+}
+
+export interface Choice { number: number; label: string }
+
+function plainInline(s: string): string {
+  return s
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, a: string, b?: string) => b ?? a)
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1")
+    .replace(/\*([^*\n]+)\*/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Extrae las opciones tocables de una respuesta que siga la convención:
+ * una línea `Opciones:` (o **Opciones** / ### Opciones) y una lista numerada de 2–3 elementos.
+ * El texto original se conserva para clientes que solo muestran Markdown.
+ */
+export function extractChoices(text: string): Choice[] {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const header = /^\s*(?:#{1,4}\s*)?(?:\*\*|__)?opciones(?:\*\*|__)?\s*:?\s*$/iu;
+  for (let h = lines.length - 1; h >= 0; h--) {
+    if (!header.test(lines[h])) continue;
+    const raw: string[] = [];
+    let i = h + 1;
+    while (i < lines.length && !lines[i].trim()) i++;
+    while (i < lines.length) {
+      const m = /^\s*(\d+)[.)]\s+(.+)$/u.exec(lines[i]);
+      if (!m) break;
+      let label = m[2].trim();
+      i++;
+      while (i < lines.length) {
+        if (/^\s*\d+[.)]\s+/u.test(lines[i])) break;
+        if (!lines[i].trim()) {
+          let j = i;
+          while (j < lines.length && !lines[j].trim()) j++;
+          if (j < lines.length && /^\s*\d+[.)]\s+/u.test(lines[j])) { i = j; continue; }
+          break;
+        }
+        if (/^\s+/.test(lines[i]) && !/^\s*(?:[-*•>]|#{1,6}\s)/u.test(lines[i])) { label += ` ${lines[i].trim()}`; i++; continue; }
+        break;
+      }
+      raw.push(plainInline(label));
+      while (i < lines.length && !lines[i].trim()) {
+        let j = i;
+        while (j < lines.length && !lines[j].trim()) j++;
+        if (j < lines.length && /^\s*\d+[.)]\s+/u.test(lines[j])) { i = j; break; }
+        break;
+      }
+    }
+    if (raw.length < 2 || raw.length > 3) return [];
+    return raw.map((label, n) => ({ number: n + 1, label }));
+  }
+  return [];
+}
+
+function formatValue(v: unknown): string {
+  if (v === null || v === undefined) return "(quitar)";
+  if (typeof v === "string") return `«${v.length > 80 ? `${v.slice(0, 77)}…` : v}»`;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)) return `[${v.map(formatValue).join(", ")}]`;
+  return JSON.stringify(v);
+}
+
+function bodyPreview(text: string): string {
+  const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "").trim();
+  const line = body.split("\n").find((l) => l.trim()) ?? "";
+  const clean = plainInline(line.replace(/^#{1,6}\s+/, ""));
+  return clean.length > 110 ? `${clean.slice(0, 107)}…` : clean;
+}
+
+/** Una línea legible y exacta por operación de una propuesta. */
+export function describeOp(op: Op, currentFm?: (path: string) => Record<string, unknown> | undefined): string {
+  switch (op.op) {
+    case "create": {
+      const preview = bodyPreview(op.text);
+      try {
+        const parsed = parseNote(op.text, op.path);
+        const fm = parsed.frontmatter;
+        if ((fm.kind === "event" || fm.kind === "block") && typeof fm.title === "string") {
+          const when = typeof fm.start === "string" && typeof fm.end === "string" ? ` (${fm.start.replace("T", " ")} – ${fm.end.slice(-5)})` : "";
+          return `Crear ${fm.kind === "event" ? "evento" : "bloque"} «${fm.title}»${when} en «${op.path}»`;
+        }
+      } catch { /* sin frontmatter legible */ }
+      return `Crear «${op.path}»${preview ? `: ${preview}` : ""}`;
+    }
+    case "update": return `Modificar el contenido de «${op.path}»`;
+    case "move": return `Mover «${op.from}» → «${op.to}»`;
+    case "trash": return `Mover a la papelera «${op.path}»`;
+    case "setProp": {
+      const fm = currentFm?.(op.path);
+      const changes = Object.entries(op.props).map(([k, v]) => {
+        const before = fm && k in fm ? formatValue(fm[k]) : "—";
+        return `${k}: ${before} → ${formatValue(v)}`;
+      });
+      return `Cambiar propiedades de «${op.path}» (${changes.join(" · ")})`;
+    }
+  }
+}
+
+export function describeOps(ops: Op[], currentFm?: (path: string) => Record<string, unknown> | undefined): string[] {
+  return ops.map((op) => describeOp(op, currentFm));
+}
+
+export function stagedPreviewText(ops: Op[], currentFm?: (path: string) => Record<string, unknown> | undefined): string {
+  const lines = describeOps(ops, currentFm);
+  return `\n\n**Borrador pendiente de tu aprobación** (no se ha cambiado nada todavía):\n${lines.map((l) => `- ${l}`).join("\n")}\n\nSi es lo que quieres, responde «aplícalo» para aplicar solo estos cambios; si no, dime qué ajusto.`;
+}

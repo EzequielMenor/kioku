@@ -123,7 +123,7 @@ async function server(onAsk: (i: Parameters<AssistantEngine["ask"]>[0], tool: (n
   return { j, call, asked, done: async () => { await srv.close(); j.close(); cleanup(); } };
 }
 
-test("servidor: un trabajo de muchas notas se aplica sin propuestas, se apunta en el diario de Kio y se deshace entero", async () => {
+test("servidor: un lote se prepara sin escribir; al confirmar se aplica con un solo Deshacer y queda en el diario de Kio", async () => {
   const s = await server(async (_i, tool) => {
     for (let n = 1; n <= 8; n++) await tool("create_task", { title: `Paso ${n}` });
     return "Hecho.";
@@ -131,14 +131,21 @@ test("servidor: un trabajo de muchas notas se aplica sin propuestas, se apunta e
   try {
     const r = await s.call("POST", "/api/assistant/ask", { message: "prepara la mudanza en tareas" });
     assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.equal(r.json.actions.length, 8);
+    assert.equal(r.json.actions.length, 0, "nada se aplica antes de confirmar");
+    assert.equal(s.j.index.listNotes({ type: "task", limit: 20 }).length, 0);
+    assert.equal((await s.call("GET", "/api/proposals")).json.length, 1);
+    assert.match(r.json.answer, /Borrador pendiente de tu aprobación/u);
+    const c = await s.call("POST", "/api/assistant/ask", { message: "aplícalo" });
+    assert.equal(c.status, 200, JSON.stringify(c.json));
+    assert.equal(c.json.actions.length, 1, "un solo Deshacer para todo el lote");
+    assert.equal(s.j.index.listNotes({ type: "task", limit: 20 }).length, 8);
     assert.equal((await s.call("GET", "/api/proposals")).json.length, 0);
     const diary = s.j.index.listNotes({ prefix: "Kio/Diario/", limit: 5 });
     assert.equal(diary.length, 1);
-    assert.match((await s.j.readNote(diary[0].path)).text, /prepara la mudanza[\s\S]*Crear tarea «Paso 1»[\s\S]*y 2 cambios más/);
-    const u = await s.call("POST", "/api/assistant/undo-job", { sessionId: r.json.actions[0].sessionId });
+    assert.match((await s.j.readNote(diary[0].path)).text, /aplícalo[\s\S]*Crear tarea «Paso 1»/u);
+    const u = await s.call("POST", "/api/assistant/undo-job", { sessionId: c.json.actions[0].sessionId });
     assert.equal(u.status, 200, JSON.stringify(u.json));
-    assert.equal(u.json.undone.length, 8);
+    assert.equal(u.json.undone.length, 1);
     assert.equal(s.j.index.listNotes({ type: "task", limit: 20 }).length, 0);
   } finally { await s.done(); }
 });

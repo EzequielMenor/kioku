@@ -6,6 +6,7 @@ import { ulid } from "../core/ids.ts";
 import type { Vault } from "../core/vault.ts";
 import type { Step, Usage } from "./steps.ts";
 import type { AttachmentRef } from "./attachments.ts";
+import type { Choice } from "./confirmation.ts";
 
 export interface StoredMessage {
   id: string;
@@ -23,6 +24,8 @@ export interface StoredMessage {
   surface?: string;
   /** Lo que se adjuntó al mensaje. */
   attachments?: AttachmentRef[];
+  /** Opciones tocables de una respuesta con decisión (el texto original sigue siendo la alternativa). */
+  choices?: Choice[];
   /** Qué hizo para responder, paso a paso. */
   steps?: Step[];
   /** Razonamiento que envió el proveedor (recortado). */
@@ -42,6 +45,8 @@ export interface Conversation {
   createdAt: string;
   updatedAt: string;
   messages: StoredMessage[];
+  /** Kio está ayudando a preparar un plan: las respuestas de datos siguen en modo borrador hasta confirmar. */
+  planning?: boolean;
 }
 
 const MAX_MESSAGES = 400;
@@ -91,6 +96,18 @@ export class ConversationStore {
       cur.updatedAt = msg.ts;
       await this.vault.writeInternal(conversationFile(id), JSON.stringify(cur, null, 2) + "\n");
       return msg;
+    });
+    this.queues.set(id, run.catch(() => undefined));
+    return run;
+  }
+
+  /** Marca o desmarca que la conversación está en modo borrador (no cambia su fecha de actualización). */
+  setPlanning(id: string, planning: boolean): Promise<void> {
+    const run = (this.queues.get(id) ?? Promise.resolve()).then(async () => {
+      const cur = await this.get(id);
+      if (!cur || Boolean(cur.planning) === planning) return;
+      cur.planning = planning;
+      await this.vault.writeInternal(conversationFile(id), JSON.stringify(cur, null, 2) + "\n");
     });
     this.queues.set(id, run.catch(() => undefined));
     return run;

@@ -395,7 +395,7 @@ test("lecturas en paralelo: varias lecturas de una vuelta llegan todas y en el o
     { content: "Hecho." },
   ]);
   try {
-    const r = await s.ask("mira mis tareas y crea una para el pan");
+    const r = await s.ask("crea una tarea para comprar pan");
     assert.equal(r.status, 200);
     const results = s.model.requests[1].messages.filter((m: any) => m.role === "tool");
     assert.deepEqual(results.map((m: any) => m.tool_call_id), ["call_0", "call_1", "call_2", "call_3"]);

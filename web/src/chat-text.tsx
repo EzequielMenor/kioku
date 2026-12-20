@@ -1,7 +1,8 @@
 // Pinta las respuestas de Kio con formato (listas, negrita, código, [[notas]]) a partir de chat-markdown.ts.
 import type { ComponentChildren } from "preact";
 import { api } from "./api.ts";
-import { parseChatMarkdown, parseInline, type Inline } from "./chat-markdown.ts";
+import { parseChatMarkdown, parseInline, type Block, type Inline } from "./chat-markdown.ts";
+import type { Choice } from "./types.ts";
 
 const notePath = (p: string) => `#/nota/${p.split("/").map(encodeURIComponent).join("/")}`;
 const looksLikeNote = (s: string) => /^[^\s`][^`\n]*\.md$/.test(s);
@@ -30,19 +31,45 @@ function Inlines({ parts }: { parts: Inline[] }) {
   );
 }
 
-/** Texto plano de usuario: sin formato. Respuesta de Kio: markdown. */
-export function ChatText({ text, markdown }: { text: string; markdown: boolean }) {
-  if (!markdown) return <div class="btext">{text}</div>;
-  const out: ComponentChildren[] = parseChatMarkdown(text).map((b, i) => {
+function renderBlocks(blocks: Block[]): ComponentChildren[] {
+  return blocks.map((b, i) => {
     switch (b.t) {
       case "p": return <p key={i}>{b.lines.map((l, j) => <>{j > 0 && <br />}<Inlines parts={l} /></>)}</p>;
-      case "h": return <p key={i} class="chat-h"><Inlines parts={b.text} /></p>;
+      case "h": return <p key={i} class="chat-h" data-level={b.level}><Inlines parts={b.text} /></p>;
       case "ul": return <ul key={i}>{b.items.map((it, j) => <li key={j}><Inlines parts={it} /></li>)}</ul>;
       case "ol": return <ol key={i}>{b.items.map((it, j) => <li key={j}><Inlines parts={it} /></li>)}</ol>;
       case "pre": return <pre key={i}><code>{b.text}</code></pre>;
+      case "quote": return <blockquote key={i} class="chat-quote">{renderBlocks(b.blocks)}</blockquote>;
+      case "table": return (
+        <div key={i} class="chat-table-wrap">
+          <table>
+            <thead><tr>{b.header.map((cell, j) => <th key={j}><Inlines parts={cell} /></th>)}</tr></thead>
+            <tbody>{b.rows.map((row, r) => <tr key={r}>{row.map((cell, j) => <td key={j}><Inlines parts={cell} /></td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      );
     }
   });
-  return <div class="btext md">{out}</div>;
+}
+
+/** Texto plano de usuario: sin formato. Respuesta de Kio: markdown. */
+export function ChatText({ text, markdown }: { text: string; markdown: boolean }) {
+  if (!markdown) return <div class="btext">{text}</div>;
+  return <div class="btext md">{renderBlocks(parseChatMarkdown(text))}</div>;
+}
+
+/** Opciones tocables de una respuesta: el texto de arriba sigue siendo la alternativa legible. */
+export function KioChoices({ choices, onPick, disabled = false }: { choices?: Choice[]; onPick(text: string): void; disabled?: boolean }) {
+  if (!choices?.length) return null;
+  return (
+    <div class="kio-choices" role="group" aria-label="Opciones">
+      {choices.map((c) => (
+        <button key={c.number} type="button" class="kio-choice" disabled={disabled} onClick={() => onPick(`Opción ${c.number}: ${c.label}`)}>
+          <b>{c.number}</b><span>{c.label}</span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 export { parseInline };

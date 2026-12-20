@@ -20,3 +20,16 @@ test("chat: párrafos, listas, títulos y bloques de código", () => {
   assert.equal(blocks[1].t === "ul" && blocks[1].items.length, 2);
   assert.equal(blocks[4].t === "pre" && blocks[4].text, "código **no**");
 });
+
+test("chat: tablas para comparar y citas legibles, con el contenido comprensible sin formato", () => {
+  const src = "Comparación:\n\n| Día | Horario |\n|---|---|\n| Martes | 19:00–20:00 |\n| Jueves | 19:00–20:00 |\n\n> **Idea:** responde con el número o tus palabras.\n> Puedes cambiar de opción.";
+  const blocks = parseChatMarkdown(src);
+  assert.deepEqual(blocks.map((b) => b.t), ["p", "table", "quote"]);
+  const table = blocks[1];
+  assert.equal(table.t === "table" && table.header.length, 2);
+  assert.deepEqual(table.t === "table" && table.rows.map((r) => r.map((c) => c.map((x) => x.t === "text" ? x.text : "").join(""))), [["Martes", "19:00–20:00"], ["Jueves", "19:00–20:00"]]);
+  const quote = blocks[2];
+  assert.equal(quote.t === "quote" && quote.blocks.length, 1);
+  assert.equal(quote.t === "quote" && quote.blocks[0].t === "p" && quote.blocks[0].lines.length, 2);
+  assert.deepEqual(parseChatMarkdown("Opciones:\n1. **A** — corta\n2. **B** — larga").map((b) => b.t), ["p", "ol"], "una lista numerada normal no se confunde con tabla");
+});

@@ -18,17 +18,45 @@ struct RichText: View {
         .tint(pal.accent)
     }
 
-    @ViewBuilder private func block(_ b: ChatMarkdown.Block) -> some View {
+    private func block(_ b: ChatMarkdown.Block) -> AnyView {
         switch b {
-        case .paragraph(let p): line(p)
-        case .heading(let h): line(h).font(.system(size: 13.5, weight: .bold)).padding(.top, 2)
-        case .bullets(let items): list(items) { _ in "•" }
-        case .numbered(let items): list(items) { "\($0 + 1)." }
+        case .paragraph(let p): return AnyView(line(p))
+        case .heading(let h): return AnyView(line(h).font(.system(size: 13.5, weight: .bold)).padding(.top, 2))
+        case .bullets(let items): return AnyView(list(items) { _ in "•" })
+        case .numbered(let items): return AnyView(list(items) { "\($0 + 1)." })
         case .code(let c):
-            ScrollView(.horizontal, showsIndicators: false) {
+            return AnyView(ScrollView(.horizontal, showsIndicators: false) {
                 Text(c).font(.system(size: 12)).fixedSize().padding(8)
             }
-            .background(RoundedRectangle(cornerRadius: 6).fill(pal.hover))
+            .background(RoundedRectangle(cornerRadius: 6).fill(pal.hover)))
+        case .quote(let inner):
+            return AnyView(HStack(alignment: .top, spacing: 8) {
+                Rectangle().fill(pal.accent.opacity(0.55)).frame(width: 3)
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(inner.enumerated()), id: \.offset) { _, child in block(child) }
+                }
+                .foregroundColor(pal.fg2)
+            })
+        case .table(let header, let rows):
+            return AnyView(ScrollView(.horizontal, showsIndicators: false) {
+                Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                    GridRow {
+                        ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
+                            Text(attributed(cell)).fontWeight(.semibold)
+                                .padding(.horizontal, 8).padding(.vertical, 5)
+                                .background(pal.hover)
+                        }
+                    }
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                                Text(attributed(cell)).padding(.horizontal, 8).padding(.vertical, 5)
+                            }
+                        }
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(pal.line, lineWidth: 1))
+            })
         }
     }
 

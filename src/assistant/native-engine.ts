@@ -699,6 +699,8 @@ export class NativeEngine implements AssistantEngine {
     let actedVault = false;
     /** Propuestas creadas: no son cambios hechos, esperan la aprobación del usuario. */
     const proposed: string[] = [];
+    /** Borradores acumulados en esta consulta: el mismo borrador no se resume dos veces. */
+    const stagedIds = new Set<string>();
     const summary = () => [
       done.length ? `Hecho:\n${done.map((d) => `- ${d}`).join("\n")}` : "",
       proposed.length ? `Pendiente de tu aprobación (no se ha cambiado nada todavía; revísalo en Propuestas):\n${proposed.map((d) => `- ${d}`).join("\n")}` : "",
@@ -829,10 +831,19 @@ export class NativeEngine implements AssistantEngine {
         else if (!isRead && r.ok) readCache.clear();
         toolsRan = true;
         if (r.ok && level.get(c.function.name) !== "read") {
+          type ParsedToolResult = { staged?: boolean; proposalId?: string; summary?: string; unchanged?: boolean; escalated?: boolean };
+          let parsedResult: ParsedToolResult | null = null;
+          try { parsedResult = JSON.parse(r.text) as ParsedToolResult; } catch { /* resultado en texto */ }
           if (c.function.name === "propose") proposed.push(this.describeProposal(c));
           // Kioku puede convertir un cambio en propuesta (límite de notas por consulta, carpeta protegida): no está hecho.
           else if (/"escalated"\s*:\s*true/.test(r.text)) proposed.push(`${this.describeDone(c, r.text).replace(/^[^:]+/, (l) => l.replace(/ (creada|creado|añadida|marcado|apuntado|convertida|cambiadas|cambiado|añadido)$/, ""))}`);
-          else {
+          else if (parsedResult?.staged) {
+            // La puerta de confirmación del servidor lo dejó en borrador: no se ha cambiado nada.
+            const key = parsedResult.proposalId ?? r.text;
+            if (!stagedIds.has(key)) { stagedIds.add(key); proposed.push(parsedResult.summary ?? "Borrador de cambio"); }
+          } else if (parsedResult?.unchanged) {
+            // No hacía falta cambiar nada (p. ej. un bloque ya estaba terminado).
+          } else {
             done.push(this.describeDone(c, r.text));
             if (!MEMORY_ONLY_TOOLS.has(c.function.name)) actedVault = true;
           }

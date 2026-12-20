@@ -21,6 +21,12 @@ export interface Proposal {
   rationale: string;
   /** Clave de deduplicación (p. ej. "triage:Bandeja/x.md"). */
   key?: string;
+  /** Conversación en la que nació un borrador pendiente de confirmación (solo borradores del asistente). */
+  conversation?: string;
+  /** Resúmenes de las acciones preparadas en el borrador, en orden. */
+  summaries?: string[];
+  /** Turno del móvil con el que se confirmó la propuesta (idempotencia). */
+  confirmedTurn?: string;
   ops: Op[];
   resolvedAt?: string;
   error?: string;

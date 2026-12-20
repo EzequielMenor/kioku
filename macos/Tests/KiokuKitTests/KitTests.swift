@@ -303,3 +303,20 @@ final class StreamTests: XCTestCase {
         XCTAssertEqual(p.fraction, 0.25)
     }
 }
+
+final class ChatMarkdownTests: XCTestCase {
+    func testTablesQuotesAndOptionsDecodeForTheNativePanel() {
+        let blocks = ChatMarkdown.parse("Comparación:\n\n| Día | Horario |\n|---|---|\n| Martes | 19:00 |\n| Jueves | 20:00 |\n\n> **Idea:** responde con el número o tus palabras.\n> Puedes cambiar de opción.\n\nOpciones:\n1. **A** — corta\n2. **B** — larga")
+        XCTAssertEqual(blocks.count, 5)
+        if case .table(let header, let rows) = blocks[1] {
+            XCTAssertEqual(header.count, 2)
+            XCTAssertEqual(rows.count, 2)
+        } else { XCTFail("la tabla debe ser un bloque de tabla") }
+        if case .quote(let inner) = blocks[2] {
+            XCTAssertEqual(inner.count, 1)
+        } else { XCTFail("la cita debe ser un bloque de cita") }
+        let message = Message(JSON.parse(#"{"id":"a1","role":"assistant","text":"Opciones:","choices":[{"number":1,"label":"Mañana — 30 min"},{"number":2,"label":"Noche — 45 min"}]}"#)!)
+        XCTAssertEqual(message.choices.map(\.number), [1, 2])
+        XCTAssertEqual(message.choices.first?.label, "Mañana — 30 min")
+    }
+}

@@ -448,7 +448,7 @@ test("móvil: la exclusión del móvil y la del asistente se suman; escribir en 
   });
   try {
     assert.equal((await ask(s)).status, 200);
-    assert.equal((await s.call("POST", "/api/assistant/ask", { message: "hola" }, KEY)).status, 200);
+    assert.equal((await s.call("POST", "/api/assistant/ask", { message: "crea una tarea para revisar las notas" }, KEY)).status, 200);
     assert.equal(results["mobile:nota"].isError, true, "la exclusión del asistente también vale en el móvil");
     assert.equal(results["mobile:tareaLeer"].isError, true, "la privada del móvil");
     assert.equal(results["mobile:crear"].isError, true, "crear dentro de una carpeta privada del móvil se rechaza");
@@ -593,8 +593,8 @@ test("móvil: una acción crítica queda como propuesta (no se aplica sola), se 
 test("móvil: rechazar una propuesta desde el móvil no toca la nota; si la nota cambió, aprobar aborta entera", async () => {
   const s = await setup({ script: async (_i, tool) => { await tool("propose", { title: "Reescribir", rationale: "x", ops: [{ op: "update", path: "Notas/Publica.md", text: "Texto nuevo\n" }] }); return "ok"; } });
   try {
-    await ask(s);
-    await ask(s);
+    await ask(s, "borra la nota pública");
+    await ask(s, "borra la nota pública");
     const [a, b] = (await s.call("GET", "/api/proposals?status=pending")).json as { id: string }[];
     assert.equal((await s.call("POST", `/api/proposals/${a.id}/reject`, {})).status, 200);
     assert.match((await s.j.vault.read("Notas/Publica.md")).text, /Texto público original/);
@@ -645,7 +645,7 @@ test("móvil: el contador de propuestas de «Hoy» solo cuenta las visibles para
 test("móvil: una acción automática se devuelve sin textos previos, se ve en Actividad y se deshace desde el móvil", async () => {
   const s = await setup({ script: async (_i, tool) => { await tool("append_to_note", { path: "Notas/Publica.md", text: "añadido" }); await tool("create_task", { title: "Tarea nueva" }); return "ok"; } });
   try {
-    const r = await ask(s);
+    const r = await s.call("POST", "/api/assistant/ask", { message: "guarda estas dos cosas", surface: "capture" }, s.mk);
     assert.equal(r.json.actions.length, 2);
     assert.doesNotMatch(r.text, /Texto público original/, "la instantánea previa no viaja al móvil");
     for (const a of r.json.actions) assert.ok(a.files.every((f: { beforeText: unknown }) => f.beforeText === null));
@@ -664,18 +664,18 @@ test("móvil: deshacer no pisa cambios posteriores (409) y no alcanza acciones d
   let n = 0;
   const s = await setup({ script: async (_i, tool) => { await tool("create_task", { title: `Tarea ${++n}` }); return "ok"; } });
   try {
-    const mine = (await ask(s)).json.actions[0];
+    const mine = (await ask(s, "crea una tarea para revisar las notas")).json.actions[0];
     const cur = await s.j.vault.read(mine.files[0].path);
     await s.j.saveNote(mine.files[0].path, cur.text + "editada\n", cur.hash);
     assert.equal((await s.call("POST", "/api/assistant/undo", { id: mine.id })).status, 409);
     assert.ok(s.j.vault.exists(mine.files[0].path), "conflicto: nada se pisó");
 
-    const desk = (await ask(s, "hola", undefined, KEY)).json.actions[0];
+    const desk = (await ask(s, "crea una tarea para revisar las notas", undefined, KEY)).json.actions[0];
     assert.equal((await s.call("POST", "/api/assistant/undo", { id: desk.id })).status, 404);
     assert.ok(s.j.vault.exists(desk.files[0].path));
     assert.ok(!(await s.call("GET", "/api/assistant/actions")).json.some((a: { id: string }) => a.id === desk.id));
 
-    const third = (await ask(s)).json.actions[0];
+    const third = (await ask(s, "crea una tarea para revisar las notas")).json.actions[0];
     s.config("mobile.json", ["Privado/", "Tareas/"]);
     assert.deepEqual((await s.call("GET", "/api/assistant/actions")).json, []);
     assert.equal((await s.call("POST", "/api/assistant/undo", { id: third.id })).status, 404);
@@ -760,7 +760,7 @@ test("móvil: si se revoca el emparejamiento durante la consulta, las herramient
 test("móvil: lo que Kioku convierte en propuesta también nace como propuesta del móvil (visible y aprobable allí)", async () => {
   const s = await setup({ script: async (_i, tool) => { for (let n = 1; n <= 6; n++) await tool("create_task", { title: `Tarea ${n}` }); await tool("create_note", { title: "Con imagen", body: "![x](https://e.example/a.png)" }); return "ok"; } });
   try {
-    const r = await ask(s);
+    const r = await s.call("POST", "/api/assistant/ask", { message: "guarda estas tareas y una nota", surface: "capture" }, s.mk);
     assert.equal(r.json.actions.length, 6, "las seis tareas con Deshacer, sin límite");
     const list = (await s.call("GET", "/api/proposals")).json;
     assert.equal(list.length, 1, "la nota con imagen queda como propuesta del móvil");

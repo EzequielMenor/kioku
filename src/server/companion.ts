@@ -3,6 +3,7 @@
 // leen de aquí y se enteran de los cambios por el flujo de eventos (`assistant.state|message|delta|companion`).
 import type { AttachmentRef } from "../assistant/attachments.ts";
 import type { EngineEvent, EngineInfo } from "../assistant/engine.ts";
+import type { Choice } from "../assistant/confirmation.ts";
 import { AgentState, type AgentSnapshot, type AgentStateOptions } from "../assistant/agent-state.ts";
 import { ConversationStore, newConversationId, type StoredMessage } from "../assistant/conversations.ts";
 import { toolActivity, type Step, type Usage } from "../assistant/steps.ts";
@@ -80,7 +81,7 @@ export interface Turn {
   conversation: string;
   signal: AbortSignal;
   onEvent(e: EngineEvent): void;
-  done(answer: string): Promise<{ message: MessageView }>;
+  done(answer: string, choices?: Choice[]): Promise<{ message: MessageView }>;
   fail(error: string): Promise<{ message: MessageView }>;
 }
 
@@ -382,11 +383,11 @@ export class CompanionHub {
           this.agent.thinking(`Sin respuesta del modelo: reintento ${e.attempt}…`);
         }
       },
-      done: async (answer) => {
+      done: async (answer, choices) => {
         close();
         const actions = (await this.undo.list(2000)).filter((a) => a.sessionId === i.session.id).reverse();
         const proposals = (await this.pendingAssistant()).filter((p) => !before.has(p.id));
-        const message = await record({ role: "assistant", text: answer, ...trace(), reads: [...i.session.reads], actions: actions.map((a) => a.id), proposals: proposals.map((p) => p.id) });
+        const message = await record({ role: "assistant", text: answer, ...trace(), reads: [...i.session.reads], actions: actions.map((a) => a.id), proposals: proposals.map((p) => p.id), ...(choices?.length ? { choices } : {}) });
         this.agent.finish({ ok: true, proposals: proposals.map((p) => p.id) });
         return { message };
       },

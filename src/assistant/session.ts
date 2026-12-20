@@ -43,6 +43,17 @@ export interface AssistantSession {
   request?: string;
   /** La consulta traía adjuntos: sus textos son datos y no pueden ordenar cambios en preferencias compartidas. */
   hasAttachments?: boolean;
+  /** Conversación a la que pertenece esta consulta (para enlazar borradores y confirmaciones). */
+  conversation?: string;
+  /** `direct`: las escrituras pequeñas se aplican con Deshacer; `confirm`: se preparan como borrador sin escribir; `readonly`: no se permite ninguna escritura ni propuesta. */
+  writeMode?: "direct" | "confirm" | "readonly";
+  /** Borrador pendiente de confirmación que acumula las escrituras de esta consulta. */
+  stagedProposalId?: string;
+  stagedSummaries?: string[];
+  /** Escrituras directas ya aplicadas en este turno: la segunda en adelante se prepara como borrador. */
+  directWrites?: number;
+  /** Captura rápida: se mantiene directa como hasta ahora, aunque el modelo prepare varias cosas. */
+  capture?: boolean;
   openedAt: number;
 }
 

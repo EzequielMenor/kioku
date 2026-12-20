@@ -230,6 +230,7 @@ struct ConversationView: View {
             } else {
                 RichText(text: m.text, pal: pal, paths: m.reads + m.steps.compactMap(\.path))
             }
+            if !user && !m.choices.isEmpty { choiceButtons(m) }
             ForEach(m.attachments) { a in
                 Label(a.name, systemImage: AttachmentIcon.name(a.kind)).font(.system(size: 11.5)).foregroundColor(pal.fg2).lineLimit(1)
             }
@@ -247,6 +248,28 @@ struct ConversationView: View {
             content
             if !user { Spacer(minLength: 8) }
         }
+    }
+
+    /// Opciones tocables: eligen una idea o siguen preparando el plan; no aplican cambios por sí solas.
+    private func choiceButtons(_ m: Message) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(m.choices, id: \.number) { c in
+                Button {
+                    s.send("Opción \(c.number): \(c.label)")
+                } label: {
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("\(c.number).").fontWeight(.semibold)
+                        Text(c.label).multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(KioButtonStyle(kind: .normal, pal: pal))
+                .disabled(s.busy)
+                .accessibilityLabel("Opción \(c.number): \(c.label)")
+            }
+        }
+        .padding(.top, 2)
     }
 
     /// Los cambios con Deshacer, plegados bajo una línea; al desplegar, cada uno con su Deshacer y «Deshacer todo».
@@ -291,17 +314,25 @@ struct ConversationView: View {
             Text(Proposals.statusText(p.status).uppercased()).font(.system(size: 10.5)).kerning(0.8).foregroundColor(pal.muted)
             Text(p.title).font(.system(size: 13, weight: .bold)).fixedSize(horizontal: false, vertical: true)
             if !p.rationale.isEmpty { Text(p.rationale).font(.system(size: 12)).foregroundColor(pal.muted).fixedSize(horizontal: false, vertical: true) }
-            DisclosureGroup("\(p.ops.count) \(p.ops.count == 1 ? "cambio" : "cambios")") {
+            if p.pending {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(p.ops.enumerated()), id: \.offset) { _, op in
                         Text("· \(op.text)").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                DisclosureGroup("\(p.ops.count) \(p.ops.count == 1 ? "cambio" : "cambios")") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(p.ops.enumerated()), id: \.offset) { _, op in
+                            Text("· \(op.text)").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.system(size: 12))
             }
-            .font(.system(size: 12))
             if p.pending {
                 HStack(spacing: 8) {
-                    Button(armed ? "Confirmar: aplicar" : "Aplicar") { model.decide(p, "apply") }
+                    Button(armed ? "Confirmar: aplicar" : "Aplicar estos cambios") { model.decide(p, "apply") }
                         .buttonStyle(KioButtonStyle(kind: armed ? .danger : .primary, pal: pal))
                     Button("Descartar") { model.decide(p, "reject") }
                         .buttonStyle(KioButtonStyle(kind: .normal, pal: pal))

@@ -205,13 +205,15 @@ export function isOwnMobileConversation(id: string, scope: string): boolean {
 }
 
 /** Mensaje guardado tal como lo puede ver el móvil: texto, momento y las notas que leyó que hoy no son privadas. */
-export function mobileStoredMessage(m: { id: string; role: string; text: string; ts: string; error?: boolean; reads?: string[]; turn?: string }, exclude: string[]) {
+export function mobileStoredMessage(m: { id: string; role: string; text: string; ts: string; error?: boolean; reads?: string[]; turn?: string; choices?: { number: number; label: string }[] }, exclude: string[]) {
   // Una respuesta que el usuario detuvo se conserva como detenida, con lo que ya hizo y su Deshacer.
   const stopped = m.error === true && /(?:^|\n)\(?Consulta detenida\.?\)?\s*$/.test(m.text);
+  const choices = (m.choices ?? []).filter((c) => !mentionsHidden(c.label, exclude));
   return {
     id: m.id, role: m.role, text: m.text, ts: m.ts, ...(m.error ? { error: true } : {}), ...(stopped ? { stopped: true } : {}),
     ...(m.turn ? { turn: m.turn } : {}),
     reads: (m.reads ?? []).filter((r) => !isPrivate(r, exclude)),
+    ...(choices.length ? { choices } : {}),
   };
 }
 

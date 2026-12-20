@@ -4,11 +4,12 @@ import { watch as fsWatch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { ActivityLog, type EventKind } from "./activity.ts";
 import { MemoryStore } from "../assistant/memory.ts";
+import { UndoStore } from "../assistant/undo.ts";
 import { RulesProvider, triageInput, type AIProvider } from "./ai.ts";
 import { buildPayload, LlmProvider, MAX_CAPTURES, parseLlmConfig, type LlmConfig, type LlmPayload } from "./llm.ts";
 import { parseCapture, type ParsedCapture } from "./capture.ts";
 import { addDays, diffDays, localDate, localTime } from "./dates.ts";
-import { availableColumns, matchesSource, parseDatabase, queryRows, type Column, type DatabaseDef, type DbSource, type QueryResult, type View } from "./database.ts";
+import { availableColumns, matchesSource, parseDatabase, queryRows, type Column, type DatabaseDef, type DbSource, type PropType, type QueryResult, type View } from "./database.ts";
 import { applyDatabaseMetaText, applyRowEditToText, planSchemaOp, SchemaError, type RowEdit, type SchemaOp, type SchemaPlan } from "./database-schema.ts";
 import { fuzzyScore, Index, relationTarget, type NoteRow, type NoteType, type TaskRow, type TaskStatus } from "./index.ts";
 import { ulid } from "./ids.ts";
@@ -16,7 +17,7 @@ import { Areas } from "./areas.ts";
 import { Calendar } from "./calendar-store.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, renameFrontmatterKey, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter, type RenameOpts } from "./markdown.ts";
 import { ProposalStore, type Op, type Proposal, type ProposalDraft } from "./proposals.ts";
-import { sanitizeFileName, Vault, VaultError } from "./vault.ts";
+import { hashText, sanitizeFileName, Vault, VaultError } from "./vault.ts";
 import { BIBLE_BOOKS } from "./bible.ts";
 
 export const FOLDERS: Record<NoteType, string> = {
@@ -588,12 +589,7 @@ export class Kioku {
     return probe.views[0];
   }
 
-  async createDatabase(opts: { name: string; template?: DatabaseTemplate }): Promise<NoteRow> {
-    const name = opts.name.trim();
-    if (!name) throw new VaultError("invalid", "Ponle un nombre a la base");
-    const t = opts.template ?? "vacía";
-    if (!DATABASE_TEMPLATES.includes(t)) throw new VaultError("invalid", `Plantilla desconocida: ${String(t)}`);
-    if (t === "biblia" && this.index.listNotes({ prefix: "Biblia/", limit: 1 }).length) throw new VaultError("conflict", "Ya tienes los libros de la Biblia en «Biblia/»: abre esa base en vez de crear otra");
+  private databaseTemplate(name: string, t: DatabaseTemplate): { spec: Record<string, unknown>; body: string } {
     const table = (columns: string[], sort: unknown[] = []) => ({ name: "Tabla", kind: "table", columns, filter: [], sort, group: null });
     const board = (name: string, group: string, columns: string[]) => ({ name, kind: "board", columns, filter: [], sort: [], group });
     const byOrder = [{ prop: "Orden", dir: "asc" }];
@@ -631,11 +627,216 @@ export class Kioku {
       : t === "biblia"
         ? `# ${name}\n\nUn libro por nota en «Biblia/». Apunta los capítulos leídos tocando el libro, o díselo a Kio («he leído Juan 3»).\n`
         : `# ${name}\n\nBase de datos: las filas son notas Markdown; las vistas se guardan en las propiedades de este fichero.\n`;
+    return { spec, body };
+  }
+
+  async createDatabase(opts: { name: string; template?: DatabaseTemplate }): Promise<NoteRow> {
+    const name = opts.name.trim();
+    if (!name) throw new VaultError("invalid", "Ponle un nombre a la base");
+    const t = opts.template ?? "vacía";
+    if (!DATABASE_TEMPLATES.includes(t)) throw new VaultError("invalid", `Plantilla desconocida: ${String(t)}`);
+    if (t === "biblia" && this.index.listNotes({ prefix: "Biblia/", limit: 1 }).length) throw new VaultError("conflict", "Ya tienes los libros de la Biblia en «Biblia/»: abre esa base en vez de crear otra");
+    const { spec, body } = this.databaseTemplate(name, t);
     const db = await this.createNote({ title: name, type: "database", fm: spec, body });
     if (t === "biblia") {
       for (const [i, b] of BIBLE_BOOKS.entries()) await this.createRow(db.path, { title: b.name, props: { Testamento: b.testament, Capítulos: b.chapters, Leídos: 0, Orden: i + 1 } });
     }
     return db;
+  }
+
+  /**
+   * Operaciones equivalentes a create_database (base, filas de plantilla y filas pedidas) sin escribir nada.
+   * Se usa para preparar un borrador que solo se aplica si el usuario lo confirma.
+   */
+  planCreateDatabaseOps(input: {
+    name: string; template: DatabaseTemplate; folder?: string;
+    properties: Record<string, { type: PropType; options?: string[] }>;
+    columns: string[]; boardBy?: string;
+    rows: { title: string; props: Record<string, unknown> }[];
+  }): Op[] {
+    const name = input.name.trim();
+    if (!name) throw new VaultError("invalid", "Ponle un nombre a la base");
+    const t = input.template;
+    if (!DATABASE_TEMPLATES.includes(t)) throw new VaultError("invalid", `Plantilla desconocida: ${String(t)}`);
+    if (t === "biblia" && this.index.listNotes({ prefix: "Biblia/", limit: 1 }).length) throw new VaultError("conflict", "Ya tienes los libros de la Biblia en «Biblia/»: abre esa base en vez de crear otra");
+    const { spec, body } = this.databaseTemplate(name, t);
+    const now = this.now();
+    const taken = new Set<string>();
+    const take = (rel: string): string => {
+      const exists = (p: string) => taken.has(p) || this.vault.exists(p);
+      let out = rel;
+      if (exists(out)) {
+        const ext = path.posix.extname(rel);
+        const base = rel.slice(0, rel.length - ext.length);
+        let i = 2;
+        for (; i < 10_000; i++) { const cand = `${base}-${i}${ext}`; if (!exists(cand)) { out = cand; break; } }
+        if (i >= 10_000) throw new VaultError("exists", `Sin nombre libre para ${rel}`);
+      }
+      taken.add(out);
+      return out;
+    };
+    const title = name.trim() || "Sin título";
+    const base = sanitizeFileName(title);
+    const dbRel = take(`Bases/${base}.md`);
+    const fm: Record<string, unknown> = { id: ulid(now.getTime()), type: "database" };
+    if (base !== title) fm.title = title;
+    Object.assign(fm, spec);
+    fm.created = now.toISOString();
+    let dbText = renderNote(fm, body);
+    const custom = t === "vacía";
+    if (custom || input.folder) {
+      const extra: Record<string, unknown> = {};
+      if (input.folder) extra.source = { folder: `${input.folder}/` };
+      if (custom) {
+        extra.properties = Object.fromEntries(Object.entries(input.properties).map(([k, p]) => [k, p.options ? { type: p.type, options: p.options } : { type: p.type }]));
+        const views: unknown[] = [{ name: "Tabla", kind: "table", columns: input.columns, filter: [], sort: [], group: null }];
+        if (input.boardBy) views.push({ name: `Por ${input.boardBy}`, kind: "board", columns: ["title"], filter: [], sort: [], group: input.boardBy });
+        extra.views = views;
+      }
+      dbText = setFrontmatter(dbText, extra);
+    }
+    const ops: Op[] = [{ op: "create", path: dbRel, text: dbText }];
+    const sourceFolder = input.folder ?? (t === "libros" ? "Libros" : t === "hábitos" ? "Hábitos" : t === "biblia" ? "Biblia" : custom ? sanitizeFileName(name) : undefined);
+    const sourceType: "task" | "project" | null = t === "tareas" ? "task" : t === "proyectos" ? "project" : null;
+    const rowOp = (titleRaw: string, props: Record<string, unknown>): Op => {
+      const rowTitle = titleRaw.trim() || "Sin título";
+      const safe = sanitizeFileName(rowTitle);
+      const folder = sourceType === "task" ? FOLDERS.task : sourceType === "project" ? FOLDERS.project : (sourceFolder ?? FOLDERS.note);
+      const rel = take(`${folder}/${safe}.md`);
+      const rowFm: Record<string, unknown> = { id: ulid(now.getTime()), type: sourceType ?? "note" };
+      if (safe !== rowTitle) rowFm.title = rowTitle;
+      for (const [k, v] of Object.entries(props)) if (!RESERVED_PROPS.has(k) && k !== "title") rowFm[k] = v;
+      if (sourceType === "task" && rowFm.status === undefined) rowFm.status = "todo";
+      rowFm.created = now.toISOString();
+      return { op: "create", path: rel, text: renderNote(rowFm, "") };
+    };
+    if (t === "biblia") {
+      for (const [i, b] of BIBLE_BOOKS.entries()) ops.push(rowOp(b.name, { Testamento: b.testament, Capítulos: b.chapters, Leídos: 0, Orden: i + 1 }));
+    }
+    for (const r of input.rows) ops.push(rowOp(r.title, r.props ?? {}));
+    return ops;
+  }
+
+  /** Operaciones equivalentes a edit_database (esquema, vista y retirada de vista) sin escribir nada. */
+  async planEditDatabaseOps(
+    rel: string,
+    input: { schemaOps?: SchemaOp[]; view?: View | null; removeView?: string },
+    opts: { skip?: (path: string) => boolean } = {},
+  ): Promise<{ ops: Op[]; paths: string[] }> {
+    this.databaseDef(rel);
+    const cur = await this.vault.read(rel);
+    const parsed = parseNote(cur.text, rel);
+    if (parsed.frontmatterError) throw new VaultError("invalid", `El frontmatter de «${rel}» no es YAML válido`);
+    const originals = new Map<string, { text: string; hash: string }>();
+    const overlays = new Map<string, string>();
+    originals.set(rel, { text: cur.text, hash: cur.hash });
+    let dbText = cur.text;
+    let currentFm = parsed.frontmatter;
+    for (const op of input.schemaOps ?? []) {
+      const { plan } = this.schemaPlan(rel, parsed.title, currentFm, op, opts.skip);
+      dbText = setFrontmatter(dbText, { properties: plan.properties, ...(plan.views ? { views: plan.views } : {}) });
+      currentFm = { ...currentFm, properties: plan.properties, ...(plan.views ? { views: plan.views } : {}) };
+      for (const edit of plan.rowEdits) {
+        let currentText = overlays.get(edit.path);
+        if (currentText === undefined) {
+          const r = await this.vault.read(edit.path);
+          if (!originals.has(edit.path)) originals.set(edit.path, { text: r.text, hash: r.hash });
+          currentText = r.text;
+        }
+        overlays.set(edit.path, applyRowEditToText(currentText, edit));
+      }
+    }
+    if (input.view !== undefined && input.view !== null) {
+      const v = this.validView(input.view);
+      const fm = parseNote(dbText, rel).frontmatter;
+      const raw = Array.isArray(fm.views) ? [...fm.views] as unknown[] : [];
+      const i = raw.findIndex((x) => rawName(x) === v.name);
+      if (i >= 0) raw[i] = v; else raw.push(v);
+      dbText = setFrontmatter(dbText, { views: raw.length ? raw : null });
+    }
+    if (input.removeView !== undefined) {
+      const fm = parseNote(dbText, rel).frontmatter;
+      const raw = Array.isArray(fm.views) ? [...fm.views] as unknown[] : [];
+      const next = raw.filter((x) => rawName(x) !== input.removeView);
+      if (next.length === raw.length) throw new VaultError("not-found", `Vista «${input.removeView}» no encontrada`);
+      dbText = setFrontmatter(dbText, { views: next.length ? next : null });
+    }
+    overlays.set(rel, dbText);
+    const ops: Op[] = [];
+    for (const [p, orig] of originals) {
+      const final = overlays.get(p);
+      if (final !== undefined && final !== orig.text) ops.push({ op: "update", path: p, before: orig.hash, text: final });
+    }
+    return { ops, paths: [...originals.keys()] };
+  }
+
+  /** Operaciones de renombrar/mover una o varias notas (título, carpeta y enlaces entrantes) sin escribir nada. */
+  async planMoveNotesOps(moves: { path: string; title?: string; folder?: string }[]): Promise<Op[]> {
+    if (!moves.length) return [];
+    const originals = new Map<string, { text: string; hash: string }>();
+    const overlays = new Map<string, string | null>();
+    const movedTo = new Map<string, string>();
+    const readOrig = async (rel: string): Promise<{ text: string; hash: string }> => {
+      let o = originals.get(rel);
+      if (!o) {
+        const r = await this.vault.read(rel);
+        o = { text: r.text, hash: r.hash };
+        originals.set(rel, o);
+      }
+      return o;
+    };
+    const currentText = async (rel: string): Promise<string | null> => {
+      if (overlays.has(rel)) return overlays.get(rel)!;
+      if (!this.vault.exists(rel)) return null;
+      const o = await readOrig(rel);
+      return o.text;
+    };
+    const existsNow = (rel: string): boolean => overlays.has(rel) ? overlays.get(rel)! !== null : this.vault.exists(rel);
+    const ops: Op[] = [];
+    for (const spec of moves) {
+      const curPath = movedTo.get(spec.path) ?? spec.path;
+      const orig = await readOrig(curPath);
+      const text = await currentText(curPath);
+      if (text === null) throw new VaultError("not-found", `No existe: ${curPath}`);
+      const relType = this.index.getNote(spec.path)?.type;
+      if (relType === "block" || relType === "area") throw new VaultError("invalid", "Las actividades y áreas se renombran desde el Calendario");
+      const parsed = parseNote(text, path.posix.basename(curPath));
+      let plan;
+      try { plan = planNoteRename(curPath, parsed.title, { ...(spec.title !== undefined ? { title: spec.title } : {}), ...(spec.folder !== undefined ? { folder: spec.folder } : {}) }, sanitizeFileName); }
+      catch (e) { if (e instanceof RenamePlanError) throw new VaultError("invalid", e.message); throw e; }
+      const { destRel, nextTitle, nextBase } = plan;
+      const titleChanged = spec.title !== undefined && nextTitle !== parsed.title;
+      if (destRel === curPath && !titleChanged) continue;
+      if (destRel !== curPath && existsNow(destRel) && !(this.vault.exists(spec.path) && this.vault.isCaseRename(spec.path, destRel))) throw new VaultError("exists", `Ya existe una nota en ${destRel}`);
+      let nextText = text;
+      if (!parsed.frontmatterError && titleChanged) {
+        nextText = setFrontmatter(nextText, { title: nextTitle });
+        nextText = replaceLeadingHeading(nextText, parsed.title, nextTitle);
+      }
+      if (nextText !== text) {
+        await readOrig(curPath);
+        ops.push({ op: "update", path: curPath, before: orig.hash, text: nextText });
+      }
+      const refs = [...new Set(this.index.backlinks(spec.path).map((b) => b.path))].filter((p) => p !== spec.path && p !== destRel);
+      const mapper = createRenameLinkMapper(spec.path, parsed.title, destRel, nextBase, titleChanged ? nextTitle : parsed.title);
+      for (const refPath of refs) {
+        const refText = await currentText(refPath);
+        if (refText === null) continue;
+        const rewritten = rewriteWikilinks(refText, mapper);
+        if (rewritten === refText) continue;
+        const refOrig = await readOrig(refPath);
+        ops.push({ op: "update", path: refPath, before: refOrig.hash, text: rewritten });
+        overlays.set(refPath, rewritten);
+      }
+      if (destRel !== curPath) {
+        ops.push({ op: "move", from: curPath, to: destRel, before: orig.hash });
+        movedTo.set(curPath, destRel);
+        if (spec.path !== curPath) movedTo.set(spec.path, destRel);
+        overlays.set(curPath, null);
+      }
+      overlays.set(destRel, nextText);
+    }
+    return ops;
   }
 
   /** Añade o reemplaza (por nombre) una vista. Lo demás del frontmatter —incluidas vistas escritas a mano— se conserva tal cual. */
@@ -1227,22 +1428,25 @@ export class Kioku {
     return p;
   }
 
-  /** Aplica una propuesta: valida TODOS los hashes antes de tocar nada. */
-  async applyProposal(id: string): Promise<Proposal> {
+  /** Aplica una propuesta: valida TODOS los hashes antes de tocar nada y deja Deshacer para todo el lote. */
+  async applyProposal(id: string, opts: { sessionId?: string; turn?: string; undo?: boolean } = {}): Promise<Proposal> {
     return this.vault.exclusive(async () => {
       const p = await this.proposals.get(id);
       if (!p) throw new VaultError("not-found", "Propuesta no encontrada");
       if (p.status !== "pending") throw new VaultError("invalid", `La propuesta ya está ${p.status}`);
 
       const touched = new Set<string>();
+      const beforeTexts = new Map<string, string | null>();
       const check = async (rel: string, before: string | null) => {
         if (touched.has(rel)) return;
         touched.add(rel);
         let cur: string | null = null;
-        try { cur = (await this.vault.read(rel)).hash; } catch (e) { if (!(e instanceof VaultError) || e.code !== "not-found") throw e; }
+        let text: string | null = null;
+        try { const r = await this.vault.read(rel); cur = r.hash; text = r.text; } catch (e) { if (!(e instanceof VaultError) || e.code !== "not-found") throw e; }
         if (before === null ? cur !== null : cur !== before) {
           throw new VaultError("conflict", `«${rel}» cambió desde que se hizo la propuesta; no se aplica nada`);
         }
+        beforeTexts.set(rel, text);
       };
       try {
         for (const op of p.ops) {
@@ -1256,10 +1460,52 @@ export class Kioku {
         if (!conflict) { p.status = "failed"; p.error = (e as Error).message; p.resolvedAt = this.now().toISOString(); await this.proposals.save(p); }
         throw e;
       }
+      let undoId: string | undefined;
+      if (opts.undo !== false) {
+        const rec = await new UndoStore(this).commit({ before: beforeTexts }, {
+          sessionId: opts.sessionId ?? "ui",
+          tool: "proposal",
+          summary: p.title,
+        });
+        undoId = rec.id;
+      }
       p.status = "applied";
       p.resolvedAt = this.now().toISOString();
+      if (opts.turn) p.confirmedTurn = opts.turn;
       await this.proposals.save(p);
-      await this.log.record("proposal.applied", null, { id: p.id, title: p.title });
+      await this.log.record("proposal.applied", null, { id: p.id, title: p.title, ...(undoId ? { undoId } : {}) });
+      this.changed("proposals", null);
+      return p;
+    });
+  }
+
+  /** Actualiza un borrador pendiente (solo mientras siga pendiente). */
+  async updateProposal(id: string, patch: { ops?: Op[]; title?: string; rationale?: string; summaries?: string[] }): Promise<Proposal> {
+    return this.vault.exclusive(async () => {
+      const p = await this.proposals.get(id);
+      if (!p) throw new VaultError("not-found", "Propuesta no encontrada");
+      if (p.status !== "pending") throw new VaultError("invalid", `La propuesta ya está ${p.status}`);
+      if (patch.ops !== undefined) p.ops = patch.ops;
+      if (patch.title !== undefined) p.title = patch.title;
+      if (patch.rationale !== undefined) p.rationale = patch.rationale;
+      if (patch.summaries !== undefined) p.summaries = patch.summaries;
+      await this.proposals.save(p);
+      this.changed("proposals", null);
+      return p;
+    });
+  }
+
+  /** Marca un borrador como fallido con un motivo (p. ej. el destino cambió al confirmar). */
+  async failProposal(id: string, error: string): Promise<Proposal> {
+    return this.vault.exclusive(async () => {
+      const p = await this.proposals.get(id);
+      if (!p) throw new VaultError("not-found", "Propuesta no encontrada");
+      if (p.status !== "pending") throw new VaultError("invalid", `La propuesta ya está ${p.status}`);
+      p.status = "failed";
+      p.error = error;
+      p.resolvedAt = this.now().toISOString();
+      await this.proposals.save(p);
+      await this.log.record("proposal.rejected", null, { id: p.id, title: p.title, error, failed: true });
       this.changed("proposals", null);
       return p;
     });

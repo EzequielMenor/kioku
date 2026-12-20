@@ -2,6 +2,7 @@
 export type { TodayView, ResumeCard, FocusState, Suggestion, CaptureResult } from "../../src/core/kioku.ts";
 export type { TaskRow, SearchHit, Backlink, NoteType, TaskStatus } from "../../src/core/index.ts";
 export type { Proposal, Op } from "../../src/core/proposals.ts";
+export type { Choice } from "../../src/assistant/confirmation.ts";
 import type { CalendarItem } from "../../src/core/calendar.ts";
 import type { TaskRow } from "../../src/core/index.ts";
 import type { AreaRow } from "../../src/core/areas.ts";

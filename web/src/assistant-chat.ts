@@ -1,8 +1,8 @@
 // Estado de la conversación con el asistente, fuera de la vista: la respuesta puede llegar cuando el usuario
 // ya cambió de pantalla, y la vista que vuelva debe encontrar el estado real (respondiendo o ya respondido).
-import type { Proposal, UndoRecord } from "./types.ts";
+import type { Choice, Proposal, UndoRecord } from "./types.ts";
 
-export type Msg = { role: "user" | "assistant"; text: string; error?: boolean; reads?: string[]; actions?: UndoRecord[]; proposals?: Proposal[] };
+export type Msg = { role: "user" | "assistant"; text: string; error?: boolean; reads?: string[]; actions?: UndoRecord[]; proposals?: Proposal[]; choices?: Choice[] };
 export interface ChatState { msgs: Msg[]; busy: boolean; live: string | null }
 
 /** Aviso del móvil cuando el portátil no responde: el asistente es solo en línea, sin cola ni copia local. */
@@ -12,7 +12,7 @@ export const ASSISTANT_OFFLINE = "No hay conexión con tu portátil. El asistent
 export const askErrorText = (e: unknown, mobile: boolean): string => (mobile && e instanceof TypeError ? ASSISTANT_OFFLINE : (e as Error).message);
 
 export interface ChatDeps {
-  ask(message: string, conversation: string): Promise<{ answer: string; reads: string[]; actions: UndoRecord[] }>;
+  ask(message: string, conversation: string): Promise<{ answer: string; reads: string[]; actions: UndoRecord[]; choices?: Choice[] }>;
   /** Cómo contar un fallo al usuario (por defecto, el mensaje del error). */
   describeError?(e: unknown): string;
   pendingProposals(): Promise<Proposal[]>;
@@ -55,7 +55,7 @@ export function createChat(deps: ChatDeps) {
         const before = new Set((await deps.pendingProposals().catch(() => [] as Proposal[])).map((p) => p.id));
         const r = await deps.ask(m, conversation);
         const after = await deps.pendingProposals().catch(() => [] as Proposal[]);
-        push({ role: "assistant", text: r.answer, reads: r.reads, actions: r.actions, proposals: after.filter((p) => !before.has(p.id) && p.source === "assistant") });
+        push({ role: "assistant", text: r.answer, reads: r.reads, actions: r.actions, proposals: after.filter((p) => !before.has(p.id) && p.source === "assistant"), ...(r.choices?.length ? { choices: r.choices } : {}) });
       } catch (e) {
         // Si falló a medias, lo que ya cambió sigue siendo deshacible: se muestra igualmente.
         const actions = await deps.actionsSince(startedAt).catch(() => [] as UndoRecord[]);

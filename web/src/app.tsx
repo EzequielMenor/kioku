@@ -1065,7 +1065,7 @@ function ProposalsView({ rev, say, guard }: { rev: number; say: Say; guard: Guar
           <p class="muted">{p.rationale}</p>
           {p.ops.map((op, i) => <OpView key={i} op={op} />)}
           <div class="row proposal-actions">
-            <button class="primary" disabled={mobile && !online} onClick={() => void act(p, "apply")}>Aplicar</button>
+            <button class="primary" disabled={mobile && !online} onClick={() => void act(p, "apply")}>Aplicar estos cambios</button>
             <button disabled={mobile && !online} onClick={() => void act(p, "reject")}>Descartar</button>
           </div>
         </section>

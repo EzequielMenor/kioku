@@ -1,5 +1,5 @@
 // Asistente: conversación con el motor (Hermes en jaula), actividad en vivo y Deshacer por acción.
-import { ChatText } from "./chat-text.tsx";
+import { ChatText, KioChoices } from "./chat-text.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, lsGet, lsSet, onChange } from "./api.ts";
 import { useApi } from "./hooks.ts";
@@ -175,7 +175,7 @@ export function AssistantView({ rev, say, go, demo = false }: { rev: number; say
             <div class="pills">{SUGGESTIONS.map((s) => <button key={s} class="pill" onClick={() => void send(s)}>{s.length > 40 ? "Revisar mi espacio" : s}</button>)}</div>
           </div>
         )}
-        {msgs.map((m, i) => <Bubble key={i} m={m} say={say} />)}
+        {msgs.map((m, i) => <Bubble key={i} m={m} say={say} busy={busy} onChoose={(t) => void send(t)} />)}
         {busy && !local && <div class="kio-live-job"><LiveSteps s={shared} />{streaming && <ChatText text={`${streaming} ▍`} markdown />}</div>}
         {busy && local && (streaming
           ? <div class="bubble assistant"><div class="btext">{streaming}</div></div>
@@ -199,11 +199,12 @@ export function AssistantView({ rev, say, go, demo = false }: { rev: number; say
   );
 }
 
-function Bubble({ m, say }: { m: Msg; say: Say }) {
+function Bubble({ m, say, busy, onChoose }: { m: Msg; say: Say; busy: boolean; onChoose(text: string): void }) {
   return (
     <div class={`bubble ${m.role}${m.error ? " error" : ""}`}>
       {m.role !== "user" && <MessageTrace m={m as Partial<MessageView>} />}
       <ChatText text={m.text} markdown={m.role !== "user" && !m.error} />
+      {m.role !== "user" && <KioChoices choices={m.choices} onPick={onChoose} disabled={busy} />}
       <AttachmentTags list={(m as Partial<MessageView>).attachments} />
       <Sources steps={(m as Partial<MessageView>).steps} />
       {!!m.reads?.length && (
