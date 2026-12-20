@@ -2,7 +2,7 @@
 import { useState } from "preact/hooks";
 import type { JSX } from "preact";
 import { useApi } from "./hooks.ts";
-import { buildFolderTree, extractFolders, folderAncestors, isKnowledgeNote, noteFolder, splitBaseRows, type FolderNode } from "./notes-model.ts";
+import { buildFolderTree, extractFolders, folderAncestors, isKnowledgeNote, splitBaseRows, type FolderNode } from "./notes-model.ts";
 import type { NoteListItem } from "./types.ts";
 
 const enc = (p: string) => encodeURI(p);
@@ -93,20 +93,5 @@ export function FolderTree({ tree, total, active, onSelect, files, current }: {
       </div>
       {branch(tree, 0)}
     </>
-  );
-}
-
-/** Columna de carpetas junto a una nota abierta: su carpeta desplegada y la nota resaltada. */
-export function NoteFolders({ path, rev, go }: { path: string; rev: number; go(route: string): void }) {
-  const { knowledge, tree, nodes } = useNotesTree(rev);
-  const folder = noteFolder(path);
-  const active = nodes.has(folder) ? folder : "all";
-  const files = knowledge.filter((n) => noteFolder(n.path) === folder).sort((a, b) => a.title.localeCompare(b.title, "es"));
-  if (!tree.length) return null;
-  return (
-    <nav class="note-folders" aria-label="Carpetas de notas">
-      <FolderTree tree={tree} total={knowledge.length} active={active} current={path} files={active === "all" ? undefined : files}
-        onSelect={(p) => go(p === "all" ? "/notas" : `/notas/${p}`)} />
-    </nav>
   );
 }

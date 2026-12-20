@@ -1017,9 +1017,24 @@ span.folder-caret { cursor: default; }
 .decision-meta button.link { padding: 0; }
 @media (max-width: 720px) { .decision { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; } }
 
-/* Árbol de carpetas junto a una nota abierta */
-.note-folders { width: clamp(200px, 18vw, 250px); flex: none; align-self: flex-start; position: sticky; top: 0; height: 100vh; max-height: 100vh; overflow-y: auto; padding: 22px 8px 40px 14px; border-right: 1px solid var(--line); scrollbar-width: thin; box-sizing: border-box; }
-.note-layout:has(> .note-side:not([hidden])) > .note-folders { align-self: stretch; position: static; height: auto; max-height: none; }
+/* Nota abierta dentro de la vista de Notas: el árbol y la cabecera no se mueven; la nota ocupa el sitio de la lista. */
+.notes-open { min-width: 0; }
+.note-inline { min-height: 0; }
+.shell main .note-inline > .note-main { padding: 0 24px 80px 0; margin: 0; max-width: none; }
+.shell main .note-inline > .note-main > * { max-width: 900px; }
+/* Escritorio: con una nota abierta la página no se desplaza; árbol, nota y panel lo hacen cada uno por su cuenta, y el panel llega al borde derecho. */
+@media (width > 720px) {
+  .shell main.notes-section:has(.notes-open) { overflow: hidden; } /* conserva el hueco de la barra: al abrir la nota nada se desplaza */
+  .notes-section > .notes-page:has(.notes-open) { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-bottom: 0; padding-right: 0; }
+  .notes-page:has(.notes-open) > .page-head { padding-right: var(--workspace-gutter, 44px); }
+  .notes-page:has(.notes-open) > .notes-browser { flex: 1 1 auto; min-height: 0; align-items: stretch; }
+  .notes-page:has(.notes-open) .notes-folders { position: static; max-height: none; min-height: 0; padding-bottom: 40px; }
+  .notes-open { min-height: 0; display: flex; }
+  .notes-open > .note-inline { flex: 1; min-width: 0; min-height: 0; height: 100%; }
+  .notes-open > .note-inline > .note-main { min-height: 0; overflow-y: auto; }
+  .notes-open > .note-inline > .note-side { min-height: 0; overflow-y: auto; }
+  .notes-open > .note-inline:not(:has(> .note-side:not([hidden]))) > .note-main { padding-right: var(--workspace-gutter, 44px); }
+}
 .folder-files { list-style: none; margin: 0; padding: 0; }
 .folder-file { display: flex; align-items: center; gap: 7px; padding: 4px 6px 4px 0; border-radius: 6px; color: var(--fg2); font-size: 13px; }
 .folder-file:hover { background: var(--hover); color: var(--fg); }
@@ -1027,6 +1042,5 @@ span.folder-caret { cursor: default; }
 .folder-file span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-file-icon { width: 15px; text-align: center; font-size: 12px; flex: none; }
 /* Sin sitio para árbol, nota y panel a la vez: con el panel abierto en pantallas medianas, el árbol se aparta. */
-@media (width <= 1180px) { .note-layout:has(> .note-side:not([hidden])) > .note-folders { display: none; } }
-@media (max-width: 720px) { .note-folders { display: none; } }
+@media (720px < width <= 1180px) { .notes-browser:has(.note-side:not([hidden])) { grid-template-columns: minmax(0, 1fr); } .notes-browser:has(.note-side:not([hidden])) > .notes-folders { display: none; } }
 .decisions-page > p.muted a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }

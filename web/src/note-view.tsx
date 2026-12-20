@@ -1,7 +1,7 @@
 import { Popover } from "./popover.tsx";
 import { askConfirm } from "./dialogs.tsx";
 import { isMobile } from "./role.ts";
-import { Fragment, type ComponentChildren } from "preact";
+import { Fragment } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "./api.ts";
 import { createEditor, splitNote, type EditorHandle } from "./editor.ts";
@@ -249,7 +249,7 @@ const PROJECT_STATUS = ["active", "paused", "done", "someday"];
 const PROJECT_LABEL: Record<string, string> = { active: "Activo", paused: "En pausa", done: "Terminado", someday: "Algún día" };
 const TYPE_LABEL: Record<string, string> = { note: "Nota", resource: "Recurso", project: "Proyecto", task: "Tarea", capture: "Captura", journal: "Diario", area: "Área", block: "Bloque", event: "Evento" };
 
-export function NoteView(props: { path: string; rev: number; go(route: string): void; embedded?: boolean; /** Columna a la izquierda (el árbol de carpetas en escritorio); solo para notas de conocimiento. */ sidebar?: ComponentChildren }) {
+export function NoteView(props: { path: string; rev: number; go(route: string): void; embedded?: boolean; /** Dentro de la vista de Notas (escritorio), junto al árbol de carpetas: sin márgenes propios. */ inline?: boolean }) {
   return isMobile() ? <MobileNoteView key={props.path} {...props} /> : <DesktopNoteView key={props.path} {...props} />;
 }
 
@@ -269,7 +269,7 @@ function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId }: {
   </div>;
 }
 
-function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(route: string): void; embedded?: boolean; sidebar?: ComponentChildren }) {
+function MobileNoteView({ path, go, embedded }: { path: string; rev: number; go(route: string): void; embedded?: boolean; inline?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorHandle | null>(null);
   const flush = useRef<(() => void) | null>(null);
@@ -436,7 +436,7 @@ function KioNoteActions({ path, go, beforeAsk }: { path: string; go(route: strin
   );
 }
 
-function DesktopNoteView({ path, rev, go, embedded, sidebar }: { path: string; rev: number; go(route: string): void; embedded?: boolean; sidebar?: ComponentChildren }) {
+function DesktopNoteView({ path, rev, go, embedded, inline }: { path: string; rev: number; go(route: string): void; embedded?: boolean; inline?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const s = useRef({ fm: "", hash: "", dirty: false, timer: 0, saving: false, editor: null as EditorHandle | null });
   const [state, setState] = useState<SaveState>("saved");
@@ -625,8 +625,7 @@ function DesktopNoteView({ path, rev, go, embedded, sidebar }: { path: string; r
   const curIcon = typeof fm.icon === "string" ? fm.icon : "";
   const aliases = Array.isArray(fm.aliases) ? fm.aliases.map(String) : [];
   return (
-    <div class="note-layout">
-      {sidebar && n && (n.type === "note" || n.type === "resource") && sidebar}
+    <div class={`note-layout ${inline ? "note-inline" : ""}`}>
       <div class="note-main">
         <header class="note-head">
           <div class="note-head-left">

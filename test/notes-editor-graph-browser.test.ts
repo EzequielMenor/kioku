@@ -190,11 +190,14 @@ test("navegador · la nota ofrece acciones de Kio y notas relacionadas sin enlaz
     assert.notEqual(await panelIcon(), closedIcon);
     for (const width of [1680, 900]) {
       await t.p.send("Emulation.setDeviceMetricsOverride", { width, height: 840, deviceScaleFactor: 1, mobile: false });
+      // Dentro de Notas, el panel llega al borde derecho y arranca a la altura del árbol (bajo pestañas y cabecera, que no se mueven).
       assert.deepEqual(await t.p.ev<number[]>(`(() => {
         const area = document.querySelector("main").getBoundingClientRect();
+        const browser = document.querySelector(".notes-browser").getBoundingClientRect();
         const panel = document.querySelector(".note-side").getBoundingClientRect();
-        return [panel.top - area.top, area.right - panel.right];
-      })()`), [0, 0], `panel pegado al borde a ${width} px`);
+        const gutter = document.querySelector("main").offsetWidth - document.querySelector("main").clientWidth; // hueco de la barra (0 con barras superpuestas, como en macOS)
+        return [Math.round(panel.top - browser.top), Math.round(area.right - panel.right - gutter), Math.round(area.bottom - panel.bottom)];
+      })()`), [0, 0, 0], `panel pegado al borde a ${width} px`);
     }
     assert.equal(await t.p.ev<boolean>(`(() => {
       const body = document.querySelector(".note-main");
@@ -269,17 +272,19 @@ test("navegador · una nota se abre con el árbol de carpetas a la izquierda, su
     await until(() => t.p.ev<boolean>(`document.querySelectorAll(".notes-folders .folder-name").length >= 3`), "árbol de Notas");
     await t.p.ev(`[...document.querySelectorAll(".notes-folders .folder-name")].find((b) => b.querySelector("span")?.textContent === "Notas").click()`);
     await until(() => t.p.ev<boolean>(`location.hash === "#/notas/Notas"`), "la carpeta va en la ruta");
+    const frame = () => t.p.ev<number[]>(`[".section-tabs", ".page-head h1", ".notes-folders"].flatMap((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return [r.left, r.top, r.width]; })`);
+    const before = await frame();
     await t.p.ev(`[...document.querySelectorAll(".rows a")].find((a) => a.textContent === "Nota Origen").click()`);
-    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-layout > .note-folders .folder-file.on")`), "árbol junto a la nota");
-    assert.equal(await t.p.ev<string>(`document.querySelector(".note-folders .folder-item.on .folder-name span")?.textContent`), "Notas");
-    assert.equal(await t.p.ev<string>(`document.querySelector(".note-folders .folder-file.on span:last-child")?.textContent`), "Nota Origen");
-    const left = await t.p.ev<number[]>(`[document.querySelector(".note-folders").getBoundingClientRect().right, document.querySelector(".note-main").getBoundingClientRect().left]`);
-    assert.ok(left[0]! <= left[1]!, "el árbol queda a la izquierda de la nota");
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".notes-browser .notes-open .note-reading") && !!document.querySelector(".notes-folders .folder-file.on")`), "nota abierta dentro de Notas");
+    assert.deepEqual(await frame(), before, "abrir una nota no mueve pestañas, cabecera ni árbol");
+    assert.equal(await t.p.ev<string>(`document.querySelector('.section-tabs a[aria-current="page"]')?.textContent`), "Notas");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".notes-folders .folder-item.on .folder-name span")?.textContent`), "Notas");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".notes-folders .folder-file.on span:last-child")?.textContent`), "Nota Origen");
     await t.p.ev(`window.history.back()`);
     await until(() => t.p.ev<boolean>(`location.hash === "#/notas/Notas" && document.querySelector(".notes-folders .folder-item.on .folder-name span")?.textContent === "Notas"`), "al volver sigue en la carpeta");
     await t.p.ev(`location.hash = "#/nota/Notas/Nota%20Origen.md"`);
-    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-folders .folder-name")`), "árbol");
-    await t.p.ev(`[...document.querySelectorAll(".note-folders .folder-name")].find((b) => b.querySelector("span")?.textContent === "Temas").click()`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".notes-open .note-reading")`), "nota");
+    await t.p.ev(`[...document.querySelectorAll(".notes-folders .folder-name")].find((b) => b.querySelector("span")?.textContent === "Temas").click()`);
     await until(() => t.p.ev<boolean>(`location.hash === "#/notas/Notas/Temas"`), "desde la nota se salta a otra carpeta");
   } finally { await t.done(); }
 });
