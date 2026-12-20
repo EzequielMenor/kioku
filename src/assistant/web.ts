@@ -331,8 +331,19 @@ export class WebAccess {
 
   /* leer */
 
-  async read(raw: string, signal?: AbortSignal): Promise<WebPage> {
+  async read(raw: string, signal?: AbortSignal, policy?: { allowedHost?: (host: string) => boolean; what?: string }): Promise<WebPage> {
     let u = checkWebUrl(raw);
+    const allowed = (target: URL, redirected: boolean) => {
+      if (!policy?.allowedHost || policy.allowedHost(target.hostname)) return;
+      const what = policy.what ?? "las fuentes permitidas para este tema";
+      throw new AssistantError(
+        "invalid",
+        redirected
+          ? `La página redirige a ${target.hostname}, fuera de las fuentes autorizadas (${what})`
+          : `${target.hostname} no está entre las fuentes autorizadas (${what})`,
+      );
+    };
+    allowed(u, false);
     const timeout = AbortSignal.timeout(READ_MS);
     const s = signal ? AbortSignal.any([signal, timeout]) : timeout;
     for (let hop = 0; ; hop++) {
@@ -348,6 +359,7 @@ export class WebAccess {
         let next: string;
         try { next = new URL(String(p.headers.location), u).href; } catch { throw new AssistantError("invalid", `${u.hostname} redirige a una dirección que no existe`); }
         u = checkWebUrl(next);
+        allowed(u, true);
         continue;
       }
       if (p.status === 401 || p.status === 403) throw new AssistantError("invalid", `${u.hostname} no deja leer esta página sin iniciar sesión o bloquea las lecturas automáticas`);

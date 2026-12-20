@@ -223,18 +223,28 @@ test("búsqueda: larga se rechaza; sin clave cae al segundo buscador; agotado lo
   } finally { k.cleanup(); }
 });
 
-test("apagado, desde el móvil o en el ordenado automático: ninguna petición sale", async () => {
+test("apagado o en el ordenado automático no sale ninguna petición; el móvil puede buscar si Internet está activo y se le bloquea al apagarlo", async () => {
   const t = await setup();
   try {
     const auto = t.reg.open("full", "", "routine");
     auto.internet = false;
     assert.equal((await t.call("web_search", { query: "x" }, auto)).isError, true);
-    assert.equal((await t.tools.call(t.reg.open("mobile"), "web_search", { query: "x" }, [])).isError, true);
+    const offMobile = t.reg.open("mobile", "scope");
+    offMobile.internet = false;
+    assert.equal((await t.tools.call(offMobile, "web_search", { query: "x" }, [])).isError, true);
+    assert.equal(t.queries.length, 0);
+
+    const mobile = t.reg.open("mobile", "scope");
+    mobile.request = "Busca noticias de ejemplo";
+    assert.ok(!(await t.tools.call(mobile, "web_search", { query: "x" }, [])).isError, "el móvil vinculado usa el servicio web del Mac");
+    assert.equal(t.queries.length, 1);
+
     await t.web.setEnabled(false);
     assert.match((await t.call("web_search", { query: "x" })).text, /desactivado/);
+    assert.match((await t.tools.call(mobile, "web_search", { query: "x" }, [])).text, /desactivado/);
+    assert.equal(t.queries.length, 1, "apagado no sale ninguna petición");
     writeFileSync(path.join(t.root, ".kioku", "assistant-web.json"), "{roto");
     assert.equal(await t.web.enabled(), false, "ilegible = apagado");
-    assert.equal(t.queries.length, 0);
   } finally { t.cleanup(); }
 });
 

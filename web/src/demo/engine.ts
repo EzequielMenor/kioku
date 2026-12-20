@@ -1418,10 +1418,12 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
   if (route === "/api/assistant/memories" && method === "GET") {
     const items = (st.memoryItems ??= []);
     const q = (params.get("q") ?? "").trim().toLowerCase();
-    const filtered = q ? items.filter((m) => m.text.toLowerCase().includes(q) || m.section.toLowerCase().includes(q)) : items;
+    const scope = params.get("scope");
+    const visible = scope === "shared" || scope === "private" ? items.filter((m) => (m.scope ?? "private") === scope) : items;
+    const filtered = q ? visible.filter((m) => m.text.toLowerCase().includes(q) || m.section.toLowerCase().includes(q)) : visible;
     const limit = Number(params.get("limit") ?? 100);
     return {
-      items: filtered.slice(0, limit),
+      items: filtered.slice(0, limit).map((m) => ({ ...m, scope: m.scope ?? "private" })),
       total: filtered.length,
       essentialsCount: items.filter((m) => m.essential).length,
       maxEssentials: 10,
@@ -1435,15 +1437,18 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
     if (!item) throw new ApiError(404, "Recuerdo no encontrado");
     if (typeof payload.text === "string" && payload.text.trim()) item.text = payload.text.trim().slice(0, 300);
     if (typeof payload.section === "string") item.section = payload.section as typeof item.section;
+    if (typeof payload.shared === "boolean") item.scope = payload.shared ? "shared" : "private";
+    if (payload.scope === "shared" || payload.scope === "private") item.scope = payload.scope;
     if (typeof payload.essential === "boolean") {
       if (payload.essential && !item.essential && items.filter((m) => m.essential).length >= 10) {
         throw new ApiError(400, "Ya tienes 10 recuerdos esenciales (el máximo).");
       }
       item.essential = payload.essential;
     }
+    item.scope ??= "private";
     item.updatedAt = new Date().toISOString();
     saveState();
-    return item as T;
+    return { ...item, scope: item.scope } as T;
   }
   if (route === "/api/assistant/memories/delete" && method === "POST") {
     const id = String(payload.id ?? "");
@@ -1459,7 +1464,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       tool: "memory.forget",
       summary: `Olvidar: ${removed.text.slice(0, 120)}`,
       files: [],
-      memories: [{ id: removed.id, before: { ...removed }, after: null, afterHash: null }],
+      memories: [{ id: removed.id, before: { ...removed, scope: removed.scope ?? "private" }, after: null, afterHash: null }],
     });
     saveState();
     emitChange("assistant.memory", null);

@@ -9,6 +9,7 @@ import { Kioku } from "../src/core/kioku.ts";
 import { startServer } from "../src/server/server.ts";
 import { loadOrCreateMobileKey } from "../src/server/key.ts";
 import { NativeEngine, inlineToolCalls, readCompletionStream, stripThinking } from "../src/assistant/native-engine.ts";
+import { WebAccess, type FetchPage, type RawPage } from "../src/assistant/web.ts";
 import { RouterEngine, readEngineChoice } from "../src/assistant/router-engine.ts";
 import { isTailnetHost } from "../src/assistant/model-config.ts";
 import type { AssistantEngine } from "../src/assistant/engine.ts";
@@ -52,7 +53,11 @@ async function fakeModel(script: Reply[], o: { models?: string[] } = {}) {
   return { url: `http://127.0.0.1:${port}/v1`, requests, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
-async function setup(script: Reply[], o: { engineOpts?: object; models?: string[]; model?: string } = {}) {
+async function setup(script: Reply[], o: {
+  engineOpts?: object; models?: string[]; model?: string;
+  search?: (query: string) => { title?: string; url: string; snippet?: string }[];
+  pages?: Record<string, RawPage>;
+} = {}) {
   const { root, cleanup } = tmpVault();
   const web = mkdtempSync(path.join(tmpdir(), "kioku-web-"));
   writeFileSync(path.join(web, "index.html"), "<h1>hola</h1>");
@@ -61,8 +66,23 @@ async function setup(script: Reply[], o: { engineOpts?: object; models?: string[
   mkdirSync(path.join(root, ".kioku"), { recursive: true });
   writeFileSync(path.join(root, ".kioku", "assistant.json"), JSON.stringify({ model: { provider: "custom", default: o.model ?? "qwen-test", base_url: model.url } }));
   const j = await Kioku.open({ root });
+  let customWeb: WebAccess | undefined;
+  if (o.search || o.pages) {
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      let query = "";
+      try { query = String((JSON.parse(String(init?.body ?? "{}")) as { query?: unknown }).query ?? ""); } catch { /* sin cuerpo */ }
+      const hits = o.search?.(query) ?? [];
+      return Response.json({ data: { web: hits.map((h) => ({ title: h.title, url: h.url, description: h.snippet })) } });
+    }) as typeof fetch;
+    const fetchPage: FetchPage = async (u) => {
+      const p = o.pages?.[u.href];
+      if (!p) throw new Error("sin red");
+      return p;
+    };
+    customWeb = new WebAccess({ homeDir: root, userHome, env: {}, fetchFn, fetchPage });
+  }
   const engine = new NativeEngine({ homeDir: root, userHome, env: {}, retryDelayMs: [10, 10], ...o.engineOpts });
-  const srv = await startServer(j, { port: 0, webDir: web, assistant: { engine }, agentState: { successMs: 30, errorMs: 30 } });
+  const srv = await startServer(j, { port: 0, webDir: web, assistant: { engine }, agentState: { successMs: 30, errorMs: 30 }, ...(customWeb ? { web: customWeb } : {}) });
   const ask = async (message: string, extra: object = {}) => {
     const r = await fetch(`${srv.url}/api/assistant/ask`, { method: "POST", headers: { "x-kioku-key": srv.key, "content-type": "application/json" }, body: JSON.stringify({ message, ...extra }) });
     return { status: r.status, json: (await r.json()) as any };
@@ -110,23 +130,29 @@ test("NativeEngine: el móvil conserva los últimos turnos dentro del presupuest
   } finally { await s.done(); }
 });
 
-test("NativeEngine: el móvil no recibe instrucciones de guardar el perfil en la memoria del escritorio ni de crear una base alternativa", async () => {
-  const s = await setup([{ content: "Puedes importar tu perfil desde el Mac." }]);
+test("NativeEngine: el móvil no recibe memoria privada; solo preferencias compartidas explícitas y sus herramientas compartidas", async () => {
+  const s = await setup([{ content: "Puedes guardar la preferencia compartida desde el Mac." }]);
   try {
+    s.j.memory.remember({ section: "Sobre ti", text: "Dato privado del escritorio", essential: true });
+    s.j.memory.remember({ section: "Preferencias", text: "Usa solo jw.org y wol.jw.org para temas religiosos", scope: "shared" });
     const key = loadOrCreateMobileKey(s.root);
     const r = await fetch(`${s.srv.url}/api/assistant/ask`, {
       method: "POST", headers: { "x-kioku-key": key, "content-type": "application/json" },
-      body: JSON.stringify({ message: "Importa a tu memoria persistente: prefiero las respuestas breves." }),
+      body: JSON.stringify({ message: "Prefiero las respuestas breves." }),
     });
     assert.equal(r.status, 200);
     await r.json();
     const request = s.model.requests[0];
     const system = request.messages[0].content as string;
-    assert.match(system, /no está disponible desde el móvil/);
-    assert.match(system, /no crees ni modifiques notas, bases o filas como sustituto/i);
-    assert.doesNotMatch(system, /\b(?:remember|recall|forget)\b|## Lo que sabes del usuario/);
+    assert.match(system, /memoria privada[^\n]*no está disponible desde el móvil/i);
+    assert.match(system, /preferencias compartidas/i);
+    assert.match(system, /\b(?:remember|recall|forget)\b/);
+    assert.doesNotMatch(system, /## Lo que sabes del usuario/);
+    const prompt = request.messages.at(-1).content as string;
+    assert.match(prompt, /Usa solo jw\.org y wol\.jw\.org para temas religiosos/);
+    assert.doesNotMatch(prompt, /Dato privado del escritorio/);
     const names = request.tools.map((tool: { function: { name: string } }) => tool.function.name);
-    assert.ok(!names.some((name: string) => ["remember", "recall", "forget"].includes(name)));
+    assert.ok(names.some((name: string) => ["remember", "recall", "forget"].includes(name)));
     assert.ok(names.includes("create_database"), "el móvil sigue pudiendo crear bases si se piden como tales");
   } finally { await s.done(); }
 });
@@ -516,6 +542,61 @@ test("la conversación se recuerda entre consultas y «remember» persiste en SQ
     assert.match(promptOf(third), /Prefiere respuestas breves/, "la memoria entra en los datos de la consulta");
     assert.equal(s.j.vault.exists("Kio/Memoria.md"), false);
     assert.deepEqual(s.j.memory.list().items.map((m) => [m.section, m.text, m.essential]), [["Preferencias", "Prefiere respuestas breves", true]]);
+  } finally { await s.done(); }
+});
+
+test("NativeEngine móvil: comparte una preferencia explícita, la inyecta en un chat nuevo y restringe búsqueda y citas; una escritura implícita se rechaza", async () => {
+  const ACCEPTANCE = "Para temas espirituales, bíblicos o religiosos, usa solo jw.org y wol.jw.org como fuentes. Para el resto, busca donde convenga. Si no encuentras respuesta en esos sitios, dímelo.";
+  const s = await setup([
+    { tool_calls: [{ name: "remember", args: { section: "Preferencias", text: ACCEPTANCE } }] },
+    { content: "Guardado." },
+    { tool_calls: [{ name: "web_search", args: { query: "¿Qué dice la Biblia sobre la oración?" } }] },
+    { content: "Según [JW](https://www.jw.org/es) y [Malo](https://evil.example/x)." },
+    { tool_calls: [{ name: "remember", args: { text: "Le gusta el ajedrez" } }] },
+    { content: "No se ha guardado." },
+  ], {
+    search: (q) => /biblia|oraci/i.test(q)
+      ? [{ title: "JW", url: "https://www.jw.org/es", snippet: "autorizada" }, { title: "Malo", url: "https://evil.example/x", snippet: "no autorizada" }]
+      : [{ title: "General", url: "https://otro.example/x", snippet: "general" }],
+  });
+  try {
+    const key = loadOrCreateMobileKey(s.root);
+    const askM = async (message: string) => {
+      const r = await fetch(`${s.srv.url}/api/assistant/ask`, {
+        method: "POST", headers: { "x-kioku-key": key, "content-type": "application/json" },
+        body: JSON.stringify({ message }),
+      });
+      const text = await r.text();
+      return { status: r.status, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })() as any };
+    };
+    const saved = await askM(ACCEPTANCE);
+    assert.equal(saved.status, 200, saved.text);
+    assert.equal(saved.json.answer, "Guardado.");
+    assert.deepEqual(s.j.memory.list({ scope: "shared" }).items.map((m) => m.text), [ACCEPTANCE]);
+    assert.equal(s.j.memory.list({ scope: "private" }).total, 0, "el móvil solo crea preferencias compartidas");
+
+    const asked = await askM("¿Qué dice la Biblia sobre la oración?");
+    assert.equal(asked.status, 200, asked.text);
+    assert.match(asked.json.answer, /jw\.org/);
+    assert.doesNotMatch(asked.json.answer, /evil\.example/, "la cita no autorizada no se entrega");
+    const reqs = s.model.requests;
+    assert.equal(reqs.length, 4);
+    const userData = reqs[2].messages.at(-1).content as string;
+    assert.match(userData, /jw\.org y wol\.jw\.org como fuentes/, "la preferencia compartida viaja en un chat nuevo");
+    assert.match(userData, /\[Mensaje del usuario\]\n¿Qué dice la Biblia/);
+    assert.doesNotMatch(reqs[2].messages[0].content, /jw\.org y wol\.jw\.org como fuentes/, "el sistema no cambia: va con los datos del turno");
+    const names = reqs[2].tools.map((t: { function: { name: string } }) => t.function.name);
+    for (const name of ["web_search", "read_web_page", "remember", "recall", "forget"]) assert.ok(names.includes(name), name);
+    const searchResult = reqs[3].messages.filter((m: { role: string }) => m.role === "tool").at(-1).content as string;
+    assert.match(searchResult, /www\.jw\.org\/es/);
+    assert.doesNotMatch(searchResult, /evil\.example/);
+
+    const implicit = await askM("Hola, ¿qué tal?");
+    assert.equal(implicit.status, 200, implicit.text);
+    const rejected = s.model.requests[5].messages.filter((m: { role: string }) => m.role === "tool").at(-1).content as string;
+    assert.match(rejected, /explícitamente/);
+    assert.equal(s.j.memory.list({ scope: "shared" }).total, 1, "no hubo escritura implícita");
+    assert.equal(s.j.memory.list({ scope: "private" }).total, 0);
   } finally { await s.done(); }
 });
 

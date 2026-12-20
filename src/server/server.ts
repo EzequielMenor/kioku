@@ -19,7 +19,8 @@ import { ModelManagementError } from "../assistant/model-management.ts";
 import { isExcludedPath, parseAssistantConfig } from "../assistant/policy.ts";
 import { SessionRegistry, type AssistantSession } from "../assistant/session.ts";
 import { AssistantTools, MEMORY_TOOLS, WEB_TOOLS } from "../assistant/tools.ts";
-import { MAX_ESSENTIALS, MAX_ESSENTIAL_TOKENS, MemoryError } from "../assistant/memory.ts";
+import { MAX_ESSENTIALS, MAX_ESSENTIAL_TOKENS, MemoryError, matchMemoryScope } from "../assistant/memory.ts";
+import { filterCitationsInAnswer, matchingSourceRules, parseSourceRules } from "../assistant/source-policy.ts";
 import { AttachmentStore, MAX_ATTACHMENT_BYTES } from "../assistant/attachments.ts";
 import { WebAccess, urlsIn } from "../assistant/web.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
@@ -729,10 +730,13 @@ export async function startServer(
         case "/api/assistant/memories": {
           const query = q.get("q") ?? undefined;
           const section = q.get("section") ?? undefined;
+          const rawScope = q.get("scope");
+          const scope = rawScope ? matchMemoryScope(rawScope) : undefined;
+          if (rawScope && !scope) throw new HttpError(400, "Ámbito de memoria no válido");
           const limit = q.has("limit") ? Number(q.get("limit")) : 100;
           const offset = q.has("offset") ? Number(q.get("offset")) : 0;
           return send(res, 200, {
-            ...j.memory.list({ query, section, limit, offset }),
+            ...j.memory.list({ query, section, limit, offset, scope }),
             maxEssentials: MAX_ESSENTIALS,
             maxEssentialTokens: MAX_ESSENTIAL_TOKENS,
             unavailable: j.memory.unavailableReason,
@@ -752,8 +756,9 @@ export async function startServer(
         case "/api/assistant/tools/list": {
           const sess = bearer(req);
           if (sess.origin === "initiative") return send(res, 200, []);
-          const online = sess.role === "full" && sess.internet && await web.enabled();
-          return send(res, 200, assistantTools.specs().filter((t) => (online || !WEB_TOOLS.has(t.name)) && (sess.role === "full" || !MEMORY_TOOLS.has(t.name)) && (sess.origin !== "organize" || ORGANIZE_TOOLS.has(t.name))));
+          if (sess.role === "mobile" && !captureSessions.has(sess) && askedWith.has(sess) && !stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
+          const online = sess.internet && await web.enabled();
+          return send(res, 200, assistantTools.specs(sess.role).filter((t) => (online || !WEB_TOOLS.has(t.name)) && (sess.origin !== "organize" || ORGANIZE_TOOLS.has(t.name))));
         }
         case "/api/graph": {
           const focus = q.get("focus");
@@ -1139,16 +1144,24 @@ export async function startServer(
         }
         case "/api/assistant/memory/context": {
           const sess = bearer(req);
-          if (sess.role !== "full" || sess.origin === "initiative") return send(res, 200, { text: "" });
+          if (sess.origin === "initiative") return send(res, 200, { text: "" });
+          if (sess.role === "mobile") {
+            if (!captureSessions.has(sess) && askedWith.has(sess) && !stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
+            const current = await mobileScope();
+            if (current.scope !== sess.scope) throw new HttpError(409, "La privacidad cambió durante la consulta: vuelve a preguntar.");
+          }
           const query = typeof body.query === "string" ? body.query : "";
-          return send(res, 200, { text: j.memory.contextFor(query).text });
+          return send(res, 200, { text: j.memory.contextFor(query, { scope: sess.role === "mobile" ? "shared" : "all" }).text });
         }
         case "/api/assistant/memories/update": {
           const id = str(body.id, "id");
           const text = body.text === undefined ? undefined : str(body.text, "text");
           const section = body.section === undefined ? undefined : str(body.section, "section");
           const essential = body.essential === undefined ? undefined : Boolean(body.essential);
-          const updated = j.memory.updateById(id, { text, section, essential });
+          let scope = body.scope === undefined ? undefined : matchMemoryScope(typeof body.scope === "string" ? body.scope : null);
+          if (body.scope !== undefined && !scope) throw new HttpError(400, "Ámbito de memoria no válido");
+          if (typeof body.shared === "boolean") scope = body.shared ? "shared" : "private";
+          const updated = j.memory.updateById(id, { text, section, essential, scope });
           j.bus.emit("change", { kind: "assistant.memory" });
           return send(res, 200, updated);
         }
@@ -1283,6 +1296,8 @@ export async function startServer(
             await loadExclude();
             const files = await attachments.take(body.attachments).catch(badRequest);
             const sess = sessions.open("full", "", admin ? "user" : "computer");
+            sess.request = message;
+            sess.hasAttachments = files.length > 0;
             if (!admin) askedWith.set(sess, presentedKey(req.headers) ?? ""); // otro ordenador: al desconectarlo, su turno en curso deja de actuar
             const turn = await hub.begin({ conversation: typeof body.conversation === "string" && body.conversation ? body.conversation.slice(0, 120) : undefined, message, surface: companion ? "desktop" : typeof body.surface === "string" ? body.surface : "web", session: sess, model: await engineModel(), attachments: files.map(({ id, name, kind }) => ({ id, name, kind })) });
             openUrls(sess, turn.conversation, urlsIn([message, ...files.map((f) => f.head)].join("\n")));
@@ -1291,11 +1306,13 @@ export async function startServer(
               const prior = turn.conversation === INITIATIVE_CHAT ? (await hub.conversations.get(INITIATIVE_CHAT))?.messages.at(-2) : null;
               const suggestion = prior?.surface === "initiative" && prior.role === "assistant"
                 ? `[Tu sugerencia anterior, solo como contexto] ${prior.text}` : undefined;
-              const { answer } = await opts.assistant.engine.ask({
+              const { answer: rawAnswer } = await opts.assistant.engine.ask({
                 message, conversation: turn.conversation, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
                 context: [capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(body.context, exclude)].filter(Boolean).join("\n") || undefined,
                 attachments: files, onEvent: turn.onEvent, signal: turn.signal,
               });
+              const citationRules = matchingSourceRules(parseSourceRules(j.memory.sharedPreferences().map((m) => m.text)), [message]);
+              const answer = filterCitationsInAnswer(rawAnswer, citationRules);
               const { message: stored } = await turn.done(answer);
               await journal.record({ sessionId: sess.id, request: message, hidden: await journalHidden() }).catch(() => undefined);
               return send(res, 200, { answer, reads: stored.reads ?? [], actions: stored.actions, conversation: turn.conversation, message: stored });
@@ -1318,8 +1335,11 @@ export async function startServer(
             }
           };
           const sess = sessions.open("mobile", scope.scope);
+          sess.request = message;
+          sess.hasAttachments = false;
           askedWith.set(sess, presentedKey(req.headers) ?? "");
           const conversationId = mobileConversation(scope.scope, (typeof body.conversation === "string" && body.conversation ? body.conversation : "default").slice(0, 120));
+          openUrls(sess, conversationId, urlsIn(message));
           const validate = async () => {
             const current = await mobileScope();
             if (!stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
@@ -1344,12 +1364,14 @@ export async function startServer(
             await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length, ...(mobile ? { role } : {}) });
             // La conversación del móvil se guarda en el Mac, como las del escritorio: es lo que permite verla después.
             await hub.conversations.append(conversationId, { role: "user", text: message, surface: "mobile", ...turn });
-            const { answer } = await opts.assistant.engine.ask({
+            const { answer: rawAnswer } = await opts.assistant.engine.ask({
               message, conversation: conversationId,
               context: capture ? [CAPTURE_CONTEXT, hub.contextLine(body.context, scope.exclude)].filter(Boolean).join("\n") : undefined,
               session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: stream?.event, signal: controller.signal,
               authorizeModel,
             });
+            const citationRules = matchingSourceRules(parseSourceRules(j.memory.sharedPreferences().map((m) => m.text)), [message]);
+            const answer = filterCitationsInAnswer(rawAnswer, citationRules);
             const mine = await done();
             // Lo leído y lo hecho se vuelven a filtrar con la privacidad de AHORA (puede haber cambiado durante la consulta).
             const ex = await validate();

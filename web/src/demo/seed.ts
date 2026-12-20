@@ -22,7 +22,7 @@ export interface DemoState {
   proposals: Proposal[];
   actions: UndoRecord[];
   memories: { path: string; text: string }[];
-  memoryItems?: { id: string; text: string; section: "Sobre ti" | "Objetivos" | "Preferencias" | "Contexto"; essential: boolean; createdAt: string; updatedAt: string; lastUsedAt: string | null }[];
+  memoryItems?: { id: string; text: string; section: "Sobre ti" | "Objetivos" | "Preferencias" | "Contexto"; essential: boolean; scope?: "private" | "shared"; createdAt: string; updatedAt: string; lastUsedAt: string | null }[];
 }
 
 export function simpleHash(text: string): string {
@@ -465,6 +465,7 @@ export function buildSeedState(now = new Date()): DemoState {
       text: "Prefiere bloques de foco de 45–60 minutos por la mañana para arquitectura.",
       section: "Preferencias" as const,
       essential: true,
+      scope: "private" as const,
       createdAt: new Date(baseTime - 86_400_000 * 3).toISOString(),
       updatedAt: new Date(baseTime - 86_400_000 * 3).toISOString(),
       lastUsedAt: null,
@@ -474,6 +475,7 @@ export function buildSeedState(now = new Date()): DemoState {
       text: "Kioku mantiene los archivos Markdown como única fuente de verdad.",
       section: "Contexto" as const,
       essential: false,
+      scope: "private" as const,
       createdAt: new Date(baseTime - 86_400_000 * 2).toISOString(),
       updatedAt: new Date(baseTime - 86_400_000 * 2).toISOString(),
       lastUsedAt: null,

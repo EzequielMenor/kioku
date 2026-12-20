@@ -280,13 +280,17 @@ function ActivityUndo({ a, say, onDone }: { a: UndoRecord; say: Say; onDone(): v
 function KioKnows({ rev, say }: { rev: number; say: Say }) {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(100);
+  const [scopeFilter, setScopeFilter] = useState<"all" | "shared" | "private">("all");
   const [editing, setEditing] = useState<{ id: string; text: string; section: MemorySection } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const q = query.trim();
-  const url = `/api/assistant/memories?limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ""}`;
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (q) params.set("q", q);
+  if (scopeFilter !== "all") params.set("scope", scopeFilter);
+  const url = `/api/assistant/memories?${params.toString()}`;
   const { data, reload } = useApi<MemoriesResponse>(url, rev);
 
-  const update = async (id: string, patch: { text?: string; section?: MemorySection; essential?: boolean }, okMsg: string) => {
+  const update = async (id: string, patch: { text?: string; section?: MemorySection; essential?: boolean; scope?: "private" | "shared" }, okMsg: string) => {
     setBusyId(id);
     try {
       await api("POST", "/api/assistant/memories/update", { id, ...patch });
@@ -361,6 +365,7 @@ function KioKnows({ rev, say }: { rev: number; say: Say }) {
         <div class="kio-mem-main">
           <span>{m.text}</span>
           {showSection && <span class="chip">{m.section}</span>}
+          <span class="chip" title={m.scope === "shared" ? "Visible y usable en el chat del Mac y del iPhone vinculado" : "Solo en este Mac"}>{m.scope === "shared" ? "Compartida" : "Privada"}</span>
         </div>
         <div class="kio-mem-actions">
           <button
@@ -371,6 +376,15 @@ function KioKnows({ rev, say }: { rev: number; say: Say }) {
             onClick={() => void update(m.id, { essential: !m.essential }, m.essential ? "Ya no es esencial." : "Marcado como esencial.")}
           >
             {m.essential ? "★ Esencial" : "Esencial"}
+          </button>
+          <button
+            class={`mini${m.scope === "shared" ? " on" : ""}`}
+            aria-pressed={m.scope === "shared"}
+            aria-label={m.scope === "shared" ? `Dejar de compartir: ${m.text}` : `Compartir con tus dispositivos: ${m.text}`}
+            disabled={busy}
+            onClick={() => void update(m.id, { scope: m.scope === "shared" ? "private" : "shared" }, m.scope === "shared" ? "Ya no se comparte con tus dispositivos." : "Preferencia compartida con tus dispositivos.")}
+          >
+            {m.scope === "shared" ? "Compartida" : "Compartir"}
           </button>
           <button class="mini" aria-label={`Corregir: ${m.text}`} disabled={busy} onClick={() => setEditing({ id: m.id, text: m.text, section: m.section })}>Corregir</button>
           <button class="mini" aria-label={`Olvidar: ${m.text}`} disabled={busy} onClick={() => void forget(m)}>Olvidar</button>
@@ -392,6 +406,19 @@ function KioKnows({ rev, say }: { rev: number; say: Say }) {
           onInput={(e) => { setQuery(e.currentTarget.value); setLimit(100); }}
         />
         <span class="muted small">{essCount}/{maxEss} esenciales · {total} {total === 1 ? "recuerdo" : "recuerdos"}</span>
+      </div>
+      <div class="kio-mem-bar" role="group" aria-label="Filtrar recuerdos por ámbito">
+        {(["all", "shared", "private"] as const).map((scope) => (
+          <button
+            key={scope}
+            class={`mini${scopeFilter === scope ? " on" : ""}`}
+            aria-pressed={scopeFilter === scope}
+            disabled={!!unavailable}
+            onClick={() => { setScopeFilter(scope); setLimit(100); }}
+          >
+            {scope === "all" ? "Todas" : scope === "shared" ? "Compartidas" : "Privadas"}
+          </button>
+        ))}
       </div>
       {data && !unavailable && !items.length && (
         <div class="empty">{q ? "No hay recuerdos que coincidan con esa búsqueda." : "Todavía nada. Cuéntale algo de ti («soy celíaco», «los lunes libro») y lo tendrá en cuenta."}</div>
@@ -425,7 +452,7 @@ export function AssistantMemory({ rev, say }: { rev: number; say: Say }) {
   return (
     <div class="page narrow">
       <header class="page-head"><h1>Lo que Kio sabe de ti</h1><a class="pill" href="#/asistente/actividad">Volver</a></header>
-      <p class="muted">En cada mensaje solo viajan los esenciales (máximo 10) y los pocos recuerdos relacionados con tu pregunta. Tienes control total para buscarlos, corregirlos o borrarlos.</p>
+      <p class="muted">En cada mensaje solo viajan los esenciales (máximo 10) y los pocos recuerdos relacionados con tu pregunta. Los recuerdos privados se quedan en este Mac. Las preferencias marcadas «Compartida» se usan también en el chat del iPhone vinculado y en otras conversaciones; aquí puedes revisarlas, corregirlas, dejar de compartirlas u olvidarlas.</p>
       <KioKnows rev={rev} say={say} />
       {!!legacy.length && <h2>Memoria antigua del motor</h2>}
       <ul class="cards">

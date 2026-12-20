@@ -255,22 +255,36 @@ test("importación única de Kio/Memoria.md y .kioku/hermes/memories/ sin borrar
   }
 });
 
-test("seguridad: ni el móvil ni tras leer internet se toca; el móvil oculta acciones de memoria", async () => {
+test("seguridad: tras leer internet no se toca la memoria; el móvil solo ve preferencias compartidas y oculta acciones de memoria", async () => {
   const t = await setup();
   try {
     const saved = await t.call("remember", { text: "Le gusta el mar" });
+    const shared = await t.call("remember", { text: "Prefiere café solo", shared: true }, (() => { const s = t.reg.open(); s.request = "Recuerda que prefiero café solo y compártelo con mis dispositivos"; return s; })());
+    assert.ok(!shared.isError, shared.text);
     t.s.web = true;
     assert.equal((await t.call("forget", { text: "Le gusta el mar" })).isError, true);
     assert.equal((await t.call("remember", { text: "otra" })).isError, true);
-    assert.equal(t.j.memory.list().total, 1);
+    assert.equal(t.j.memory.list().total, 2);
 
     const mob = t.reg.open("mobile", "scope");
-    assert.equal((await t.call("recall", { query: "mar" }, mob)).isError, true);
-    assert.equal((await t.call("remember", { text: "x" }, mob)).isError, true);
-    assert.equal((await t.call("forget", { text: "mar" }, mob)).isError, true);
+    const mobCall = (name: string, args: unknown, sess = mob) => t.tools.call(sess, name, args, []);
+    const rec = JSON.parse((await mobCall("recall", {})).text);
+    assert.deepEqual(rec.memories.map((m: { text: string }) => m.text), ["Prefiere café solo"], "nunca devuelve el recuerdo privado");
+    const priv = await mobCall("recall", { query: "mar" });
+    assert.ok(!priv.isError);
+    assert.deepEqual(JSON.parse(priv.text).memories, [], "la búsqueda compartida no encuentra lo privado");
+    const noRequest = t.reg.open("mobile", "scope");
+    assert.equal((await mobCall("remember", { text: "otra compartida" }, noRequest)).isError, true, "sin petición explícita no guarda");
+    mob.request = "Recuerda que me gusta el té verde, compártelo";
+    assert.ok(!(await mobCall("remember", { text: "Me gusta el té verde" })).isError);
+    const forgetPrivate = t.reg.open("mobile", "scope"); forgetPrivate.request = "Olvida que me gusta el mar";
+    assert.equal((await mobCall("forget", { text: "Le gusta el mar" }, forgetPrivate)).isError, true, "no puede olvidar lo privado");
+    const forgetShared = t.reg.open("mobile", "scope"); forgetShared.request = "Olvida que prefiero café solo";
+    assert.ok(!(await mobCall("forget", { text: "café solo" }, forgetShared)).isError);
+    assert.equal(t.j.memory.list().items.filter((m) => m.scope === "private").length, 1, "lo privado sigue intacto");
 
-    const rec = (await t.undo.list(10)).find((x) => x.id === saved.undoId)!;
-    assert.equal(mobileAction({ ...rec, sessionId: mob.id }, []), null, "una acción solo de memoria nunca viaja al móvil");
+    const undoRec = (await t.undo.list(20)).find((x) => x.id === saved.undoId)!;
+    assert.equal(mobileAction({ ...undoRec, sessionId: mob.id }, []), null, "una acción solo de memoria nunca viaja al móvil");
   } finally { t.cleanup(); }
 });
 
@@ -489,6 +503,42 @@ test("TDD punto 2: versión anterior migra en transacción sin borrar; versión 
       } finally { checkDb.close(); }
     } finally { j.close(); }
   } finally { tFail.cleanup(); }
+});
+
+test("migración v1→v2: los recuerdos existentes pasan a privados y conservan su búsqueda", async () => {
+  const t = tmpVault();
+  try {
+    const dbDir = path.join(t.root, ".kioku");
+    mkdirSync(dbDir, { recursive: true });
+    const dbFile = path.join(dbDir, "memory.db");
+    const rawDb = new DatabaseSync(dbFile);
+    rawDb.exec(`
+      CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      INSERT INTO meta(key, value) VALUES('schema_version', '1');
+      CREATE TABLE memories(
+        rid INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, text TEXT NOT NULL, norm TEXT UNIQUE NOT NULL,
+        section TEXT NOT NULL, essential INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        last_used_at TEXT, embedding BLOB
+      );
+      CREATE VIRTUAL TABLE memories_fts USING fts5(text, section, terms, tokenize = 'unicode61 remove_diacritics 2');
+      INSERT INTO memories(id, text, norm, section, essential, created_at, updated_at)
+      VALUES('01V1PRIV0000000000000000001', 'Es celíaco', 'es celiaco', 'Sobre ti', 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+      INSERT INTO memories_fts(rowid, text, section, terms) VALUES(1, 'Es celíaco', 'Sobre ti', 'es celiaco');
+    `);
+    rawDb.close();
+    const j = await Kioku.open({ root: t.root });
+    try {
+      const items = j.memory.list({ limit: 10 }).items;
+      assert.equal(items.length, 1);
+      assert.equal(items[0].scope, "private");
+      assert.equal(j.memory.recall({ query: "celiaco" })[0]?.scope, "private");
+      const check = new DatabaseSync(dbFile, { readOnly: true });
+      try {
+        assert.equal((check.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value, "2");
+        assert.ok((check.prepare("PRAGMA table_info(memories)").all() as { name: string }[]).some((c) => c.name === "scope"));
+      } finally { check.close(); }
+    } finally { j.close(); }
+  } finally { t.cleanup(); }
 });
 
 test("TDD punto 3: memory.db dañado permite abrir Kioku, conserva el archivo y muestra aviso", async () => {

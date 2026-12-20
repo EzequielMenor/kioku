@@ -235,7 +235,11 @@ test("asistente API: /api/assistant/memories lista, busca, actualiza, marca como
     const mobSess = s.srv.sessions.open("mobile", "scope");
     const toolsList = await s.call("GET", "/api/assistant/tools/list", undefined, s.withToken(mobSess.token));
     assert.equal(toolsList.status, 200);
-    assert.ok(!toolsList.json.some((t: any) => ["recall", "remember", "forget"].includes(t.name)));
+    for (const name of ["recall", "remember", "forget"]) {
+      const spec = toolsList.json.find((t: any) => t.name === name);
+      assert.ok(spec, `el móvil ve ${name} para preferencias compartidas`);
+      assert.match(spec.description, /compartid/i);
+    }
   } finally { await s.done(); }
 });
 

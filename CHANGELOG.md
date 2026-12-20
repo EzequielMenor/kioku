@@ -2,6 +2,12 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado [SemVer](https://semver.org/lang/es/).
 
+## [0.11.0] — 2026-12-20
+
+- **Escritorio 0.11.0 · Kio recuerda preferencias en todos tus dispositivos:** desde el chat del Mac o del iPhone vinculado puedes pedirle a Kio que recuerde, consulte, corrija u olvide una **preferencia compartida**. Los recuerdos existentes y los privados siguen solo en el Mac; compartir uno se elige explícitamente. Un chat nuevo en el otro dispositivo la aplica sin repetirla y sigue ahí tras reiniciar. Las escrituras compartidas solo se hacen por petición explícita del mensaje (nunca por una página o un adjunto), se comprueban en el servidor y Kio solo confirma lo que quedó guardado. En el Mac, **Lo que Kio sabe de ti** permite filtrar y revisar las compartidas, corregirlas, dejar de compartirlas u olvidarlas. Funciona con los motores nativo y Hermes.
+- **Escritorio 0.11.0 · Búsqueda en Internet desde el iPhone:** Kio puede buscar, abrir páginas públicas y citar fuentes desde el chat de un iPhone vinculado, con los mismos ajustes, protecciones de red y controles de Internet del Mac. Si Internet está desactivado o la búsqueda falla, lo dice claramente; si se revoca el iPhone durante la consulta, no puede seguir operando ni recibe el resultado. Funciona con la build iPhone `0.2.0 (1)` ya instalada: no hace falta otra build de la app nativa para este cambio.
+- **Escritorio 0.11.0 · Fuentes autorizadas por tema:** las preferencias compartidas del tipo «para temas espirituales, bíblicos o religiosos usa solo jw.org y wol.jw.org como fuentes; para el resto busca donde convenga» se aplican en el servidor a resultados de búsqueda, páginas abiertas, redirecciones, enlaces y citas de los dos chats. Se rechazan dominios con prefijos engañosos o parecidos; si no hay resultados válidos en esas fuentes se dice sin buscar fuera, y otros temas siguen usando la búsqueda general. No hay ninguna preferencia de fuentes predeterminada.
+
 ## [iOS 0.2.0 (1)] — 2026-12-18
 
 - **Progreso de Kio en el iPhone:** el chat muestra cuánto lleva la consulta, cuándo espera al modelo y la última actividad, como buscar notas o crear una tarea. Para ver el detalle completo, actualiza primero Kioku en el Mac a `0.9.0`. Con un Mac anterior, el chat sigue funcionando y el iPhone muestra el tiempo transcurrido.

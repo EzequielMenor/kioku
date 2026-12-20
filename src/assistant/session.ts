@@ -39,6 +39,10 @@ export interface AssistantSession {
   web: boolean;
   /** Peticiones a internet hechas en esta consulta. */
   webCalls: number;
+  /** Mensaje real del usuario en esta consulta: lo fija el servidor para comprobar que una preferencia compartida se pide de verdad. */
+  request?: string;
+  /** La consulta traía adjuntos: sus textos son datos y no pueden ordenar cambios en preferencias compartidas. */
+  hasAttachments?: boolean;
   openedAt: number;
 }
 

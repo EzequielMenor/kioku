@@ -14,8 +14,10 @@ El móvil emparejado (`kioku pair`) puede hablar con el mismo asistente de Kioku
 |--------|-------|------|
 | Preguntar y ver el estado | Sí | `POST /api/assistant/ask`, `GET /api/assistant/status` |
 | Cambios pequeños del asistente (crear tarea, cambiar estado…) | Sí, con **Deshacer** | `GET /api/assistant/actions`, `POST /api/assistant/undo` |
+| Preferencias compartidas (consultar, guardar, corregir u olvidar) | Sí, solo el ámbito compartido del servidor | `recall`, `remember` y `forget` con el token de la sesión; el contexto llega por `POST /api/assistant/memory/context` |
+| Buscar en Internet, abrir páginas públicas y citar fuentes | Sí, si Internet está activo y el dispositivo sigue vinculado | `web_search` y `read_web_page` reutilizan `WebAccess` y los ajustes del Mac |
 | Ver, aplicar o descartar propuestas | Solo las **nacidas en el móvil** | `GET /api/proposals`, `POST /api/proposals/<id>/apply\|reject` |
-| Memoria de Hermes, herramientas (`tools/list`, `tools/call`), configuración, exportar, claves | No | 403 con la clave del móvil |
+| Memoria privada, administración de recuerdos (`/api/assistant/memories`), rutinas, configuración, exportar, claves | No | 403 con la clave del móvil |
 | Preguntar sin conexión | No | Sin cola ni caché: el móvil avisa y no guarda la pregunta |
 
 ## Cómo se protege la privacidad
@@ -32,6 +34,14 @@ El móvil emparejado (`kioku pair`) puede hablar con el mismo asistente de Kioku
 | Conversaciones separadas | El móvil usa `mobile:<huella>:<id>`; el escritorio conserva su identificador tal cual. La huella cambia si cambian las exclusiones: la misma conversación pasa a otro espacio (no se borra nada). |
 | Historial solo del móvil | Cada turno del móvil se guarda en `.kioku/conversations` (texto plano, como las del escritorio). `GET /api/assistant/conversations` y `GET /api/assistant/conversation?id=` solo devuelven las del propio rol y la huella vigente, sin las rutas que hoy sean privadas; sin `id` no hay conversación activa para el móvil. El escritorio ve las dos en su lista, pero no puede cambiar la conversación activa del móvil. |
 | Revocar corta | Si el emparejamiento se revoca o rota mientras corre una consulta, sus herramientas y su respuesta dejan de valer (401). |
+
+## Preferencias compartidas y fuentes (JARV-68)
+
+- **Ámbito explícito:** cada recuerdo de `.kioku/memory.db` tiene `scope: "private" | "shared"`. Los existentes y los nuevos del Mac quedan privados por defecto; compartir uno requiere pedirlo explícitamente (`remember` con `shared: true` o la casilla del Mac). El móvil solo puede crear y consultar recuerdos compartidos; intentar olvidar o sustituir uno privado no lo encuentra. El servidor impone el ámbito en cada llamada, también al ejecutar y al responder; el catálogo del móvil solo anuncia las operaciones compartidas.
+- **Escrituras explícitas:** una preferencia compartida solo se guarda, corrige u olvida si el mensaje real del usuario lo pide (lo comprueba el servidor, no el prompt). Una página leída en la misma consulta o un adjunto nunca autorizan ese cambio; si la escritura falla o no se persiste, Kio no la confirma. En el Mac, `#/asistente/memoria` muestra las compartidas, permite corregirlas, dejar de compartirlas u olvidarlas.
+- **Viaja sola:** `contextFor` incluye las preferencias compartidas en cualquier chat nuevo (en el móvil solo esas; en el Mac también sus esenciales privados). Hermes recibe el mismo contexto acotado del daemon y los dos motores declaran `isolatesMobile`; las conversaciones, la memoria propia de Hermes y las notas privadas siguen separadas.
+- **Internet en el móvil:** `tools/list` anuncia `web_search` y `read_web_page` si Internet está activo; `tools/call` reutiliza `WebAccess` del Mac y revalida emparejamiento, privacidad y límites en cada llamada. Solo se abren direcciones vistas en la conversación o en el mensaje, con las mismas protecciones de red pública, destinos y redirecciones. Si Internet está desactivado o la búsqueda falla, la herramienta devuelve el motivo y Kio debe decirlo; revocar durante la consulta cancela herramientas y descarta la respuesta.
+- **Fuentes por tema:** las preferencias compartidas con forma «para temas X usa solo dominio1 y dominio2 como fuentes» se interpretan en el servidor (`src/assistant/source-policy.ts`) y limitan resultados de búsqueda, páginas abiertas, cada redirección, enlaces ofrecidos y citas finales a esos dominios y sus subdominios, rechazando prefijos engañosos o dominios parecidos. En otros temas la búsqueda sigue general; si no hay resultados autorizados se dice sin alternar a fuentes no permitidas. No hay ninguna preferencia predeterminada.
 
 ## Requisito del motor (fail-closed)
 

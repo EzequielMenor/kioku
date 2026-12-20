@@ -502,3 +502,27 @@ Primera palabra (mediana): 5,6 s con deepseek y 6,1 s con minimax; sin herramien
 - Web: botones de borrado en Notas, Tareas (lista/tabla/tablero/formulario), Proyecto, filas de Bases, ficha de nota móvil; Papelera con Restaurar; Deshacer en escritorio; demo actualizada con `/api/trash` y `/api/note/restore`.
 - iOS nativo: `ChangeQueue` soporta `enqueueDelete` (offline, encadenado tras cambios pendientes, sin encadenar ediciones después), ficha de elemento y nota con confirmación y acción destructiva. Pruebas de cola/transporte añadidas y `xcodebuild test` en simulador iOS.
 - Verificado: `npm test` y `npm run typecheck` en verde; `npm run build:web`; `xcodebuild test` en simulador iOS. E2E visual pendiente en entorno con Chromium.
+
+## Memoria compartida y búsqueda web en el iPhone (escritorio 0.11.0, JARV-68)
+
+**Objetivo y compatibilidad:** escritorio `0.11.0` sobre la base `741e3b4` (`0.10.0`). No se tocó código nativo de `ios/Kioku`: el contrato de chat de la app iPhone `0.2.0 (1)` ya admite respuestas con enlaces/citas, herramientas y acciones, así que este cambio se resuelve en el servidor y funciona con esa build; no se prepara una build iOS nueva.
+
+**Pruebas (bóvedas temporales, motores nativo y Hermes):**
+- `npm test`: 1238 pruebas (1183 superadas, 55 omitidas porque no hay Chromium en PATH, 0 fallos). `npm run typecheck` y `npm run build:web` en verde. `npm run release:check -- v0.11.0` correcto (escritorio `v0.11.0`; iPhone `0.2.0 (1)` sin cambios).
+- `test/assistant-shared-web.test.ts`: preferencias de fuentes por tema (jw.org/wol.jw.org y ejemplo.org/ejemplo.net), prefijos engañosos, guardar/corregir/olvidar desde iPhone y Mac, aplicación en chats nuevos de ambos, persistencia tras cerrar y reabrir Kioku/servidor, permisos de la clave móvil, escritura solo explícita, bloqueo tras leer internet y con adjuntos, búsqueda/lectura/redirecciones/citas restringidas y búsqueda general en otro tema, Internet desactivado y fallo del buscador, catálogo de herramientas, revocación durante la consulta sin entrega del resultado.
+- `test/assistant-memory.test.ts`: migración v1→v2 de `memory.db` conservando recuerdos como privados, separación de ámbitos y ocultación de acciones de memoria al móvil.
+- `test/native-engine.test.ts`: el motor nativo móvil guarda una preferencia explícita, la inyecta en un chat nuevo, ofrece y aplica `web_search`/`read_web_page` y rechaza escrituras implícitas; `test/assistant-engine.test.ts`: Hermes móvil y escritorio reciben del daemon el contexto acotado por sesión y el SOUL separado explica las preferencias compartidas.
+- `test/assistant-server.test.ts`, `test/assistant-web.test.ts` y `test/assistant-role.test.ts`: catálogo y permisos, contexto solo compartido para móvil, herramientas sin escritura tras leer internet, y prompts actualizados. La UI de memoria web (`#/asistente/memoria`) filtra por Todas/Compartidas/Privadas y permite compartir, corregir, dejar de compartir u olvidar; su build se comprobó con `npm run build:web` (la prueba en Chromium no se ejecutó: no hay Chromium en PATH).
+
+**Rendimiento frente a 0.10.0 (`741e3b4`, mismo equipo, mediana):**
+
+| Medida | 0.10.0 | 0.11.0 | Diferencia |
+|---|---:|---:|---:|
+| `contextFor` con 5.000 recuerdos privados | 233,3 ms | 236,9 ms | +1,5 % (variación de medición) |
+| `recall` con 5.000 recuerdos | 0,645 ms | 0,635 ms | −1,5 % (igual) |
+| Tokens de contexto con una preferencia compartida | 231 | 294 | +63 (tope 500; la preferencia viaja sin pedirla) |
+| Prompt de sistema (caracteres), escritorio / móvil | 4.744 / 3.767 | 5.747 / 4.819 | +1.003 / +1.052 |
+| Catálogo de herramientas (número / bytes JSON) | 50 / 18.760 | 50 / 19.148 | +388 bytes |
+| Política de fuentes por llamada (actual) | — | 7,2 µs interpretar; 4,5 µs filtrar 8 resultados; 11,6 µs filtrar citas | despreciable |
+
+**Pendiente de comprobar en hardware real:** instalar este candidato local en el Mac con Kioku y usar el iPhone físico con TestFlight interno `0.2.0 (1)`: guardar/consultar/corregir/olvidar preferencias desde ambos chats, reiniciar el Mac, buscar y abrir páginas reales con citas, apagar Internet y probar el caso de fuentes jw.org/wol.jw.org y una consulta general. No se ejecutaron operaciones remotas, firmas, builds iOS, commits ni publicaciones; tampoco se probó el buscador externo real ni Hermes/Codex/Docker reales en esta tarea (se cubren con dobles de prueba).
