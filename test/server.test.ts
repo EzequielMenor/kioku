@@ -320,3 +320,16 @@ test("API: /api/note incluye notas relacionadas sin enlazar", async () => {
     assert.ok(n.related[0].shared.includes("bacterias"));
   } finally { await s.done(); }
 });
+
+test("API: reuniones en Meetings/ con fecha, hora y participantes", async () => {
+  const s = await setup();
+  try {
+    const bad = await s.call("POST", "/api/meeting/create", { title: "X", date: "mañana", time: "10:00" });
+    assert.equal(bad.status, 400);
+    const ok = await s.call("POST", "/api/meeting/create", { title: "Sprint", date: "2026-12-21", time: "10:00", participants: "Ana, Luis" });
+    assert.equal(ok.status, 200);
+    assert.match(ok.json.path, /^Meetings\//);
+    const list = (await s.call("GET", "/api/meetings")).json;
+    assert.deepEqual(list.map((m: { title: string; date: string; time: string; participants: string[] }) => [m.title, m.date, m.time, m.participants]), [["Sprint", "2026-12-21", "10:00", ["Ana", "Luis"]]]);
+  } finally { await s.done(); }
+});

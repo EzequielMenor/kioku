@@ -33,6 +33,7 @@ import { KioBox, KioRecent } from "./kio-box.tsx";
 import { HabitsToday } from "./db-trackers.tsx";
 import { ROOT_FOLDER, UNTITLED, buildFolderTree, extractFolders, folderAncestors, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows, type FolderNode } from "./notes-model.ts";
 import { TrashView } from "./trash-view.tsx";
+import { MeetingsView } from "./meetings.tsx";
 import { trashNote } from "./trash.ts";
 import { priorityLabel } from "./priority.ts";
 import { OpView } from "./proposal-ops.tsx";
@@ -78,7 +79,7 @@ const SECONDARY: { route: string; key: string }[] = [
   { route: "/bandeja", key: "b" }, { route: "/grafo", key: "g" }, { route: "/propuestas", key: "r" }, { route: "/ajustes", key: "s" },
 ];
 /** Sección del menú que se ilumina para cada ruta. */
-const SECTION_OF: Record<string, string> = { bandeja: "/notas", nota: "/notas", grafo: "/notas", papelera: "/notas", proyecto: "/proyectos", propuestas: "/asistente", conexiones: "/ajustes" };
+const SECTION_OF: Record<string, string> = { bandeja: "/notas", reuniones: "/notas", nota: "/notas", grafo: "/notas", papelera: "/notas", proyecto: "/proyectos", propuestas: "/asistente", conexiones: "/ajustes" };
 
 /** Entradas de navegación que ve quien usa la interfaz (`MOBILE_HIDDEN` lista las que el móvil no tiene). */
 const visibleNav = () => NAV.filter((n) => !(isMobile() && MOBILE_HIDDEN.has(n.route)));
@@ -259,6 +260,7 @@ function App() {
   const [head, ...rest] = route.split("/").filter(Boolean);
   const arg = rest.join("/");
   switch (head) {
+    case "reuniones": view = <MeetingsView rev={rev} go={setRoute} guard={guard} />; break;
     case "bandeja": view = <InboxView rev={rev} go={setRoute} say={say} guard={guard} />; break;
     case "papelera": view = <TrashView rev={rev} guard={guard} say={say} />; break;
     case "proyectos": view = <ProjectsView rev={rev} go={setRoute} onNew={() => newNote("project")} />; break;
@@ -278,7 +280,7 @@ function App() {
   const inbox = counts?.inbox.count ?? 0;
   const subRoute = head === "nota" ? null : head === "asistente" && arg ? (arg === "rutinas" ? "/asistente/rutinas" : "/asistente/actividad") : `/${head ?? "hoy"}`;
   const tabs = subRoute && ({
-    "/notas": [["/notas", "Notas"], ["/bandeja", inbox ? `Sin organizar · ${inbox}` : "Sin organizar"], ["/grafo", "Grafo"], ...(mobile ? [] : [["/papelera", "Papelera"] as [string, string]])],
+    "/notas": [["/notas", "Notas"], ["/reuniones", "Reuniones"], ["/bandeja", inbox ? `Sin organizar · ${inbox}` : "Sin organizar"], ["/grafo", "Grafo"], ...(mobile ? [] : [["/papelera", "Papelera"] as [string, string]])],
     "/asistente": [["/asistente", "Conversación"], ["/propuestas", counts?.proposals ? `Propuestas · ${counts.proposals}` : "Propuestas"], ["/asistente/actividad", "Actividad"], ...(mobile ? [] : [["/asistente/rutinas", "Rutinas"] as [string, string]])],
   } as Record<string, [string, string][]>)[activeRoute];
   const sectionClass = tabs && activeRoute === "/notas" ? "notes-section" : activeRoute === "/tareas" ? "tasks-section" : undefined;
@@ -767,7 +769,7 @@ function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go:
           <li key={n.path} role="treeitem" aria-expanded={n.children.length ? expanded : undefined} aria-selected={activeFolder === n.path}>
             <div class={`folder-item ${activeFolder === n.path ? "on" : ""}`} style={{ paddingLeft: `${6 + depth * 14}px` }}>
               {n.children.length > 0
-                ? <button type="button" class="folder-caret" aria-label={expanded ? `Plegar ${n.name}` : `Desplegar ${n.name}`} onClick={() => toggle(n.path)}>{expanded ? "▾" : "▸"}</button>
+                ? <button type="button" class="folder-caret" aria-label={expanded ? `Plegar ${n.name}` : `Desplegar ${n.name}`} onClick={() => toggle(n.path)}><svg viewBox="0 0 24 24" aria-hidden="true" class={expanded ? "open" : ""}><path d="m9 6 6 6-6 6" /></svg></button>
                 : <span class="folder-caret" aria-hidden="true" />}
               <button type="button" class="folder-name" title={n.path} onClick={() => select(n.path)}>
                 <FolderGlyph open={activeFolder === n.path} /><span>{n.name}</span><small>{n.total}</small>

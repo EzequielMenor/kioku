@@ -654,6 +654,16 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
     return { path, title: parsed.title, hash } as T;
   }
 
+  // ── Reuniones (solo lectura en la demo: las que haya en Meetings/) ──
+  if (route === "/api/meetings" && method === "GET") {
+    return entries.filter((e) => e.path.startsWith("Meetings/")).map((e) => ({
+      path: e.path, title: e.title, mtime: e.mtime,
+      date: typeof e.fm.date === "string" ? e.fm.date : null,
+      time: typeof e.fm.time === "string" ? e.fm.time : null,
+      participants: Array.isArray(e.fm.participants) ? e.fm.participants.map(String) : [],
+    })) as T;
+  }
+
   // ── Notas y Diario ──
   if (route === "/api/notes" && method === "GET") {
     const list: NoteListItem[] = entries.map((e) => ({

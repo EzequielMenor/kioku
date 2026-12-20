@@ -18,6 +18,7 @@ import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRe
 import { ProposalStore, type Op, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { sanitizeFileName, Vault, VaultError } from "./vault.ts";
 import { BIBLE_BOOKS } from "./bible.ts";
+import { MEETING_BODY, MEETINGS_FOLDER, meetingFrontmatter, type MeetingInput } from "./meetings.ts";
 
 export const FOLDERS: Record<NoteType, string> = {
   capture: "Bandeja", task: "Tareas", project: "Proyectos", note: "Notas", journal: "Diario", resource: "Recursos", database: "Bases", block: "Calendario", area: "Areas",
@@ -318,6 +319,11 @@ export class Kioku {
     title: string; type?: NoteType; folder?: string; body?: string; fm?: Record<string, unknown>; parked?: string | null;
   }): Promise<NoteRow> {
     return this.writeNew(() => this.buildNote(opts));
+  }
+
+  /** Reunión: nota en `Meetings/` con fecha, hora y participantes, y una plantilla de orden del día, notas y acuerdos. */
+  async createMeeting(input: MeetingInput): Promise<NoteRow> {
+    return this.createNote({ title: input.title, type: "note", folder: MEETINGS_FOLDER, fm: meetingFrontmatter(input), body: MEETING_BODY });
   }
 
   /** Elige el nombre y escribe en el mismo turno: dos altas a la vez con el mismo título no acaban en el mismo fichero. */

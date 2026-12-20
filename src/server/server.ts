@@ -1,4 +1,5 @@
 // Daemon HTTP local (solo 127.0.0.1). API JSON + SSE + estáticos de la UI.
+import { listMeetings, MeetingInputError, parseMeetingInput } from "../core/meetings.ts";
 import { Organizer, organizePrompt } from "./organizer.ts";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -615,6 +616,7 @@ export async function startServer(
           const notes = j.index.listNotes({ type: type ?? undefined, limit: Number(q.get("limit") ?? 2000), excerpt: true, paths });
           return send(res, 200, mobileLibrary ? notes.map(({ path, title, type, excerpt }) => ({ path, title, type, excerpt })) : notes);
         }
+        case "/api/meetings": return send(res, 200, listMeetings(j.index, skip));
         case "/api/trash": return send(res, 200, { items: await j.listTrash() });
         case "/api/sync/manifest": return send(res, 200, j.index.listNotes({ limit: 1_000_000 }).map((n) => ({ path: n.path, mtime: n.mtime, hash: n.hash })));
         case "/api/sync/notes": {
@@ -744,6 +746,12 @@ export async function startServer(
             catch (e) { if (e instanceof RenamePlanError) throw new HttpError(400, e.message); throw e; }
           }
           const n = await j.createNote({ title: str(body.title, "title"), type: (body.type as NoteType) ?? "note", body: (body.body as string) ?? "", folder });
+          return send(res, 200, { path: n.path, title: n.title });
+        }
+        case "/api/meeting/create": {
+          let input;
+          try { input = parseMeetingInput(body); } catch (e) { if (e instanceof MeetingInputError) throw new HttpError(400, e.message); throw e; }
+          const n = await j.createMeeting(input);
           return send(res, 200, { path: n.path, title: n.title });
         }
         case "/api/note/open": { await j.openedNote(userPath(body.path)); return send(res, 200, { ok: true }); }
