@@ -31,9 +31,11 @@ import type { QueuedCapture, StoredMutation } from "./offline/store.ts";
 import { NoteView } from "./note-view.tsx";
 import { KioBox, KioRecent } from "./kio-box.tsx";
 import { HabitsToday } from "./db-trackers.tsx";
-import { ROOT_FOLDER, UNTITLED, buildFolderTree, extractFolders, folderAncestors, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows, type FolderNode } from "./notes-model.ts";
+import { ROOT_FOLDER, UNTITLED, folderAncestors, listKnowledgeNotes, noteFolder } from "./notes-model.ts";
+import { FolderGlyph, FolderTree, NoteFolders, useNotesTree } from "./folder-tree.tsx";
 import { TrashView } from "./trash-view.tsx";
 import { MeetingsView } from "./meetings.tsx";
+import { DecisionsView } from "./decisions.tsx";
 import { trashNote } from "./trash.ts";
 import { priorityLabel } from "./priority.ts";
 import { OpView } from "./proposal-ops.tsx";
@@ -267,21 +269,21 @@ function App() {
     case "proyecto": view = <ProjectView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} focus={focus} onContext={openContext} />; break;
     case "tareas": view = <TasksView rev={rev} go={setRoute} guard={guard} say={say} today={counts?.date} />; break;
     case "calendario": view = <CalendarView rev={rev} guard={guard} say={say} />; break;
-    case "notas": view = <NotesView rev={rev} go={setRoute} guard={guard} say={say} onNew={(tp, folder) => newNote(tp, folder)} onJournal={() => void openJournal()} />; break;
+    case "notas": view = <NotesView folder={arg} rev={rev} go={setRoute} guard={guard} say={say} onNew={(tp, folder) => newNote(tp, folder)} onJournal={() => void openJournal()} />; break;
     case "bases": view = arg ? <DatabaseView key={arg} path={arg} rev={rev} go={setRoute} guard={guard} say={say} /> : <DatabasesList rev={rev} go={setRoute} guard={guard} />; break;
     case "grafo": view = <GraphView key={arg} rev={rev} go={setRoute} focus={arg || undefined} />; break;
-    case "asistente": view = arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} />; break;
+    case "asistente": view = arg === "decisiones" ? <DecisionsView rev={rev} go={setRoute} /> : arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} />; break;
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
     case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route}><ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView></SettingsView>; break;
-    case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} />; break;
+    case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} sidebar={mobile ? undefined : <NoteFolders path={arg} rev={rev} go={setRoute} />} />; break;
     default: view = <TodayScreen onCreateTask={() => setOverlay("capture-task")} rev={rev} go={setRoute} guard={guard} say={say} />;
   }
   const activeRoute = head ? SECTION_OF[head] ?? `/${head}` : "/hoy";
   const inbox = counts?.inbox.count ?? 0;
-  const subRoute = head === "nota" ? null : head === "asistente" && arg ? (arg === "rutinas" ? "/asistente/rutinas" : "/asistente/actividad") : `/${head ?? "hoy"}`;
+  const subRoute = head === "nota" ? null : head === "asistente" && arg ? (arg === "rutinas" ? "/asistente/rutinas" : arg === "decisiones" ? "/asistente/decisiones" : "/asistente/actividad") : `/${head ?? "hoy"}`;
   const tabs = subRoute && ({
     "/notas": [["/notas", "Notas"], ["/reuniones", "Reuniones"], ["/bandeja", inbox ? `Sin organizar · ${inbox}` : "Sin organizar"], ["/grafo", "Grafo"], ...(mobile ? [] : [["/papelera", "Papelera"] as [string, string]])],
-    "/asistente": [["/asistente", "Conversación"], ["/propuestas", counts?.proposals ? `Propuestas · ${counts.proposals}` : "Propuestas"], ["/asistente/actividad", "Actividad"], ...(mobile ? [] : [["/asistente/rutinas", "Rutinas"] as [string, string]])],
+    "/asistente": [["/asistente", "Conversación"], ["/asistente/decisiones", "Decisiones"], ["/propuestas", counts?.proposals ? `Propuestas · ${counts.proposals}` : "Propuestas"], ["/asistente/actividad", "Actividad"], ...(mobile ? [] : [["/asistente/rutinas", "Rutinas"] as [string, string]])],
   } as Record<string, [string, string][]>)[activeRoute];
   const sectionClass = tabs && activeRoute === "/notas" ? "notes-section" : activeRoute === "/tareas" ? "tasks-section" : undefined;
 
@@ -724,21 +726,12 @@ function editedAgo(mtime: number): string {
   return new Date(mtime).toLocaleDateString("es-ES", { day: "numeric", month: "short", ...(d > 300 ? { year: "numeric" } : {}) });
 }
 
-function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go: Go; onNew(type: "note" | "resource", folder?: string): void; onJournal(): void; guard: Guard; say: Say }) {
-  const { data } = useApi<NoteListItem[]>("/api/notes", rev);
-  const [folder, setFolder] = useState("all");
-  const [open, setOpen] = useState<Set<string>>(() => new Set());
+function NotesView({ rev, go, folder, onNew, onJournal, guard, say }: { rev: number; go: Go; folder: string; onNew(type: "note" | "resource", folder?: string): void; onJournal(): void; guard: Guard; say: Say }) {
+  const { data, knowledge, bases: baseRows, tree, nodes } = useNotesTree(rev);
   const [q, setQ] = useState("");
   const label: Record<string, string> = { all: "Todas", note: "Notas", resource: "Recursos" };
-  const { data: bases } = useApi<{ path: string; title: string; source?: { folder: string | null } }[]>("/api/databases", rev);
-  // Las filas de una base con carpeta propia (los 66 libros de «Biblia/», cada hábito…) se ven en Bases, no aquí.
-  const split = splitBaseRows((data ?? []).filter(isKnowledgeNote), bases ?? []);
-  const knowledge = split.notes;
-  const tree = buildFolderTree(extractFolders(knowledge));
-  const nodes = new Map<string, FolderNode>();
-  const index = (list: FolderNode[]) => { for (const n of list) { nodes.set(n.path, n); index(n.children); } };
-  index(tree);
-  const activeFolder = folder !== "all" && nodes.has(folder) ? folder : "all";
+  const split = { bases: baseRows };
+  const activeFolder = folder && nodes.has(folder) ? folder : "all";
   const current = activeFolder === "all" ? null : nodes.get(activeFolder)!;
   const createFolder = activeFolder !== "all" && activeFolder !== ROOT_FOLDER ? activeFolder : undefined;
   const searching = q.trim() !== "";
@@ -750,37 +743,9 @@ function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go:
   };
   const list = listKnowledgeNotes(knowledge, { subType: "all", folder: "all", query: q }).filter((n) => inScope(n.path));
   const subfolders = current && !searching ? current.children : [];
-  const select = (path: string) => {
-    setFolder(path);
-    if (path !== "all") setOpen((prev) => new Set([...prev, ...folderAncestors(path), path]));
-  };
-  const toggle = (path: string) => setOpen((prev) => {
-    const next = new Set(prev);
-    if (next.has(path)) next.delete(path); else next.add(path);
-    return next;
-  });
-  const reset = () => { setFolder("all"); setQ(""); };
-  const shown = (path: string) => open.has(path) || activeFolder === path || activeFolder.startsWith(`${path}/`);
-  const branch = (list: FolderNode[], depth: number): JSX.Element => (
-    <ul class="folder-tree" role={depth ? "group" : "tree"} aria-label={depth ? undefined : "Carpetas"}>
-      {list.map((n) => {
-        const expanded = n.children.length > 0 && shown(n.path);
-        return (
-          <li key={n.path} role="treeitem" aria-expanded={n.children.length ? expanded : undefined} aria-selected={activeFolder === n.path}>
-            <div class={`folder-item ${activeFolder === n.path ? "on" : ""}`} style={{ paddingLeft: `${6 + depth * 14}px` }}>
-              {n.children.length > 0
-                ? <button type="button" class="folder-caret" aria-label={expanded ? `Plegar ${n.name}` : `Desplegar ${n.name}`} onClick={() => toggle(n.path)}><svg viewBox="0 0 24 24" aria-hidden="true" class={expanded ? "open" : ""}><path d="m9 6 6 6-6 6" /></svg></button>
-                : <span class="folder-caret" aria-hidden="true" />}
-              <button type="button" class="folder-name" title={n.path} onClick={() => select(n.path)}>
-                <FolderGlyph open={activeFolder === n.path} /><span>{n.name}</span><small>{n.total}</small>
-              </button>
-            </div>
-            {expanded && branch(n.children, depth + 1)}
-          </li>
-        );
-      })}
-    </ul>
-  );
+  // La carpeta va en la ruta (#/notas/<carpeta>): se conserva al abrir una nota y volver, y el botón Atrás la respeta.
+  const select = (path: string) => go(path === "all" ? "/notas" : `/notas/${path}`);
+  const reset = () => { select("all"); setQ(""); };
   const crumbs = activeFolder === "all" || activeFolder === ROOT_FOLDER ? [] : [...folderAncestors(activeFolder), activeFolder];
   return (
     <div class="page full notes-page">
@@ -794,12 +759,7 @@ function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go:
       </header>
       <div class="notes-browser">
         <nav class="notes-folders" aria-label="Carpetas de notas">
-          <div class={`folder-item all ${activeFolder === "all" ? "on" : ""}`}>
-            <button type="button" class="folder-name" onClick={() => select("all")}>
-              <span>Todas las notas</span><small>{knowledge.length}</small>
-            </button>
-          </div>
-          {branch(tree, 0)}
+          <FolderTree tree={tree} total={knowledge.length} active={activeFolder} onSelect={select} />
         </nav>
         <section class="notes-list" aria-label={current ? `Notas de ${current.name}` : "Todas las notas"}>
           <div class="notes-crumbs">
@@ -865,16 +825,6 @@ function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go:
   );
 }
 
-/** Carpeta dibujada con trazo, del mismo peso que los iconos de la barra lateral. */
-function FolderGlyph({ open }: { open?: boolean }) {
-  return (
-    <svg class="folder-glyph" viewBox="0 0 24 24" aria-hidden="true">
-      {open
-        ? <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H7.5a2 2 0 0 0-1.9 1.4L3 19zm0 12 2.6-7.6A2 2 0 0 1 7.5 10H21l-2.6 7.6A2 2 0 0 1 16.5 19z" />
-        : <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />}
-    </svg>
-  );
-}
 
 // ───────────────────────────── Propuestas ─────────────────────────────
 

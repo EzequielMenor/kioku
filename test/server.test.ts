@@ -333,3 +333,17 @@ test("API: reuniones en Meetings/ con fecha, hora y participantes", async () => 
     assert.deepEqual(list.map((m: { title: string; date: string; time: string; participants: string[] }) => [m.title, m.date, m.time, m.participants]), [["Sprint", "2026-12-21", "10:00", ["Ana", "Luis"]]]);
   } finally { await s.done(); }
 });
+
+test("API: decisiones de proyectos y generales en un solo listado", async () => {
+  const s = await setup();
+  try {
+    const p = (await s.call("POST", "/api/project/create", { title: "Alfa" })).json;
+    await s.call("POST", "/api/project/decision", { path: p.path, text: "Lanzar en enero" });
+    await s.j.addGeneralDecision("Revisar gastos cada viernes", { sessionId: "s-1" });
+    const list = (await s.call("GET", "/api/decisions")).json;
+    assert.deepEqual(list.map((d: { text: string; project: string | null; sessionId: string | null }) => [d.text, d.project, d.sessionId]), [
+      ["Revisar gastos cada viernes", null, "s-1"],
+      ["Lanzar en enero", "Alfa", null],
+    ]);
+  } finally { await s.done(); }
+});

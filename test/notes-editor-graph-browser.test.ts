@@ -245,3 +245,41 @@ test("navegador · Reuniones: crear una con fecha, hora y participantes y filtra
     assert.deepEqual([fm.date, fm.time, fm.participants], ["2026-02-03", "16:15", ["Marta", "Pepe"]]);
   } finally { await t.done(); }
 });
+
+test("navegador · Kio → Decisiones: lista las de proyectos y las generales, filtra y vuelve a la conversación", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openDesktop("/asistente/decisiones");
+  try {
+    const proj = await t.j.createProject("Alfa");
+    await t.j.addDecision(proj.path, "Lanzar en enero");
+    await t.j.addGeneralDecision("Revisar gastos cada viernes", { sessionId: "sesion-inexistente" });
+    await t.p.ev(`location.reload()`);
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".decision").length === 2`), "decisiones listadas");
+    assert.equal(await t.p.ev<string>(`document.querySelector('.section-tabs a[aria-current="page"]')?.textContent`), "Decisiones");
+    assert.deepEqual(await t.p.ev<string[]>(`[...document.querySelectorAll(".decision-text")].map((p) => p.textContent)`), ["Revisar gastos cada viernes", "Lanzar en enero"]);
+    assert.equal(await t.p.ev<string>(`document.querySelector(".decisions-page h2.sec")?.textContent`), "Hoy");
+    await t.p.ev(`[...document.querySelectorAll(".decision-filter .chip")].find((b) => b.textContent === "Alfa").click()`);
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".decision").length === 1`), "filtro por proyecto");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".decision-meta a")?.getAttribute("href")`), "#/proyecto/Proyectos/Alfa.md");
+  } finally { await t.done(); }
+});
+
+test("navegador · una nota se abre con el árbol de carpetas a la izquierda, su carpeta desplegada y la nota resaltada", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openDesktop("/notas");
+  try {
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".notes-folders .folder-name").length >= 3`), "árbol de Notas");
+    await t.p.ev(`[...document.querySelectorAll(".notes-folders .folder-name")].find((b) => b.querySelector("span")?.textContent === "Notas").click()`);
+    await until(() => t.p.ev<boolean>(`location.hash === "#/notas/Notas"`), "la carpeta va en la ruta");
+    await t.p.ev(`[...document.querySelectorAll(".rows a")].find((a) => a.textContent === "Nota Origen").click()`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-layout > .note-folders .folder-file.on")`), "árbol junto a la nota");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".note-folders .folder-item.on .folder-name span")?.textContent`), "Notas");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".note-folders .folder-file.on span:last-child")?.textContent`), "Nota Origen");
+    const left = await t.p.ev<number[]>(`[document.querySelector(".note-folders").getBoundingClientRect().right, document.querySelector(".note-main").getBoundingClientRect().left]`);
+    assert.ok(left[0]! <= left[1]!, "el árbol queda a la izquierda de la nota");
+    await t.p.ev(`window.history.back()`);
+    await until(() => t.p.ev<boolean>(`location.hash === "#/notas/Notas" && document.querySelector(".notes-folders .folder-item.on .folder-name span")?.textContent === "Notas"`), "al volver sigue en la carpeta");
+    await t.p.ev(`location.hash = "#/nota/Notas/Nota%20Origen.md"`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".note-folders .folder-name")`), "árbol");
+    await t.p.ev(`[...document.querySelectorAll(".note-folders .folder-name")].find((b) => b.querySelector("span")?.textContent === "Temas").click()`);
+    await until(() => t.p.ev<boolean>(`location.hash === "#/notas/Notas/Temas"`), "desde la nota se salta a otra carpeta");
+  } finally { await t.done(); }
+});

@@ -1,5 +1,6 @@
 // Herramientas que el asistente puede usar. El servidor (no el modelo) impone los niveles:
 //   read = libres · auto = reversibles con Deshacer · approval = solo como propuesta.
+import { DECISIONS_NOTE } from "../core/decisions.ts";
 import { randomUUID } from "node:crypto";
 import { parseBlock } from "../core/calendar.ts";
 import { PROP_TYPES, type PropType, type View } from "../core/database.ts";
@@ -546,23 +547,51 @@ const WRITE_DEFS: Def[] = [
       };
     },
   ),
-  ...(["checkpoint", "decision"] as const).map((kind) =>
-    writeDef(
-      {
-        name: kind === "checkpoint" ? "add_checkpoint" : "add_decision",
-        description: kind === "checkpoint" ? "Añade una entrada fechada a la Bitácora de un proyecto (ruta o título)." : "Añade una decisión fechada a un proyecto (ruta o título).",
-        inputSchema: obj({ project: S, text: S }, ["project", "text"]),
-      },
-      async (c, a) => {
-        const path = projectPath(c, argStr(a, "project"));
-        const text = argStr(a, "text").trim();
+  writeDef(
+    { name: "add_checkpoint", description: "Añade una entrada fechada a la Bitácora de un proyecto (ruta o título).", inputSchema: obj({ project: S, text: S }, ["project", "text"]) },
+    async (c, a) => {
+      const path = projectPath(c, argStr(a, "project"));
+      const text = argStr(a, "text").trim();
+      return {
+        summary: `Anotar en la bitácora de «${path}»`, touches: [path],
+        ops: async () => { const r = await c.j.withEntry(path, "checkpoint", text); return [{ op: "update", path, before: r.before, text: r.next }]; },
+        apply: async () => { await c.j.addCheckpoint(path, text); return { out: { path } }; },
+      };
+    },
+  ),
+  writeDef(
+    {
+      name: "add_decision",
+      description: "Registra una decisión que el usuario ha tomado (o confirmado) en la conversación, en una frase clara y autosuficiente: qué se decidió y, si se dijo, por qué. Con `project` (ruta o título) va a la sección Decisiones de ese proyecto; sin él, al registro general de decisiones. El usuario las lee todas en Kio → Decisiones. No registres ideas, dudas ni propuestas tuyas sin confirmar.",
+      inputSchema: obj({ project: S, text: S }, ["text"]),
+    },
+    async (c, a) => {
+      const text = argStr(a, "text").trim();
+      if (!text) throw new AssistantError("invalid", "Falta el texto de la decisión");
+      if (text.length > 2000) throw new AssistantError("invalid", "Decisión demasiado larga (máximo 2000 caracteres)");
+      const meta = { sessionId: c.s.id };
+      const projectArg = typeof a.project === "string" ? a.project.trim() : "";
+      if (projectArg) {
+        const path = projectPath(c, projectArg);
         return {
-          summary: `${kind === "checkpoint" ? "Anotar en la bitácora" : "Anotar decisión"} de «${path}»`, touches: [path],
-          ops: async () => { const r = await c.j.withEntry(path, kind, text); return [{ op: "update", path, before: r.before, text: r.next }]; },
-          apply: async () => { await (kind === "checkpoint" ? c.j.addCheckpoint(path, text) : c.j.addDecision(path, text)); return { out: { path } }; },
+          summary: `Anotar decisión de «${path}»`, touches: [path],
+          ops: async () => { const r = await c.j.withEntry(path, "decision", text); return [{ op: "update", path, before: r.before, text: r.next }]; },
+          apply: async () => { await c.j.addDecision(path, text, meta); return { out: { path } }; },
         };
-      },
-    )),
+      }
+      const path = DECISIONS_NOTE;
+      if (isExcluded(path, c.exclude)) throw new AssistantError("excluded", "El registro de decisiones está en una carpeta privada");
+      const exists = c.j.vault.exists(path);
+      return {
+        summary: "Anotar decisión en el registro de decisiones", touches: exists ? [path] : [], creates: exists ? [] : [path],
+        ops: async () => {
+          const r = await c.j.withGeneralDecision(text);
+          return [r.before === null ? { op: "create", path, text: r.next } : { op: "update", path, before: r.before, text: r.next }];
+        },
+        apply: async () => { await c.j.addGeneralDecision(text, meta); return { out: { path } }; },
+      };
+    },
+  ),
   writeDef(
     { name: "append_to_note", description: "Añade texto al final de una nota (nunca reescribe lo existente).", inputSchema: obj({ path: S, text: S }, ["path", "text"]) },
     async (c, a) => {

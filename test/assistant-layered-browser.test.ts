@@ -54,7 +54,7 @@ test("conversación en capas: cabecera y subpantallas de Kio en móvil", { skip:
     await until(() => page!.ev<boolean>(`!!document.querySelector('.assistant-page')`), "asistente");
     assert.equal(await page.ev<string>(`document.querySelector('.assistant-page h1')?.textContent`), "Kio");
     assert.equal(await page.ev<boolean>(`[...document.querySelectorAll('.kio-head button')].some((b) => b.textContent === 'Nueva conversación')`), true);
-    assert.equal(await page.ev<string>(`[...document.querySelectorAll('.section-tabs a')].map((a) => a.textContent).join('|')`), "Conversación|Propuestas|Actividad");
+    assert.equal(await page.ev<string>(`[...document.querySelectorAll('.section-tabs a')].map((a) => a.textContent).join('|')`), "Conversación|Decisiones|Propuestas|Actividad");
     assert.equal(await page.ev<boolean>(`document.documentElement.scrollWidth <= innerWidth`), true);
   } finally {
     await page?.close(); await srv.close(); j.close(); v.cleanup(); rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

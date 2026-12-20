@@ -1006,3 +1006,27 @@ span.folder-caret { cursor: default; }
 .folder-caret svg.open { transform: rotate(90deg); }
 .rows li.folder-row { align-items: center; }
 .folder-row .note-row-icon { display: inline-flex; }
+
+/* ── Decisiones ── */
+.decision-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.decisions { list-style: none; margin: 0; padding: 0; }
+.decision { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.decision-time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+.decision-text { margin: 0; color: var(--fg); line-height: 1.5; overflow-wrap: anywhere; }
+.decision-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
+.decision-meta button.link { padding: 0; }
+@media (max-width: 720px) { .decision { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; } }
+
+/* Árbol de carpetas junto a una nota abierta */
+.note-folders { width: clamp(200px, 18vw, 250px); flex: none; align-self: flex-start; position: sticky; top: 0; height: 100vh; max-height: 100vh; overflow-y: auto; padding: 22px 8px 40px 14px; border-right: 1px solid var(--line); scrollbar-width: thin; box-sizing: border-box; }
+.note-layout:has(> .note-side:not([hidden])) > .note-folders { align-self: stretch; position: static; height: auto; max-height: none; }
+.folder-files { list-style: none; margin: 0; padding: 0; }
+.folder-file { display: flex; align-items: center; gap: 7px; padding: 4px 6px 4px 0; border-radius: 6px; color: var(--fg2); font-size: 13px; }
+.folder-file:hover { background: var(--hover); color: var(--fg); }
+.folder-file.on { background: var(--sel); color: var(--fg); font-weight: 550; }
+.folder-file span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-file-icon { width: 15px; text-align: center; font-size: 12px; flex: none; }
+/* Sin sitio para árbol, nota y panel a la vez: con el panel abierto en pantallas medianas, el árbol se aparta. */
+@media (width <= 1180px) { .note-layout:has(> .note-side:not([hidden])) > .note-folders { display: none; } }
+@media (max-width: 720px) { .note-folders { display: none; } }
+.decisions-page > p.muted a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
