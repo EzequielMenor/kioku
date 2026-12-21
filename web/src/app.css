@@ -1021,7 +1021,8 @@ span.folder-caret { cursor: default; }
 .notes-open { min-width: 0; }
 .note-inline { min-height: 0; }
 .shell main .note-inline > .note-main { padding: 0 24px 80px 0; margin: 0; max-width: none; }
-.shell main .note-inline > .note-main > * { max-width: 900px; }
+/* La nota se lee como una hoja A4: columna de 210 mm centrada en el sitio disponible (cabecera incluida). */
+.shell main .note-inline > .note-main > * { max-width: 210mm; margin-inline: auto; }
 /* Escritorio: con una nota abierta la página no se desplaza; árbol, nota y panel lo hacen cada uno por su cuenta, y el panel llega al borde derecho. */
 @media (width > 720px) {
   .shell main.notes-section:has(.notes-open) { overflow: hidden; } /* conserva el hueco de la barra: al abrir la nota nada se desplaza */

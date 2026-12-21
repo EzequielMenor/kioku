@@ -277,6 +277,18 @@ test("navegador · una nota se abre con el árbol de carpetas a la izquierda, su
     await t.p.ev(`[...document.querySelectorAll(".rows a")].find((a) => a.textContent === "Nota Origen").click()`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".notes-browser .notes-open .note-reading") && !!document.querySelector(".notes-folders .folder-file.on")`), "nota abierta dentro de Notas");
     assert.deepEqual(await frame(), before, "abrir una nota no mueve pestañas, cabecera ni árbol");
+    // La nota se lee como un A4: 210 mm (≈794 px) de ancho, centrada en el espacio de la derecha.
+    await t.p.send("Emulation.setDeviceMetricsOverride", { width: 1680, height: 840, deviceScaleFactor: 1, mobile: false });
+    const sheet = await t.p.ev<number[]>(`(() => {
+      const pane = document.querySelector(".note-inline .note-main").getBoundingClientRect();
+      const style = getComputedStyle(document.querySelector(".note-inline .note-main"));
+      const inner = { left: pane.left + parseFloat(style.paddingLeft), right: pane.right - parseFloat(style.paddingRight) };
+      const r = document.querySelector(".note-inline .note-reading").getBoundingClientRect();
+      return [Math.round(r.width), Math.round((r.left - inner.left) - (inner.right - r.right))];
+    })()`);
+    assert.equal(sheet[0], 794, `ancho de A4: ${sheet[0]}`);
+    assert.ok(Math.abs(sheet[1]!) <= 1, `centrada: ${sheet[1]}`);
+    await t.p.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 840, deviceScaleFactor: 1, mobile: false });
     assert.equal(await t.p.ev<string>(`document.querySelector('.section-tabs a[aria-current="page"]')?.textContent`), "Notas");
     assert.equal(await t.p.ev<string>(`document.querySelector(".notes-folders .folder-item.on .folder-name span")?.textContent`), "Notas");
     assert.equal(await t.p.ev<string>(`document.querySelector(".notes-folders .folder-file.on span:last-child")?.textContent`), "Nota Origen");
