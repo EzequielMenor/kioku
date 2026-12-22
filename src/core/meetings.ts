@@ -11,6 +11,9 @@ export class MeetingInputError extends Error {}
 const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/** Descarta fechas con buena forma que no existen, como el 30 de febrero. */
+const realDate = (d: string): boolean => new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+
 /** Participantes limpios: sin «@» delante, sin espacios sobrantes, sin repetidos (sin distinguir mayúsculas). Acepta lista o texto separado por comas. */
 export function normalizeParticipants(raw: unknown): string[] {
   const parts = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? raw.split(/[,;\n]/) : [];
@@ -31,7 +34,7 @@ export function normalizeParticipants(raw: unknown): string[] {
 export function parseMeetingInput(body: Record<string, unknown>): MeetingInput {
   const date = typeof body.date === "string" ? body.date.trim() : "";
   const time = typeof body.time === "string" ? body.time.trim() : "";
-  if (!DATE.test(date)) throw new MeetingInputError("La fecha debe ser AAAA-MM-DD");
+  if (!DATE.test(date) || !realDate(date)) throw new MeetingInputError("La fecha debe ser AAAA-MM-DD");
   if (!TIME.test(time)) throw new MeetingInputError("La hora debe ser HH:MM");
   const title = (typeof body.title === "string" ? body.title.trim() : "") || `Reunión ${date}`;
   if (title.length > 120) throw new MeetingInputError("El título es demasiado largo");

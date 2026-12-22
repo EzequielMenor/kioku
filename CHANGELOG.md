@@ -4,6 +4,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
+Escritorio `0.13.0` (previsto). El iPhone no cambia.
+
+- **Reuniones:** nueva pestaña en Notas para crear reuniones con fecha, hora y participantes, verlas separadas en próximas y pasadas, y filtrarlas por persona. Cada una es una nota de la carpeta `Meetings`.
+- **Decisiones:** nueva pestaña en Kio con lo que has decidido, tanto en tus proyectos como en general. Las que no son de un proyecto se guardan en `Kio/Decisiones.md`.
+- **Kio, borradores completos:** cuando un borrador incluye varios cambios sobre la misma nota, al aplicarlo se guardan todos. Antes solo quedaba el último.
+
 ## [0.12.0] — 2026-12-22
 
 - **Grafo en Mac y iPhone:** el servidor oculta por defecto las filas de bases con carpeta propia; siguen disponibles en Bases. En el Mac y la web, los filtros se separan en «Tipo» y «Carpeta» y cada uno indica cuántos elementos se ven. El control de iPhone requiere Kioku `0.12.0` en el Mac.

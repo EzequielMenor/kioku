@@ -3,7 +3,7 @@ import { Organizer, ORGANIZE_TOOLS, organizePrompt } from "./organizer.ts";
 import { Initiative, INITIATIVE_CHAT } from "./initiative.ts";
 import { desktopChannel } from "./notifier.ts";
 import { listDecisions } from "../core/decisions.ts";
-import { listMeetings, MeetingInputError, parseMeetingInput } from "../core/meetings.ts";
+import { listMeetings, MEETINGS_FOLDER, MeetingInputError, parseMeetingInput } from "../core/meetings.ts";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { promises as fs } from "node:fs";
@@ -882,7 +882,13 @@ export async function startServer(
           return send(res, 200, mobileLibraryFilters(j.index, mobileExclude));
         }
         case "/api/meetings": return send(res, 200, listMeetings(j.index, skip));
-        case "/api/decisions": return send(res, 200, listDecisions(j.index, skip));
+        case "/api/decisions": {
+          const list = listDecisions(j.index, skip);
+          if (role !== "mobile") return send(res, 200, list);
+          // El móvil solo conoce sus conversaciones: del resto no recibe ni el identificador.
+          const { scope } = await mobileScope();
+          return send(res, 200, list.map((d) => (d.sessionId && !isOwnMobileConversation(d.sessionId, scope) ? { ...d, sessionId: null } : d)));
+        }
         case "/api/trash": return send(res, 200, { items: await j.listTrash() });
         case "/api/sync/manifest": return send(res, 200, j.index.listNotes({ limit: 1_000_000 }).map((n) => ({ path: n.path, mtime: n.mtime, hash: n.hash })));
         case "/api/sync/notes": {
@@ -1034,6 +1040,7 @@ export async function startServer(
           return send(res, 200, { path: n.path, title: n.title });
         }
         case "/api/meeting/create": {
+          if (role === "mobile" && isPrivate(`${MEETINGS_FOLDER}/reunion.md`, mobileExclude)) throw new HttpError(403, "Esa carpeta es privada y no se toca desde el móvil");
           let input;
           try { input = parseMeetingInput(body); } catch (e) { if (e instanceof MeetingInputError) throw new HttpError(400, e.message); throw e; }
           const n = await j.createMeeting(input);

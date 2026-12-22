@@ -38,7 +38,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   proyectos: {
     label: "proyectos (estado, decisiones, hitos y sus tareas)",
     tools: ["get_project", "create_project", "add_decision", "add_checkpoint", "stale_projects", "list_tasks", "create_task"],
-    when: /\b(proyectos?|decisi\w*|decidid\w*|objetivos?|hitos?|se quedo|avance|empaquetad\w*|mudanza)\b/,
+    when: /\b(proyectos?|decisi\w*|decidi\w*|objetivos?|hitos?|se quedo|avance|empaquetad\w*|mudanza)\b/,
   },
   memoria: {
     label: "memoria sobre el usuario (recordar, corregir, olvidar)",

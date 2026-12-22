@@ -42,7 +42,7 @@ export function DecisionsView({ rev, go }: { rev: number; go: Go }) {
         <h1>Decisiones</h1>
         <div class="row"><input class="search" placeholder="Buscar decisiones…" value={q} onInput={(e) => setQ(e.currentTarget.value)} /></div>
       </header>
-      <p class="muted">Lo que has decidido hablando con Kio. Las de un proyecto quedan también en su nota; las demás, en <a href={`#/nota/${enc("Kio/Decisiones.md")}`}>Kio/Decisiones.md</a>. Si quieres que Kio anote algo, díselo: «apunta que hemos decidido…».</p>
+      <p class="muted">Lo que has decidido hablando con Kio. Las de un proyecto quedan también en su nota; las demás, en {all.some((d) => !d.project) ? <a href={`#/nota/${enc("Kio/Decisiones.md")}`}>Kio/Decisiones.md</a> : <code>Kio/Decisiones.md</code>}. Si quieres que Kio anote algo, díselo: «apunta que hemos decidido…».</p>
       {(projects.length > 0) && (
         <div class="chips decision-filter" aria-label="Filtrar decisiones">
           <button type="button" class={`chip btn ${scope === "all" ? "on" : ""}`} onClick={() => setScope("all")}>Todas · {all.length}</button>

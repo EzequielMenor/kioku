@@ -479,6 +479,7 @@ test("create_database: el esquema distingue el título de cada fila de las colum
 test("add_decision sin proyecto: va al registro general, se deshace entero y se lista con su conversación", async () => {
   const { j, call, s, proj, cleanup } = await setup();
   const { DECISIONS_NOTE, listDecisions, parseDecisionLine } = await import("../src/core/decisions.ts");
+  s.conversation = "c-decisiones";
   try {
     const first = await call("add_decision", { text: "Las reuniones viven en Meetings/" });
     assert.ok(!first.isError, first.text);
@@ -498,13 +499,25 @@ test("add_decision sin proyecto: va al registro general, se deshace entero y se 
     const list = listDecisions(j.index);
     assert.deepEqual(list.map((d) => [d.text, d.project, d.sessionId]), [
       ["Decidido a mano", "Kioku", null],
-      ["Usar SQLite", "Kioku", s.id],
-      ["Kio responde en español", null, s.id],
-      ["Las reuniones viven en Meetings/", null, s.id],
+      ["Usar SQLite", "Kioku", s.conversation],
+      ["Kio responde en español", null, s.conversation],
+      ["Las reuniones viven en Meetings/", null, s.conversation],
     ]);
     assert.ok(list.every((d) => d.date && d.time), "fecha y hora en todas");
     assert.deepEqual(listDecisions(j.index, (p) => p === DECISIONS_NOTE).map((d) => d.text), ["Decidido a mano", "Usar SQLite"]);
     assert.deepEqual(parseDecisionLine("Sin fecha"), { date: null, time: null, text: "Sin fecha" });
+    j.close();
+  } finally { cleanup(); }
+});
+
+test("add_decision: una decisión de varias líneas queda en una sola entrada y conserva su conversación", async () => {
+  const { j, call, s, proj, cleanup } = await setup();
+  const { listDecisions } = await import("../src/core/decisions.ts");
+  s.conversation = "c-lineas";
+  try {
+    assert.ok(!(await call("add_decision", { text: "Una\n## Otra sección\ntexto" })).isError);
+    assert.ok(!(await call("add_decision", { project: proj.path, text: "Dos\nlíneas" })).isError);
+    assert.deepEqual(listDecisions(j.index).map((d) => [d.text, d.sessionId]).sort(), [["Dos líneas", "c-lineas"], ["Una ## Otra sección texto", "c-lineas"]]);
     j.close();
   } finally { cleanup(); }
 });

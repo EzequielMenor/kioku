@@ -18,7 +18,7 @@ import { Calendar } from "./calendar-store.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, renameFrontmatterKey, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter, type RenameOpts } from "./markdown.ts";
 import { ProposalStore, type Op, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { hashText, sanitizeFileName, Vault, VaultError } from "./vault.ts";
-import { DECISIONS_NOTE, DECISIONS_NOTE_TEXT, DECISIONS_SECTION } from "./decisions.ts";
+import { DECISIONS_NOTE, DECISIONS_NOTE_TEXT, DECISIONS_SECTION, decisionText } from "./decisions.ts";
 import { MEETING_BODY, MEETINGS_FOLDER, meetingFrontmatter, type MeetingInput } from "./meetings.ts";
 import { BIBLE_BOOKS } from "./bible.ts";
 
@@ -1151,7 +1151,7 @@ export class Kioku {
     const d = this.now();
     const cur = await this.vault.read(projectPath);
     const { fmText, body } = splitFrontmatter(cur.text);
-    const [section, item] = kind === "decision" ? ["Decisiones", `${localDate(d)} — ${text}`] : ["Bitácora", `${localDate(d)} ${localTime(d)} — ${text}`];
+    const [section, item] = kind === "decision" ? ["Decisiones", `${localDate(d)} — ${decisionText(text)}`] : ["Bitácora", `${localDate(d)} ${localTime(d)} — ${text}`];
     return { before: cur.hash, next: (fmText === null ? "" : `---\n${fmText}\n---\n`) + appendToSection(body, section, item) };
   }
 
@@ -1167,20 +1167,25 @@ export class Kioku {
 
   /** Decisión de un proyecto. `sessionId`: la conversación con Kio de la que sale, para poder volver a ella. */
   async addDecision(projectPath: string, text: string, meta: { sessionId?: string } = {}): Promise<void> {
-    await this.writeEntry(projectPath, "decision", text, meta);
+    await this.writeEntry(projectPath, "decision", decisionText(text), meta);
   }
 
   /** Texto de `Kio/Decisiones.md` con una decisión general más (sin escribir); `before` es null si la nota aún no existe. */
   async withGeneralDecision(text: string): Promise<{ before: string | null; next: string }> {
     const d = this.now();
-    const cur = this.vault.exists(DECISIONS_NOTE) ? await this.vault.read(DECISIONS_NOTE) : null;
+    // Se lee en vez de mirar si existe: dentro de un borrador puede estar pendiente de crear.
+    const cur = await this.vault.read(DECISIONS_NOTE).catch((e: unknown) => {
+      if (e instanceof VaultError && e.code === "not-found") return null;
+      throw e;
+    });
     const { fmText, body } = splitFrontmatter(cur?.text ?? DECISIONS_NOTE_TEXT);
-    const next = (fmText === null ? "" : `---\n${fmText}\n---\n`) + appendToSection(body, DECISIONS_SECTION, `${localDate(d)} ${localTime(d)} — ${text}`);
+    const next = (fmText === null ? "" : `---\n${fmText}\n---\n`) + appendToSection(body, DECISIONS_SECTION, `${localDate(d)} ${localTime(d)} — ${decisionText(text)}`);
     return { before: cur?.hash ?? null, next };
   }
 
   /** Decisión que no es de ningún proyecto: va al registro general `Kio/Decisiones.md` (lo crea si hace falta). */
-  async addGeneralDecision(text: string, meta: { sessionId?: string } = {}): Promise<void> {
+  async addGeneralDecision(raw: string, meta: { sessionId?: string } = {}): Promise<void> {
+    const text = decisionText(raw);
     await this.vault.exclusive(async () => {
       const { before, next } = await this.withGeneralDecision(text);
       await this.vault.write(DECISIONS_NOTE, next, before);

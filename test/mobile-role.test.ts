@@ -342,3 +342,21 @@ test("móvil: «Hoy» sin lo privado conserva la forma que espera la interfaz (s
     assert.doesNotMatch(JSON.stringify(t), /Privado|MARCASECRETA|Tarea privada/);
   } finally { await s.done(); }
 });
+
+test("móvil: reuniones y decisiones respetan las carpetas privadas y no revelan conversaciones del Mac", async () => {
+  const input = { title: "Sprint", date: "2026-12-21", time: "10:00", participants: ["Ana"] };
+  const s = await setup({ exclude: ["Meetings/", "Privado/"] });
+  try {
+    assert.equal((await s.call("POST", "/api/meeting/create", input)).status, 403);
+    assert.equal(s.j.vault.exists("Meetings/Sprint.md"), false);
+    assert.equal((await s.call("POST", "/api/meeting/create", input, KEY)).status, 200);
+    assert.deepEqual((await s.call("GET", "/api/meetings")).json, []);
+    await s.j.addDecision("Privado/Proyecto oculto.md", "MARCASECRETA decisión");
+    await s.j.addGeneralDecision("Decisión visible", { sessionId: "conversacion-del-mac" });
+    const list = (await s.call("GET", "/api/decisions")).json;
+    assert.deepEqual(list.map((d: { text: string; sessionId: string | null }) => [d.text, d.sessionId]), [["Decisión visible", null]]);
+    assert.equal((await s.call("GET", "/api/decisions", undefined, KEY)).json.length, 2);
+  } finally { await s.done(); }
+  const open = await setup();
+  try { assert.equal((await open.call("POST", "/api/meeting/create", input)).status, 200); } finally { await open.done(); }
+});

@@ -15,6 +15,8 @@ test("entrada de reunión: fecha y hora obligatorias y válidas; título por def
     { title: "Reunión 2026-12-21", date: "2026-12-21", time: "09:30", participants: ["Ana", "Luis"] });
   assert.throws(() => parseMeetingInput({ date: "21/12/2026", time: "09:30" }), MeetingInputError);
   assert.throws(() => parseMeetingInput({ date: "2026-12-21", time: "25:00" }), MeetingInputError);
+  assert.throws(() => parseMeetingInput({ date: "2026-02-30", time: "10:00" }), MeetingInputError);
+  assert.equal(parseMeetingInput({ date: "2028-02-29", time: "10:00" }).date, "2028-02-29");
 });
 
 test("createMeeting guarda en Meetings/ con fecha, hora y participantes; listMeetings las ordena por fecha y hora", async () => {

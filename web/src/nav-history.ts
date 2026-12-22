@@ -65,7 +65,7 @@ export function backFallback(type: string | undefined): string {
 }
 
 const SECTION_LABEL: Record<string, string> = {
-  hoy: "Hoy", notas: "Notas", proyectos: "Proyectos", tareas: "Tareas", calendario: "Calendario", bandeja: "Sin organizar",
+  hoy: "Hoy", notas: "Notas", proyectos: "Proyectos", tareas: "Tareas", calendario: "Calendario", bandeja: "Sin organizar", reuniones: "Reuniones",
   grafo: "Grafo", bases: "Bases", asistente: "Kio", propuestas: "Propuestas", papelera: "Papelera", ajustes: "Ajustes", conexiones: "Ajustes",
 };
 

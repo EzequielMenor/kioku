@@ -696,7 +696,7 @@ const WRITE_DEFS: Def[] = [
       const text = argStr(a, "text").trim();
       if (!text) throw new AssistantError("invalid", "Falta el texto de la decisión");
       if (text.length > 2000) throw new AssistantError("invalid", "Decisión demasiado larga (máximo 2000 caracteres)");
-      const meta = { sessionId: c.s.id };
+      const meta = c.s.conversation ? { sessionId: c.s.conversation } : {};
       const projectArg = typeof a.project === "string" ? a.project.trim() : "";
       if (projectArg) {
         const path = projectPath(c, projectArg);

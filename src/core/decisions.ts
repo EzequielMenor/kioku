@@ -19,6 +19,9 @@ export interface DecisionItem {
   sessionId: string | null;
 }
 
+/** Una decisión ocupa una línea de la lista: los saltos partirían la entrada (y un «## » abriría otra sección). */
+export const decisionText = (text: string): string => text.replace(/\s+/g, " ").trim();
+
 /** «2026-12-20 — texto» o «2026-12-20 10:30 — texto». Sin fecha, todo es texto. */
 export function parseDecisionLine(line: string): { date: string | null; time: string | null; text: string } {
   const m = /^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?\s+[—–-]\s+(.+)$/.exec(line.trim());

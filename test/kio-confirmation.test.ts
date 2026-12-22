@@ -291,6 +291,22 @@ test("borrador: varios cambios sobre la misma nota se acumulan, repetir una llam
   } finally { t.done(); }
 });
 
+test("borrador: varias decisiones generales crean un solo registro con todas, también al preparar un plan", async () => {
+  for (const plan of [false, true]) {
+    const t = await toolSetup();
+    if (plan) t.s.planDeadlines = [];
+    try {
+      for (const text of ["Primera", "Segunda"]) assert.equal((await t.call("add_decision", { text })).json?.staged, true);
+      const p = (await t.j.proposals.list("pending"))[0];
+      assert.deepEqual(p.ops.map((o) => o.op), ["create"]);
+      await t.j.applyProposal(p.id, { sessionId: t.s.id });
+      assert.match((await t.j.vault.read("Kio/Decisiones.md")).text, /Primera\n- .*Segunda/u);
+      await t.undo.undoSession(t.s.id);
+      assert.equal(t.j.vault.exists("Kio/Decisiones.md"), false);
+    } finally { t.done(); }
+  }
+});
+
 test("borrador: si la nota cambia por fuera entre dos cambios del mismo borrador, no se aplica nada", async () => {
   const t = await toolSetup();
   try {
