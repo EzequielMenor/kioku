@@ -8,7 +8,10 @@ Escritorio `0.13.0` (previsto). El iPhone no cambia.
 
 - **Reuniones:** nueva pestaña en Notas para crear reuniones con fecha, hora y participantes, verlas separadas en próximas y pasadas, y filtrarlas por persona. Cada una es una nota de la carpeta `Meetings`.
 - **Decisiones:** nueva pestaña en Kio con lo que has decidido, tanto en tus proyectos como en general. Las que no son de un proyecto se guardan en `Kio/Decisiones.md`.
-- **Kio, borradores completos:** cuando un borrador incluye varios cambios sobre la misma nota, al aplicarlo se guardan todos. Antes solo quedaba el último.
+
+## [0.12.1] — 2026-12-22
+
+- **Escritorio 0.12.1 · Kio guarda todos los cambios de un borrador:** cuando un borrador cambia varias veces la misma nota (añadir texto, sustituir una frase, anotar decisiones o cambiar propiedades), al decir «aplícalo» se guardan todos; antes podía quedar solo el último. También vale para marcar varios días de un hábito, apuntar avance de lectura y ajustar la vista de una base. La corrección llega con la actualización del Mac, también para lo que pidas desde el iPhone; no hace falta otra build de la app del iPhone.
 
 ## [0.12.0] — 2026-12-22
 
