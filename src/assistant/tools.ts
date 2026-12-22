@@ -6,7 +6,7 @@ import { PROP_TYPES, type PropType, type View } from "../core/database.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
 import { DATABASE_TEMPLATES, FOLDERS, type DatabaseTemplate, type Kioku } from "../core/kioku.ts";
 import type { NoteType, TaskStatus } from "../core/index.ts";
-import { appendToSection, normKey, setFrontmatter, splitFrontmatter } from "../core/markdown.ts";
+import { appendToSection, normKey, parseNote, setFrontmatter, splitFrontmatter } from "../core/markdown.ts";
 import type { Op, Proposal } from "../core/proposals.ts";
 import { VaultError, sanitizeFileName } from "../core/vault.ts";
 import { AssistantError, MAX_BATCH, checkAssistantPath, filterProps, hideExcluded, isExcludedPath } from "./policy.ts";
@@ -1433,6 +1433,12 @@ export class AssistantTools {
   private async stageChange(s: AssistantSession, summary: string, ops: Op[], rationale?: string): Promise<unknown> {
     if (!s.conversation) throw new AssistantError("invalid", "No puedo preparar un borrador sin una conversación activa");
     const conv = s.conversation;
+    let omitted = false;
+    if (s.planDeadlines) {
+      const checked = await this.withoutInventedDues(s.planDeadlines, ops);
+      ({ ops, omitted } = checked);
+      if (!ops.length) return { unchanged: true, message: "No se ha preparado ningún cambio: el usuario no dio esa fecha límite. Propón las etapas como orientativas, sin vencimiento." };
+    }
     let p: Proposal | undefined = s.stagedProposalId ? (await this.j.proposals.get(s.stagedProposalId)) ?? undefined : undefined;
     if (p && p.status !== "pending") p = undefined;
     if (!p) {
@@ -1468,8 +1474,40 @@ export class AssistantTools {
       proposalId: s.stagedProposalId,
       status: "pending",
       summary,
-      message: "No se ha cambiado nada todavía: el cambio queda en un borrador pendiente de confirmación del usuario. Muéstrale exactamente qué se añadiría o cambiaría y pídele una sola confirmación.",
+      message: "No se ha cambiado nada todavía: el cambio queda en un borrador pendiente de confirmación del usuario. Muéstrale exactamente qué se añadiría o cambiaría y pídele una sola confirmación."
+        + (omitted ? " Se ha quitado el vencimiento porque el usuario no dio esa fecha: preséntala solo como orientativa, no como fecha límite." : ""),
     };
+  }
+
+  /** En un plan solo se guardan los vencimientos que dijo el usuario; las demás tareas quedan como estaban. */
+  private async withoutInventedDues(allowed: string[], ops: Op[]): Promise<{ ops: Op[]; omitted: boolean }> {
+    let omitted = false;
+    const current = async (path: string) => parseNote((await this.j.vault.read(path)).text, path).frontmatter;
+    const invented = (due: unknown, before: unknown) =>
+      due !== undefined && due !== null && due !== before
+      && !allowed.some((d) => due === d || (d.length === 5 && String(due).endsWith(`-${d}`)));
+    const out: Op[] = [];
+    for (const op of ops) {
+      if (op.op === "create" || op.op === "update") {
+        const fm = parseNote(op.text, op.path).frontmatter;
+        const before = op.op === "update" ? (await current(op.path)).due : undefined;
+        if (fm.type === "task" && invented(fm.due, before)) {
+          omitted = true;
+          out.push({ ...op, text: setFrontmatter(op.text, { due: before ?? null }) });
+          continue;
+        }
+      } else if (op.op === "setProp" && "due" in op.props) {
+        const fm = await current(op.path);
+        if ((op.props.type ?? fm.type) === "task" && invented(op.props.due, fm.due)) {
+          omitted = true;
+          const { due: _due, ...props } = op.props;
+          if (Object.keys(props).length) out.push({ ...op, props });
+          continue;
+        }
+      }
+      out.push(op);
+    }
+    return { ops: out, omitted };
   }
 
   private async report(ctx: ToolCtx, spec: ToolSpec, args: Record<string, unknown>, staged = false): Promise<void> {

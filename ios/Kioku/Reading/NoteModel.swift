@@ -11,6 +11,8 @@ final class NoteNavigator: ObservableObject {
     enum Destination: Hashable {
         case note(NoteRoute)
         case graph
+        case projects
+        case project(path: String, title: String)
     }
 
     @Published var path: [Destination] = []
@@ -55,6 +57,17 @@ struct NoteContent: Equatable {
         backlinks = data.backlinks
         outgoing = data.outgoing
         writable = data.info?.type.map { ["note", "resource", "journal"].contains($0) } ?? true
+    }
+
+    var projectObjective: [MarkdownBlock] {
+        guard let start = blocks.firstIndex(where: { block in
+            guard case .heading(2, let text) = block else { return false }
+            return InlineParser.plain(text).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "objetivo"
+        }) else { return [] }
+        return Array(blocks.dropFirst(start + 1).prefix { block in
+            if case .heading(let level, _) = block { return level > 2 }
+            return true
+        })
     }
 
     private static let preferred = ["status", "due", "priority", "project", "area", "type"]

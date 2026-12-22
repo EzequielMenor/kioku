@@ -7,11 +7,12 @@ struct NoteGraphView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var includeIsolated = false
+    @State private var includeBaseRows = false
     @State private var preferList: Bool?
     @State private var selectedPath: String?
     @State private var revision = 0
     @State private var loadGeneration = 0
-    @State private var loadedFilter: Bool?
+    @State private var loadedFilter: Request?
     @State private var state: LoadState = .loading
 
     private enum LoadState {
@@ -22,10 +23,11 @@ struct NoteGraphView: View {
 
     private struct Request: Equatable {
         let includeIsolated: Bool
+        let includeBaseRows: Bool
         let revision: Int
     }
 
-    private var request: Request { Request(includeIsolated: includeIsolated, revision: revision) }
+    private var request: Request { Request(includeIsolated: includeIsolated, includeBaseRows: includeBaseRows, revision: revision) }
     private var showsList: Bool { voiceOver || (preferList ?? textSize.isAccessibilitySize) }
 
     var body: some View {
@@ -34,7 +36,7 @@ struct NoteGraphView: View {
             case .loading:
                 LoadingView(text: "Cargando el grafo…")
             case .failed(let error):
-                FullScreenFailure(error: error) { await load(includeIsolated: includeIsolated) }
+                FullScreenFailure(error: error) { await load(request) }
             case .ready(let graph, let points):
                 if graph.nodes.isEmpty { empty(graph) }
                 else if showsList { noteList(graph) }
@@ -48,6 +50,7 @@ struct NoteGraphView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Opciones del grafo", systemImage: "ellipsis.circle") {
                     Toggle("Incluir notas sin enlaces", isOn: $includeIsolated)
+                    Toggle("Incluir filas de bases", isOn: $includeBaseRows)
                     if !voiceOver {
                         Button(showsList ? "Ver grafo" : "Ver en lista",
                                systemImage: showsList ? "point.3.connected.trianglepath.dotted" : "list.bullet") {
@@ -58,7 +61,7 @@ struct NoteGraphView: View {
                 }
             }
         }
-        .task(id: request) { await load(includeIsolated: includeIsolated) }
+        .task(id: request) { await load(request) }
         .onChange(of: scenePhase) { _, phase in if phase == .active { revision += 1 } }
     }
 
@@ -120,7 +123,7 @@ struct NoteGraphView: View {
             .listRowBackground(Color.kiokuPage)
         }
         .scrollContentBackground(.hidden)
-        .refreshable { await load(includeIsolated: includeIsolated) }
+        .refreshable { await load(request) }
     }
 
     private func summary(_ graph: NoteGraph) -> some View {
@@ -154,19 +157,19 @@ struct NoteGraphView: View {
     }
 
     @MainActor
-    private func load(includeIsolated: Bool) async {
+    private func load(_ request: Request) async {
         loadGeneration += 1
         let generation = loadGeneration
         // Si vuelves de una nota, conserva el encuadre mientras se actualiza el mismo grafo.
-        if loadedFilter != includeIsolated { state = .loading }
+        if loadedFilter?.includeIsolated != request.includeIsolated || loadedFilter?.includeBaseRows != request.includeBaseRows { state = .loading }
         do {
-            let graph = try await reader.read(.graph(includeIsolated: includeIsolated), as: NoteGraph.self)
+            let graph = try await reader.read(.graph(includeIsolated: request.includeIsolated, includeBaseRows: request.includeBaseRows), as: NoteGraph.self)
             try Task.checkCancellation()
             guard generation == loadGeneration else { return }
             let points = await Task.detached(priority: .userInitiated) { NoteGraphLayout.positions(for: graph) }.value
             try Task.checkCancellation()
             guard generation == loadGeneration else { return }
-            loadedFilter = includeIsolated
+            loadedFilter = request
             state = .ready(graph, points)
         } catch {
             guard generation == loadGeneration, !Task.isCancelled, let issue = KiokuError.displayable(error) else { return }

@@ -328,6 +328,7 @@ test("móvil: el SSE no deja pasar eventos de rutas privadas ni de escritorio/as
 test("móvil: «Hoy» sin lo privado conserva la forma que espera la interfaz (siguiente paso = la mejor tarea visible, foco ajeno oculto)", async () => {
   const s = await setup();
   try {
+    await s.j.setProps("Tareas/Tarea publica.md", { due: (await s.j.today()).date });
     await s.j.startFocus({ taskPath: "Privado/Tarea privada.md" });
     const full = (await s.call("GET", "/api/today", undefined, KEY)).json;
     assert.equal(full.suggestion.task.path, "Privado/Tarea privada.md", "control: con la clave completa la privada es la sugerida");

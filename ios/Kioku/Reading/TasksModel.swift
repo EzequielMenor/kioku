@@ -35,20 +35,20 @@ final class TasksModel: ObservableObject {
     var today: String { todayProvider() }
 
     var groups: [TaskGroup] {
-        TaskGrouping.groups((open ?? []) + (showCompleted ? (completed ?? []) : []), today: today, includeCompleted: showCompleted, filter: filter)
+        groups(overrides: [:])
     }
 
     /// Los grupos con el estado que ya pidió el usuario aunque el cambio aún no haya llegado al Mac.
-    func groups(overrides: [String: TaskStatus]) -> [TaskGroup] {
-        guard !overrides.isEmpty else { return groups }
-        func shown(_ tasks: [TaskItem]) -> [TaskItem] {
-            tasks.map { task in
-                guard let status = overrides[task.path], status != task.status else { return task }
-                return task.with(status: status, doneAt: status == .done || status == .dropped ? (task.doneAt ?? Self.stamp()) : nil)
-            }
+    func groups(overrides: [String: TaskStatus], projectPath: String? = nil) -> [TaskGroup] {
+        let includeCompleted = projectPath == nil && showCompleted
+        let loaded = (open ?? []) + (includeCompleted ? (completed ?? []) : [])
+        let scoped = projectPath.map { path in loaded.filter { $0.projectPath == path } } ?? loaded
+        let shown = scoped.map { task in
+            guard let status = overrides[task.path], status != task.status else { return task }
+            return task.with(status: status, doneAt: status == .done || status == .dropped ? (task.doneAt ?? Self.stamp()) : nil)
         }
-        return TaskGrouping.groups(shown(open ?? []) + (showCompleted ? shown(completed ?? []) : []), today: today,
-                                   includeCompleted: showCompleted, filter: filter)
+        return TaskGrouping.groups(shown, today: today, includeCompleted: includeCompleted,
+                                   filter: projectPath == nil ? filter : "")
     }
 
     private static func stamp() -> String { ISO8601DateFormatter().string(from: Date()) }

@@ -47,6 +47,8 @@ export interface AssistantSession {
   conversation?: string;
   /** `direct`: las escrituras pequeñas se aplican con Deshacer; `confirm`: se preparan como borrador sin escribir; `readonly`: no se permite ninguna escritura ni propuesta. */
   writeMode?: "direct" | "confirm" | "readonly";
+  /** Preparando un plan: únicos vencimientos de tarea que se admiten (los dichos por el usuario). */
+  planDeadlines?: string[];
   /** Borrador pendiente de confirmación que acumula las escrituras de esta consulta. */
   stagedProposalId?: string;
   stagedSummaries?: string[];

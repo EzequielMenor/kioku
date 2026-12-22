@@ -337,6 +337,35 @@ test("API grafo: devuelve solo notas de conocimiento (note/resource) por defecto
   } finally { await s.done(); }
 });
 
+test("API grafo: aparta filas de bases antes de calcular enlaces, sin sacarlas de Bases", async () => {
+  const s = await setup();
+  try {
+    const db = (await s.call("POST", "/api/database/create", { name: "Libros", template: "libros" })).json;
+    const row = (await s.call("POST", "/api/database/row", { path: db.path, title: "Dune", props: {} })).json;
+    await s.call("POST", "/api/note/create", { title: "Idea A", body: "[[Idea B]] [[Dune]]" });
+    await s.call("POST", "/api/note/create", { title: "Idea B", body: "Texto" });
+    await s.call("POST", "/api/note/create", { title: "Solo base", body: "[[Dune]]" });
+
+    const bases = (await s.call("GET", "/api/databases")).json;
+    assert.ok(bases.some((base: { path: string }) => base.path === db.path));
+    const view = (await s.call("GET", `/api/database?path=${encodeURIComponent(db.path)}`)).json;
+    assert.ok(view.rows.some((item: { path: string }) => item.path === row.path));
+
+    const graph = (await s.call("GET", "/api/graph?isolated=1")).json;
+    assert.deepEqual(graph.nodes.map((n: { path: string }) => n.path).sort(), ["Notas/Idea A.md", "Notas/Idea B.md", "Notas/Solo base.md"]);
+    assert.equal(graph.total, 3);
+    assert.equal(graph.isolated, 1);
+    assert.equal(graph.edges.length, 1);
+    assert.equal(graph.nodes.find((n: { path: string }) => n.path === "Notas/Idea A.md").degree, 1);
+    assert.equal((await s.call("GET", `/api/graph?focus=${encodeURIComponent(row.path)}`)).json.missing, "not-in-graph");
+    const included = (await s.call("GET", "/api/graph?baseRows=1&isolated=1")).json;
+    assert.ok(included.nodes.some((n: { path: string }) => n.path === row.path));
+    assert.equal(included.edges.length, 3);
+    assert.equal(included.isolated, 0);
+    assert.ok((await s.call("GET", `/api/graph?baseRows=1&focus=${encodeURIComponent(row.path)}`)).json.nodes.some((n: { path: string }) => n.path === row.path));
+  } finally { await s.done(); }
+});
+
 test("API: /api/note incluye notas relacionadas sin enlazar", async () => {
   const s = await setup();
   try {

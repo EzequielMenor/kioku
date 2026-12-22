@@ -204,7 +204,7 @@ final class APIModelsTests: XCTestCase {
         XCTAssertEqual(ISODay.today(now: Date(timeIntervalSince1970: 0), calendar: { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()), "1970-01-01")
     }
 
-    func testTaskGroupingMatchesTheMobileWeb() {
+    func testTaskGroupingPreservesStatusOrderAndSearch() {
         let today = "2026-11-20"
         let tasks = [
             TaskItem(path: "a.md", title: "En curso", status: .doing, due: "2026-11-30"),
@@ -218,7 +218,7 @@ final class APIModelsTests: XCTestCase {
             TaskItem(path: "i.md", title: "Hecha antes", status: .done, doneAt: "2026-11-01T10:00:00.000Z"),
         ]
         let open = TaskGrouping.groups(tasks, today: today)
-        XCTAssertEqual(open.map(\.title), ["En curso", "Vencidas", "Hoy", "Próximas", "Sin fecha"])
+        XCTAssertEqual(open.map(\.title), ["En curso", "Vencidas", "Hoy", "Próximos 7 días", "Sin fecha"])
         XCTAssertEqual(open[1].tasks.map(\.title), ["Vencida alta", "Vencida"], "a igual fecha, primero la de mayor prioridad")
         XCTAssertEqual(open[4].tasks.map(\.title), ["Fecha rara", "Sin fecha"])
         let all = TaskGrouping.groups(tasks, today: today, includeCompleted: true)
@@ -227,5 +227,68 @@ final class APIModelsTests: XCTestCase {
         XCTAssertEqual(TaskGrouping.groups(tasks, today: today, filter: "próx").flatMap(\.tasks).map(\.title), ["Próxima"])
         XCTAssertTrue(TaskGrouping.groups(tasks, today: today, filter: "zzz").isEmpty)
         XCTAssertTrue(TaskGrouping.groups([], today: today).isEmpty)
+    }
+
+    func testTaskGroupingSplitsFutureTasksByWeekAndMonthAcrossYears() {
+        let today = "2026-12-20"
+        let tasks = [
+            TaskItem(path: "jan.md", title: "Revisar el plan", status: .todo, projectTitle: "Trabajo", due: "2027-01-03"),
+            TaskItem(path: "dec.md", title: "Preparar enero", status: .todo, due: "2026-12-28"),
+            TaskItem(path: "week.md", title: "Enviar informe", status: .todo, due: "2026-12-27"),
+            TaskItem(path: "doing.md", title: "En curso", status: .doing, due: "2027-01-04"),
+        ]
+        let groups = TaskGrouping.groups(tasks, today: today)
+        XCTAssertEqual(groups.map(\.kind), [.doing, .upcoming, .later])
+        XCTAssertEqual(groups.first { $0.kind == .upcoming }?.tasks.map(\.path), ["week.md"])
+        let months = groups.first { $0.kind == .later }?.months
+        XCTAssertEqual(months?.map(\.title), ["diciembre de 2026", "enero de 2027"])
+        XCTAssertEqual(months?.map { $0.tasks.map(\.path) }, [["dec.md"], ["jan.md"]])
+
+        let search = TaskGrouping.groups(tasks, today: today, filter: "trabajo")
+        XCTAssertEqual(search.map(\.kind), [.later])
+        XCTAssertEqual(search.first?.months.map(\.id), ["2027-01"])
+        XCTAssertEqual(search.first?.tasks.map(\.path), ["jan.md"])
+    }
+
+    func testProjectLayoutHighlightsCurrentOrDueSoonWithoutDuplicatingTheRow() {
+        let today = "2026-12-20"
+        let tasks = [
+            TaskItem(path: "later.md", title: "Lejana", status: .todo, due: "2027-01-10"),
+            TaskItem(path: "upcoming.md", title: "Semana", status: .todo, due: "2026-12-25"),
+            TaskItem(path: "today.md", title: "Hoy", status: .todo, due: "2026-12-20"),
+            TaskItem(path: "overdue.md", title: "Vencida", status: .todo, due: "2026-12-18"),
+            TaskItem(path: "undated.md", title: "Sin fecha", status: .todo),
+        ]
+
+        let layout = TaskGrouping.projectLayout(TaskGrouping.groups(tasks, today: today))
+        XCTAssertEqual(layout.next?.path, "overdue.md")
+        XCTAssertEqual(layout.pending.map(\.path), ["today.md", "upcoming.md", "undated.md"])
+        XCTAssertEqual(layout.later?.tasks.map(\.path), ["later.md"])
+        XCTAssertFalse(layout.pending.contains { $0.path == layout.next?.path }, "no duplica la fila")
+
+        let withDoing = TaskGrouping.groups(
+            tasks + [TaskItem(path: "doing.md", title: "En curso", status: .doing, due: "2027-02-01")],
+            today: today
+        )
+        let doingLayout = TaskGrouping.projectLayout(withDoing)
+        XCTAssertEqual(doingLayout.next?.path, "doing.md", "una tarea ya elegida destaca aunque venza más adelante")
+        XCTAssertEqual(doingLayout.pending.map(\.path), ["overdue.md", "today.md", "upcoming.md", "undated.md"])
+        XCTAssertFalse(doingLayout.pending.contains { $0.path == doingLayout.next?.path })
+        XCTAssertEqual(doingLayout.later?.tasks.map(\.path), ["later.md"])
+
+        let todayOnly = TaskGrouping.projectLayout(TaskGrouping.groups(
+            [TaskItem(path: "today.md", status: .todo, due: today)], today: today
+        ))
+        XCTAssertEqual(todayOnly.next?.path, "today.md")
+        XCTAssertTrue(todayOnly.pending.isEmpty)
+
+        let futureOnly = TaskGrouping.projectLayout(TaskGrouping.groups([
+            TaskItem(path: "later.md", status: .todo, due: "2027-01-10"),
+            TaskItem(path: "upcoming.md", status: .todo, due: "2026-12-25"),
+            TaskItem(path: "undated.md", status: .todo),
+        ], today: today))
+        XCTAssertNil(futureOnly.next, "una fecha lejana o sin fecha no se recomienda como inmediata")
+        XCTAssertEqual(futureOnly.pending.map(\.path), ["upcoming.md", "undated.md"])
+        XCTAssertEqual(futureOnly.later?.tasks.map(\.path), ["later.md"])
     }
 }

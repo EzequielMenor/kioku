@@ -249,6 +249,17 @@ export function matchesSource(def: DatabaseDef, row: DbRow): boolean {
   return true;
 }
 
+/** Rutas que realmente son filas de bases con carpeta propia, sin apropiarse de las carpetas generales. */
+export function dedicatedBaseRowPaths(rows: readonly DbRow[], skipBase?: (path: string) => boolean): Set<string> {
+  const bases = rows.filter((row) => row.type === "database" && !skipBase?.(row.path))
+    .map(parseDatabase)
+    .filter(({ source }) => {
+      const folder = source.folder?.replace(/\\/g, "/").replace(/^(\.?\/)+/, "").replace(/\/+$/, "").normalize("NFC").toLowerCase();
+      return !!folder && folder !== "notas" && folder !== "recursos";
+    });
+  return new Set(rows.filter((row) => bases.some((base) => matchesSource(base, row))).map((row) => row.path));
+}
+
 export function cellValue(row: DbRow, prop: string): unknown {
   switch (prop) {
     case "title": return row.title;

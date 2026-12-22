@@ -54,6 +54,11 @@ enum ISODay {
         format(iso, "EEEE") ?? iso
     }
 
+    /// «enero de 2027», a partir de un mes `AAAA-MM`.
+    static func monthTitle(_ month: String) -> String {
+        format("\(month)-01", "LLLL 'de' yyyy") ?? month
+    }
+
     /// El día `AAAA-MM-DD` que está `days` días después (o antes, si es negativo).
     static func shift(_ iso: String, by days: Int) -> String? {
         guard let number = number(iso), let date = utc.date(byAdding: .day, value: days, to: Date(timeIntervalSince1970: TimeInterval(number) * 86_400)) else { return nil }

@@ -230,13 +230,14 @@ struct MainTabView: View {
     }
 
     private func stack<Root: View>(_ navigator: NoteNavigator, @ViewBuilder root: () -> Root) -> some View {
-        NoteStack(navigator: navigator, reader: synced, root: root())
+        NoteStack(navigator: navigator, reader: synced, tasks: tasks, root: root())
     }
 }
 
 private struct NoteStack<Root: View>: View {
     @ObservedObject var navigator: NoteNavigator
     let reader: SyncedReader
+    let tasks: TasksModel
     let root: Root
 
     var body: some View {
@@ -246,6 +247,8 @@ private struct NoteStack<Root: View>: View {
                     switch destination {
                     case .note(let route): NoteView(route: route, reader: reader)
                     case .graph: NoteGraphView(reader: reader)
+                    case .projects: TaskProjectsView(reader: reader)
+                    case .project(let path, let title): ProjectTasksView(path: path, title: title, reader: reader, tasks: tasks)
                     }
                 }
         }

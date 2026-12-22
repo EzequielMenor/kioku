@@ -15,7 +15,7 @@ import { SessionRegistry } from "../src/assistant/session.ts";
 import { UndoStore } from "../src/assistant/undo.ts";
 import { HermesEngine, soulText } from "../src/assistant/engine.ts";
 import { NativeEngine } from "../src/assistant/native-engine.ts";
-import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, stagedPreviewText } from "../src/assistant/confirmation.ts";
+import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText } from "../src/assistant/confirmation.ts";
 import type { AssistantEngine } from "../src/assistant/engine.ts";
 import { tmpVault } from "./helpers.ts";
 
@@ -99,6 +99,19 @@ test("opciones: extrae 2–3 alternativas numeradas de la lista «Opciones:» y 
   assert.deepEqual(extractChoices("Opciones:\n1. solo una"), []);
 });
 
+test("meta a varios meses: crear un plan o enunciar una meta pide confirmación; la pregunta por la meta sigue siendo solo lectura", () => {
+  for (const m of [
+    "Crea un plan a seis meses para aprender piano",
+    "Crea un plan de entrenamiento para una meta a seis meses",
+    "Crea un horario de estudio de aquí a seis meses",
+    "Tengo una meta a seis meses: aprender piano",
+    "Tengo una meta a seis meses: quiero correr una maratón",
+    "Tengo que alcanzar mi objetivo en seis meses",
+  ]) assert.equal(classifyWriteRequest(m).mode, "confirm", m);
+  assert.equal(classifyWriteRequest("¿Cuál es mi meta?").mode, "readonly");
+  assert.equal(classifyWriteRequest("crea una tarea para llamar al dentista mañana").mode, "direct", "la orden pequeña sigue directa");
+});
+
 test("borrador: describe las operaciones de forma exacta y con valores anteriores → nuevos", () => {
   const preview = stagedPreviewText([
     { op: "create", path: "Tareas/Llamar.md", text: "---\ntype: task\n---\n# Llamar\n" },
@@ -113,6 +126,50 @@ test("borrador: describe las operaciones de forma exacta y con valores anteriore
   assert.match(preview, /Mover «Notas\/B\.md» → «Notas\/B ordenada\.md»/u);
   assert.match(preview, /papelera «Notas\/Vieja\.md»/u);
   assert.equal(describeOps([{ op: "create", path: "Notas/X.md", text: "x" }])[0], "Crear «Notas/X.md»: x");
+});
+
+test("plazos del plan: solo cuentan las fechas indicadas como límite, no las de inicio, las negadas ni la disponibilidad", () => {
+  const due = (...messages: string[]) => planDeadlines(["Prepara un plan para mi meta", ...messages], "2026-12-22");
+  for (const m of [
+    "empiezo el 1 de marzo",
+    "no vence el 15 de junio",
+    "quiero empezar antes del 1 de marzo",
+    "la fecha límite no es el 15 de junio",
+    "el 15 de junio no es la fecha límite",
+    "estoy de vacaciones hasta el 15 de junio",
+    "a largo plazo, el 1 de marzo viajo",
+    "puedo martes y jueves",
+    "en junio",
+  ]) assert.deepEqual(due(m), [], m);
+  for (const m of [
+    "fecha límite el 15 de junio",
+    "la fecha límite del curso es el lunes 15 de junio",
+    "vence el 15/6",
+    "antes del 15 de junio",
+    "para el 15 de junio",
+    "tengo hasta el 15 de junio",
+    "no más tarde del 15 de junio",
+    "el 15 de junio como muy tarde",
+    "empiezo el 1 de marzo y la fecha límite es el 15 de junio",
+    "fecha límite el 15 de junio, empiezo el 1 de marzo",
+    "No tengo experiencia\nFecha límite: 15 de junio",
+  ]) assert.deepEqual(due(m), ["06-15"], m);
+  assert.deepEqual(due("vence el 2027-06-15"), ["2027-06-15"]);
+  assert.deepEqual(due("para el viernes"), ["2026-12-25"]);
+  assert.deepEqual(due("fecha límite pasado mañana"), ["2026-12-24"]);
+  assert.deepEqual(due("fecha límite el 15 de junio", "al final no vence el 15 de junio"), [], "negarla después la retira");
+  assert.equal(planDeadlines(["crea una tarea para el viernes"], "2026-12-22"), undefined, "fuera de un plan no restringe");
+});
+
+test("borrador: muestra el vencimiento al crear y al modificar el contenido, también si cambia o se quita", () => {
+  const text = (due?: string) => `---\ntype: task\n${due ? `due: ${due}\n` : ""}---\n# Entrega\n`;
+  const update = (due: string | undefined, before?: string) =>
+    describeOps([{ op: "update", path: "Tareas/E.md", before: "h", text: text(due) }], () => (before ? { due: before } : {}))[0];
+  assert.equal(describeOps([{ op: "create", path: "Tareas/E.md", text: text("2027-06-15") }])[0], "Crear «Tareas/E.md» (vencimiento: «2027-06-15»): Entrega");
+  assert.match(update("2027-06-15"), /\(vencimiento: «2027-06-15»\)$/u);
+  assert.match(update("2027-06-15", "2027-06-01"), /«2027-06-01» → «2027-06-15»/u);
+  assert.match(update(undefined, "2027-06-01"), /«2027-06-01» → \(quitar\)/u);
+  assert.doesNotMatch(update(undefined), /vencimiento/u);
 });
 
 /* ───────── planificadores de operaciones (bases, mover) ───────── */
@@ -329,6 +386,136 @@ test("aceptación: «ayúdame a organizar…» pregunta, no escribe; la respuest
     // La conversación conserva la lista de opciones y el texto al reabrirla.
     const conv = (await s.call("GET", "/api/assistant/conversation?id=c-amino")).json;
     assert.ok(conv.messages.some((m: any) => Array.isArray(m.choices) && m.choices.length === 2));
+  } finally { await s.done(); }
+});
+
+test("meta ficticia a varios meses: «Crea un plan…» consulta contexto, propone plan sin altas ni vencimientos inventados y espera confirmación antes de escribir", async () => {
+  const results: Record<string, any> = {};
+  const s = await setupServer(async (i, tool) => {
+    if (i.message.includes("Crea un plan a seis meses")) {
+      results["read_note"] = await tool("read_note", { path: "Notas/Apuntes de piano.md" });
+      results["list_tasks"] = await tool("list_tasks", {});
+      results["today"] = await tool("today", {});
+      results["list_events"] = await tool("list_events", {});
+      // El modelo intenta convertir suposiciones en tareas, fechas y notas antes de tener disponibilidad.
+      results["task"] = await tool("create_task", { title: "Practicar piano 30 min", due: "2027-01-15" });
+      results["event"] = await tool("create_event", { title: "Primera clase de piano", start: "2027-01-08T18:00", end: "2027-01-08T19:00" });
+      results["note"] = await tool("create_note", { title: "Plan de piano a seis meses", body: "Empezar en enero\n" });
+      return "Puedo ayudarte a preparar un plan de seis meses. ¿Cuántos días por semana puedes practicar?";
+    }
+    return "ok";
+  });
+  try {
+    await s.j.createNote({ title: "Apuntes de piano", body: "Método anterior\n" });
+    await s.j.createTask({ title: "Tarea real existente", due: "2026-12-22" });
+    const beforeMarkdown = Object.fromEntries(await Promise.all((await s.j.vault.listMarkdown()).map(async (f) => [f.path, (await s.j.vault.read(f.path)).text])));
+    const beforeTasks = s.j.index.tasks().map((t) => ({ title: t.title, due: t.due })).sort((a, b) => a.title.localeCompare(b.title));
+    const eventsInPlan = () => s.j.calendar.range("2027-01-01", "2027-12-31").items.length;
+
+    const first = await s.call("POST", "/api/assistant/ask", { message: "Crea un plan a seis meses para aprender piano", conversation: "c-meta" });
+    assert.equal(first.status, 200, JSON.stringify(first.json));
+    assert.equal(s.calls.length, 1);
+    assert.match(first.json.answer, /¿Cuántos días por semana puedes practicar\?/u);
+    assert.equal(first.json.reads.includes("Notas/Apuntes de piano.md"), true, "leyó la nota de contexto");
+    assert.match(String(results["list_tasks"]?.text ?? ""), /Tarea real existente/u, "consultó las tareas existentes");
+    for (const k of ["task", "event", "note"]) {
+      assert.match(String(results[k]?.text ?? ""), /"staged"\s*:\s*true/u, `«${k}» queda en borrador sin escribir`);
+    }
+    assert.equal(first.json.actions.length, 0);
+    assert.match(first.json.answer, /Borrador pendiente de tu aprobación/u);
+    assert.equal(s.j.vault.exists("Notas/Plan de piano a seis meses.md"), false, "no se inventa una nota de plan");
+    assert.equal(s.j.vault.exists("Tareas/Practicar piano 30 min.md"), false, "no se inventa la tarea ni su vencimiento");
+    assert.equal(s.j.index.tasks().some((t) => t.title === "Practicar piano 30 min"), false);
+    assert.equal(s.j.calendar.range("2027-01-01", "2027-12-31").items.some((e) => e.title === "Primera clase de piano"), false, "no se inventa el evento");
+    assert.deepEqual(s.j.index.tasks().map((t) => ({ title: t.title, due: t.due })).sort((a, b) => a.title.localeCompare(b.title)), beforeTasks, "sin vencimientos inventados");
+    assert.equal(eventsInPlan(), 0, "sin eventos inventados");
+    const afterMarkdown = Object.fromEntries(await Promise.all((await s.j.vault.listMarkdown()).map(async (f) => [f.path, (await s.j.vault.read(f.path)).text])));
+    assert.deepEqual(afterMarkdown, beforeMarkdown, "cero altas o cambios en la bóveda antes de confirmar");
+    const pending = (await s.call("GET", "/api/proposals")).json;
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].status, "pending");
+    assert.equal(pending[0].conversation, "c-meta");
+    assert.equal(pending[0].ops.length, 3);
+    assert.ok(pending[0].ops.every((o: any) => !/^due:/mu.test(o.text ?? "")), "el borrador no lleva el vencimiento que inventó el modelo");
+
+    // Solo «aplícalo» escribe, sin volver a llamar al modelo; todo el borrador se deshace de una vez.
+    const callsBefore = s.calls.length;
+    const confirmed = await s.call("POST", "/api/assistant/ask", { message: "aplícalo", conversation: "c-meta" });
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.json));
+    assert.equal(s.calls.length, callsBefore, "confirmar no vuelve a llamar al modelo");
+    assert.equal(confirmed.json.actions.length, 1);
+    assert.match(confirmed.json.answer, /Apliqué solo los cambios que confirmaste/u);
+    assert.equal(s.j.index.tasks().some((t) => t.title === "Practicar piano 30 min" && !t.due), true, "la etapa se guarda sin vencimiento");
+    assert.equal(s.j.vault.exists("Notas/Plan de piano a seis meses.md"), true);
+    assert.equal(s.j.calendar.range("2027-01-08", "2027-01-08").items.some((e) => e.title === "Primera clase de piano"), true);
+    const undone = await s.call("POST", "/api/assistant/undo", { id: confirmed.json.actions[0].id });
+    assert.equal(undone.status, 200, JSON.stringify(undone.json));
+    assert.equal(s.j.vault.exists("Notas/Plan de piano a seis meses.md"), false);
+    assert.equal(s.j.index.tasks().some((t) => t.title === "Practicar piano 30 min"), false);
+    assert.equal(s.j.calendar.range("2027-01-01", "2027-12-31").items.some((e) => e.title === "Primera clase de piano"), false);
+  } finally { await s.done(); }
+});
+
+test("plan para una meta en junio: las etapas no se convierten en vencimientos; una fecha límite concreta sí se conserva", async () => {
+  const s = await setupServer(async (i, tool) => {
+    // El modelo intenta poner un vencimiento inventado a la etapa, y además usa la fecha límite si se la dieron.
+    const n = i.conversation;
+    await tool("create_task", { title: `Etapa ${n}`, due: "2027-02-01" });
+    if (n !== "c-junio") await tool("create_task", { title: `Entrega ${n}`, due: "2027-06-15" });
+    return "Te propongo estas etapas orientativas.";
+  });
+  try {
+    const ask = async (conversation: string, message: string) => {
+      const r = await s.call("POST", "/api/assistant/ask", { message, conversation });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      return r.json;
+    };
+    const due = (title: string) => {
+      const t = s.j.index.tasks().find((x) => x.title === title);
+      assert.ok(t, `se guardó «${title}»`);
+      return t.due ?? null;
+    };
+    const draftText = async () => (await s.call("GET", "/api/proposals")).json[0].ops.map((o: any) => o.text).join("\n");
+
+    const first = await ask("c-junio", "Ayúdame a preparar un plan para una meta en junio");
+    assert.match(first.answer, /Borrador pendiente de tu aprobación/u);
+    assert.equal(s.j.index.tasks().length, 0, "no escribe antes de confirmar");
+    assert.doesNotMatch(await draftText(), /^due:/mu, "el borrador no lleva vencimientos inventados");
+    await ask("c-junio", "aplícalo");
+    assert.equal(due("Etapa c-junio"), null);
+
+    // Una fecha de inicio o un vencimiento negado no autorizan a guardar esa fecha como límite.
+    for (const [conversation, said] of [["c-inicio", "empiezo el 1 de febrero"], ["c-negado", "no vence el 15 de junio"]]) {
+      const r = await ask(conversation, `Ayúdame a preparar un plan para una meta: ${said}`);
+      assert.doesNotMatch(r.answer, /vencimiento:/u);
+      await ask(conversation, "aplícalo");
+      assert.equal(due(`Etapa ${conversation}`), null);
+      assert.equal(due(`Entrega ${conversation}`), null);
+    }
+
+    const dated = await ask("c-fecha", "Ayúdame a preparar un plan para una meta con fecha límite el 15 de junio");
+    assert.match(dated.answer, /Entrega c-fecha\.md» \(vencimiento: «2027-06-15»\)/u, "el vencimiento se ve antes de confirmar");
+    assert.doesNotMatch(dated.answer, /2027-02-01/u);
+    await ask("c-fecha", "aplícalo");
+    assert.equal(due("Etapa c-fecha"), null);
+    assert.equal(due("Entrega c-fecha"), "2027-06-15", "la fecha límite del usuario se conserva");
+
+    // La fecha dicha al principio sigue valiendo cuando el usuario contesta después.
+    await ask("c-turnos", "Ayúdame a preparar un plan para una meta que vence el 2027-06-15");
+    await ask("c-turnos", "puedo tres días por semana");
+    await ask("c-turnos", "aplícalo");
+    assert.equal(due("Entrega c-turnos"), "2027-06-15");
+    for (const t of s.j.index.tasks().filter((x) => x.title.startsWith("Etapa c-turnos"))) assert.equal(t.due ?? null, null);
+
+    // El iPhone usa otra rama del servidor: misma regla.
+    const mk = loadOrCreateMobileKey(s.root);
+    for (const message of ["Ayúdame a preparar un plan para una meta en junio", "aplícalo"]) {
+      const r = await s.call("POST", "/api/assistant/ask", { message, conversation: "c-movil" }, mk);
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+    }
+    const mobileStages = s.j.index.tasks().filter((x) => x.title.startsWith("Etapa") && x.title.includes("c-movil"));
+    assert.equal(mobileStages.length, 1);
+    assert.equal(mobileStages[0].due ?? null, null);
   } finally { await s.done(); }
 });
 

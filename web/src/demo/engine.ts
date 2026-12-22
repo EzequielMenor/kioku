@@ -2,7 +2,7 @@
 // Implementa el contrato de /api/* sobre los archivos Markdown en memoria + localStorage.
 import { parseBlock, taskEstimate, type CalendarState } from "../../../src/core/calendar.ts";
 import { parseCapture } from "../../../src/core/capture.ts";
-import { availableColumns, matchesSource, parseDatabase, queryRows, type DbRow, type View } from "../../../src/core/database.ts";
+import { availableColumns, dedicatedBaseRowPaths, matchesSource, parseDatabase, queryRows, type DbRow, type View } from "../../../src/core/database.ts";
 import { applyDatabaseMetaText, applyRowEditToText, planSchemaOp, SchemaError, type SchemaOp } from "../../../src/core/database-schema.ts";
 import { addDays, diffDays, localDate, localTime } from "../../../src/core/dates.ts";
 import type { NoteType, SearchHit, TaskRow, TaskStatus } from "../../../src/core/index.ts";
@@ -881,14 +881,15 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
     const depth = Math.min(3, Number(params.get("depth") ?? 1));
     const max = Number(params.get("max") ?? 400);
     const rawTypes = params.get("types")?.trim();
+    const baseRows = params.get("baseRows") === "1" ? new Set<string>() : dedicatedBaseRowPaths(entries);
     const allowAll = rawTypes === "all";
     const allowedSet = rawTypes && !allowAll ? new Set(rawTypes.split(",").map((x: string) => x.trim())) : null;
     const knowledge = entries.filter((e) =>
-      allowAll
+      !baseRows.has(e.path) && !e.path.normalize("NFC").toLowerCase().startsWith("kio/diario/") && (allowAll
         ? e.type !== "block" && e.type !== "area" && e.type !== "database"
         : allowedSet
           ? allowedSet.has(e.type)
-          : e.type === "note" || e.type === "resource",
+          : e.type === "note" || e.type === "resource"),
     );
     const byPath = new Map(knowledge.map((e) => [e.path, e]));
     const adj = new Map<string, Set<string>>();

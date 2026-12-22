@@ -75,22 +75,26 @@ export function GraphView({ rev, go, focus }: { rev: number; go(route: string): 
         {data && !missing && <span class="muted small">{visibleCount} {visibleCount === 1 ? "visible" : "visibles"} · {data.total} notas de conocimiento</span>}
       </header>
       {!missing && (
-        <div class="chips graph-types">
+        <div class="graph-types">
+          <div class="chips"><span class="muted small">Tipo</span>
           {types.map((t) => (
             <button key={t} class={`chip btn ${hidden.has(t) ? "" : "on"}`}
               onClick={() => toggleSet(setHidden, t)}>
-              {t === "resource" ? "◆ " : "● "}{TYPE_LABEL[t] ?? t}
+              {t === "resource" ? "◆ " : "● "}{TYPE_LABEL[t] ?? t} · {(data?.nodes ?? []).filter((n) => n.type === t && isNodeVisible(n, hidden, hiddenFolders, showIsolated, focus)).length}
             </button>
           ))}
+          </div>
+          {folders.length > 0 && <div class="chips"><span class="muted small">Carpeta</span>
           {folders.length > 0 && folders.map((f) => {
             const v = folderVar.get(f.folder) ?? "--g-0";
             const on = !hiddenFolders.has(f.folder);
             return (
               <button key={f.folder} class={`chip btn ${on ? "on" : ""}`} onClick={() => toggleSet(setHiddenFolders, f.folder)}>
-                <span class="graph-dot" style={`background:var(${v})`} />{f.folder} · {f.count}
+                <span class="graph-dot" style={`background:var(${v})`} />{f.folder} · {(data?.nodes ?? []).filter((n) => noteFolder(n.path) === f.folder && isNodeVisible(n, hidden, hiddenFolders, showIsolated, focus)).length}
               </button>
             );
           })}
+          </div>}
         </div>
       )}
       {error && <div class="empty">No se pudo cargar el grafo: {error}</div>}
@@ -98,7 +102,7 @@ export function GraphView({ rev, go, focus }: { rev: number; go(route: string): 
         <div class="graph-empty">
           <div class="muted">{missing === "note"
             ? <>No existe ninguna nota en <code>{focus}</code>.</>
-            : <>Ese elemento no está en el grafo de conocimiento: el grafo solo incluye notas y recursos.</>}</div>
+            : <>Ese elemento no está en el grafo: solo se muestran notas y recursos que no sean filas de bases ni del diario de Kio.</>}</div>
           <button class="primary" onClick={() => go("/grafo")}>Ver el grafo completo</button>
         </div>
       )}

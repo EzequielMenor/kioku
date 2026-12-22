@@ -436,7 +436,7 @@ private struct NoteFilterPicker: View {
     }
 }
 
-private struct LibraryRow: View {
+struct LibraryRow: View {
     let title: String
     let detail: String
     var type: String? = nil

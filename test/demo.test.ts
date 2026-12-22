@@ -40,10 +40,13 @@ test("demo engine: carga datos de prueba ricos para Hoy, Proyectos, Bases, Calen
   const query = await handleDemoApi<QueryResult>("POST", "/api/database/query", { path: "Bases/Biblioteca técnica.md" });
   assert.equal(query.rows.length, 4);
 
-  const graph = await handleDemoApi<{ nodes: { type: string }[]; edges: unknown[] }>("GET", "/api/graph?max=400");
-  assert.ok(graph.nodes.length >= 10, "grafo con nodos de ejemplo");
+  const graph = await handleDemoApi<{ nodes: { path: string; type: string }[]; edges: unknown[] }>("GET", "/api/graph?max=400");
+  assert.ok(graph.nodes.length >= 6, "grafo con notas de ejemplo");
   assert.ok(graph.nodes.every((n) => n.type === "note" || n.type === "resource"), "el grafo solo incluye notas de conocimiento");
-  assert.ok(graph.edges.length >= 8, "grafo con enlaces entre notas");
+  assert.ok(graph.nodes.every((n) => !n.path.startsWith("Libros/")), "las filas se consultan en Bases");
+  assert.ok(graph.edges.length >= 4, "grafo con enlaces entre notas");
+  const withRows = await handleDemoApi<{ nodes: { path: string }[] }>("GET", "/api/graph?max=400&baseRows=1");
+  assert.ok(withRows.nodes.some((n) => n.path.startsWith("Libros/")), "se pueden volver a incluir las filas");
 
   const missing = await handleDemoApi<{ nodes: unknown[]; missing?: string }>("GET", `/api/graph?focus=${encodeURIComponent("Notas/No existe.md")}`);
   assert.deepEqual(missing.nodes, [], "foco inexistente: sin grafo global");

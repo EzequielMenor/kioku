@@ -39,11 +39,12 @@ import { ConnectionError, PrivateConnection, savedRemoteHost, type ConnectionPro
 import { UpdateError, UpdateManager } from "./updates.ts";
 import { CompanionHub, companionAllowed } from "./companion.ts";
 import { AssistantError } from "../assistant/policy.ts";
-import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, stagedPreviewText, type WriteMode } from "../assistant/confirmation.ts";
+import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText, type WriteMode } from "../assistant/confirmation.ts";
 import type { Proposal } from "../core/proposals.ts";
 import type { AgentStateOptions } from "../assistant/agent-state.ts";
 import { seedBuiltinSkills } from "../assistant/skills.ts";
 import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryFilters, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
+import { dedicatedBaseRowPaths } from "../core/database.ts";
 
 export const DEFAULT_PORT = 47800;
 
@@ -506,6 +507,15 @@ export async function startServer(
     return "direct";
   };
 
+  /** Plazos dichos por el usuario en el plan en curso. Se llama antes de `setPlanning`, que cambia el estado anterior. */
+  const conversationDeadlines = async (conversation: string, message: string, hasOldDraft: boolean): Promise<string[] | undefined> => {
+    const conv = await hub.conversations.get(conversation);
+    const said = conv && (conv.planning || hasOldDraft) ? conv.messages.filter((m) => m.role === "user").map((m) => m.text) : [];
+    // Lo anterior a la última confirmación o descarte pertenece a otro plan.
+    const start = said.findLastIndex((t) => confirmationIntent(t) !== null) + 1;
+    return planDeadlines([...said.slice(start), message], j.today_());
+  };
+
   const allowedHosts = new Set((opts.allowedHosts ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean));
   const savedHost = savedRemoteHost(j.vault.root);
   if (savedHost) allowedHosts.add(savedHost);
@@ -836,6 +846,7 @@ export async function startServer(
         }
         case "/api/graph": {
           const focus = q.get("focus");
+          const baseRows = q.get("baseRows") === "1" ? new Set<string>() : dedicatedBaseRowPaths(j.index.noteRows(), skip);
           const rawTypes = q.get("types")?.trim();
           const types = rawTypes === "all"
             ? undefined
@@ -849,7 +860,7 @@ export async function startServer(
             types,
             includeIsolated: q.get("isolated") === "1",
             // El diario de Kio es su registro, no conocimiento del usuario: fuera del grafo (JARV-6; el resto de la limpieza, JARV-7).
-            skip: (x: string) => x.normalize("NFC").toLowerCase().startsWith(`${JOURNAL_FOLDER.toLowerCase()}/`) || (skip?.(x) ?? false),
+            skip: (x: string) => baseRows.has(x) || x.normalize("NFC").toLowerCase().startsWith(`${JOURNAL_FOLDER.toLowerCase()}/`) || (skip?.(x) ?? false),
           }));
         }
         case "/api/resolve": return send(res, 200, { path: j.index.resolve(q.get("q") ?? "") });
@@ -1409,6 +1420,7 @@ export async function startServer(
               await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length });
               const oldDraft = await supersedeStagedIfRevision(turn.conversation, message);
               sess.writeMode = await conversationWriteMode(turn.conversation, message, capture, !!oldDraft);
+              if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(turn.conversation, message, !!oldDraft);
               await hub.conversations.setPlanning(turn.conversation, sess.writeMode === "confirm");
               const prior = turn.conversation === INITIATIVE_CHAT ? (await hub.conversations.get(INITIATIVE_CHAT))?.messages.at(-2) : null;
               const suggestion = prior?.surface === "initiative" && prior.role === "assistant"
@@ -1511,6 +1523,7 @@ export async function startServer(
             }
             if (pendingDraft && looksLikeChoiceOrRevision(message)) await j.rejectProposal(pendingDraft.id).catch(() => undefined);
             sess.writeMode = await conversationWriteMode(conversationId, message, capture, !!pendingDraft);
+            if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(conversationId, message, !!pendingDraft);
             await hub.conversations.setPlanning(conversationId, sess.writeMode === "confirm");
             const { answer: rawAnswer } = await opts.assistant.engine.ask({
               message, conversation: conversationId,

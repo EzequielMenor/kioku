@@ -43,6 +43,13 @@ export function looksLikeChoiceOrRevision(text: string): boolean {
   return /\b(?:opcion|opciones|alternativa|mejor|en vez|en lugar|cambia|cambiar|ajusta|ajustar|quita|quitar|anade|anadir|pon|poner|prefiero|hazlo con|sin |solo |solamente|otra|otro)\b/u.test(t);
 }
 
+/** Un enunciado de meta u objetivo (sin pregunta) no es una consulta de solo lectura. */
+function isGoalStatement(text: string): boolean {
+  if (/[?¿]/u.test(text)) return false;
+  const raw = normalizeIntent(text).replace(/^(?:kio|kioku)[, ]+/u, "");
+  return /\btengo\b.*\b(?:meta|objetivo)s?\b/u.test(raw);
+}
+
 /** Preguntas de solo lectura u otras preguntas: nunca habilitan escrituras directas. */
 export function isQuestionLike(text: string): boolean {
   if (/[?¿]/u.test(text)) return true;
@@ -104,6 +111,7 @@ export function classifyWriteRequest(message: string, o: { capture?: boolean; or
   const direct = { mode: "direct" as const, reason: "orden concreta y pequeña" };
   const confirm = (reason: string) => ({ mode: "confirm" as const, reason });
   if (!raw) return confirm("mensaje sin orden concreta");
+  if (isGoalStatement(message)) return confirm("meta o plan abierto: se prepara en borrador");
   if (isReadOnlyQuery(message)) return { mode: "readonly", reason: "consulta de solo lectura" };
   if (isQuestionLike(message)) return confirm("pregunta: no permite escrituras directas");
 
@@ -111,7 +119,7 @@ export function classifyWriteRequest(message: string, o: { capture?: boolean; or
   if (/\b(?:ayudame|ayudar(?:me)?|me ayudas|nos ayudas|ayudanos|me ayudarias)\b/u.test(raw)
       || /\b(?:quiero|necesito|vamos a|podemos|me gustaria|te pido)\s+(?:organizar|planificar|preparar|ordenar|estructurar|montar|disenar|pensar|hacer un plan)\b/u.test(raw)
       || /\b(?:como|de que manera)\s+(?:organizo|planifico|ordeno|preparo|estructuro|enfoco|lo hago)\b/u.test(raw)
-      || /\b(?:prepara(?:me)?|planifica(?:me)?|planea(?:me)?|organiza(?:me)?|ordena(?:me)?|estructura(?:me)?|propon(?:me)?|sugiere(?:me)?|dame|busca(?:me)?)\s+(?:un|una|el|la|mis|mi|lo|las|los)?\s*(?:plan|horario|agenda|semana|rutina|calendario|ideas?|opciones|alternativas|propuesta|borrador|reorganizacion|orden|huecos?)\b/u.test(raw)
+      || /\b(?:prepara(?:me|r)?|planifica(?:me|r)?|planea(?:me)?|organiza(?:me|r)?|ordena(?:me)?|estructura(?:me)?|propon(?:me)?|sugiere(?:me)?|dame|busca(?:me)?|crea(?:me)?|haz(?:me)?|hacer(?:me)?|genera(?:me)?|elabora(?:me)?|escribe(?:me)?|arma(?:me)?|monta(?:me)?|disena(?:me)?)\s+(?:un|una|el|la|mis|mi|lo|las|los)?\s*(?:plan(?:es)?|planificacion|horario|agenda|semana|rutina|calendario|ideas?|opciones|alternativas|propuesta|borrador|reorganizacion|orden|huecos?|metas?|objetivos?)\b/u.test(raw)
       || /\b(?:planificar|organizar|ordenar|reorganizar)\s+(?:mi|mis|la|las|el|los|lo)\b/u.test(raw)
       || /\bprepara(?:me|r)?\s+(?:la|el|mi|mis|un|una|los|las)\b/u.test(raw)
       || /\b(?:poner orden|pongas orden|tengo que organizar|quiero organizar|necesito organizar|necesito planificar|quisiera organizar)\b/u.test(raw)
@@ -150,6 +158,70 @@ export function classifyWriteRequest(message: string, o: { capture?: boolean; or
   // 5. Por defecto, solo una orden concreta reconocida puede escribir directamente.
   if (isDirectOrder(raw)) return direct;
   return confirm("no se reconoce como orden concreta");
+}
+
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const WEEKDAYS = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
+
+/** Cualquier fecha concreta: `AAAA-MM-DD`, «15 de junio (de 2027)», «15/6(/2027)» o un día relativo. «En junio» no es una. */
+const DATE_TOKEN = new RegExp(
+  `\\b(?:(?<iso>\\d{4}-\\d{2}-\\d{2})`
+  + `|(?:(?:${WEEKDAYS.join("|")}),? )?(?:(?<day>\\d{1,2}) (?:de )?(?<month>${MONTHS.join("|")})(?: (?:de |del )?(?<year>\\d{4}))?|(?<d>\\d{1,2})/(?<m>\\d{1,2})(?:/(?<y>\\d{4}))?)`
+  + `|(?<rel>hoy|pasado manana|manana|${WEEKDAYS.join("|")}))\\b`, "gu");
+const DUE_NOUN = String.raw`(?:fecha (?:limite|tope|maxima)|(?:fecha de )?(?:entrega|vencimiento)|deadline)`;
+/** Expresión de plazo justo antes de la fecha: «fecha límite (del curso) es el», «vence el», «antes del», «para el», «tengo hasta el»… */
+const DUE_BEFORE = new RegExp(
+  `\\b(?:(?:${DUE_NOUN}|(?<!(?:corto|medio|largo) )plazo|entreg\\w*|vence(?:n|ra|ran)?|venzan?)(?<between>(?: (?:de|del|el|la|los|las|mi)(?: \\w+){1,4}?)?)[:,]?(?: (?:es|sera|hasta|para))?`
+  + `|(?:tengo|tenemos|hay)(?: de)?(?: plazo| tiempo)? hasta|a mas tardar|como (?:muy tarde|maximo)|no (?:mas tarde|despues) de|(?<weak>para|antes de))(?:l| del| el)?(?: dia)? ?$`, "u");
+/** La expresión de plazo puede ir detrás: «el 15 de junio como muy tarde», «el 15 de junio es la fecha límite». */
+const DUE_AFTER = new RegExp(`^,? (?:(?:ya )?(?<no>no) )?(?:a mas tardar|como (?:muy tarde|maximo|${DUE_NOUN})|(?:es|sera) (?:la |el |mi )?${DUE_NOUN})\\b`, "u");
+const START = /\b(?:empiez|empez|empec|comien[zc]|comen[zc]|inici|arran[cq])\w*/u;
+const NEGATION = /\b(?:no|ni|nunca|tampoco|sin(?! falta))\b/u;
+
+/** Fechas dichas como plazo (o negadas como tal): `AAAA-MM-DD`, o `MM-DD` si no dijo el año. Inicio y disponibilidad no cuentan. */
+function statedDeadlines(t: string, today: string): { date: string; negated: boolean }[] {
+  const two = (n: number | string) => String(n).padStart(2, "0");
+  const date = (d: string, m: number, y?: string) => `${y ? `${y}-` : ""}${two(m)}-${two(d)}`;
+  const [year, month, day] = today.split("-").map(Number);
+  const resolve = (g: Record<string, string | undefined>): string => {
+    if (g.iso) return g.iso;
+    if (g.day) return date(g.day, MONTHS.indexOf(g.month!) + 1, g.year);
+    if (g.d) return date(g.d, Number(g.m), g.y);
+    const weekday = WEEKDAYS.indexOf(g.rel!);
+    const days = weekday >= 0 ? (weekday - new Date(year, month - 1, day).getDay() + 7) % 7 || 7 : ["hoy", "manana", "pasado manana"].indexOf(g.rel!);
+    const d = new Date(year, month - 1, day + days);
+    return date(String(d.getDate()), d.getMonth() + 1, String(d.getFullYear()));
+  };
+  const out: { date: string; negated: boolean }[] = [];
+  let from = 0;
+  for (const m of t.matchAll(DATE_TOKEN)) {
+    const lead = t.slice(from, m.index);
+    from = m.index + m[0].length;
+    const before = DUE_BEFORE.exec(lead);
+    const after = DUE_AFTER.exec(t.slice(from));
+    if (!before && !after) continue;
+    // La negación y el inicio solo cuentan en la misma frase que el plazo.
+    const clause = (before ? lead.slice(0, before.index) : lead).split(/[.,;:!?¿¡()]| (?:y|e|pero|aunque|sino|porque) /u).at(-1)!;
+    const between = before?.groups?.between ?? "";
+    if (START.test(between) || (before?.groups?.weak && START.test(clause))) continue;
+    out.push({ date: resolve(m.groups!), negated: !!after?.groups?.no || NEGATION.test(clause) || NEGATION.test(between) });
+  }
+  return out;
+}
+
+/**
+ * Si se está preparando un plan para una meta, los únicos vencimientos admitidos son los plazos que indicó el usuario.
+ * Negar después una fecha («no vence el 15 de junio») la retira. `undefined`: no es un plan y no se restringe nada.
+ */
+export function planDeadlines(userMessages: string[], today: string): string[] | undefined {
+  const lines = userMessages.flatMap((m) => m.split(/[\r\n]+/)).map(normalizeIntent);
+  if (!lines.some((t) => /\b(?:plan(?:es)?|metas?|objetivos?)\b/u.test(t))) return undefined;
+  let allowed: string[] = [];
+  for (const { date, negated } of lines.flatMap((t) => statedDeadlines(t, today))) {
+    allowed = allowed.filter((d) => !d.endsWith(date) && !date.endsWith(d));
+    if (!negated) allowed.push(date);
+  }
+  return allowed;
 }
 
 export interface Choice { number: number; label: string }
@@ -224,6 +296,14 @@ function bodyPreview(text: string): string {
   return clean.length > 110 ? `${clean.slice(0, 107)}…` : clean;
 }
 
+/** Vencimiento que dejará guardado el texto de una nota, con el anterior si cambia. */
+function duePreview(text: string, path: string, before?: unknown): string {
+  const due = parseNote(text, path).frontmatter.due ?? null;
+  const old = before ?? null;
+  if (due === null && old === null) return "";
+  return ` (vencimiento: ${old !== null && old !== due ? `${formatValue(old)} → ` : ""}${formatValue(due)})`;
+}
+
 /** Una línea legible y exacta por operación de una propuesta. */
 export function describeOp(op: Op, currentFm?: (path: string) => Record<string, unknown> | undefined): string {
   switch (op.op) {
@@ -237,9 +317,9 @@ export function describeOp(op: Op, currentFm?: (path: string) => Record<string, 
           return `Crear ${fm.kind === "event" ? "evento" : "bloque"} «${fm.title}»${when} en «${op.path}»`;
         }
       } catch { /* sin frontmatter legible */ }
-      return `Crear «${op.path}»${preview ? `: ${preview}` : ""}`;
+      return `Crear «${op.path}»${duePreview(op.text, op.path)}${preview ? `: ${preview}` : ""}`;
     }
-    case "update": return `Modificar el contenido de «${op.path}»`;
+    case "update": return `Modificar el contenido de «${op.path}»${duePreview(op.text, op.path, currentFm?.(op.path)?.due)}`;
     case "move": return `Mover «${op.from}» → «${op.to}»`;
     case "trash": return `Mover a la papelera «${op.path}»`;
     case "setProp": {

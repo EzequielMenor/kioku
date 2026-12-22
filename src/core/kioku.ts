@@ -1313,7 +1313,10 @@ export class Kioku {
     }
     const dayFocus = await this.dayFocusPaths(date);
     const open = this.index.tasks({ status: ["todo", "doing"] }).filter((t) => !this.isParked(t));
-    const ranked = open.map((t) => scoreTask(t, { today: date, hotProjects: hot, dayFocus })).sort(compareSuggestions);
+    const ranked = open
+      .filter((t) => (t.due !== null && t.due <= date) || dayFocus.has(t.path))
+      .map((t) => scoreTask(t, { today: date, hotProjects: hot, dayFocus }))
+      .sort(compareSuggestions);
     const resume = projects
       .sort((a, b) => (touch.get(b.path) ?? "").localeCompare(touch.get(a.path) ?? ""))
       .slice(0, 3)

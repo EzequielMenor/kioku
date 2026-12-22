@@ -7,7 +7,7 @@ import { JOURNAL_FOLDER } from "../assistant/journal.ts";
 import { LEGACY_MEMORY_NOTE_PATH } from "../assistant/memory.ts";
 import { MOBILE_PROPOSAL_PREFIX, isMobileSessionId } from "../assistant/session.ts";
 import type { UndoRecord } from "../assistant/undo.ts";
-import { matchesSource, parseDatabase } from "../core/database.ts";
+import { dedicatedBaseRowPaths } from "../core/database.ts";
 import type { Proposal } from "../core/proposals.ts";
 import { KNOWLEDGE_TYPES, relationTarget, type Index } from "../core/index.ts";
 
@@ -47,17 +47,12 @@ export const isPrivate = (p: string, exclude: string[]) => isExcludedPath(p, exc
 /** Biblioteca del iPhone: una vista con carpeta propia recoge sus filas; una vista global no se apropia de las notas. */
 function mobileLibraryNotes(index: Index, exclude: string[]) {
   const rows = index.noteRows([...KNOWLEDGE_TYPES, "database"]);
-  const normalFolders = new Set(["notas", "recursos"]);
-  const bases = rows.filter((row) => row.type === "database" && !isPrivate(row.path, exclude))
-    .map(parseDatabase).filter(({ source }) => {
-      if (!source.folder) return false;
-      return !normalFolders.has(canonical(source.folder).replace(/\/+$/, "").toLowerCase());
-    });
+  const baseRows = dedicatedBaseRowPaths(rows, (p) => isPrivate(p, exclude));
   const hidden = [...exclude, `${JOURNAL_FOLDER}/`];
   const maxBytes = 8_000_000; // Mismo tope de lectura que KiokuEndpoint.maxResponseBytes.
   return rows.filter((row) =>
     KNOWLEDGE_TYPES.includes(row.type) && row.size < maxBytes && !isPrivate(row.path, hidden) &&
-    !bases.some((base) => matchesSource(base, row)),
+    !baseRows.has(row.path),
   );
 }
 

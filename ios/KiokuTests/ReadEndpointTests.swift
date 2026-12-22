@@ -90,13 +90,15 @@ final class ReadEndpointTests: XCTestCase {
 
     func testGraphStaysOnThePairedMacAndIsNotCached() async throws {
         reply(200, #"{"nodes":[],"edges":[],"total":3,"isolated":3}"#)
-        let endpoint = KiokuEndpoint.graph(includeIsolated: true)
+        let endpoint = KiokuEndpoint.graph(includeIsolated: true, includeBaseRows: false)
         let graph = try await makeClient().get(endpoint, as: NoteGraph.self, connection: connection)
         XCTAssertEqual(graph.isolated, 3)
         let request = try XCTUnwrap(StubURLProtocol.requests.first)
         XCTAssertEqual(request.url?.absoluteString, "https://mac.tail1234.ts.net/api/graph?max=120&isolated=1")
         XCTAssertEqual(request.value(forHTTPHeaderField: "x-kioku-key"), credential)
         XCTAssertNil(endpoint.replicaKey)
+        let includingRows = try KiokuEndpoint.graph(includeIsolated: false, includeBaseRows: true).url(origin: origin)
+        XCTAssertEqual(includingRows.absoluteString, "https://mac.tail1234.ts.net/api/graph?max=120&isolated=0&baseRows=1")
     }
 
     func testTaskStatusQuery() throws {

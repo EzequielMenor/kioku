@@ -149,13 +149,39 @@ final class ReadModelsTests: XCTestCase {
         let model = TasksModel(reader: reader, today: { "2026-11-20" })
         await model.load()
         XCTAssertEqual(reader.requests, [.tasks(statuses: [.todo, .doing])])
-        XCTAssertEqual(model.groups.map(\.title), ["En curso", "Próximas"])
+        XCTAssertEqual(model.groups.map(\.kind), [.doing, .upcoming])
         model.showCompleted = true
         await settle(200)
         XCTAssertTrue(reader.requests.contains(.tasks(statuses: [.done, .dropped])))
-        XCTAssertEqual(model.groups.map(\.title), ["En curso", "Próximas", "Completadas"])
+        XCTAssertEqual(model.groups.map(\.kind), [.doing, .upcoming, .completed])
         model.filter = "pend"
         XCTAssertEqual(model.groups.flatMap(\.tasks).map(\.title), ["Pendiente"])
+    }
+
+    func testProjectTasksUseTheLinkedPathAndKeepTheExistingDateGroups() async {
+        let reader = FakeReader()
+        reader.handler = { _ in
+            #"""
+            [
+              {"path":"A.md","status":"todo","projectPath":"Proyectos/Casa.md","projectTitle":"Casa"},
+              {"path":"B.md","status":"todo","due":"2026-11-27","projectPath":"Proyectos/Casa.md"},
+              {"path":"C.md","status":"todo","due":"2026-11-28","projectPath":"Proyectos/Casa.md"},
+              {"path":"D.md","status":"todo","projectPath":"Proyectos/Otra/Casa.md","projectTitle":"Casa"},
+              {"path":"E.md","status":"todo"}
+            ]
+            """#
+        }
+        let model = TasksModel(reader: reader, today: { "2026-11-20" })
+        await model.load()
+        model.filter = "no coincide"
+        XCTAssertTrue(model.groups.isEmpty)
+
+        let groups = model.groups(overrides: [:], projectPath: "Proyectos/Casa.md")
+        XCTAssertEqual(groups.map(\.kind), [.upcoming, .undated, .later])
+        XCTAssertEqual(groups.flatMap(\.tasks).map(\.path), ["B.md", "A.md", "C.md"])
+        XCTAssertEqual(groups.last?.months.map(\.id), ["2026-11"])
+        XCTAssertEqual(model.groups(overrides: ["A.md": .done], projectPath: "Proyectos/Casa.md").map(\.kind),
+                       [.upcoming, .later])
     }
 
     // MARK: nota y wikilinks
@@ -173,6 +199,22 @@ final class ReadModelsTests: XCTestCase {
         XCTAssertEqual(reader.requests, [.note(path: "Notas/Pintura.md")])
         XCTAssertEqual(model.output?.title, "Pintura")
         XCTAssertEqual(model.output?.blocks.count, 2)
+    }
+
+    func testProjectObjectiveOnlyShowsTheSavedSection() async {
+        let reader = FakeReader()
+        reader.handler = { _ in
+            ##"{"path":"Proyectos/Casa.md","text":"# Casa\n\n## Objetivo\n\nPreparar la **mudanza**.\n\n### Alcance\n\nSolo el salón.\n\n## Decisiones\n\nPedir presupuestos."}"##
+        }
+        let model = NoteModel(route: NoteRoute(path: "Proyectos/Casa.md"), reader: reader)
+        await model.load()
+        XCTAssertEqual(model.output?.projectObjective, Markdown.parse("Preparar la **mudanza**.\n\n### Alcance\n\nSolo el salón."))
+
+        reader.handler = { _ in
+            ##"{"path":"Proyectos/Casa.md","text":"# Casa\n\n## Objetivo\n\n## Decisiones\n\nPedir presupuestos."}"##
+        }
+        await model.load()
+        XCTAssertEqual(model.output?.projectObjective, [])
     }
 
     func testWikilinkResolvesFromOutgoingWithoutAskingTheServer() async {

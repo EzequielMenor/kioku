@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, writeFileSync, promises as fs } from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { Kioku } from "../src/core/kioku.ts";
 import { parseCapture } from "../src/core/capture.ts";
 import { parseWhen, addDays } from "../src/core/dates.ts";
@@ -61,9 +62,49 @@ test("P1 Hoy: sugerencia determinista y explicable", async () => {
     const v = await j.today();
     assert.equal(v.suggestion!.task.title, "Tarea vencida");
     assert.deepEqual(v.suggestion!.reasons, ["venció hace 6 días"]);
-    assert.deepEqual(v.alternatives.map((a) => a.task.title), ["Pagar luz", "Leer paper"]);
+    assert.deepEqual(v.alternatives.map((a) => a.task.title), ["Pagar luz"]);
     assert.equal(v.overdue, 1);
     j.close();
+  } finally { cleanup(); }
+});
+
+test("P1 Hoy: una tarea futura solo entra si se elige para hoy", async () => {
+  const { root, cleanup } = tmpVault();
+  const c = clock("2026-10-26T09:00:00");
+  const j = await Kioku.open({ root, now: c.now });
+  try {
+    await j.createProject("Kioku");
+    const future = await j.capture("t Preparar entrega !mañana @kioku p1");
+    await j.capture("t Leer paper");
+
+    const empty = await j.today();
+    assert.equal(empty.suggestion, null);
+    assert.deepEqual(empty.alternatives, []);
+
+    const journal = await j.journal();
+    await j.setProps(journal.path, { focus: [`[[${future.path}]]`] });
+
+    const chosen = await j.today();
+    assert.equal(chosen.suggestion?.task.path, future.path);
+    assert.deepEqual(chosen.alternatives, []);
+  } finally {
+    j.close();
+    cleanup();
+  }
+});
+
+test("CLI today: con tareas abiertas pero ninguna para hoy, no dice que no queden tareas", async () => {
+  const { root, cleanup } = tmpVault();
+  try {
+    const j = await Kioku.open({ root });
+    await j.capture("t Leer paper");
+    j.close();
+
+    const cli = path.join(import.meta.dirname, "..", "src", "cli", "main.ts");
+    const r = spawnSync(process.execPath, ["--no-warnings", cli, "today"], { encoding: "utf8", env: { ...process.env, KIOKU_HOME: root } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /No hay tareas abiertas/u);
+    assert.match(r.stdout, /No hay tareas vencidas ni para hoy/u);
   } finally { cleanup(); }
 });
 
@@ -73,7 +114,7 @@ test("P2 Foco: las capturas durante el foco se aparcan y reaparecen al terminar"
     const c = clock("2026-10-26T09:00:00");
     const j = await Kioku.open({ root, now: c.now });
     const proj = await j.createProject("Kioku");
-    await j.capture("t Cablear watcher @kioku");
+    await j.capture("t Cablear watcher !hoy @kioku");
     const task = j.index.tasks()[0];
     await j.startFocus({ taskPath: task.path });
     assert.equal(j.focusState().active, true);
@@ -83,7 +124,7 @@ test("P2 Foco: las capturas durante el foco se aparcan y reaparecen al terminar"
     const r = await j.capture("se me ocurre otra cosa");
     assert.equal(r.parked, true);
     assert.equal(j.inbox().length, 0, "no aparece mientras dura el foco");
-    const t2 = await j.capture("t Tarea nueva distractora");
+    const t2 = await j.capture("t Tarea nueva distractora !hoy");
     assert.equal(t2.parked, true);
     const hoy = await j.today();
     assert.equal(hoy.suggestion!.task.title, "Cablear watcher", "la tarea en foco sigue siendo la sugerida");

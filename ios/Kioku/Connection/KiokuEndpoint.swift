@@ -7,7 +7,7 @@ enum KiokuEndpoint: Equatable {
     case notes, projects, inbox, databases
     case noteFilters
     case filteredNotes(NoteLibraryFilter)
-    case graph(includeIsolated: Bool)
+    case graph(includeIsolated: Bool, includeBaseRows: Bool)
     case calendar(from: String, to: String)
     case database(path: String, view: String?)
     case assistantStatus, assistantEngine, assistantActions, assistantConversations
@@ -49,9 +49,10 @@ enum KiokuEndpoint: Equatable {
             items = [("type", "project")]
         case .inbox: components.path = "/api/inbox"
         case .databases: components.path = "/api/databases"
-        case .graph(let includeIsolated):
+        case .graph(let includeIsolated, let includeBaseRows):
             components.path = "/api/graph"
             items = [("max", String(NoteGraph.limit)), ("isolated", includeIsolated ? "1" : "0")]
+            if includeBaseRows { items.append(("baseRows", "1")) }
         case .calendar(let from, let to):
             guard let start = ISODay.number(from), let end = ISODay.number(to), (0...366).contains(end - start) else {
                 throw KiokuError.invalidRequest

@@ -2,6 +2,21 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado [SemVer](https://semver.org/lang/es/).
 
+## Sin publicar
+
+## [0.12.0] — 2026-12-22
+
+- **Grafo en Mac y iPhone:** el servidor oculta por defecto las filas de bases con carpeta propia; siguen disponibles en Bases. En el Mac y la web, los filtros se separan en «Tipo» y «Carpeta» y cada uno indica cuántos elementos se ven. El control de iPhone requiere Kioku `0.12.0` en el Mac.
+- **Hoy:** solo sugiere tareas vencidas, que vencen hoy o que elegiste expresamente para hoy. Cuando no hay ninguna, la sugerencia y las alternativas quedan vacías.
+- **Kio en Mac y iPhone:** al pedir un plan para una meta a varios meses, Kio espera tu confirmación antes de dar de alta tareas o guardar otros cambios. La corrección llega con la actualización del Mac.
+- **Kio, planes sin fechas inventadas:** al preparar un plan para una meta, las etapas quedan sin vencimiento. Solo se guardan las fechas límite concretas que hayas dicho («antes del 15 de junio»; «en junio», «empiezo el 1 de marzo» o «no vence el 15 de junio» no lo son), y el borrador muestra cada vencimiento antes de que confirmes.
+
+## [iOS 0.3.0 (2)] — 2026-12-22
+
+- **Proyectos en Tareas:** abre un proyecto para consultar su objetivo y separar las tareas pendientes de las de más adelante. «Siguiente paso» destaca una tarea en curso o, si no hay ninguna, una vencida o de hoy, sin repetirla en «Pendientes».
+- **Tareas:** las de los próximos siete días quedan a mano. Las posteriores se agrupan por mes en «Más adelante», plegado por defecto; al buscar, las coincidencias aparecen directamente. La franja de Captura rápida evita que el texto de la lista se vea detrás del botón.
+- **Grafo:** el menú permite volver a incluir las filas de bases ocultas. Para probarlo, actualiza primero Kioku en el Mac a `0.12.0`. Comprueba en el iPhone que puedes alternar el filtro y que las filas siguen disponibles en Bases.
+
 ## [0.11.1] — 2026-12-20
 
 - **Escritorio 0.11.1 · Kio comprueba antes de escribir:** por defecto, ante una pregunta o una petición que no se reconozca como orden concreta (incluidos encargos exploratorios, ambiguos, en bloque o que mezclan notas, tareas, agenda o bases), Kio consulta primero lo que ya tienes, pregunta lo imprescindible si falta un dato y prepara un **borrador** en el chat sin escribir nada. El servidor retiene esas escrituras aunque el modelo lo intente —tampoco se cambian recuerdos ni rutinas durante un borrador—, muestra exactamente qué se añadiría o modificaría y pide una sola confirmación; al decir «aplícalo» se aplica solo lo mostrado, con un solo Deshacer, y un reintento no duplica nada ni aplica un borrador cuyo destino cambió. Las consultas de solo lectura (como «¿Qué tareas tengo pendientes?») se separan de los encargos ambiguos: bloquean cualquier intento de escritura o propuesta sin dejar nada pendiente, ni siquiera si el modelo intenta crearla, mientras que «ayúdame a organizar mis tareas» sí puede acabar en un borrador para revisar. Las órdenes concretas y pequeñas y la captura rápida siguen ejecutándose directamente, y borrar sigue necesitando aprobación. Funciona con los motores nativo y Hermes, desde el Mac y desde el iPhone vinculado.

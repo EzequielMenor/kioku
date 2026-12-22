@@ -108,7 +108,7 @@ function printToday(t: TodayView): void {
     console.log(`\n→ Empieza por: ${t.suggestion.task.title}${t.suggestion.task.projectTitle ? `  [${t.suggestion.task.projectTitle}]` : ""}`);
     console.log(`  ${t.suggestion.reasons.join(" · ") || "sin urgencia: es la siguiente natural"}`);
     for (const a of t.alternatives) console.log(`  · alternativa: ${a.task.title} (${a.reasons.join(", ") || "—"})`);
-  } else console.log("\nNo hay tareas abiertas. Captura algo con `kioku add`.");
+  } else console.log("\nNo hay tareas vencidas ni para hoy. Captura algo con `kioku add`.");
   if (t.overdue) console.log(`\n⚠ ${t.overdue} vencida${t.overdue > 1 ? "s" : ""}`);
   if (t.resume.length) { console.log("\nRetomar"); t.resume.forEach(printCard); }
   console.log(`\nBandeja: ${t.inbox.count}   Propuestas por revisar: ${t.proposals}`);
