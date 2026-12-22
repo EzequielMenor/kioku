@@ -2,7 +2,7 @@
 //   read = libres · auto = reversibles con Deshacer · approval = solo como propuesta.
 import { randomUUID } from "node:crypto";
 import { parseBlock, type CalendarItem } from "../core/calendar.ts";
-import { PROP_TYPES, type PropType, type View } from "../core/database.ts";
+import { PROP_TYPES, parseDatabase, type PropType, type View } from "../core/database.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
 import { DATABASE_TEMPLATES, FOLDERS, type DatabaseTemplate, type Kioku } from "../core/kioku.ts";
 import { DECISIONS_NOTE } from "../core/decisions.ts";
@@ -548,7 +548,8 @@ const WRITE_DEFS: Def[] = [
       const date = typeof a.date === "string" && a.date ? a.date : (await c.j.today()).date as string;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new AssistantError("invalid", "«date» debe ser AAAA-MM-DD");
       const done = a.done !== false;
-      const cur = c.j.index.getNote(path)?.fm[hit.track];
+      // Del texto, no del índice: dentro de un borrador incluye lo ya preparado.
+      const cur = parseNote((await c.j.vault.read(path)).text, path).frontmatter[hit.track];
       const days = new Set(Array.isArray(cur) ? cur.filter((x): x is string => typeof x === "string") : []);
       if (done) days.add(date); else days.delete(date);
       const next = [...days].sort();
@@ -572,17 +573,18 @@ const WRITE_DEFS: Def[] = [
       if (!Number.isFinite(value) || value < 0) throw new AssistantError("invalid", "«value» debe ser un número (p. ej. el capítulo leído)");
       const boards = c.j.listDatabases({ skip: (x) => isExcluded(x, c.exclude) }).filter((d) => d.views.some((v) => v.kind === "progress" && v.track));
       if (!boards.length) throw new AssistantError("invalid", "No hay ninguna base de progreso: se crea en Bases con la plantilla «Lectura de la Biblia»");
-      const found: { path: string; title: string; track: string; total?: string; cells: Record<string, unknown> }[] = [];
+      const found: { path: string; title: string; track: string; total?: string }[] = [];
       for (const d of boards) {
         const v = d.views.find((x) => x.kind === "progress" && x.track)!;
-        for (const r of c.j.queryDatabase(d.path, undefined, { skip: (x) => isExcluded(x, c.exclude) }).rows) found.push({ path: r.path, title: r.title, track: v.track!, total: v.total, cells: c.j.index.getNote(r.path)?.fm ?? {} });
+        for (const r of c.j.queryDatabase(d.path, undefined, { skip: (x) => isExcluded(x, c.exclude) }).rows) found.push({ path: r.path, title: r.title, track: v.track!, total: v.total });
       }
       // Coincidencia exacta primero: «Juan» es Juan, no «1 Juan».
       const hit = found.find((r) => fold(r.title) === want) ?? (found.filter((r) => fold(r.title).startsWith(want)).length === 1 ? found.find((r) => fold(r.title).startsWith(want)) : undefined);
       if (!hit) throw new AssistantError("invalid", `No encuentro «${argStr(a, "item")}» en tus bases de progreso. Usa el nombre exacto de la fila (p. ej. «Juan», «1 Juan», «Génesis»).`);
       const path = checkAssistantPath(hit.path, c.exclude);
-      const cur = Number(hit.cells[hit.track]);
-      const total = hit.total !== undefined ? Number(hit.cells[hit.total]) : NaN;
+      const cells = parseNote((await c.j.vault.read(path)).text, path).frontmatter;
+      const cur = Number(cells[hit.track]);
+      const total = hit.total !== undefined ? Number(cells[hit.total]) : NaN;
       let next = a.exact === true ? value : Math.max(Number.isFinite(cur) ? cur : 0, value);
       if (Number.isFinite(total) && total > 0) next = Math.min(next, total);
       const props = { [hit.track]: next };
@@ -984,7 +986,8 @@ const BULK_DEFS: Def[] = [
         if (!a.view || typeof a.view !== "object" || Array.isArray(a.view)) throw new AssistantError("invalid", "«view» debe ser un objeto con name");
         const raw = a.view as Record<string, unknown>;
         const name = argStr(raw, "name").trim();
-        const base = cur.views.find((v) => v.name === name) ?? { name, kind: "table", columns: [], filter: [], sort: [], group: null };
+        const { frontmatter } = parseNote((await c.j.vault.read(db)).text, db);
+        const base = parseDatabase({ path: db, title: cur.title, fm: frontmatter }).views.find((v) => v.name === name) ?? { name, kind: "table", columns: [], filter: [], sort: [], group: null };
         view = { ...base, ...raw, name } as View;
       }
       if (!ops.length && !view && !removeView) throw new AssistantError("invalid", "Indica properties, view, rename_property o remove_view");

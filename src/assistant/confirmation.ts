@@ -304,6 +304,17 @@ function duePreview(text: string, path: string, before?: unknown): string {
   return ` (vencimiento: ${old !== null && old !== due ? `${formatValue(old)} → ` : ""}${formatValue(due)})`;
 }
 
+/** Propiedades simples que cambia un `update`: al acumular un borrador, ahí van también las de `set_props`. El vencimiento lo dice `duePreview`; `id`, `type` y `created` no se cambian. */
+function propsPreview(text: string, path: string, current?: Record<string, unknown>): string {
+  if (!current) return "";
+  const next = parseNote(text, path).frontmatter;
+  const simple = (v: unknown) => v === null || typeof v !== "object" || (Array.isArray(v) && v.every((x) => x === null || typeof x !== "object"));
+  const changes = [...new Set([...Object.keys(current), ...Object.keys(next)])]
+    .filter((k) => !["due", "id", "type", "created"].includes(k) && simple(current[k]) && simple(next[k]) && JSON.stringify(current[k]) !== JSON.stringify(next[k]))
+    .map((k) => `${k}: ${k in current ? formatValue(current[k]) : "—"} → ${formatValue(next[k])}`);
+  return changes.length ? ` (${changes.join(" · ")})` : "";
+}
+
 /** Una línea legible y exacta por operación de una propuesta. */
 export function describeOp(op: Op, currentFm?: (path: string) => Record<string, unknown> | undefined): string {
   switch (op.op) {
@@ -319,7 +330,10 @@ export function describeOp(op: Op, currentFm?: (path: string) => Record<string, 
       } catch { /* sin frontmatter legible */ }
       return `Crear «${op.path}»${duePreview(op.text, op.path)}${preview ? `: ${preview}` : ""}`;
     }
-    case "update": return `Modificar el contenido de «${op.path}»${duePreview(op.text, op.path, currentFm?.(op.path)?.due)}`;
+    case "update": {
+      const current = currentFm?.(op.path);
+      return `Modificar el contenido de «${op.path}»${duePreview(op.text, op.path, current?.due)}${propsPreview(op.text, op.path, current)}`;
+    }
     case "move": return `Mover «${op.from}» → «${op.to}»`;
     case "trash": return `Mover a la papelera «${op.path}»`;
     case "setProp": {

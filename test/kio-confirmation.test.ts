@@ -307,6 +307,49 @@ test("borrador: varias decisiones generales crean un solo registro con todas, ta
   }
 });
 
+test("borrador: al acumular texto y propiedades, la vista previa sigue enseñando las propiedades", async () => {
+  const t = await toolSetup();
+  try {
+    const a = (await t.j.createNote({ title: "Con propiedad", body: "Uno.\n" })).path;
+    const b = (await t.j.createNote({ title: "Solo texto", body: "Uno.\n" })).path;
+    await t.call("set_props", { path: a, props: { cliente: "Ana" } });
+    await t.call("append_to_note", { path: a, text: "Dos." });
+    await t.call("append_to_note", { path: b, text: "Dos." });
+    const p = (await t.j.proposals.list("pending"))[0];
+    assert.deepEqual(describeOps(p.ops, (path) => t.j.index.getNote(path)?.fm), [
+      `Modificar el contenido de «${a}» (cliente: — → «Ana»)`,
+      `Modificar el contenido de «${b}»`,
+    ]);
+  } finally { t.done(); }
+});
+
+test("borrador: hábito, avance y vista de base también se calculan sobre lo ya preparado", async () => {
+  const t = await toolSetup();
+  try {
+    const habits = await t.j.createDatabase({ name: "Hábitos", template: "hábitos" });
+    const habit = await t.j.createRow(habits.path, { title: "Meditar" });
+    // Un día ya marcado a mano, sin comillas, se conserva junto a los nuevos.
+    const cur = await t.j.vault.read(habit.path);
+    await t.j.saveNote(habit.path, cur.text.replace("---\n", "---\nHechos: [2026-12-19]\n"), cur.hash);
+    const bible = await t.j.createDatabase({ name: "Biblia", template: "biblia" });
+    const book = t.j.queryDatabase(bible.path).rows.find((r) => r.title === "Juan")!.path;
+    const db = await t.j.createDatabase({ name: "Compras", template: "vacía" });
+    for (const date of ["2026-12-20", "2026-12-21"]) assert.equal((await t.call("log_habit", { habit: "Meditar", date })).json?.staged, true);
+    for (const value of [5, 3]) assert.equal((await t.call("log_progress", { item: "Juan", value })).json?.staged, true);
+    for (const change of [
+      { properties: { Precio: "number" } },
+      { view: { name: "Tabla", columns: ["title", "Precio"] } },
+      { view: { name: "Tabla", sort: [{ prop: "Precio", dir: "desc" }] } },
+    ]) assert.equal((await t.call("edit_database", { database: db.path, ...change })).json?.staged, true);
+    const p = (await t.j.proposals.list("pending"))[0];
+    await t.j.applyProposal(p.id, { sessionId: t.s.id });
+    assert.deepEqual(t.j.index.getNote(habit.path)!.fm.Hechos, ["2026-12-19", "2026-12-20", "2026-12-21"]);
+    assert.equal(t.j.index.getNote(book)!.fm["Leídos"], 5);
+    const view = t.j.queryDatabase(db.path).database.views.find((v) => v.name === "Tabla")!;
+    assert.deepEqual([view.columns, view.sort], [["title", "Precio"], [{ prop: "Precio", dir: "desc" }]]);
+  } finally { t.done(); }
+});
+
 test("borrador: si la nota cambia por fuera entre dos cambios del mismo borrador, no se aplica nada", async () => {
   const t = await toolSetup();
   try {
