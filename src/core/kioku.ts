@@ -18,6 +18,8 @@ import { Calendar } from "./calendar-store.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, renameFrontmatterKey, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter, type RenameOpts } from "./markdown.ts";
 import { ProposalStore, type Op, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { hashText, sanitizeFileName, Vault, VaultError } from "./vault.ts";
+import { DECISIONS_NOTE, DECISIONS_NOTE_TEXT, DECISIONS_SECTION } from "./decisions.ts";
+import { MEETING_BODY, MEETINGS_FOLDER, meetingFrontmatter, type MeetingInput } from "./meetings.ts";
 import { BIBLE_BOOKS } from "./bible.ts";
 
 export const FOLDERS: Record<NoteType, string> = {
@@ -319,6 +321,11 @@ export class Kioku {
     title: string; type?: NoteType; folder?: string; body?: string; fm?: Record<string, unknown>; parked?: string | null;
   }): Promise<NoteRow> {
     return this.writeNew(() => this.buildNote(opts));
+  }
+
+  /** Reunión: nota en `Meetings/` con fecha, hora y participantes, y una plantilla de orden del día, notas y acuerdos. */
+  async createMeeting(input: MeetingInput): Promise<NoteRow> {
+    return this.createNote({ title: input.title, type: "note", folder: MEETINGS_FOLDER, fm: meetingFrontmatter(input), body: MEETING_BODY });
   }
 
   /** Elige el nombre y escribe en el mismo turno: dos altas a la vez con el mismo título no acaban en el mismo fichero. */
@@ -1148,18 +1155,39 @@ export class Kioku {
     return { before: cur.hash, next: (fmText === null ? "" : `---\n${fmText}\n---\n`) + appendToSection(body, section, item) };
   }
 
-  private async writeEntry(projectPath: string, kind: "decision" | "checkpoint", text: string): Promise<void> {
+  private async writeEntry(projectPath: string, kind: "decision" | "checkpoint", text: string, meta: { sessionId?: string } = {}): Promise<void> {
     await this.vault.exclusive(async () => {
       const { before, next } = await this.withEntry(projectPath, kind, text);
       await this.vault.write(projectPath, next, before);
       await this.reindexPath(projectPath);
     });
-    await this.log.record(kind, projectPath, { text, project: projectPath });
+    await this.log.record(kind, projectPath, { text, project: projectPath, ...meta });
     this.changed("note", projectPath);
   }
 
-  async addDecision(projectPath: string, text: string): Promise<void> {
-    await this.writeEntry(projectPath, "decision", text);
+  /** Decisión de un proyecto. `sessionId`: la conversación con Kio de la que sale, para poder volver a ella. */
+  async addDecision(projectPath: string, text: string, meta: { sessionId?: string } = {}): Promise<void> {
+    await this.writeEntry(projectPath, "decision", text, meta);
+  }
+
+  /** Texto de `Kio/Decisiones.md` con una decisión general más (sin escribir); `before` es null si la nota aún no existe. */
+  async withGeneralDecision(text: string): Promise<{ before: string | null; next: string }> {
+    const d = this.now();
+    const cur = this.vault.exists(DECISIONS_NOTE) ? await this.vault.read(DECISIONS_NOTE) : null;
+    const { fmText, body } = splitFrontmatter(cur?.text ?? DECISIONS_NOTE_TEXT);
+    const next = (fmText === null ? "" : `---\n${fmText}\n---\n`) + appendToSection(body, DECISIONS_SECTION, `${localDate(d)} ${localTime(d)} — ${text}`);
+    return { before: cur?.hash ?? null, next };
+  }
+
+  /** Decisión que no es de ningún proyecto: va al registro general `Kio/Decisiones.md` (lo crea si hace falta). */
+  async addGeneralDecision(text: string, meta: { sessionId?: string } = {}): Promise<void> {
+    await this.vault.exclusive(async () => {
+      const { before, next } = await this.withGeneralDecision(text);
+      await this.vault.write(DECISIONS_NOTE, next, before);
+      await this.reindexPath(DECISIONS_NOTE);
+    });
+    await this.log.record("decision", DECISIONS_NOTE, { text, ...meta });
+    this.changed("note", DECISIONS_NOTE);
   }
 
   async addCheckpoint(projectPath: string, text: string): Promise<void> {

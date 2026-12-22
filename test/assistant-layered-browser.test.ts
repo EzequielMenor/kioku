@@ -58,10 +58,10 @@ test("conversación en capas: cabecera y subpantallas de Kio en móvil", { skip:
     await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
     await page.send("Page.navigate", { url: `${srv.url}/?k=${loadOrCreateMobileKey(v.root)}#/asistente` });
     await until(() => page!.ev<boolean>(`!!document.querySelector('.assistant-page')`), "asistente");
-    await until(() => page!.ev<boolean>(`localStorage.getItem("role") === "mobile" && document.querySelectorAll(".section-tabs a").length === 3`), "sesión móvil");
+    await until(() => page!.ev<boolean>(`localStorage.getItem("role") === "mobile" && document.querySelectorAll(".section-tabs a").length === 4`), "sesión móvil");
     assert.equal(await page.ev<string>(`document.querySelector('.assistant-page h1')?.textContent`), "Kio");
     assert.equal(await page.ev<boolean>(`[...document.querySelectorAll('.kio-head button')].some((b) => b.textContent === 'Nueva conversación')`), true);
-    assert.equal(await page.ev<string>(`[...document.querySelectorAll('.section-tabs a')].map((a) => a.textContent).join('|')`), "Conversación|Propuestas|Actividad");
+    assert.equal(await page.ev<string>(`[...document.querySelectorAll('.section-tabs a')].map((a) => a.textContent).join('|')`), "Conversación|Decisiones|Propuestas|Actividad");
     assert.equal(await page.ev<boolean>(`document.documentElement.scrollWidth <= innerWidth`), true);
   } finally {
     await page?.close(); await srv.close(); j.close(); v.cleanup(); rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

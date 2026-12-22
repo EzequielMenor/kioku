@@ -34,6 +34,8 @@ import { HabitsToday } from "./db-trackers.tsx";
 import { navPrevious, navSaveScroll, navSavedScroll } from "./nav-history.ts";
 import { UNTITLED, extractFolders, isKioJournal, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows, splitKioJournal } from "./notes-model.ts";
 import { TrashView } from "./trash-view.tsx";
+import { MeetingsView } from "./meetings.tsx";
+import { DecisionsView } from "./decisions.tsx";
 import { trashNote } from "./trash.ts";
 import { priorityLabel } from "./priority.ts";
 import { OpView } from "./proposal-ops.tsx";
@@ -94,7 +96,7 @@ const SECONDARY: { route: string; label: string; key: string }[] = [
   { route: "/papelera", label: "Papelera", key: "" },
 ];
 /** Sección del menú que se ilumina para cada ruta. */
-const SECTION_OF: Record<string, string> = { bandeja: "/notas", nota: "/notas", grafo: "/notas", papelera: "/notas", proyecto: "/proyectos", propuestas: "/asistente", conexiones: "/ajustes" };
+const SECTION_OF: Record<string, string> = { bandeja: "/notas", reuniones: "/notas", nota: "/notas", grafo: "/notas", papelera: "/notas", proyecto: "/proyectos", propuestas: "/asistente", conexiones: "/ajustes" };
 
 /** Entradas de navegación que ve quien usa la interfaz (`MOBILE_HIDDEN` lista las que el móvil no tiene). */
 const visibleNav = () => NAV.filter((n) => !(isMobile() && MOBILE_HIDDEN.has(n.route)));
@@ -327,6 +329,7 @@ function App() {
   const arg = rest.join("/");
   switch (head) {
     case "bandeja": view = <InboxView rev={rev} say={say} guard={guard} />; break;
+    case "reuniones": view = <MeetingsView rev={rev} go={setRoute} guard={guard} />; break;
     case "papelera": view = <TrashView rev={rev} guard={guard} say={say} />; break;
     case "proyectos": view = <ProjectsView rev={rev} go={setRoute} />; break;
     case "proyecto": view = <ProjectView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} focus={focus} onContext={openContext} openItem={openItem} item={item} />; break;
@@ -335,7 +338,7 @@ function App() {
     case "notas": view = <NotesView rev={rev} go={setRoute} guard={guard} say={say} onNew={(folder) => void newNote(folder)} onJournal={() => void openJournal()} />; break;
     case "bases": view = arg ? <DatabaseView key={arg} path={arg} rev={rev} go={setRoute} guard={guard} say={say} /> : <DatabasesList rev={rev} go={setRoute} guard={guard} />; break;
     case "grafo": view = <GraphView key={arg} rev={rev} go={setRoute} focus={arg || undefined} />; break;
-    case "asistente": view = arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} />; break;
+    case "asistente": view = arg === "decisiones" ? <DecisionsView rev={rev} go={setRoute} /> : arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} />; break;
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
     case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route}><ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView></SettingsView>; break;
     case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} />; break;
@@ -347,10 +350,10 @@ function App() {
   }
   const activeRoute = head ? SECTION_OF[head] ?? `/${head}` : "/hoy";
   const inbox = counts?.inbox.count ?? 0;
-  const subRoute = head === "nota" ? null : head === "asistente" && arg ? (arg === "rutinas" ? "/asistente/rutinas" : "/asistente/actividad") : `/${head ?? "hoy"}`;
+  const subRoute = head === "nota" ? null : head === "asistente" && arg ? (arg === "rutinas" ? "/asistente/rutinas" : arg === "decisiones" ? "/asistente/decisiones" : "/asistente/actividad") : `/${head ?? "hoy"}`;
   const tabs = subRoute && ({
-    "/notas": [["/notas", "Notas"], ["/bandeja", inbox ? `Sin organizar · ${inbox}` : "Sin organizar"], ["/grafo", "Grafo"], ...(mobile ? [] : [["/papelera", "Papelera"] as [string, string]])],
-    "/asistente": [["/asistente", "Conversación"], ["/propuestas", counts?.proposals ? `Propuestas · ${counts.proposals}` : "Propuestas"], ["/asistente/actividad", "Actividad"], ...(mobile ? [] : [["/asistente/rutinas", "Rutinas"] as [string, string]])],
+    "/notas": [["/notas", "Notas"], ["/reuniones", "Reuniones"], ["/bandeja", inbox ? `Sin organizar · ${inbox}` : "Sin organizar"], ["/grafo", "Grafo"], ...(mobile ? [] : [["/papelera", "Papelera"] as [string, string]])],
+    "/asistente": [["/asistente", "Conversación"], ["/asistente/decisiones", "Decisiones"], ["/propuestas", counts?.proposals ? `Propuestas · ${counts.proposals}` : "Propuestas"], ["/asistente/actividad", "Actividad"], ...(mobile ? [] : [["/asistente/rutinas", "Rutinas"] as [string, string]])],
   } as Record<string, [string, string][]>)[activeRoute];
   const sectionClass = tabs && activeRoute === "/notas" ? "notes-section" : activeRoute === "/tareas" ? "tasks-section" : undefined;
 

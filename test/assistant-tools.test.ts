@@ -475,3 +475,36 @@ test("create_database: el esquema distingue el título de cada fila de las colum
     j.close();
   } finally { cleanup(); }
 });
+
+test("add_decision sin proyecto: va al registro general, se deshace entero y se lista con su conversación", async () => {
+  const { j, call, s, proj, cleanup } = await setup();
+  const { DECISIONS_NOTE, listDecisions, parseDecisionLine } = await import("../src/core/decisions.ts");
+  try {
+    const first = await call("add_decision", { text: "Las reuniones viven en Meetings/" });
+    assert.ok(!first.isError, first.text);
+    assert.equal(first.json.path, DECISIONS_NOTE);
+    await new UndoStore(j).undo(first.undoId!);
+    assert.equal(j.vault.exists(DECISIONS_NOTE), false, "deshacer quita el registro recién creado");
+
+    assert.ok(!(await call("add_decision", { text: "Las reuniones viven en Meetings/" })).isError);
+    assert.ok(!(await call("add_decision", { project: "", text: "Kio responde en español" })).isError);
+    assert.ok(!(await call("add_decision", { project: proj.path, text: "Usar SQLite" })).isError);
+    await j.addDecision(proj.path, "Decidido a mano"); // desde la ficha del proyecto, sin conversación
+    assert.ok((await call("add_decision", { text: "  " })).isError);
+
+    const general = (await j.readNote(DECISIONS_NOTE)).text;
+    assert.match(general, /## Decisiones\n- \d{4}-\d{2}-\d{2} \d{2}:\d{2} — Las reuniones viven en Meetings\/\n- .* — Kio responde en español\n/);
+
+    const list = listDecisions(j.index);
+    assert.deepEqual(list.map((d) => [d.text, d.project, d.sessionId]), [
+      ["Decidido a mano", "Kioku", null],
+      ["Usar SQLite", "Kioku", s.id],
+      ["Kio responde en español", null, s.id],
+      ["Las reuniones viven en Meetings/", null, s.id],
+    ]);
+    assert.ok(list.every((d) => d.date && d.time), "fecha y hora en todas");
+    assert.deepEqual(listDecisions(j.index, (p) => p === DECISIONS_NOTE).map((d) => d.text), ["Decidido a mano", "Usar SQLite"]);
+    assert.deepEqual(parseDecisionLine("Sin fecha"), { date: null, time: null, text: "Sin fecha" });
+    j.close();
+  } finally { cleanup(); }
+});

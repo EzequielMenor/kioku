@@ -55,7 +55,7 @@ test("navegador · /notas separa notas de conocimiento, filtra por carpeta y agr
     const chips = await t.p.ev<string[]>(`[...document.querySelectorAll(".rows li")].filter((li) => li.querySelector("a")?.textContent === "Recurso Enlazado").map((li) => li.textContent ?? "")`);
     assert.match(chips[0] ?? "", /Recursos/);
     assert.ok(await t.p.ev<boolean>(`[...document.querySelectorAll(".page-head button")].some((b) => b.textContent === "Diario de hoy")`), "el diario vive en Notas");
-    assert.ok(await t.p.ev<boolean>(`[...document.querySelectorAll(".section-tabs a")].map((a) => a.textContent).join("|").match(/^Notas\|Sin organizar( · \d+)?\|Grafo$/) !== null`), "Notas · Sin organizar · Grafo");
+    assert.ok(await t.p.ev<boolean>(`[...document.querySelectorAll(".section-tabs a")].map((a) => a.textContent).join("|").match(/^Notas\|Reuniones\|Sin organizar( · \d+)?\|Grafo$/) !== null`), "Notas · Reuniones · Sin organizar · Grafo");
     const bounds = (selector: string) => t.p.ev<number[]>(`(() => {
       const { left, width } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
       return [left, width];
@@ -296,5 +296,50 @@ test("navegador · la nota ofrece acciones de Kio y notas relacionadas sin enlaz
     await t.p.ev(`document.querySelector(".note-actions button[aria-expanded=false]").click()`);
     await t.p.ev(`document.querySelector(".kio-note-actions button").click()`);
     await until(() => t.p.ev<boolean>(`location.hash === "#/asistente"`), "abre la conversación con Kio");
+  } finally { await t.done(); }
+});
+
+test("navegador · Reuniones: crear una con fecha, hora y participantes y filtrar por participante", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openDesktop("/reuniones");
+  try {
+    await t.j.createMeeting({ title: "Retro", date: "2026-01-10", time: "11:00", participants: ["Ana", "Luis"] });
+    await t.j.createMeeting({ title: "Planificación", date: "2026-01-12", time: "09:00", participants: ["Luis"] });
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".meeting-row").length === 2`), "reuniones listadas");
+    assert.equal(await t.p.ev<string>(`document.querySelector('.section-tabs a[aria-current="page"]')?.textContent`), "Reuniones");
+    await t.p.ev(`[...document.querySelectorAll(".meeting-filter .chip")].find((b) => b.textContent.startsWith("@Ana")).click()`);
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".meeting-row").length === 1`), "filtro por participante");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".meeting-row .meeting-title")?.textContent`), "Retro");
+
+    await t.p.ev(`[...document.querySelectorAll(".page-head button")].find((b) => b.textContent === "Nueva reunión").click()`);
+    await until(() => t.p.ev<boolean>(`!!document.querySelector(".meeting-form")`), "formulario");
+    const set = (sel: string, v: string) => t.p.ev(`(() => { const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await set('.meeting-form input[maxlength="120"]', "Demo cliente");
+    await set('.meeting-form input[type="date"]', "2026-02-03");
+    await set('.meeting-form input[type="time"]', "16:15");
+    await set(".people-input input", "Marta, ");
+    await until(() => t.p.ev<boolean>(`[...document.querySelectorAll(".people-input .chip")].some((c) => c.textContent.startsWith("@Marta"))`), "participante añadido");
+    await set(".people-input input", "@Pepe");
+    await t.p.ev(`document.querySelector(".meeting-form button[type=submit]").click()`);
+    await until(() => t.p.ev<boolean>(`location.hash.startsWith("#/nota/Meetings/")`), "abre la reunión creada");
+    const m = t.j.index.listNotes({ prefix: "Meetings/" }).find((n) => n.title === "Demo cliente")!;
+    const fm = t.j.index.getNote(m.path)!.fm;
+    assert.deepEqual([fm.date, fm.time, fm.participants], ["2026-02-03", "16:15", ["Marta", "Pepe"]]);
+  } finally { await t.done(); }
+});
+
+test("navegador · Kio → Decisiones: lista las de proyectos y las generales, filtra y vuelve a la conversación", { skip: browserSkip, timeout: 60_000 }, async () => {
+  const t = await openDesktop("/asistente/decisiones");
+  try {
+    const proj = await t.j.createProject("Alfa");
+    await t.j.addDecision(proj.path, "Lanzar en enero");
+    await t.j.addGeneralDecision("Revisar gastos cada viernes", { sessionId: "sesion-inexistente" });
+    await t.p.ev(`location.reload()`);
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".decision").length === 2`), "decisiones listadas");
+    assert.equal(await t.p.ev<string>(`document.querySelector('.section-tabs a[aria-current="page"]')?.textContent`), "Decisiones");
+    assert.deepEqual(await t.p.ev<string[]>(`[...document.querySelectorAll(".decision-text")].map((p) => p.textContent)`), ["Revisar gastos cada viernes", "Lanzar en enero"]);
+    assert.equal(await t.p.ev<string>(`document.querySelector(".decisions-page h2.sec")?.textContent`), "Hoy");
+    await t.p.ev(`[...document.querySelectorAll(".decision-filter .chip")].find((b) => b.textContent === "Alfa").click()`);
+    await until(() => t.p.ev<boolean>(`document.querySelectorAll(".decision").length === 1`), "filtro por proyecto");
+    assert.equal(await t.p.ev<string>(`document.querySelector(".decision-meta a")?.getAttribute("href")`), "#/proyecto/Proyectos/Alfa.md");
   } finally { await t.done(); }
 });

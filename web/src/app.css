@@ -971,3 +971,40 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .kio-changes[open] > summary { color: var(--fg2); }
 @media (pointer: coarse) { .kio-changes > summary { min-height: 44px; display: list-item; padding: 12px 0; } }
 .kio-changes .undo-job { margin-top: 8px; }
+
+/* ── Reuniones ── */
+.meeting-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.meeting-form .wide { grid-column: 1 / -1; }
+.meeting-form .field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--fg2); }
+.meeting-form .field input { width: 100%; }
+.meeting-form .row { margin-top: 0; }
+.people-input { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid var(--line2); border-radius: 6px; background: var(--bg); min-height: 36px; }
+.people-input:focus-within { border-color: var(--accent); }
+.people-input input { flex: 1 1 160px; min-width: 120px; border: 0; background: none; padding: 3px 0; box-shadow: none; outline: none; }
+.chip.person { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.chip.person.on { background: var(--accent); color: var(--accent-fg); }
+.chip-x { border: 0; background: none; color: inherit; padding: 0 0 0 4px; font-size: 13px; line-height: 1; cursor: pointer; min-height: 0; }
+.meeting-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.meetings { list-style: none; margin: 0; padding: 0; }
+.meeting-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 4px; border-bottom: 1px solid var(--line); }
+.meeting-when { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meeting-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meeting-title:hover { color: var(--accent); }
+.meeting-people { display: inline-flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+@media (max-width: 720px) {
+  .meeting-form { grid-template-columns: 1fr 1fr; }
+  .meeting-row { grid-template-columns: 1fr; gap: 4px; }
+  .meeting-people { justify-content: flex-start; }
+  .people-input input { font-size: 16px; }
+}
+
+/* ── Decisiones ── */
+.decision-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.decisions { list-style: none; margin: 0; padding: 0; }
+.decision { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.decision-time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+.decision-text { margin: 0; color: var(--fg); line-height: 1.5; overflow-wrap: anywhere; }
+.decision-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
+.decision-meta button.link { padding: 0; }
+@media (max-width: 720px) { .decision { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; } }
+.decisions-page > p.muted a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
