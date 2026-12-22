@@ -7,7 +7,7 @@ import type { SchemaOp } from "../core/database-schema.ts";
 import { DATABASE_TEMPLATES, FOLDERS, type DatabaseTemplate, type Kioku } from "../core/kioku.ts";
 import type { NoteType, TaskStatus } from "../core/index.ts";
 import { appendToSection, normKey, parseNote, setFrontmatter, splitFrontmatter } from "../core/markdown.ts";
-import type { Op, Proposal } from "../core/proposals.ts";
+import { mergeOps, pendingTexts, type Op, type Proposal } from "../core/proposals.ts";
 import { VaultError, sanitizeFileName } from "../core/vault.ts";
 import { AssistantError, MAX_BATCH, checkAssistantPath, filterProps, hideExcluded, isExcludedPath } from "./policy.ts";
 import { proposalOrigin, type AssistantRole, type AssistantSession } from "./session.ts";
@@ -50,6 +50,8 @@ export interface ToolCtx {
   links?: string[];
   /** Prepara un borrador sin escribir nada (solo disponible cuando la consulta exige confirmación). */
   stage?: (summary: string, ops: Op[], rationale?: string) => Promise<unknown>;
+  /** Ejecuta `fn` viendo las notas como quedarían con el borrador pendiente (sin borrador, tal como están). */
+  onDraft: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 interface Def {
@@ -289,7 +291,10 @@ function writeDef(spec: Omit<ToolSpec, "level">, plan: (c: ToolCtx, a: Record<st
   return {
     spec: { ...spec, level: "auto" },
     async run(c, a) {
-      const p = await plan(c, a);
+      const callKey = `${spec.name}:${JSON.stringify(a)}`;
+      const drafted = c.s.stagedCalls;
+      if (c.s.writeMode === "confirm" && drafted && drafted.proposalId === c.s.stagedProposalId && drafted.results.has(callKey)) return drafted.results.get(callKey);
+      const p = await c.onDraft(() => plan(c, a));
       const all = [...p.touches, ...(p.creates ?? [])];
       c.path = all[0];
       // Desde el móvil, nada de lo que el asistente cree o toque puede caer donde el móvil no ve (ni siquiera como propuesta).
@@ -301,9 +306,15 @@ function writeDef(spec: Omit<ToolSpec, "level">, plan: (c: ToolCtx, a: Record<st
       const secondWrite = c.s.writeMode === "direct" && !c.s.capture && (c.s.directWrites ?? 0) >= 1;
       if (c.s.writeMode === "confirm" || secondWrite) {
         if (secondWrite) c.s.writeMode = "confirm";
-        const ops = await p.ops();
+        const ops = await c.onDraft(() => p.ops());
         if (!ops.length) return { unchanged: true, message: "No hace falta ningún cambio: ya estaba así." };
-        return await c.stage!(p.summary, ops, reason ?? undefined);
+        const staged = await c.stage!(p.summary, ops, reason ?? undefined);
+        const id = c.s.stagedProposalId;
+        if (id) {
+          if (c.s.stagedCalls?.proposalId !== id) c.s.stagedCalls = { proposalId: id, results: new Map() };
+          c.s.stagedCalls.results.set(callKey, staged);
+        }
+        return staged;
       }
       if (reason) {
         const prop = await c.j.createProposal({ source: "assistant", title: p.summary, rationale: reason, ops: await p.ops(), ...proposalOrigin(c.s) });
@@ -1402,6 +1413,7 @@ export class AssistantTools {
     const ctx: ToolCtx = {
       j: this.j, undo: this.undo, ledger: this.ledger, s, exclude: s.role === "mobile" ? exclude! : this.exclude,
       stage: (summary, ops, rationale) => this.stageChange(s, summary, ops, rationale),
+      onDraft: (fn) => this.onDraft(s, fn),
     };
     // El paso se anuncia al empezar y se cierra al acabar, también si falla: es lo que se ve en el chat mientras trabaja.
     // `quiet`: lecturas que hace el propio motor para prepararse (memoria, qué bases hay), no pasos que decida Kio.
@@ -1429,13 +1441,19 @@ export class AssistantTools {
     }
   }
 
+  private async onDraft<T>(s: AssistantSession, fn: () => Promise<T>): Promise<T> {
+    const p = s.stagedProposalId ? await this.j.proposals.get(s.stagedProposalId) : null;
+    if (p?.status !== "pending") return fn();
+    return this.j.vault.withPending(await pendingTexts(p.ops, async (rel) => (await this.j.vault.read(rel)).text), fn);
+  }
+
   /** Acumula operaciones en un único borrador pendiente de la conversación, sin escribir nada todavía. */
   private async stageChange(s: AssistantSession, summary: string, ops: Op[], rationale?: string): Promise<unknown> {
     if (!s.conversation) throw new AssistantError("invalid", "No puedo preparar un borrador sin una conversación activa");
     const conv = s.conversation;
     let omitted = false;
     if (s.planDeadlines) {
-      const checked = await this.withoutInventedDues(s.planDeadlines, ops);
+      const checked = await this.onDraft(s, () => this.withoutInventedDues(s.planDeadlines!, ops));
       ({ ops, omitted } = checked);
       if (!ops.length) return { unchanged: true, message: "No se ha preparado ningún cambio: el usuario no dio esa fecha límite. Propón las etapas como orientativas, sin vencimiento." };
     }
@@ -1458,14 +1476,13 @@ export class AssistantTools {
       s.stagedSummaries = summaries;
       p = created;
     } else {
-      const seen = new Set(p.ops.map((o) => JSON.stringify(o)));
-      const fresh = ops.filter((o) => { const k = JSON.stringify(o); if (seen.has(k)) return false; seen.add(k); return true; });
-      if (fresh.length) {
+      const merged = mergeOps(p.ops, ops);
+      if (JSON.stringify(merged) !== JSON.stringify(p.ops)) {
         const nextSummaries = p.summaries?.length ? [...p.summaries] : [p.title];
         if (!nextSummaries.includes(summary)) nextSummaries.push(summary);
         const title = nextSummaries.length === 1 ? nextSummaries[0] : `${nextSummaries[0]} (+${nextSummaries.length - 1})`;
         const rationaleText = [...new Set([...(rationale ? [rationale] : []), ...nextSummaries])].join(" · ");
-        await this.j.updateProposal(p.id, { ops: [...p.ops, ...fresh], title, rationale: rationaleText, summaries: nextSummaries });
+        await this.j.updateProposal(p.id, { ops: merged, title, rationale: rationaleText, summaries: nextSummaries });
         s.stagedSummaries = nextSummaries;
       }
     }

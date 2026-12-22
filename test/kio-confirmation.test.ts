@@ -271,6 +271,42 @@ test("borrador: edit_database se prepara y al confirmar cambia esquema y vista; 
   } finally { t.done(); }
 });
 
+test("borrador: varios cambios sobre la misma nota se acumulan, repetir una llamada no duplica y Deshacer lo quita todo", async () => {
+  const t = await toolSetup();
+  try {
+    const proj = await t.j.createProject("Alfa");
+    const original = (await t.j.vault.read(proj.path)).text;
+    for (const text of ["Primera", "Segunda", "Segunda"]) assert.equal((await t.call("add_decision", { project: proj.path, text })).json.staged, true);
+    assert.equal((await t.call("add_checkpoint", { project: proj.path, text: "Avance" })).json.staged, true);
+    assert.equal((await t.call("set_props", { path: proj.path, props: { cliente: "Ana" } })).json.staged, true);
+    assert.equal((await t.call("append_to_note", { path: proj.path, text: "Al final" })).json.staged, true);
+    assert.equal((await t.j.vault.read(proj.path)).text, original, "nada se escribe antes de confirmar");
+    const p = (await t.j.proposals.list("pending"))[0];
+    assert.equal(p.ops.length, 1, "una sola operación por nota");
+    await t.j.applyProposal(p.id, { sessionId: t.s.id });
+    const text = (await t.j.vault.read(proj.path)).text;
+    for (const part of [/Primera/g, /Segunda/g, /Avance/g, /cliente: Ana/g, /Al final/g]) assert.equal(text.match(part)?.length, 1, String(part));
+    await t.undo.undoSession(t.s.id);
+    assert.equal((await t.j.vault.read(proj.path)).text, original);
+  } finally { t.done(); }
+});
+
+test("borrador: si la nota cambia por fuera entre dos cambios del mismo borrador, no se aplica nada", async () => {
+  const t = await toolSetup();
+  try {
+    const proj = await t.j.createProject("Alfa");
+    await t.call("add_decision", { project: proj.path, text: "Primera" });
+    const cur = await t.j.vault.read(proj.path);
+    await t.j.vault.write(proj.path, cur.text + "cambio externo\n", cur.hash);
+    await t.call("add_decision", { project: proj.path, text: "Segunda" });
+    const p = (await t.j.proposals.list("pending"))[0];
+    await assert.rejects(() => t.j.applyProposal(p.id, { sessionId: t.s.id }), /cambió/u);
+    const after = (await t.j.vault.read(proj.path)).text;
+    assert.match(after, /cambio externo/u);
+    assert.doesNotMatch(after, /Primera|Segunda/u);
+  } finally { t.done(); }
+});
+
 /* ───────── servidor: aceptación JARV-79 + JARV-80 ───────── */
 
 type Tool = (name: string, args?: unknown) => Promise<any>;

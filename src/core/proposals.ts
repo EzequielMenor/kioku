@@ -2,6 +2,7 @@
 // Cada operación lleva el hash "before": si el archivo cambió, la propuesta se aborta entera.
 import type { Vault } from "./vault.ts";
 import { ulid } from "./ids.ts";
+import { setFrontmatter } from "./markdown.ts";
 
 export type Op =
   | { op: "create"; path: string; text: string }
@@ -33,6 +34,40 @@ export interface Proposal {
 }
 
 export type ProposalDraft = Omit<Proposal, "id" | "createdAt" | "status">;
+
+/** Cómo quedarían las notas con estas operaciones. Las movidas o borradas quedan fuera: sobre ellas no se acumula. */
+export async function pendingTexts(ops: Op[], read: (path: string) => Promise<string>): Promise<Map<string, string>> {
+  const texts = new Map<string, string>();
+  for (const op of ops) {
+    if (op.op === "create" || op.op === "update") texts.set(op.path, op.text);
+    else if (op.op === "setProp") {
+      const base = texts.get(op.path) ?? await read(op.path).catch(() => null); // si ya no está, lo dirá la comprobación al aplicar
+      if (base !== null) texts.set(op.path, setFrontmatter(base, op.props));
+    }
+    else texts.delete(op.op === "move" ? op.from : op.path);
+  }
+  return texts;
+}
+
+/**
+ * Añade operaciones a un borrador. Un `update` calculado sobre lo pendiente ya incluye lo anterior de esa nota: lo sustituye
+ * y conserva el primer hash, para que un cambio hecho por fuera siga abortando el lote.
+ */
+export function mergeOps(current: Op[], added: Op[]): Op[] {
+  let out = [...current];
+  for (const op of added) {
+    if (op.op !== "update") {
+      if (!out.some((o) => JSON.stringify(o) === JSON.stringify(op))) out.push(op);
+      continue;
+    }
+    const same = out.filter((o) => (o.op === "move" ? o.from === op.path || o.to === op.path : o.path === op.path));
+    const first = same[0];
+    if (!first || first.op === "move" || same.some((o) => o.op === "move" || o.op === "trash")) { out.push(op); continue; }
+    const merged: Op = first.op === "create" ? { ...first, text: op.text } : { op: "update", path: op.path, before: (first as { before: string }).before, text: op.text };
+    out = out.flatMap((o) => (o === first ? [merged] : same.includes(o) ? [] : [o]));
+  }
+  return out;
+}
 
 export class ProposalStore {
   private vault: Vault;

@@ -52,6 +52,8 @@ export interface AssistantSession {
   /** Borrador pendiente de confirmación que acumula las escrituras de esta consulta. */
   stagedProposalId?: string;
   stagedSummaries?: string[];
+  /** Llamadas que ya están en ese borrador: si el modelo repite una, no se acumula dos veces. */
+  stagedCalls?: { proposalId: string; results: Map<string, unknown> };
   /** Escrituras directas ya aplicadas en este turno: la segunda en adelante se prepara como borrador. */
   directWrites?: number;
   /** Captura rápida: se mantiene directa como hasta ahora, aunque el modelo prepare varias cosas. */

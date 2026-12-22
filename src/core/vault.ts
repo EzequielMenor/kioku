@@ -74,6 +74,16 @@ export class Vault {
     return result;
   }
 
+  private readonly pending = new AsyncLocalStorage<ReadonlyMap<string, string>>();
+
+  /**
+   * Dentro de `fn`, `read` devuelve estos textos como si ya estuvieran guardados: así cada cambio de un borrador se calcula
+   * sobre los anteriores. No escribe nada; el hash sigue siendo el del disco, que es lo que se comprueba al aplicar.
+   */
+  withPending<T>(texts: ReadonlyMap<string, string>, fn: () => Promise<T>): Promise<T> {
+    return this.pending.run(texts, fn);
+  }
+
   /** Rutas que no existían y se han ocupado en el turno actual (aunque la operación haya fallado a medias). */
   createdThisTurn(): string[] {
     return [...(this.turn.getStore()?.created ?? [])];
@@ -137,6 +147,15 @@ export class Vault {
   }
 
   async read(rel: string): Promise<ReadResult> {
+    const pending = this.pending.getStore()?.get(rel);
+    if (pending !== undefined) {
+      const disk = this.exists(rel) ? await this.readDisk(rel) : null;
+      return { text: pending, hash: disk?.hash ?? hashText(pending), mtimeMs: disk?.mtimeMs ?? 0 };
+    }
+    return this.readDisk(rel);
+  }
+
+  private async readDisk(rel: string): Promise<ReadResult> {
     try {
       const full = this.abs(rel);
       const [text, st] = await Promise.all([fs.readFile(full, "utf8"), fs.stat(full)]);
