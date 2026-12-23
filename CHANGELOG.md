@@ -22,6 +22,7 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 - **Kio recuerda cómo quieres que te responda:** si dices «a partir de ahora, dame primero la respuesta corta», lo aplica también en los chats nuevos. Puedes corregirlo o pedirle que lo olvide. «Hazlo más corto» solo cambia esa respuesta. Es privado: solo llega a tus otros dispositivos si pides compartirlo.
 - **Guardar es mucho más rápido en bóvedas grandes:** Kioku actualiza solo lo que cambia, sin repasar toda la bóveda. Con 10 000 notas de prueba, guardar una pasó de unos 70 ms a unos 9.
 - **Cambios hechos fuera de Kioku:** renombrar una carpeta o cambiar solo mayúsculas desde Obsidian o el Finder ya se refleja bien. Si una nota no se puede leer, queda avisado en el registro.
+- **Hoy abre al momento en bóvedas grandes:** con 10 000 notas de prueba, prepararlo pasó de casi 600 ms a unos 20. El calendario lee solo los días que pides. Los resultados y su orden no cambian.
 
 ## [0.12.1] — 2026-12-22
 

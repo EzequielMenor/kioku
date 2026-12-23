@@ -4,8 +4,9 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { hashText, VaultError, type Vault } from "./vault.ts";
 import { normKey, parseNote, plainMarkdown, type Frontmatter } from "./markdown.ts";
+import { parseBlock } from "./calendar.ts";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 export type NoteType = "note" | "task" | "project" | "journal" | "resource" | "capture" | "database" | "block" | "area";
 const NOTE_TYPES = new Set<string>(["note", "task", "project", "journal", "resource", "capture", "database", "block", "area"]);
@@ -78,7 +79,8 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS notes(
   rid INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, uid TEXT, type TEXT NOT NULL, title TEXT NOT NULL,
   mtime REAL NOT NULL, size INTEGER NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL,
-  fm_json TEXT NOT NULL, fm_error INTEGER NOT NULL DEFAULT 0, tags_json TEXT NOT NULL DEFAULT '[]'
+  fm_json TEXT NOT NULL, fm_error INTEGER NOT NULL DEFAULT 0, tags_json TEXT NOT NULL DEFAULT '[]',
+  title_key TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS notes_type ON notes(type);
 CREATE INDEX IF NOT EXISTS notes_uid ON notes(uid);
@@ -98,12 +100,16 @@ CREATE TABLE IF NOT EXISTS tasks(
   path TEXT PRIMARY KEY, status TEXT NOT NULL, project_key TEXT, project_path TEXT,
   due TEXT, priority INTEGER, done_at TEXT, focus TEXT
 );
+CREATE TABLE IF NOT EXISTS blocks(
+  path TEXT PRIMARY KEY, start_at TEXT, end_at TEXT, valid INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, path TEXT, data TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS tasks_project_key ON tasks(project_key);
 CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS events_path ON events(path);
+CREATE INDEX IF NOT EXISTS blocks_range ON blocks(start_at, end_at);
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
   title, body, tags, tokenize = 'unicode61 remove_diacritics 2'
 );
@@ -112,6 +118,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
 export interface SyncResult { added: number; updated: number; removed: number }
 
 const v = <T>(x: T | undefined): T | null => (x === undefined ? null : x);
+
+/** Inicio y fin de un bloque si su frontmatter es válido; si no, `null` (va a la lista de inválidos del calendario). */
+function blockRange(fm: Record<string, unknown>): { start: string; end: string } | null {
+  try {
+    const b = parseBlock(fm);
+    return { start: b.start, end: b.end };
+  } catch {
+    return null;
+  }
+}
 
 /** A qué nota apunta `links.dst_key` / `tasks.project_key`. */
 const LINK_TARGET = "(SELECT path FROM names WHERE names.key = links.dst_key ORDER BY rank, length(path), path LIMIT 1)";
@@ -168,7 +184,6 @@ export function relationTarget(x: unknown): string | null {
 
 export class Index {
   readonly db: DatabaseSync;
-  private titleCache: { path: string; title: string; key: string; type: NoteType }[] | null = null;
   /** Nombres que han cambiado de dueño y notas reescritas: solo sus enlaces y tareas se vuelven a resolver. */
   private dirtyKeys = new Set<string>();
   private dirtySrc = new Set<string>();
@@ -187,9 +202,39 @@ export class Index {
       this.db.exec("PRAGMA journal_mode = DELETE; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = OFF;");
     }
     const row = this.safeGet("SELECT value FROM meta WHERE key='schema_version'");
-    if (row && Number(row.value) !== SCHEMA_VERSION) this.reset();
+    const version = row ? Number(row.value) : null;
+    if (version !== null && version !== SCHEMA_VERSION && version !== 2) this.reset();
     this.db.exec(DDL);
-    this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
+    if (version === 2) this.migrateFromV2();
+    else this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
+  }
+
+  /** De la versión 2 a la 3: añade el título normalizado y el índice de bloques sin reconstruir la base. */
+  private migrateFromV2(): void {
+    const cols = this.db.prepare("PRAGMA table_info(notes)").all() as { name: string }[];
+    this.db.exec("BEGIN");
+    try {
+      if (!cols.some((c) => c.name === "title_key")) this.db.exec("ALTER TABLE notes ADD COLUMN title_key TEXT NOT NULL DEFAULT ''");
+      const rows = this.db.prepare("SELECT path,type,title,fm_json,fm_error FROM notes").all() as { path: string; type: string; title: string; fm_json: string; fm_error: number }[];
+      const setTitleKey = this.db.prepare("UPDATE notes SET title_key=? WHERE path=?");
+      this.db.exec("DELETE FROM blocks"); // puede traer filas viejas si se volvió a una versión que no conoce esta tabla
+      const insBlock = this.db.prepare("INSERT INTO blocks(path,start_at,end_at,valid) VALUES(?,?,?,?)");
+      for (const r of rows) {
+        setTitleKey.run(normKey(r.title), r.path);
+        if (r.type !== "block") continue;
+        let range: { start: string; end: string } | null = null;
+        if (!r.fm_error) {
+          try { range = blockRange(JSON.parse(r.fm_json) as Record<string, unknown>); } catch { range = null; }
+        }
+        if (range) insBlock.run(r.path, range.start, range.end, 1);
+        else insBlock.run(r.path, null, null, 0);
+      }
+      this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   private safeGet(sql: string): Record<string, unknown> | undefined {
@@ -206,11 +251,10 @@ export class Index {
 
   /** Borra todo el contenido derivado. */
   reset(): void {
-    for (const t of ["notes_fts", "notes", "links", "names", "tags", "tasks", "events", "meta"]) {
+    for (const t of ["notes_fts", "notes", "links", "names", "tags", "tasks", "blocks", "events", "meta"]) {
       this.db.exec(`DROP TABLE IF EXISTS ${t}`);
     }
     this.db.exec(DDL);
-    this.titleCache = null;
     this.dirtyKeys.clear();
     this.dirtySrc.clear();
   }
@@ -241,17 +285,24 @@ export class Index {
 
     const row = this.db
       .prepare(
-        `INSERT INTO notes(path,uid,type,title,mtime,size,hash,body,fm_json,fm_error,tags_json)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO notes(path,uid,type,title,mtime,size,hash,body,fm_json,fm_error,tags_json,title_key)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(path) DO UPDATE SET uid=excluded.uid,type=excluded.type,title=excluded.title,mtime=excluded.mtime,
            size=excluded.size,hash=excluded.hash,body=excluded.body,fm_json=excluded.fm_json,fm_error=excluded.fm_error,
-           tags_json=excluded.tags_json
+           tags_json=excluded.tags_json,title_key=excluded.title_key
          RETURNING rid`,
       )
       .get(
         rel, uid, type, parsed.title, stat.mtimeMs, stat.size, hash, parsed.body,
-        JSON.stringify(fm), parsed.frontmatterError ? 1 : 0, JSON.stringify(parsed.tags),
+        JSON.stringify(fm), parsed.frontmatterError ? 1 : 0, JSON.stringify(parsed.tags), normKey(parsed.title),
       ) as { rid: number };
+
+    this.db.prepare("DELETE FROM blocks WHERE path=?").run(rel);
+    if (type === "block") {
+      const range = parsed.frontmatterError ? null : blockRange(fm);
+      if (range) this.db.prepare("INSERT INTO blocks(path,start_at,end_at,valid) VALUES(?,?,?,1)").run(rel, range.start, range.end);
+      else this.db.prepare("INSERT INTO blocks(path,start_at,end_at,valid) VALUES(?,NULL,NULL,0)").run(rel);
+    }
 
     this.db.prepare("DELETE FROM notes_fts WHERE rowid=?").run(row.rid);
     this.db
@@ -294,7 +345,6 @@ export class Index {
           v(asString(fm.parked)),
         );
     }
-    this.titleCache = null;
     return {
       path: rel, uid, type, title: parsed.title, mtime: stat.mtimeMs, size: stat.size, hash,
       body: parsed.body, fm, fmError: parsed.frontmatterError, tags: parsed.tags,
@@ -313,10 +363,9 @@ export class Index {
     this.dirtySrc.delete(rel);
     const r = this.db.prepare("SELECT rid FROM notes WHERE path=?").get(rel) as { rid: number } | undefined;
     if (r) this.db.prepare("DELETE FROM notes_fts WHERE rowid=?").run(r.rid);
-    for (const t of ["notes", "tasks", "tags", "names"]) this.db.prepare(`DELETE FROM ${t} WHERE path=?`).run(rel);
+    for (const t of ["notes", "tasks", "tags", "names", "blocks"]) this.db.prepare(`DELETE FROM ${t} WHERE path=?`).run(rel);
     this.db.prepare("DELETE FROM links WHERE src=?").run(rel);
     this.db.prepare("UPDATE links SET dst_path=NULL WHERE dst_path=?").run(rel);
-    this.titleCache = null;
   }
 
   /** Resuelve todos los enlaces y relaciones contra la tabla de nombres. Idempotente. */
@@ -472,6 +521,46 @@ export class Index {
     return typeof row?.path === "string" ? row.path : null;
   }
 
+  /** Bloques válidos que se solapan con el rango (inicio exclusivo) y todos los inválidos, en orden de ruta. */
+  blockRange(fromStart: string, toNext: string): { path: string; valid: boolean }[] {
+    const rows = this.db
+      .prepare("SELECT path, valid FROM blocks WHERE valid=0 OR (valid=1 AND start_at < ? AND end_at > ?) ORDER BY path")
+      .all(toNext, fromStart) as { path: string; valid: number }[];
+    return rows.map((r) => ({ path: r.path, valid: !!r.valid }));
+  }
+
+  /**
+   * Última actividad de las notas indicadas (o de todas) en una sola pasada: su mtime, el mayor de sus tareas y el de
+   * los últimos 500 eventos cuyo `data.project` es la ruta. Mismo resultado que el cálculo nota a nota anterior.
+   */
+  lastActivity(paths?: readonly string[]): Map<string, string> {
+    const filter = paths ? " WHERE path IN (SELECT value FROM json_each(?))" : "";
+    const baseArgs = paths ? [JSON.stringify(paths)] : [];
+    const base = this.db.prepare(`SELECT path,mtime FROM notes${filter}`).all(...baseArgs) as { path: string; mtime: number }[];
+    const out = new Map<string, string>();
+    for (const r of base) out.set(r.path, new Date(r.mtime).toISOString());
+    if (!out.size) return out;
+    const taskFilter = paths ? " AND t.project_path IN (SELECT value FROM json_each(?))" : "";
+    const taskRows = this.db
+      .prepare(`SELECT t.project_path AS path, max(n.mtime) AS mtime FROM tasks t JOIN notes n ON n.path=t.path
+        WHERE t.project_path IS NOT NULL${taskFilter} GROUP BY t.project_path`)
+      .all(...baseArgs) as { path: string; mtime: number }[];
+    for (const r of taskRows) {
+      if (!out.has(r.path)) continue;
+      const iso = new Date(r.mtime).toISOString();
+      if (iso > out.get(r.path)!) out.set(r.path, iso);
+    }
+    const events = this.db.prepare("SELECT ts,data FROM events ORDER BY ts DESC, id DESC LIMIT 500").all() as { ts: string; data: string }[];
+    const byProject = new Map<string, string>();
+    for (const e of events) {
+      const project = (JSON.parse(e.data) as { project?: unknown }).project;
+      if (typeof project !== "string" || !out.has(project)) continue;
+      if (!byProject.has(project) || e.ts > byProject.get(project)!) byProject.set(project, e.ts);
+    }
+    for (const [path, ts] of byProject) if (ts > out.get(path)!) out.set(path, ts);
+    return out;
+  }
+
   /* ---------- lectura ---------- */
 
   getNote(rel: string): NoteRow | null {
@@ -619,13 +708,30 @@ export class Index {
 
   /* ---------- búsqueda ---------- */
 
-  private titles() {
-    if (!this.titleCache) {
-      this.titleCache = (this.db.prepare("SELECT path,title,type FROM notes").all() as { path: string; title: string; type: NoteType }[]).map(
-        (r) => ({ ...r, key: normKey(r.title) }),
-      );
+  /** Títulos candidatos según el prefil del índice; el orden de `rid` es el de la tabla (el mismo que tenía `titles()`). */
+  private titleCandidates(qk: string, mode: "contains" | "fuzzy", paths?: ReadonlySet<string>): { path: string; title: string; type: NoteType; key: string }[] {
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    if (mode === "contains") {
+      if (qk) { where.push("instr(title_key, ?) > 0"); args.push(qk); }
+    } else if (qk) {
+      // Cualquier acierto de fuzzyScore contiene qk entero o, si es una subsecuencia, al menos su primera y última letra.
+      const chars = [...qk];
+      where.push("(instr(title_key, ?) > 0 OR (instr(title_key, ?) > 0 AND instr(title_key, ?) > 0))");
+      args.push(qk, chars[0]!, chars[chars.length - 1]!);
     }
-    return this.titleCache;
+    if (paths) { where.push("path IN (SELECT value FROM json_each(?))"); args.push(JSON.stringify([...paths])); }
+    const sql = `SELECT path,title,type,title_key AS key FROM notes ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY rid`;
+    return this.db.prepare(sql).all(...args) as { path: string; title: string; type: NoteType; key: string }[];
+  }
+
+  /** Cuerpos recortados de las coincidencias de título, en una sola consulta. */
+  private titleHeads(paths: readonly string[]): Map<string, string> {
+    if (!paths.length) return new Map();
+    const rows = this.db
+      .prepare("SELECT path, substr(body,1,1000) AS head FROM notes WHERE path IN (SELECT value FROM json_each(?))")
+      .all(JSON.stringify(paths)) as { path: string; head: string }[];
+    return new Map(rows.map((r) => [r.path, r.head]));
   }
 
   private ftsQuery(match: string, limit: number, cols?: string[], paths?: string): SearchHit[] {
@@ -656,14 +762,16 @@ export class Index {
     const out = new Map<string, SearchHit>();
     const pathFilter = paths && JSON.stringify([...paths]);
 
-    for (const t of this.titles()) {
-      if (paths && !paths.has(t.path)) continue;
+    const titleHits: { t: { path: string; title: string; type: NoteType; key: string }; s: number }[] = [];
+    for (const t of this.titleCandidates(qk, meaningful.length ? "fuzzy" : "contains", paths)) {
       // Sin palabras útiles («C++», «de la») solo cuenta el título que lo contiene tal cual.
       const s = meaningful.length ? fuzzyScore(qk, t.key) : t.key.includes(qk) ? 1 : 0;
-      if (s > 0) {
-        const body = plainMarkdown((this.db.prepare("SELECT substr(body,1,1000) b FROM notes WHERE path=?").get(t.path) as { b: string }).b);
-        out.set(t.path, { path: t.path, title: t.title, type: t.type, snippet: body.length > 140 ? body.slice(0, 139).trimEnd() + "…" : body, kind: "title", score: 1000 + s });
-      }
+      if (s > 0) titleHits.push({ t, s });
+    }
+    const heads = this.titleHeads(titleHits.map((h) => h.t.path));
+    for (const { t, s } of titleHits) {
+      const body = plainMarkdown(heads.get(t.path) ?? "");
+      out.set(t.path, { path: t.path, title: t.title, type: t.type, snippet: body.length > 140 ? body.slice(0, 139).trimEnd() + "…" : body, kind: "title", score: 1000 + s });
     }
     if (!meaningful.length) return [...out.values()].sort((a, b) => b.score - a.score).slice(0, limit);
     const match = meaningful.map((t) => `"${t}"*`).join(" ");
@@ -756,7 +864,7 @@ export class Index {
   /** Sugerencias de [[enlace]] por título/alias/nombre. */
   suggestLinks(query: string, limit = 8): { path: string; title: string; type: NoteType }[] {
     const qk = normKey(query);
-    return this.titles()
+    return this.titleCandidates(qk, "fuzzy")
       .map((t) => ({ t, s: qk ? fuzzyScore(qk, t.key) : 1 }))
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s || a.t.title.localeCompare(b.t.title))

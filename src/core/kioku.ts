@@ -1255,20 +1255,14 @@ export class Kioku {
   }
 
   projectLastTouch(projectPath: string): string | null {
-    const p = this.index.getNote(projectPath);
-    if (!p) return null;
-    let last = new Date(p.mtime).toISOString();
-    for (const t of this.index.tasks({ projectPath })) {
-      const iso = new Date(t.mtime).toISOString();
-      if (iso > last) last = iso;
-    }
-    for (const e of this.index.events({ limit: 500 })) {
-      if (e.data.project === projectPath && e.ts > last) last = e.ts;
-    }
-    return last;
+    return this.index.lastActivity([projectPath]).get(projectPath) ?? null;
   }
 
   resume(projectPath: string): ResumeCard | null {
+    return this.resumeWith(projectPath, this.projectLastTouch(projectPath));
+  }
+
+  private resumeWith(projectPath: string, lastActivity: string | null): ResumeCard | null {
     const p = this.index.getNote(projectPath);
     if (!p) return null;
     const bitacora = sectionItems(p.body, "Bitácora");
@@ -1291,7 +1285,6 @@ export class Kioku {
     this.index.backlinks(projectPath).forEach((b) => add(b.path));
     this.index.outgoing(projectPath).forEach((o) => o.path && add(o.path));
     const touched = [...related.values()].sort((a, b) => b.mtime - a.mtime).slice(0, 5).map(({ path, title }) => ({ path, title }));
-    const lastActivity = this.projectLastTouch(projectPath);
     const idleDays = lastActivity ? Math.max(0, diffDays(localDate(new Date(lastActivity)), this.today_())) : null;
     return {
       project: { path: p.path, title: p.title, status: String(p.fm.status ?? "active") },
@@ -1393,14 +1386,14 @@ export class Kioku {
     });
     const cutoff = addDays(date, -2);
     const hot = new Set<string>();
-    const touch = new Map<string, string>();
+    const touch = this.index.lastActivity(projects.map((p) => p.path));
     for (const p of projects) {
-      const t = this.projectLastTouch(p.path);
-      if (t) touch.set(p.path, t);
+      const t = touch.get(p.path) ?? null;
       if (t && localDate(new Date(t)) >= cutoff) hot.add(p.path);
     }
     const dayFocus = await this.dayFocusPaths(date);
-    const open = this.index.tasks({ status: ["todo", "doing"] }).filter((t) => !this.isParked(t));
+    const parked = (t: TaskRow) => !!focus.active && !!t.focus && t.focus === focus.id;
+    const open = this.index.tasks({ status: ["todo", "doing"] }).filter((t) => !parked(t));
     const ranked = open
       .filter((t) => (t.due !== null && t.due <= date) || dayFocus.has(t.path))
       .map((t) => scoreTask(t, { today: date, hotProjects: hot, dayFocus }))
@@ -1408,7 +1401,7 @@ export class Kioku {
     const resume = projects
       .sort((a, b) => (touch.get(b.path) ?? "").localeCompare(touch.get(a.path) ?? ""))
       .slice(0, 3)
-      .map((p) => this.resume(p.path)!)
+      .map((p) => this.resumeWith(p.path, touch.get(p.path) ?? null)!)
       .filter(Boolean);
     const inbox = this.inbox();
     return {

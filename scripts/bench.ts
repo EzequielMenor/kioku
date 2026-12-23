@@ -160,11 +160,13 @@ async function main(): Promise<void> {
   }
   const found = record("búsqueda /api/search", search);
   threshold("búsqueda (p95)", found.p95, 50);
-  for (const [name, route] of [["/api/today", "/api/today"], ["/api/graph", "/api/graph"]] as const) {
-    const times: number[] = [];
-    for (let i = 0; i < 10; i++) times.push(await timed(() => call("GET", route)));
-    record(name, times);
-  }
+  const todayTimes: number[] = [];
+  for (let i = 0; i < 10; i++) todayTimes.push(await timed(() => call("GET", "/api/today")));
+  const today = record("/api/today", todayTimes);
+  threshold("/api/today (p95)", today.p95, 100);
+  const graphTimes: number[] = [];
+  for (let i = 0; i < 10; i++) graphTimes.push(await timed(() => call("GET", "/api/graph")));
+  record("/api/graph", graphTimes);
 
   const saves: number[] = [];
   for (let i = 0; i < 10; i++) {

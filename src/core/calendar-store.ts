@@ -49,12 +49,13 @@ export class Calendar {
     parseLocal(from + "T00:00"); parseLocal(to + "T00:00");
     if (to < from || diffDays(from, to) > 366) throw new VaultError("invalid", "Rango inválido (máximo 367 días)");
     const items: CalendarItem[] = [], invalid: { path: string }[] = [];
-    for (const note of this.host.index.noteRows()) {
-      if (note.type !== "block") continue;
+    const fromStart = from + "T00:00", toNext = addDays(to, 1) + "T00:00";
+    for (const row of this.host.index.blockRange(fromStart, toNext)) {
+      if (!row.valid) { invalid.push({ path: row.path }); continue; }
       try {
-        const b = this.item(note.path);
-        if (b.start < addDays(to, 1) + "T00:00" && b.end > from + "T00:00") items.push(b);
-      } catch { invalid.push({ path: note.path }); }
+        const b = this.item(row.path);
+        if (b.start < toNext && b.end > fromStart) items.push(b);
+      } catch { invalid.push({ path: row.path }); }
     }
     const tasks = this.host.index.tasks({ status: ["todo", "doing"] }).map((t) => {
       const note = this.host.index.getNote(t.path);
