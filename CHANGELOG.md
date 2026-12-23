@@ -19,6 +19,7 @@ Escritorio `0.14.0` (previsto).
 - **Buscar en la web del móvil:** las notas privadas ya no ocupan sitio en los resultados, y las sugerencias no muestran sus carpetas ni etiquetas.
 - **Convertir capturas en la web:** en la Bandeja o en la propia captura, también desde el móvil, elige «Convertir», ajusta el título y decide si será tarea o nota. Puedes deshacerlo; si ya cambiaste la nota creada, Kioku te avisa y no la borra. Necesita conexión.
 - **Deshacer lo que aplica Kio:** el mensaje ya no nombra un botón que en el iPhone y el iPad no existe.
+- **Grafo más fluido:** con miles de notas, colocarlas ya no bloquea la ventana al abrir, mover o arrastrar. El cálculo se detiene cuando el grafo se estabiliza o la pestaña queda oculta. Con «reducir movimiento» aparece ya colocado, sin animación.
 - **La web abre aún antes:** la primera descarga baja de unos 346 KB de código a unos 244. Marcar tareas y editar sin conexión en el móvil funciona igual.
 - **Kio con muchos recuerdos:** con miles guardados, podía tardar segundos en empezar a responder si tu mensaje usaba palabras muy comunes. Ahora los prepara en unas centésimas de segundo y elige los mismos.
 

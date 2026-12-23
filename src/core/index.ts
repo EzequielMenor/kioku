@@ -204,6 +204,13 @@ export function relationTarget(x: unknown): string | null {
 
 export class Index {
   readonly db: DatabaseSync;
+  /** Sube con cada cambio del índice (notas, enlaces, nombres, tareas): invalida cachés derivadas como la del grafo. */
+  rev = 0;
+  /** Como `rev`, pero también cambia si otro proceso (la línea de comandos) escribe en el mismo índice. */
+  revision(): string {
+    const { data_version } = this.db.prepare("PRAGMA data_version").get() as { data_version: number };
+    return `${this.rev}.${data_version}`;
+  }
   /** Nombres que han cambiado de dueño y notas reescritas: solo sus enlaces y tareas se vuelven a resolver. */
   private dirtyKeys = new Set<string>();
   private dirtySrc = new Set<string>();
@@ -283,6 +290,7 @@ export class Index {
     this.db.exec(DDL);
     this.dirtyKeys.clear();
     this.dirtySrc.clear();
+    this.rev++;
   }
 
   tx<T>(fn: () => T): T {
@@ -291,6 +299,7 @@ export class Index {
       const r = fn();
       this.resolveDirty();
       this.db.exec("COMMIT");
+      this.rev++;
       return r;
     } catch (e) {
       this.db.exec("ROLLBACK");
@@ -301,6 +310,7 @@ export class Index {
   /* ---------- escritura ---------- */
 
   upsertNote(rel: string, text: string, stat: { mtimeMs: number; size: number }): NoteRow {
+    this.rev++;
     const parsed = parseNote(text, rel);
     const fm = parsed.frontmatter;
     const rawType = typeof fm.type === "string" ? fm.type.toLowerCase() : "note";
@@ -385,6 +395,7 @@ export class Index {
   }
 
   removeNote(rel: string): void {
+    this.rev++;
     for (const k of this.identity(rel).keys) this.dirtyKeys.add(k);
     this.dirtySrc.delete(rel);
     const r = this.db.prepare("SELECT rid FROM notes WHERE path=?").get(rel) as { rid: number } | undefined;
@@ -396,6 +407,7 @@ export class Index {
 
   /** Resuelve todos los enlaces y relaciones contra la tabla de nombres. Idempotente. */
   resolveAll(): void {
+    this.rev++;
     this.db.exec(`
       UPDATE links SET dst_path = ${LINK_TARGET} WHERE dst_key <> '';
       UPDATE links SET dst_path = src WHERE dst_key = '';

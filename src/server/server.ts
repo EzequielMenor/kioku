@@ -14,7 +14,7 @@ import path from "node:path";
 import { FOLDERS, Kioku, type TaskInput } from "../core/kioku.ts";
 import { isLocalUrl } from "../core/llm.ts";
 import { VaultError } from "../core/vault.ts";
-import { KNOWLEDGE_TYPES, type NoteType, type TaskStatus } from "../core/index.ts";
+import { KNOWLEDGE_TYPES, type Index, type NoteType, type TaskStatus } from "../core/index.ts";
 import { planNoteRename, RenamePlanError } from "../core/markdown.ts";
 import type { CalendarInput } from "../core/calendar-store.ts";
 import type { AssistantEngine, EngineInfo } from "../assistant/engine.ts";
@@ -547,6 +547,9 @@ export async function startServer(
   // Cada cliente SSE lleva su rol: el móvil solo recibe eventos de notas visibles.
   const sseClients = new Map<http.ServerResponse, Role>();
   const sseCredentials = new Map<http.ServerResponse, string>();
+  // Caché de /api/graph: se vacía al cambiar el índice y la clave lleva el ámbito de privacidad (nunca se mezclan sesiones).
+  const graphCache = new Map<string, ReturnType<Index["graph"]>>();
+  let graphRevision = "";
   j.bus.on("change", (ev) => {
     const data = `data: ${JSON.stringify(ev)}\n\n`;
     // Las relaciones de una actividad pueden cambiar con el flujo abierto: la visibilidad se calcula con cada evento.
@@ -870,22 +873,40 @@ export async function startServer(
         }
         case "/api/graph": {
           const focus = q.get("focus");
-          const baseRows = q.get("baseRows") === "1" ? new Set<string>() : dedicatedBaseRowPaths(j.index.noteRows(), skip);
+          const focusPath = focus ? userPath(focus) : undefined;
+          const depth = Math.min(3, Number(q.get("depth") ?? 1));
+          const max = Number(q.get("max") ?? 400);
           const rawTypes = q.get("types")?.trim();
           const types = rawTypes === "all"
             ? undefined
             : rawTypes
               ? (rawTypes.split(",").map((x) => x.trim()).filter(Boolean) as NoteType[])
               : KNOWLEDGE_TYPES;
-          return send(res, 200, j.index.graph({
-            focus: focus ? userPath(focus) : undefined,
-            depth: Math.min(3, Number(q.get("depth") ?? 1)),
-            max: Number(q.get("max") ?? 400),
+          const includeIsolated = q.get("isolated") === "1";
+          const baseRowsOnly = q.get("baseRows") === "1";
+          // Distinta sesión/rol y distintas exclusiones → claves distintas. La revisión del índice invalida todo al cambiar.
+          const scope = role === "mobile" ? `mobile:${exclusionScope(mobileExclude)}:${JSON.stringify(mobileExclude)}` : "open";
+          const cacheKey = JSON.stringify([scope, baseRowsOnly, focusPath ?? null, depth, max, types ?? null, includeIsolated]);
+          const revision = j.index.revision();
+          if (revision !== graphRevision) { graphCache.clear(); graphRevision = revision; }
+          const cached = graphCache.get(cacheKey);
+          if (cached) return send(res, 200, cached);
+          const baseRows = baseRowsOnly ? new Set<string>() : dedicatedBaseRowPaths(j.index.noteRows(), skip);
+          const result = j.index.graph({
+            focus: focusPath,
+            depth,
+            max,
             types,
-            includeIsolated: q.get("isolated") === "1",
+            includeIsolated,
             // El diario de Kio es su registro, no conocimiento del usuario: fuera del grafo (JARV-6; el resto de la limpieza, JARV-7).
             skip: (x: string) => baseRows.has(x) || x.normalize("NFC").toLowerCase().startsWith(`${JOURNAL_FOLDER.toLowerCase()}/`) || (skip?.(x) ?? false),
-          }));
+          });
+          if (graphCache.size >= 32) {
+            const oldest = graphCache.keys().next().value;
+            if (oldest !== undefined) graphCache.delete(oldest);
+          }
+          graphCache.set(cacheKey, result);
+          return send(res, 200, result);
         }
         case "/api/resolve": return send(res, 200, { path: j.index.resolve(q.get("q") ?? "") });
         case "/api/suggest-links": return send(res, 200, j.index.suggestLinks(q.get("q") ?? "", 8));

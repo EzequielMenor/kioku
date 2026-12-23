@@ -1,6 +1,8 @@
 // Vista de grafo: layout de fuerzas propio sobre <canvas> (sin dependencias). Pensado para cientos de nodos.
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { pinchZoom } from "./graph-math.ts";
+import { placeLabels } from "./graph-labels.ts";
+import { settleSim, stepSim, type SimState } from "./graph-sim.ts";
 import { useApi } from "./hooks.ts";
 import { extractFolders, noteFolder } from "./notes-model.ts";
 
@@ -13,8 +15,6 @@ const TYPE_LABEL: Record<string, string> = {
   project: "Proyectos", task: "Tareas", note: "Notas", capture: "Capturas", journal: "Diario", resource: "Recursos",
 };
 const COLLECTION_VARS = ["--g-0", "--g-1", "--g-2", "--g-3", "--g-4", "--g-5"];
-
-const cssVar = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
 function isNodeVisible(n: GNode, hiddenTypes: Set<string>, hiddenFolders: Set<string>, showIsolated: boolean, focus?: string) {
   if (hiddenTypes.has(n.type)) return false;
@@ -136,9 +136,11 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
   const wrap = useRef<HTMLDivElement>(null);
   const cv = useRef<HTMLCanvasElement>(null);
   const [hovered, setHovered] = useState<GNode | null>(null);
+  const workerRef = useRef<Worker | null>(null);
   const st = useRef({
     nodes: [] as SimNode[], edges: data.edges, adj: [] as Set<number>[], alpha: 1, k: 1, tx: 0, ty: 0, w: 0, h: 0,
     hover: -1, raf: 0, fitted: false, touched: false, hidden, hiddenFolders, folderVar, showIsolated, query,
+    still: 0, reduced: false, widths: new Map<string, number>(), gen: 0, busy: false, wake: 0,
     drag: null as null | { i: number; moved: boolean } | { pan: true; x: number; y: number; moved: boolean },
   });
   st.current.hidden = hidden;
@@ -154,6 +156,8 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
     const dpr = devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, s.w, s.h);
+    const styles = getComputedStyle(document.documentElement);
+    const cssVar = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
     const line = cssVar("--line2", "#444"), fg = cssVar("--fg", "#eee"), muted = cssVar("--muted", "#888");
     const accent = cssVar("--accent", "#7f9bd6"), surface = cssVar("--surface", "#18181b");
     const tint: Record<string, string> = {};
@@ -165,8 +169,10 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
     const fold = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     const hv = s.hover;
     const near = hv >= 0 ? s.adj[hv] : null;
-    const vis = (i: number) => visNode(s.nodes[i].n);
-    const visCount = s.nodes.filter((nd) => visNode(nd.n)).length;
+    const visible = new Uint8Array(s.nodes.length);
+    let visCount = 0;
+    for (let i = 0; i < s.nodes.length; i++) if (visNode(s.nodes[i].n)) { visible[i] = 1; visCount++; }
+    const vis = (i: number) => visible[i] === 1;
     ctx.save();
     ctx.translate(s.tx, s.ty);
     ctx.scale(s.k, s.k);
@@ -182,7 +188,8 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
       ctx.stroke();
     }
     ctx.lineWidth = 1 / s.k;
-    ctx.font = `${12 / s.k}px ${cssVar("--sans", "system-ui")}`;
+    const fontFamily = cssVar("--sans", "system-ui");
+    ctx.font = `${12 / s.k}px ${fontFamily}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const labels: { x: number; y: number; w: number; h: number; text: string; textColor: string; dim: boolean; priority: number }[] = [];
@@ -230,7 +237,13 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
         const rawTitle = nd.n.title.length > 26 ? nd.n.title.slice(0, 25) + "…" : nd.n.title;
         const label = nd.n.icon ? `${nd.n.icon} ${rawTitle}` : rawTitle;
         const ly = nd.y + nd.r + 12 / s.k;
-        const tw = ctx.measureText(label).width;
+        const widthKey = `${s.k}|${fontFamily}|${label}`;
+        let tw = s.widths.get(widthKey);
+        if (tw === undefined) {
+          tw = ctx.measureText(label).width;
+          if (s.widths.size > 20000) s.widths.clear();
+          s.widths.set(widthKey, tw);
+        }
         const padX = 4 / s.k, padY = 2.5 / s.k, lh = 13 / s.k;
         labels.push({
           x: nd.x, y: ly, w: tw + padX * 2, h: lh + padY, text: label,
@@ -240,17 +253,9 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
         });
       }
     }
-    // Etiquetas aparte: las que se salen del lienzo o pisan a otra ya dibujada se omiten.
+    // Etiquetas aparte: las que se salen del lienzo o pisan a otra ya dibujada se omiten (rejilla espacial, mismo resultado).
     const margin = 2 / s.k;
-    const x0 = -s.tx / s.k + margin, x1 = (s.w - s.tx) / s.k - margin;
-    const y0 = -s.ty / s.k + margin, y1 = (s.h - s.ty) / s.k - margin;
-    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
-    labels.sort((a, b) => b.priority - a.priority);
-    for (const item of labels) {
-      const box = { x0: item.x - item.w / 2, y0: item.y - item.h / 2, x1: item.x + item.w / 2, y1: item.y + item.h / 2 };
-      if (box.x0 < x0 || box.x1 > x1 || box.y0 < y0 || box.y1 > y1) continue;
-      if (placed.some((other) => box.x0 < other.x1 + margin && box.x1 > other.x0 - margin && box.y0 < other.y1 + margin && box.y1 > other.y0 - margin)) continue;
-      placed.push(box);
+    for (const { item, box } of placeLabels(labels, s, margin)) {
       ctx.globalAlpha = item.dim ? 0.35 : 0.88;
       ctx.fillStyle = surface;
       ctx.fillRect(box.x0, box.y0, item.w, item.h);
@@ -261,39 +266,14 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
     ctx.restore();
   };
 
-  const tick = () => {
-    const s = st.current, N = s.nodes;
-    if (s.alpha > 0.015) {
-      const a = s.alpha;
-      for (let i = 0; i < N.length; i++) {
-        for (let j = i + 1; j < N.length; j++) {
-          let dx = N[j].x - N[i].x, dy = N[j].y - N[i].y;
-          let d2 = dx * dx + dy * dy;
-          if (d2 > 360000) continue;
-          if (d2 < 1) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 1; }
-          const f = (6500 * a) / d2, d = Math.sqrt(d2);
-          const fx = (dx / d) * f, fy = (dy / d) * f;
-          N[i].vx -= fx; N[i].vy -= fy; N[j].vx += fx; N[j].vy += fy;
-        }
-      }
-      for (const [x, y] of s.edges) {
-        const A = N[x], B = N[y];
-        const dx = B.x - A.x, dy = B.y - A.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
-        const f = (d - 100) * 0.03 * a;
-        const fx = (dx / d) * f, fy = (dy / d) * f;
-        A.vx += fx; A.vy += fy; B.vx -= fx; B.vy -= fy;
-      }
-      for (const n of N) {
-        n.vx -= n.x * 0.0022 * a; n.vy -= n.y * 0.0022 * a;
-        if (n.pinned) { n.vx = 0; n.vy = 0; continue; }
-        n.vx *= 0.82; n.vy *= 0.82;
-        n.x += n.vx; n.y += n.vy;
-      }
-      s.alpha *= 0.988;
-    }
-    if (s.alpha <= 0.03 && !s.fitted && !s.touched) fit();
-    draw();
-    s.raf = s.alpha > 0.015 || s.drag ? requestAnimationFrame(tick) : 0;
+  const active = () => {
+    const s = st.current;
+    return !document.hidden && !s.reduced;
+  };
+  const requestFrame = () => {
+    const s = st.current;
+    if (!active() || s.raf) return;
+    s.raf = requestAnimationFrame(frame);
   };
   /** Encuadra todo el grafo en la vista. */
   const fit = () => {
@@ -305,11 +285,139 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
     const k = Math.min(2.2, Math.max(0.2, 0.86 * Math.min(s.w / Math.max(1, x1 - x0), s.h / Math.max(1, y1 - y0))));
     s.k = k; s.tx = s.w / 2 - ((x0 + x1) / 2) * k; s.ty = s.h / 2 - ((y0 + y1) / 2) * k;
   };
+  /** Un fotograma: dibuja lo último recibido y pide el siguiente paso (al worker o, sin él, en el hilo principal). */
+  const frame = () => {
+    const s = st.current;
+    s.raf = 0;
+    if (!active()) return;
+    const w = workerRef.current;
+    if (!w && s.alpha > 0.015) {
+      const state: SimState = { nodes: s.nodes, edges: s.edges, alpha: s.alpha, still: s.still };
+      stepSim(state);
+      s.alpha = state.alpha; s.still = state.still;
+    }
+    if (s.alpha <= 0.03 && !s.fitted && !s.touched) fit();
+    draw();
+    if (!active()) return;
+    if (!(s.alpha > 0.015 || s.drag)) return;
+    if (w && s.alpha > 0.015) {
+      if (!s.busy) { s.busy = true; w.postMessage({ type: "step", gen: s.gen }); }
+      return; // la respuesta del worker pide el siguiente fotograma
+    }
+    s.raf = requestAnimationFrame(frame);
+  };
+  /** Manda al worker el estado actual (cambios de datos, privacidad de movimiento o drag) y arranca un paso si toca. */
+  const syncWorkerState = (alpha: number, run: "step" | "settle" = "step") => {
+    const s = st.current;
+    s.gen++;
+    s.busy = false;
+    s.wake = 0;
+    s.alpha = alpha;
+    const w = workerRef.current;
+    if (!w) return;
+    w.postMessage({
+      type: "init", gen: s.gen,
+      nodes: s.nodes.map((n) => ({ x: n.x, y: n.y, vx: n.vx, vy: n.vy, pinned: n.pinned })),
+      edges: s.edges, alpha, still: s.still,
+    });
+    if (alpha > 0.015) { s.busy = true; w.postMessage({ type: run, gen: s.gen }); }
+  };
+  /** Con «reducir movimiento» no se anima el acomodo: se simula hasta estabilizar y se pinta una vez. */
+  const settle = () => {
+    const s = st.current, w = workerRef.current;
+    if (w && s.nodes.length) {
+      // En el worker: con miles de notas son varios segundos y la ventana no puede quedarse congelada.
+      syncWorkerState(s.alpha, "settle");
+      return;
+    }
+    if (s.nodes.length) {
+      const state: SimState = { nodes: s.nodes, edges: s.edges, alpha: s.alpha, still: s.still };
+      settleSim(state, 500);
+      s.alpha = state.alpha; s.still = state.still;
+    }
+    s.alpha = 0; s.still = 0;
+    if (!s.touched && !s.fitted) fit();
+    draw();
+  };
   const wake = (alpha = 0.3) => {
     const s = st.current;
     s.alpha = Math.max(s.alpha, alpha);
-    if (!s.raf) s.raf = requestAnimationFrame(tick);
+    s.still = 0;
+    if (s.reduced) { draw(); return; }
+    s.wake = Math.max(s.wake, alpha);
+    const w = workerRef.current;
+    if (w) w.postMessage({ type: "wake", gen: s.gen, alpha: s.alpha });
+    if (!active()) return;
+    if (!s.busy) requestFrame();
   };
+
+  // Worker de la simulación, pausa en segundo plano y «reducir movimiento».
+  useEffect(() => {
+    const s = st.current;
+    let worker: Worker | null = null;
+    try { worker = new Worker(new URL("./graph-worker.js", import.meta.url)); } catch { worker = null; }
+    workerRef.current = worker;
+    if (worker) {
+      worker.onmessage = (ev: MessageEvent) => {
+        const msg = ev.data as { type?: string; gen?: number; alpha?: number; still?: number; buf?: ArrayBuffer };
+        if (msg.type !== "state" || msg.gen !== s.gen || !msg.buf) return;
+        s.busy = false;
+        const data = new Float32Array(msg.buf);
+        const count = Math.min(s.nodes.length, data.length >> 2);
+        const dragging = s.drag && "i" in s.drag ? s.drag.i : -1;
+        for (let i = 0; i < count; i++) {
+          if (i === dragging) continue; // el nodo arrastrado lo manda el puntero; que el worker no lo pise con el estado anterior
+          const nd = s.nodes[i];
+          nd.x = data[i * 4]; nd.y = data[i * 4 + 1]; nd.vx = data[i * 4 + 2]; nd.vy = data[i * 4 + 3];
+        }
+        s.alpha = Math.max(msg.alpha ?? 0, s.wake);
+        s.still = msg.still ?? 0;
+        s.wake = 0;
+        if (s.reduced) { s.alpha = 0; s.still = 0; }
+        if (s.alpha <= 0.03 && !s.fitted && !s.touched) fit();
+        if (s.reduced) draw();
+        else if (active()) requestFrame();
+      };
+      worker.onerror = () => {
+        if (workerRef.current === worker) workerRef.current = null;
+        s.busy = false;
+        try { worker?.terminate(); } catch { /* ya cerrado */ }
+        if (s.reduced) settle();
+        else if (active()) requestFrame();
+      };
+    }
+    const media = matchMedia("(prefers-reduced-motion: reduce)");
+    const applyReduced = () => {
+      s.reduced = media.matches;
+      if (s.reduced) {
+        cancelAnimationFrame(s.raf); s.raf = 0;
+        s.busy = false;
+        s.gen++; // invalida respuestas en vuelo
+        if (s.alpha > 0.015) settle();
+      } else if (!document.hidden) {
+        syncWorkerState(s.alpha);
+        if (!s.busy) requestFrame();
+      }
+    };
+    s.reduced = media.matches;
+    media.addEventListener("change", applyReduced);
+    const resume = () => {
+      if (document.hidden || s.reduced) return;
+      if (!s.busy) requestFrame();
+    };
+    const onVisibility = () => {
+      if (document.hidden) { cancelAnimationFrame(s.raf); s.raf = 0; }
+      else resume();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      media.removeEventListener("change", applyReduced);
+      document.removeEventListener("visibilitychange", onVisibility);
+      cancelAnimationFrame(s.raf); s.raf = 0;
+      workerRef.current = null;
+      try { worker?.terminate(); } catch { /* ya cerrado */ }
+    };
+  }, []);
 
   // (Re)construye la simulación cuando cambian los datos.
   useEffect(() => {
@@ -328,7 +436,11 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
     for (const [a, b] of s.edges) { s.adj[a].add(b); s.adj[b].add(a); }
     s.alpha = old.size ? 0.4 : 1;
     s.fitted = false;
-    wake(s.alpha);
+    s.still = 0;
+    s.wake = 0;
+    s.widths.clear();
+    if (s.reduced) settle();
+    else { syncWorkerState(s.alpha); if (!s.busy) requestFrame(); }
     return () => { cancelAnimationFrame(s.raf); s.raf = 0; };
   }, [data]);
 
@@ -337,16 +449,17 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
   // Tamaño del canvas.
   useEffect(() => {
     const el = wrap.current!, c = cv.current!;
-    const fit = () => {
+    const resize = () => {
       const s = st.current, dpr = devicePixelRatio || 1;
       const first = s.w === 0;
       s.w = el.clientWidth; s.h = el.clientHeight;
       c.width = s.w * dpr; c.height = s.h * dpr;
       if (first) { s.tx = s.w / 2; s.ty = s.h / 2; }
+      if (s.reduced && !s.fitted && !s.touched && s.nodes.length) fit();
       draw();
     };
-    fit();
-    const ro = new ResizeObserver(fit);
+    resize();
+    const ro = new ResizeObserver(resize);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -378,8 +491,11 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
     ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     if (ptrs.current.size === 2) { s.drag = null; pinch.current = spread(); return; }
-    if (i >= 0) { s.drag = { i, moved: false }; s.nodes[i].pinned = true; }
-    else s.drag = { pan: true, x: e.clientX, y: e.clientY, moved: false };
+    if (i >= 0) {
+      s.drag = { i, moved: false };
+      s.nodes[i].pinned = true;
+      workerRef.current?.postMessage({ type: "pin", gen: s.gen, i, pinned: true });
+    } else s.drag = { pan: true, x: e.clientX, y: e.clientY, moved: false };
     wake(0.15);
   };
   const move = (e: PointerEvent) => {
@@ -394,7 +510,9 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
     if (d && "pan" in d) {
       s.tx += e.clientX - d.x; s.ty += e.clientY - d.y; d.x = e.clientX; d.y = e.clientY; d.moved = true; draw();
     } else if (d) {
-      const p = toWorld(e); const n = s.nodes[d.i]; n.x = p.x; n.y = p.y; d.moved = true; wake(0.2);
+      const p = toWorld(e); const n = s.nodes[d.i]; n.x = p.x; n.y = p.y; d.moved = true;
+      workerRef.current?.postMessage({ type: "place", gen: s.gen, i: d.i, x: p.x, y: p.y });
+      wake(0.2);
     } else {
       const i = hit(e);
       if (i !== s.hover) { s.hover = i; setHovered(i >= 0 ? s.nodes[i].n : null); cv.current!.style.cursor = i >= 0 ? "pointer" : "grab"; draw(); }
@@ -407,7 +525,9 @@ function Canvas({ data, hidden, hiddenFolders, folderVar, showIsolated, query, f
     s.drag = null;
     if (d && !("pan" in d)) {
       s.nodes[d.i].pinned = false;
+      workerRef.current?.postMessage({ type: "pin", gen: s.gen, i: d.i, pinned: false });
       if (!d.moved) open(s.nodes[d.i].n);
+      if (d.moved && s.reduced) { s.alpha = Math.max(s.alpha, 0.05); settle(); return; }
     }
     wake(0.05);
   };

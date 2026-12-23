@@ -166,7 +166,8 @@ async function main(): Promise<void> {
   threshold("/api/today (p95)", today.p95, 100);
   const graphTimes: number[] = [];
   for (let i = 0; i < 10; i++) graphTimes.push(await timed(() => call("GET", "/api/graph")));
-  record("/api/graph", graphTimes);
+  const graph = record("/api/graph", graphTimes);
+  threshold("/api/graph con 10 000 notas (p95)", graph.p95, 300);
 
   const saves: number[] = [];
   for (let i = 0; i < 10; i++) {

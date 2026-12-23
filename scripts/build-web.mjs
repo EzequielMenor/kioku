@@ -52,6 +52,18 @@ await build({
   legalComments: "none",
   logLevel: "info",
 });
+// Simulación del grafo en un Web Worker (se pide solo al abrir el grafo; no entra en la primera carga).
+await build({
+  entryPoints: { "graph-worker": path.join(root, "web/src/graph-worker.ts") },
+  outdir: out,
+  bundle: true,
+  minify: !watch,
+  sourcemap: watch ? "inline" : false,
+  target: ["chrome120"],
+  format: "iife",
+  legalComments: "none",
+  logLevel: "info",
+});
 for (const f of ["index.html", "quick.html", "kio-float.html", "manifest.webmanifest"]) copyFileSync(path.join(root, "web", f), path.join(out, f));
 cpSync(path.join(root, "web", "icons"), path.join(out, "icons"), { recursive: true });
 // Service worker: el id del build (hash de lo que cambia entre versiones) nombra su caché de shell,
