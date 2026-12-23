@@ -10,6 +10,9 @@ Escritorio `0.14.0` (previsto).
 
 - **Tareas que se repiten:** escribe «t Regar las plantas cada lunes» en la captura o pídeselo a Kio («cada mes», «cada lunes y jueves», «3 días después de hacerla»). Al marcarla como hecha en Kioku, se crea la siguiente con su fecha, también si la marcaste en el iPhone sin conexión, y nunca salen dos. Si la desmarcas o deshaces, la siguiente va a la papelera, salvo que ya la hayas cambiado. Marcarla desde Obsidian todavía no crea la siguiente.
 - **Subtareas:** las casillas de una tarea, también las anidadas, se cuentan en la lista y en la ficha («2/5»).
+- **Búsqueda con operadores:** combina lo que buscas con `tag:`, `carpeta:`, `type:`, `is:tarea`, `antes:`, `después:` y frases exactas entre comillas. El buscador te sugiere etiquetas y carpetas mientras escribes, muestra cada filtro para que puedas quitarlo y explica los operadores. También funciona sin conexión en la web del móvil.
+- **Fechas en la búsqueda:** `antes:` y `después:` usan la fecha en que creaste la nota o, si no la tiene, la de su último cambio. Aceptan un año, un mes (`2026-11`) o un día.
+- **Buscar en la web del móvil:** las notas privadas ya no ocupan sitio en los resultados, y las sugerencias no muestran sus carpetas ni etiquetas.
 
 ## [iOS 0.4.0 (3)] — 2026-12-23
 

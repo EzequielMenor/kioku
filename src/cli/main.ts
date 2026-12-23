@@ -24,6 +24,7 @@ import { hiddenCalendarPaths } from "../server/calendar.ts";
 import { installFor, parseServiceArgs, statusFor, uninstallFor } from "./service.ts";
 import { loadOrCreateKey, readKey } from "../server/key.ts";
 import { allowedHostsFrom, pairReport, publicHost } from "./pair.ts";
+import { SEARCH_DATE_RULE, SEARCH_OPERATORS_HELP } from "../core/search-query.ts";
 import { doctorReport, setupGuide } from "./setup.ts";
 import { daemonAlive, ensureDaemon, hideQuick, kiokuHome, loginUrl, openWorkspace, readRuntime, toggleQuick, webDir } from "./desktop.ts";
 import { assistantStatusLines } from "./assistant-status.ts";
@@ -43,7 +44,7 @@ Uso: kioku <comando> [args]
   add <texto>              Captura rápida sin abrir ventana:  t tarea !mañana @proyecto · d decisión · n nota
   today                    Qué hacer hoy y a qué volver
   resume [proyecto]        Dónde lo dejaste, qué se decidió, qué falta
-  search <consulta>        Buscar
+  search <consulta>        Buscar (operadores: tag:, path:/carpeta:, type:, is:tarea, antes:, después:, "frase"; --help)
   focus start <tarea|@proyecto> · focus end [-m "dónde lo dejas"] [--done]
   context <proyecto>       JSON con el contexto exacto que recibiría una IA (sin memoria oculta)
   proposals [apply|reject <id>]   Propuestas pendientes de aprobación
@@ -118,6 +119,12 @@ async function main(): Promise<void> {
   const [cmd, ...args] = process.argv.slice(2);
   const home = kiokuHome();
   if (!cmd || cmd === "help" || cmd === "-h" || cmd === "--help") return void console.log(HELP);
+  if (cmd === "search" && (args[0] === "--help" || args[0] === "-h")) {
+    console.log("Operadores de búsqueda:");
+    for (const h of SEARCH_OPERATORS_HELP) console.log(`  ${h.syntax.padEnd(30)} ${h.description}`);
+    console.log(`\n${SEARCH_DATE_RULE}`);
+    return;
+  }
 
   switch (cmd) {
     case "setup": {

@@ -4,7 +4,8 @@ import { parseBlock, taskEstimate, type CalendarState } from "../../../src/core/
 import { parseCapture } from "../../../src/core/capture.ts";
 import { availableColumns, dedicatedBaseRowPaths, matchesSource, parseDatabase, queryRows, type DbRow, type View } from "../../../src/core/database.ts";
 import { applyDatabaseMetaText, applyRowEditToText, planSchemaOp, SchemaError, type SchemaOp } from "../../../src/core/database-schema.ts";
-import { addDays, diffDays, localDate, localTime } from "../../../src/core/dates.ts";
+import { addDays, diffDays, localDate, localTime, noteDate } from "../../../src/core/dates.ts";
+import { parseSearchQuery, foldSearchText } from "../../../src/core/search-query.ts";
 import type { NoteType, SearchHit, TaskRow, TaskStatus } from "../../../src/core/index.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter } from "../../../src/core/markdown.ts";
 import type { Proposal } from "../../../src/core/proposals.ts";
@@ -830,8 +831,46 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
 
   // ── Búsqueda y Grafo ──
   if (route === "/api/search" && method === "GET") {
-    const q = normKey(params.get("q") ?? "");
+    const rawQuery = params.get("q") ?? "";
     const limit = Number(params.get("limit") ?? 20);
+    const parsed = parseSearchQuery(rawQuery);
+    if (parsed.filters.length || parsed.phrases.length) {
+      const entryDate = (e: ParsedEntry): string => noteDate(e.fm.created, e.mtime);
+      const matches = (e: ParsedEntry): boolean => {
+        if (e.type === "block") return false;
+        for (const f of parsed.filters) {
+          if (f.kind === "tag" && !e.tags.some((t) => foldSearchText(t) === f.value)) return false;
+          if (f.kind === "type" && e.type !== f.value) return false;
+          if (f.kind === "path") {
+            const path = foldSearchText(e.path);
+            const exact = f.value.endsWith(".md") ? path === f.value : path === `${f.value}.md`;
+            if (!(exact || (!f.value.endsWith(".md") && path.startsWith(`${f.value}/`)))) return false;
+          }
+          if (f.kind === "before" && !(entryDate(e) < f.value)) return false;
+          if (f.kind === "after" && !(entryDate(e) >= f.value)) return false;
+        }
+        const haystack = `${normKey(e.title)} ${normKey(e.body)} ${e.tags.map(foldSearchText).join(" ")}`;
+        for (const phrase of parsed.phrases) if (!haystack.includes(foldSearchText(phrase.value))) return false;
+        return true;
+      };
+      const selected = entries.filter(matches);
+      const terms = foldSearchText(parsed.text).split(/\s+/).filter(Boolean);
+      const hits: SearchHit[] = [];
+      for (const e of selected) {
+        const title = foldSearchText(e.title);
+        const body = foldSearchText(e.body);
+        if (terms.length && !terms.every((t) => title.includes(t) || body.includes(t) || e.tags.some((tag) => foldSearchText(tag).includes(t)))) continue;
+        const titleMatch = terms.length > 0 && terms.every((t) => title.includes(t));
+        const needle = parsed.phrases[0] ? foldSearchText(parsed.phrases[0].value) : terms[0] ?? "";
+        const line = e.body.split("\n").find((l) => foldSearchText(l).includes(needle)) ?? e.body.split("\n").find((l) => l.trim() && !l.startsWith("#")) ?? e.title;
+        const snippet = line.slice(0, 140);
+        hits.push({ path: e.path, title: e.title, type: e.type, snippet, score: titleMatch ? 10 : 5, kind: titleMatch ? "title" : "content" });
+      }
+      if (!terms.length) return hits.sort((a, b) => entries.find((e) => e.path === b.path)!.mtime - entries.find((e) => e.path === a.path)!.mtime).slice(0, limit) as T;
+      return hits.sort((a, b) => b.score - a.score).slice(0, limit) as T;
+    }
+    const q = normKey(rawQuery);
+    const limitPlain = limit;
     if (!q) return [] as unknown as T;
     const hits: SearchHit[] = [];
     for (const e of entries) {
@@ -851,7 +890,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
         kind: titleMatch ? "title" : "content",
       });
     }
-    return hits.sort((a, b) => b.score - a.score).slice(0, limit) as T;
+    return hits.sort((a, b) => b.score - a.score).slice(0, limitPlain) as T;
   }
 
   if (route === "/api/graph" && method === "GET") {

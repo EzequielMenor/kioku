@@ -58,6 +58,11 @@ function mobileLibraryNotes(index: Index, exclude: string[]) {
 
 const libraryTag = (tag: string) => tag.trim().replace(/^#+/, "").trim().normalize("NFC").toLowerCase();
 
+/** Todas las rutas visibles para el móvil (cualquier tipo), para que las notas privadas no consuman el límite de una búsqueda. */
+export function mobileVisiblePaths(index: Index, exclude: string[]): ReadonlySet<string> {
+  return new Set(index.listNotes({ limit: 1_000_000 }).map((n) => n.path).filter((p) => !isPrivate(p, exclude)));
+}
+
 export function mobileLibraryPaths(index: Index, exclude: string[], filters: { folder?: string; tag?: string } = {}): ReadonlySet<string> {
   const folder = filters.folder?.normalize("NFC");
   const tag = filters.tag === undefined ? undefined : libraryTag(filters.tag);

@@ -24,6 +24,56 @@ export function diffDays(a: string, b: string): number {
   return Math.round((Date.UTC(yb, mb - 1, db) - Date.UTC(ya, ma - 1, da)) / 86_400_000);
 }
 
+/**
+ * Fecha local (AAAA-MM-DD) de una nota: `created` si existe y, si no, la modificación local (`mtime`).
+ * Si `created` es solo una fecha (AAAA, AAAA-MM o AAAA-MM-DD) se respeta tal cual; si trae hora y zona (Z u offset)
+ * se convierte a la fecha local del proceso, respetando el cambio de hora. Pura: sin disco ni red.
+ */
+export function noteDate(created: unknown, mtime: number): string {
+  if (created instanceof Date && !Number.isNaN(created.getTime())) return localDate(created);
+  if (typeof created === "string") {
+    const s = created.trim();
+    if (s) {
+      const norm = (yText: string, mText: string | undefined, dText: string | undefined): string | null => {
+        const y = Number(yText);
+        if (y < 1000 || y > 9999) return null;
+        if (mText === undefined) return `${yText}-01-01`;
+        const mo = Number(mText);
+        if (mo < 1 || mo > 12) return null;
+        if (dText === undefined) return validDate(y, mo, 1);
+        return validDate(y, mo, Number(dText));
+      };
+      // Solo fecha (o año/mes): no se desplaza por zona horaria.
+      const onlyDate = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(s);
+      if (onlyDate) {
+        const d = norm(onlyDate[1]!, onlyDate[2], onlyDate[3]);
+        if (d) return d;
+      }
+      // Fecha con hora y zona explícita: se convierte al día local del proceso (incluye cambios de hora).
+      const withZone = /^(\d{4})-(\d{2})-(\d{2})[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2})$/i.exec(s);
+      if (withZone) {
+        const d = norm(withZone[1]!, withZone[2], withZone[3]);
+        if (d) {
+          const iso = s
+            .replace(/^(\d{4}-\d{2}-\d{2})[T ]/, "$1T")
+            .replace(/([+-]\d{2})(\d{2})$/, "$1:$2")
+            .replace(/z$/i, "Z");
+          const ms = Date.parse(iso);
+          if (Number.isFinite(ms)) return localDate(new Date(ms));
+        }
+      }
+      // Fecha con hora sin zona (o texto con fecha inicial): se usa su parte de fecha tal cual, si es válida.
+      const prefix = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(s);
+      if (prefix) {
+        const d = norm(prefix[1]!, prefix[2], prefix[3]);
+        if (d) return d;
+      }
+    }
+  }
+  const ms = typeof mtime === "number" ? mtime : Number(mtime);
+  return Number.isFinite(ms) ? localDate(new Date(ms)) : "";
+}
+
 /** Sin acentos y en el orden de `Date.getDay()`. */
 export const WEEKDAY_NAMES = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
 

@@ -46,7 +46,7 @@ import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, 
 import type { Proposal } from "../core/proposals.ts";
 import type { AgentStateOptions } from "../assistant/agent-state.ts";
 import { seedBuiltinSkills } from "../assistant/skills.ts";
-import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryFilters, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
+import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryFilters, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, mobileVisiblePaths, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
 import { dedicatedBaseRowPaths } from "../core/database.ts";
 
 export const DEFAULT_PORT = 47800;
@@ -805,9 +805,15 @@ export async function startServer(
         case "/api/search/filtered": {
           const filtered = p === "/api/search/filtered";
           if (filtered && !mobileLibrary) throw new HttpError(404, "No existe");
-          const paths = mobileLibrary ? mobileLibraryPaths(j.index, mobileExclude, filtered ? noteFilters(q) : undefined) : undefined;
+          const paths = mobileLibrary
+            ? mobileLibraryPaths(j.index, mobileExclude, filtered ? noteFilters(q) : undefined)
+            : role === "mobile" ? mobileVisiblePaths(j.index, mobileExclude) : undefined;
           const limit = filtered ? filteredLimit(q, 100) : Number(q.get("limit") ?? 20);
           return send(res, 200, j.index.search(q.get("q") ?? "", limit, paths));
+        }
+        case "/api/search/facets": {
+          // Autocompletado de carpetas y etiquetas: el móvil recibe solo la biblioteca visible, sin nombres ni recuentos privados.
+          return send(res, 200, role === "mobile" ? mobileLibraryFilters(j.index, mobileExclude) : j.index.facets());
         }
         case "/api/ai": {
           const cfg = await j.aiConfig();

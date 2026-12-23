@@ -6,7 +6,6 @@ import { UNAUTHORIZED_EVENT, api, lsGet, lsSet, setDemoTransport } from "./api.t
 import { MANAGE_KIO_EVENT } from "./kio-events.ts";
 import { Companion, KioFace, furOf } from "./companion.tsx";
 import { useLocalKioAppearance } from "./kio-appearance-settings.tsx";
-import { UpdateBanner } from "./update-panel.tsx";
 import { MOD } from "./keys.ts";
 import { enrollmentToken } from "./device-access-model.ts";
 import { disableDemoMode, enableDemoMode, isDemoMode, isStaticDemoHost } from "./demo/mode.ts";
@@ -35,7 +34,8 @@ import { RowMenu } from "./row-menu.tsx";
 import { LineIcon, type IconName } from "./icons.tsx";
 import { draftAbout } from "./kio-draft.ts";
 import { SectionTabs } from "./section-tabs.tsx";
-import { lazyNamed } from "./lazy.tsx";
+import { afterLoad, lazyNamed } from "./lazy.tsx";
+import { parseSearchQuery, removeSearchChip, searchTokenAt, foldSearchText, SEARCH_DATE_RULE, SEARCH_OPERATORS_HELP, type SearchChip } from "../../src/core/search-query.ts";
 import type { SettingsViewProps } from "./settings-view.tsx";
 import type {
   CalendarEntry, CalendarResponse, FocusState, NoteListItem, Proposal, ResumeCard, SearchHit, TaskRow, TaskStatus, TodayView,
@@ -60,6 +60,7 @@ const AssistantActivity = lazyNamed<{ rev: number; say: Say }>(() => import("./a
 const AssistantMemory = lazyNamed<{ rev: number; say: Say }>(() => import("./assistant.tsx"), "AssistantMemory");
 const AssistantRoutines = lazyNamed<{ rev: number; say: Say; go: Go }>(() => import("./assistant-routines.tsx"), "AssistantRoutines");
 const AssistantManagement = lazyNamed<{ onClose(): void; go?(route: string): void }>(() => import("./assistant-management.tsx"), "AssistantManagement");
+const UpdateBanner = lazyNamed<{ go: Go }>(() => afterLoad().then(() => import("./update-panel.tsx")), "UpdateBanner", true);
 const SettingsView = lazyNamed<SettingsViewProps>(() => import("./settings-view.tsx"), "SettingsView");
 const DeviceEnrollment = lazyNamed<object>(() => import("./device-access.tsx"), "DeviceEnrollment");
 const DemoBar = lazyNamed<{ onReset(): void; onLanding(): void; onExit?(): void }>(() => import("./landing.tsx"), "DemoBar");
@@ -1187,13 +1188,29 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose(): v
 }
 
 interface PaletteItem { label: string; hint?: string; snippet?: string; run(): void }
+interface SearchFacets { folders: { value: string; count: number }[]; tags: { value: string; count: number }[] }
+interface SearchSuggestion { label: string; detail?: string; insert: string }
+
+const SEARCH_TYPE_SUGGESTIONS: [string, string][] = [
+  ["tarea", "task"], ["nota", "note"], ["proyecto", "project"], ["recurso", "resource"],
+  ["diario", "journal"], ["captura", "capture"], ["base", "database"], ["bloque", "block"], ["área", "area"],
+];
+
+function quoteInsertValue(value: string): string {
+  return /\s/.test(value) ? `"${value}"` : value;
+}
 
 function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; capture(): void; journal(): void; toggleFocus(): void; focusActive: boolean; manageAssistant(): void; setTheme(t: string): void }) {
   const [q, setQ] = useState("");
   const [response, setResponse] = useState<{ query: string; hits: SearchHit[] | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [facets, setFacets] = useState<SearchFacets | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [sugSel, setSugSel] = useState(0);
+  const [dismissedToken, setDismissedToken] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const query = q.trim();
+  const parsed = parseSearchQuery(q);
   const current = response?.query === query ? response : null;
   const hits = current?.hits ?? [];
   const [sel, setSel] = useState(0);
@@ -1210,6 +1227,14 @@ function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; cap
     ...(isMobile() ? [] : [{ label: p.focusActive ? "Terminar foco" : "Iniciar foco", hint: "f", run: p.toggleFocus }]),
   ];
   useEffect(() => {
+    let dead = false;
+    api<SearchFacets>("GET", "/api/search/facets").then(
+      (f) => { if (!dead && f && Array.isArray(f.tags) && Array.isArray(f.folders)) setFacets(f); },
+      () => { /* el autocompletado de valores queda sin datos; el teclado y los operadores siguen */ },
+    );
+    return () => { dead = true; };
+  }, []);
+  useEffect(() => {
     if (query.length < 2) return;
     let dead = false;
     const t = setTimeout(() => {
@@ -1221,7 +1246,7 @@ function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; cap
     return () => { dead = true; clearTimeout(t); };
   }, [query, attempt]);
   const ql = query.toLowerCase();
-  const shownCmds = ql ? cmds.filter((c) => c.label.toLowerCase().includes(ql)) : cmds;
+  const shownCmds = (parsed.filters.length || parsed.phrases.length) ? [] : ql ? cmds.filter((c) => c.label.toLowerCase().includes(ql)) : cmds;
   // Un comando que empieza por lo escrito («tema cl…») va antes que las notas; el resto, después.
   const leading = ql ? shownCmds.filter((c) => c.label.toLowerCase().startsWith(ql)) : [];
   const items: PaletteItem[] = [
@@ -1234,27 +1259,150 @@ function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; cap
     ...shownCmds.filter((c) => !leading.includes(c)),
   ];
   useEffect(() => setSel(0), [q, hits.length]);
+
+  // Autocompletado del token que se está escribiendo: nombres de operador y valores (etiquetas, carpetas, tipos, fechas).
+  const token = q.trim() ? searchTokenAt(q, q.length) : null;
+  let suggestions: SearchSuggestion[] = [];
+  if (token && !helpOpen && dismissedToken !== token.raw) {
+    const keyNorm = foldSearchText(token.key);
+    const typed = foldSearchText(token.value.replace(/^#+/, ""));
+    if (token.key && ["tag", "etiqueta", "path", "carpeta", "folder", "type", "tipo", "is", "antes", "before", "despues", "after"].includes(keyNorm)) {
+      let raw: { value: string; label: string; detail?: string }[] = [];
+      if ((keyNorm === "tag" || keyNorm === "etiqueta") && facets) {
+        raw = facets.tags.map((t) => ({ value: t.value, label: `#${t.value}`, detail: String(t.count) }));
+      } else if ((keyNorm === "path" || keyNorm === "carpeta" || keyNorm === "folder") && facets) {
+        raw = facets.folders.filter((f) => f.value !== "").map((f) => ({ value: f.value, label: f.value, detail: String(f.count) }));
+      } else if (keyNorm === "type" || keyNorm === "tipo") {
+        raw = SEARCH_TYPE_SUGGESTIONS.map(([label]) => ({ value: label, label, detail: "tipo" }));
+      } else if (keyNorm === "is") {
+        raw = [{ value: "tarea", label: "tarea", detail: "tipo" }];
+      } else if (keyNorm === "antes" || keyNorm === "before" || keyNorm === "despues" || keyNorm === "after") {
+        const now = new Date();
+        const months: string[] = [];
+        for (let i = 0; i < 3; i++) {
+          const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+          months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+        }
+        raw = months.map((m) => ({ value: m, label: m, detail: "mes" }));
+      }
+      const filtered = raw.filter((r) => !typed || foldSearchText(r.value).startsWith(typed));
+      // Si lo escrito ya coincide exactamente con la única sugerencia, el token está completo: Enter busca, no completa.
+      const complete = filtered.length === 1 && typed !== "" && foldSearchText(filtered[0]!.value) === typed;
+      suggestions = complete ? [] : filtered.map((r) => ({
+        label: r.label, detail: r.detail,
+        insert: `${token.key}:${quoteInsertValue(r.value)} `,
+      }));
+    } else if (!token.key && /^\p{L}{2,}$/u.test(token.raw)) {
+      const typedName = foldSearchText(token.raw);
+      const ops = ["tag:", "path:", "carpeta:", "type:", "is:tarea", "antes:", "después:"];
+      suggestions = ops.filter((op) => foldSearchText(op).startsWith(typedName)).map((op) => ({ label: op, insert: op }));
+    }
+  }
+  suggestions = suggestions.slice(0, 8);
+  // «ca» puede ser el principio de «carpeta:» o de lo que buscas: solo los valores de un operador ya escrito toman Intro, flechas y Esc.
+  const pickingValue = suggestions.length > 0 && !!token?.key;
+  useEffect(() => setSugSel(0), [token?.raw, facets, helpOpen]);
+
+  const applySuggestion = (s: SearchSuggestion) => {
+    const tok = searchTokenAt(q, q.length);
+    if (!tok) return;
+    const next = q.slice(0, tok.start) + s.insert + q.slice(tok.end);
+    setQ(next);
+    setResponse(null);
+    setSel(0);
+    setDismissedToken("");
+    window.setTimeout(() => { input.current?.focus(); input.current?.setSelectionRange(next.length, next.length); }, 0);
+  };
+  const removeChip = (chip: SearchChip) => {
+    const next = removeSearchChip(q, chip);
+    setQ(next);
+    setResponse(null);
+    setSel(0);
+    window.setTimeout(() => { input.current?.focus(); input.current?.setSelectionRange(next.length, next.length); }, 0);
+  };
   useEffect(() => {
     document.getElementById(`palette-option-${sel}`)?.scrollIntoView({ block: "nearest" });
   }, [sel]);
+  useEffect(() => {
+    document.getElementById(`palette-suggestion-${sugSel}`)?.scrollIntoView({ block: "nearest" });
+  }, [sugSel]);
   const key = (e: KeyboardEvent) => {
     if (e.isComposing) return;
-    if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.max(0, Math.min(items.length - 1, s + 1))); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(0, s - 1)); }
-    else if (e.key === "Enter") { e.preventDefault(); items[sel]?.run(); }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (pickingValue) setSugSel((s) => Math.max(0, Math.min(suggestions.length - 1, s + 1)));
+      else setSel((s) => Math.max(0, Math.min(items.length - 1, s + 1)));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (pickingValue) setSugSel((s) => Math.max(0, s - 1));
+      else setSel((s) => Math.max(0, s - 1));
+    } else if (e.key === "Tab" && !e.shiftKey && suggestions.length > 0) {
+      e.preventDefault();
+      applySuggestion(suggestions[sugSel] ?? suggestions[0]!);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (pickingValue) applySuggestion(suggestions[sugSel] ?? suggestions[0]!);
+      else items[sel]?.run();
+    } else if (e.key === "Escape") {
+      if (helpOpen) { e.preventDefault(); e.stopPropagation(); setHelpOpen(false); }
+      else if (pickingValue) { e.preventDefault(); e.stopPropagation(); setDismissedToken(token?.raw ?? ""); }
+    }
   };
   return (
     <WorkspaceDialog className="palette" label="Buscar o ejecutar" onClose={p.onClose}>
         <div class="palette-head">
           <input ref={input} class="big-input" autofocus role="combobox" aria-label="Buscar notas, tareas, proyectos o comandos"
-            aria-controls="palette-results" aria-expanded="true" aria-autocomplete="list" aria-activedescendant={items[sel] ? `palette-option-${sel}` : undefined}
+            aria-controls={suggestions.length ? "palette-suggestions palette-results" : "palette-results"} aria-expanded="true" aria-autocomplete="list"
+            aria-activedescendant={pickingValue ? `palette-suggestion-${sugSel}` : items[sel] ? `palette-option-${sel}` : undefined}
             placeholder="Buscar o ejecutar un comando…" value={q} onInput={e => {
               const value = e.currentTarget.value;
               if (value.trim() !== query) { setResponse(null); setSel(0); }
+              if (dismissedToken) setDismissedToken("");
               setQ(value);
             }} onKeyDown={key} />
-          <button class="ghost" aria-label="Cerrar búsqueda" onClick={p.onClose}>Cerrar</button>
+          <button type="button" class="ghost palette-help" aria-label="Ayuda de operadores" aria-expanded={helpOpen} title="Operadores de búsqueda"
+            onClick={() => setHelpOpen((v) => !v)}>Ayuda</button>
+          <button type="button" class="ghost" aria-label="Cerrar búsqueda" onClick={p.onClose}>Cerrar</button>
         </div>
+        {helpOpen && (
+          <section class="search-help" aria-label="Ayuda de operadores de búsqueda">
+            <div class="eyebrow">Operadores del buscador</div>
+            <ul>
+              {SEARCH_OPERATORS_HELP.map((h) => (
+                <li key={h.syntax}><code>{h.syntax}</code><span>{h.description}</span></li>
+              ))}
+            </ul>
+            <p class="muted small">{SEARCH_DATE_RULE}</p>
+            <p class="muted small">Lo que no sea un operador conocido (una URL, una hora) se busca como texto. Si un operador está vacío o una fecha no es válida, se avisa y se ignora.</p>
+            <div class="row end"><button type="button" class="ghost" onClick={() => setHelpOpen(false)}>Cerrar ayuda</button></div>
+          </section>
+        )}
+        {parsed.chips.length > 0 && (
+          <div class="search-chips" role="group" aria-label="Operadores de la búsqueda">
+            {parsed.chips.map((chip, i) => (
+              <span key={`${chip.raw}-${i}`} class={`search-chip chip kind-${chip.kind}`}>
+                <span>{chip.raw}</span>
+                <button type="button" aria-label={`Quitar ${chip.raw}`} onClick={() => removeChip(chip)}>×</button>
+              </span>
+            ))}
+          </div>
+        )}
+        {parsed.notices.length > 0 && (
+          <div class="search-notices" role="status">
+            {parsed.notices.map((n, i) => <p key={`${n.token}-${i}`} class="small">{n.message}</p>)}
+          </div>
+        )}
+        {suggestions.length > 0 && (
+          <ul class="palette-suggestions" id="palette-suggestions" role="listbox" aria-label="Sugerencias">
+            {suggestions.map((s, i) => (
+              <li key={`${s.label}-${s.insert}-${i}`} id={`palette-suggestion-${i}`} role="option" aria-selected={pickingValue && i === sugSel} class={pickingValue && i === sugSel ? "sel" : ""}
+                onMouseEnter={() => setSugSel(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => applySuggestion(s)}>
+                <span>{s.label}</span>
+                {(s.detail || (!pickingValue && i === sugSel)) && <span class="chip">{s.detail ?? "Tab"}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
         <ul class="plist" role="listbox" id="palette-results" aria-label="Resultados y comandos">
           {items.map((it, i) => (
             <li key={i} id={`palette-option-${i}`} role="option" aria-selected={i === sel} class={i === sel ? "sel" : ""} onMouseEnter={() => setSel(i)} onClick={() => it.run()}>
@@ -1311,6 +1459,11 @@ function Help({ onClose }: { onClose(): void }) {
       <table class="keys">
         <tbody>{rows.map((r) => <tr key={r.key}><td>{r.keys}</td><td>{r.action}</td></tr>)}</tbody>
       </table>
+      <div class="eyebrow" style="margin-top: 16px">Operadores del buscador</div>
+      <ul class="help-operators">
+        {SEARCH_OPERATORS_HELP.map((h) => <li key={h.syntax}><code>{h.syntax}</code> <span class="muted">{h.description}</span></li>)}
+      </ul>
+      <p class="muted small">{SEARCH_DATE_RULE}</p>
       <p class="muted small">Quick (desde cualquier lugar): asigna una tecla de Hyprland a <code>kioku quick</code> y escribe con tus palabras.</p>
     </Modal>
   );

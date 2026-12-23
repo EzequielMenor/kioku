@@ -1,5 +1,5 @@
 import type { NoteInfo } from "../types.ts";
-import { describeNote, searchNotes } from "./search.ts";
+import { describeNote, facetsNotes, searchNotes } from "./search.ts";
 import type { Store } from "./store.ts";
 
 /**
@@ -28,6 +28,7 @@ export function makeOfflineReader(store: Store): (path: string) => Promise<unkno
       const limit = Number(params.get("limit"));
       return searchNotes(await store.allNotes(), params.get("q") ?? "", Number.isInteger(limit) && limit > 0 ? limit : undefined);
     }
+    if (route === "/api/search/facets") return facetsNotes(await store.allNotes());
     return undefined;
   };
 }

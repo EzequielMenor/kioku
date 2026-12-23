@@ -4,11 +4,16 @@
 import type { ComponentType } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
-export function lazyNamed<P extends object>(load: () => Promise<object>, key: string): ComponentType<P> {
-  return lazyView<P>(() => load().then((m) => (m as Record<string, unknown>)[key] as ComponentType<P>));
+export function lazyNamed<P extends object>(load: () => Promise<object>, key: string, silent = false): ComponentType<P> {
+  return lazyView<P>(() => load().then((m) => (m as Record<string, unknown>)[key] as ComponentType<P>), silent);
 }
 
-export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P> {
+/** Espera a que la página termine de cargar: para piezas secundarias que no deben competir con la primera pantalla. */
+export const afterLoad = (): Promise<void> =>
+  document.readyState === "complete" ? Promise.resolve() : new Promise((done) => addEventListener("load", () => done(), { once: true }));
+
+/** `silent`: una pieza secundaria (un aviso) no enseña nada mientras se carga ni si no se puede cargar. */
+export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>, silent = false): ComponentType<P> {
   let loaded: ComponentType<P> | null = null;
   let pending: Promise<ComponentType<P>> | null = null;
   const loadOnce = (): Promise<ComponentType<P>> => {
@@ -37,6 +42,7 @@ export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>
       const View = loaded;
       return <View {...props} />;
     }
+    if (silent) return null;
     if (failed) {
       return (
         <div class="page narrow">

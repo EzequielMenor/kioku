@@ -6,6 +6,8 @@ import { hashText, VaultError, type Vault } from "./vault.ts";
 import { normKey, parseNote, plainMarkdown, type Frontmatter } from "./markdown.ts";
 import { parseBlock } from "./calendar.ts";
 import { checklistProgress } from "./repeat.ts";
+import { noteDate } from "./dates.ts";
+import { parseSearchQuery, type ParsedSearchQuery, type SearchFilter } from "./search-query.ts";
 
 const SCHEMA_VERSION = 3;
 
@@ -211,6 +213,12 @@ export class Index {
       // En carpetas gestionadas por iCloud Drive / FileProvider, WAL puede devolver disk I/O error.
       this.db.exec("PRAGMA journal_mode = DELETE; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = OFF;");
     }
+    // Funciones de apoyo para filtrar en SQL con parámetros: plegado de etiquetas/rutas y la fecha local de la nota.
+    this.db.function("kioku_norm", { deterministic: true }, (x) => (typeof x === "string" ? normKey(x) : ""));
+    this.db.function("kioku_date", { deterministic: true }, (created, mtime) => {
+      const ms = typeof mtime === "number" ? mtime : typeof mtime === "string" ? Number(mtime) : NaN;
+      return noteDate(typeof created === "string" ? created : undefined, ms);
+    });
     const row = this.safeGet("SELECT value FROM meta WHERE key='schema_version'");
     const version = row ? Number(row.value) : null;
     if (version !== null && version !== SCHEMA_VERSION && version !== 2) this.reset();
@@ -727,19 +735,22 @@ export class Index {
   /* ---------- búsqueda ---------- */
 
   /** Títulos candidatos según el prefil del índice; el orden de `rid` es el de la tabla (el mismo que tenía `titles()`). */
-  private titleCandidates(qk: string, mode: "contains" | "fuzzy", paths?: ReadonlySet<string>): { path: string; title: string; type: NoteType; key: string }[] {
+  private titleCandidates(
+    qk: string, mode: "contains" | "fuzzy", paths?: ReadonlySet<string>, filter?: { sql: string; args: (string | number)[] },
+  ): { path: string; title: string; type: NoteType; key: string }[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (mode === "contains") {
-      if (qk) { where.push("instr(title_key, ?) > 0"); args.push(qk); }
+      if (qk) { where.push("instr(n.title_key, ?) > 0"); args.push(qk); }
     } else if (qk) {
       // Cualquier acierto de fuzzyScore contiene qk entero o, si es una subsecuencia, al menos su primera y última letra.
       const chars = [...qk];
-      where.push("(instr(title_key, ?) > 0 OR (instr(title_key, ?) > 0 AND instr(title_key, ?) > 0))");
+      where.push("(instr(n.title_key, ?) > 0 OR (instr(n.title_key, ?) > 0 AND instr(n.title_key, ?) > 0))");
       args.push(qk, chars[0]!, chars[chars.length - 1]!);
     }
-    if (paths) { where.push("path IN (SELECT value FROM json_each(?))"); args.push(JSON.stringify([...paths])); }
-    const sql = `SELECT path,title,type,title_key AS key FROM notes ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY rid`;
+    if (paths) { where.push("n.path IN (SELECT value FROM json_each(?))"); args.push(JSON.stringify([...paths])); }
+    if (filter?.sql) { where.push(`(${filter.sql})`); args.push(...filter.args); }
+    const sql = `SELECT n.path,n.title,n.type,n.title_key AS key FROM notes n ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY n.rid`;
     return this.db.prepare(sql).all(...args) as { path: string; title: string; type: NoteType; key: string }[];
   }
 
@@ -752,25 +763,153 @@ export class Index {
     return new Map(rows.map((r) => [r.path, r.head]));
   }
 
-  private ftsQuery(match: string, limit: number, cols?: string[], paths?: string): SearchHit[] {
+  private ftsQuery(
+    match: string, limit: number, cols?: string[], paths?: string, filter?: { sql: string; args: (string | number)[] },
+  ): SearchHit[] {
     const colFilter = cols ? `{${cols.join(" ")}} : ` : "";
-    const pathFilter = paths ? " AND n.path IN (SELECT value FROM json_each(?))" : "";
+    const where = ["notes_fts MATCH ?"];
+    const args: (string | number)[] = [colFilter + match];
+    if (paths) { where.push("n.path IN (SELECT value FROM json_each(?))"); args.push(paths); }
+    if (filter?.sql) { where.push(`(${filter.sql})`); args.push(...filter.args); }
     try {
       const rows = this.db
         .prepare(
           `SELECT n.path, n.title, n.type, snippet(notes_fts, 1, '«', '»', '…', 14) AS snip, bm25(notes_fts, 10.0, 1.0, 5.0) AS rank
            FROM notes_fts JOIN notes n ON n.rid = notes_fts.rowid
-           WHERE notes_fts MATCH ?${pathFilter} ORDER BY rank LIMIT ?`,
+           WHERE ${where.join(" AND ")} ORDER BY rank LIMIT ?`,
         )
-        .all(colFilter + match, ...(paths ? [paths] : []), limit) as { path: string; title: string; type: NoteType; snip: string; rank: number }[];
+        .all(...args, limit) as { path: string; title: string; type: NoteType; snip: string; rank: number }[];
       return rows.map((r) => ({ path: r.path, title: r.title, type: r.type, snippet: plainMarkdown(r.snip), kind: "content", score: -r.rank }));
     } catch {
       return [];
     }
   }
 
+  /* ---------- operadores (JARV-52): filtros en SQL con parámetros ---------- */
+
+  /** Condiciones SQL sobre `notes n` para los filtros ya analizados; todo valor de la persona va como parámetro. */
+  private filterSql(filters: readonly SearchFilter[], paths?: ReadonlySet<string>): { sql: string; args: (string | number)[] } {
+    const conditions: string[] = [];
+    const args: (string | number)[] = [];
+    for (const f of filters) {
+      if (f.kind === "tag") {
+        conditions.push("n.path IN (SELECT t.path FROM tags t WHERE kioku_norm(t.tag) = ?)");
+        args.push(f.value);
+      } else if (f.kind === "path") {
+        if (f.value.endsWith(".md")) {
+          conditions.push("kioku_norm(n.path) = ?");
+          args.push(f.value);
+        } else {
+          const prefix = `${f.value}/`;
+          conditions.push("(substr(kioku_norm(n.path), 1, length(?)) = ? OR kioku_norm(n.path) = ?)");
+          args.push(prefix, prefix, `${f.value}.md`);
+        }
+      } else if (f.kind === "type") {
+        conditions.push("n.type = ?");
+        args.push(f.value);
+      } else {
+        // Fecha de la nota: `created` del frontmatter si existe; si no, la última modificación local del archivo.
+        conditions.push(`kioku_date(json_extract(n.fm_json, '$.created'), n.mtime) ${f.kind === "before" ? "<" : ">="} ?`);
+        args.push(f.value);
+      }
+    }
+    if (paths) {
+      conditions.push("n.path IN (SELECT value FROM json_each(?))");
+      args.push(JSON.stringify([...paths]));
+    }
+    return { sql: conditions.join(" AND "), args };
+  }
+
+  /** Las frases exactas tienen que aparecer seguidas en algún campo indexado (título, cuerpo o etiquetas). */
+  private phraseSql(phrases: ParsedSearchQuery["phrases"]): { sql: string; args: string[] } | null {
+    if (!phrases.length) return null;
+    const expr = phrases.map((p) => `"${p.value.replace(/"/g, '""')}"`).join(" ");
+    return {
+      sql: "n.path IN (SELECT n2.path FROM notes_fts JOIN notes n2 ON n2.rid = notes_fts.rowid WHERE notes_fts MATCH ?)",
+      args: [expr],
+    };
+  }
+
+  /** Solo operadores (sin texto ni frases): notas que cumplen los filtros, las modificadas más recientemente primero. */
+  private filteredList(filters: readonly SearchFilter[], limit: number, paths?: ReadonlySet<string>): SearchHit[] {
+    if (limit <= 0) return [];
+    const filter = this.filterSql(filters, paths);
+    const rows = this.db
+      .prepare(`SELECT n.path,n.title,n.type,substr(n.body,1,1000) AS head FROM notes n ${filter.sql ? "WHERE " + filter.sql : ""} ORDER BY n.mtime DESC, n.path LIMIT ?`)
+      .all(...filter.args, limit) as { path: string; title: string; type: NoteType; head: string }[];
+    return rows.map((r) => {
+      const body = plainMarkdown(r.head);
+      return {
+        path: r.path, title: r.title, type: r.type,
+        snippet: body.length > 140 ? body.slice(0, 139).trimEnd() + "…" : body,
+        kind: "title" as const, score: 0,
+      };
+    });
+  }
+
+  /** Operadores y/o frases combinados con el mismo ranking de siempre (título difuso, luego FTS5/bm25). */
+  private searchStructured(parsed: ParsedSearchQuery, limit: number, paths?: ReadonlySet<string>): SearchHit[] {
+    if (limit <= 0) return [];
+    const hasText = parsed.text.trim().length > 0;
+    const hasPhrases = parsed.phrases.length > 0;
+    if (!hasText && !hasPhrases) return this.filteredList(parsed.filters, limit, paths);
+
+    const base = this.filterSql(parsed.filters, paths);
+    const phraseFilter = this.phraseSql(parsed.phrases);
+    const candidateFilter = phraseFilter
+      ? { sql: [base.sql, phraseFilter.sql].filter(Boolean).join(" AND "), args: [...base.args, ...phraseFilter.args] }
+      : base;
+
+    const joined = [...parsed.phrases.map((p) => p.value), parsed.text].join(" ").trim();
+    const qk = normKey(joined);
+    const all = parsed.text.match(/[\p{L}\p{N}_]+/gu) ?? [];
+    const meaningful = all.filter((t) => t.length > 1 && !NORM_STOPWORDS.has(normKey(t)));
+    const out = new Map<string, SearchHit>();
+
+    const useFuzzy = meaningful.length > 0 || hasPhrases;
+    const titleHits: { t: { path: string; title: string; type: NoteType; key: string }; s: number }[] = [];
+    for (const t of this.titleCandidates(qk, useFuzzy ? "fuzzy" : "contains", undefined, candidateFilter)) {
+      const s = useFuzzy ? fuzzyScore(qk, t.key) : t.key.includes(qk) ? 1 : 0;
+      if (s > 0) titleHits.push({ t, s });
+    }
+    const heads = this.titleHeads(titleHits.map((h) => h.t.path));
+    for (const { t, s } of titleHits) {
+      const body = plainMarkdown(heads.get(t.path) ?? "");
+      out.set(t.path, { path: t.path, title: t.title, type: t.type, snippet: body.length > 140 ? body.slice(0, 139).trimEnd() + "…" : body, kind: "title", score: 1000 + s });
+    }
+
+    const phraseExprs = parsed.phrases.map((p) => `"${p.value.replace(/"/g, '""')}"`);
+    const termExprs = meaningful.map((t) => `"${t}"*`);
+    const addFts = (match: string, discount = 0) => {
+      for (const h of this.ftsQuery(match, limit, undefined, undefined, base)) {
+        if (!out.has(h.path)) out.set(h.path, discount ? { ...h, score: h.score - discount } : h);
+      }
+    };
+    if (phraseExprs.length) {
+      if (termExprs.length) {
+        addFts([...phraseExprs, ...termExprs].join(" "));
+        if (meaningful.length > 1 && out.size < limit) addFts(`${phraseExprs.join(" ")} AND (${termExprs.join(" OR ")})`, 1000);
+      } else {
+        addFts(phraseExprs.join(" "));
+      }
+    } else if (termExprs.length) {
+      addFts(termExprs.join(" "));
+      // Si no todas las palabras aparecen («fontanero cocina precio»), se completa con las notas que tienen alguna,
+      // por relevancia (bm25 premia las que tienen más), siempre por debajo de las que las tienen todas.
+      if (meaningful.length > 1 && out.size < limit) addFts(termExprs.join(" OR "), 1000);
+    }
+    return [...out.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
   /** Búsqueda combinada: coincidencia difusa de título primero, luego texto completo (FTS5/bm25). */
   search(query: string, limit = 20, paths?: ReadonlySet<string>): SearchHit[] {
+    const parsed = parseSearchQuery(query);
+    if (parsed.filters.length || parsed.phrases.length) return this.searchStructured(parsed, limit, paths);
+    return this.searchPlain(parsed.text, limit, paths);
+  }
+
+  /** La búsqueda anterior a JARV-52, intacta: una consulta sin operadores da exactamente el mismo resultado y orden. */
+  private searchPlain(query: string, limit = 20, paths?: ReadonlySet<string>): SearchHit[] {
     const q = query.trim();
     if (!q) return [];
     const qk = normKey(q);
@@ -802,6 +941,35 @@ export class Index {
       }
     }
     return [...out.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+
+  /** Carpetas y etiquetas con su recuento (autocompletado del buscador; el servidor filtra por rol). */
+  facets(): { folders: { value: string; count: number }[]; tags: { value: string; count: number }[] } {
+    const folders = new Map<string, number>();
+    const folderRows = this.db.prepare("SELECT path FROM notes").all() as { path: string }[];
+    for (const row of folderRows) {
+      const parents = row.path.normalize("NFC").split("/").slice(0, -1);
+      if (!parents.length) folders.set("", (folders.get("") ?? 0) + 1);
+      let folder = "";
+      for (const segment of parents) {
+        folder = folder ? `${folder}/${segment}` : segment;
+        folders.set(folder, (folders.get(folder) ?? 0) + 1);
+      }
+    }
+    const tagPaths = new Map<string, Set<string>>();
+    const tagRows = this.db.prepare("SELECT path,tag FROM tags").all() as { path: string; tag: string }[];
+    for (const row of tagRows) {
+      const value = row.tag.trim().replace(/^#+/, "").trim().normalize("NFC").toLowerCase();
+      if (!value) continue;
+      if (!tagPaths.has(value)) tagPaths.set(value, new Set());
+      tagPaths.get(value)!.add(row.path);
+    }
+    const sorted = (values: Map<string, number>) =>
+      [...values].sort(([a], [b]) => a.localeCompare(b, "es", { numeric: true })).map(([value, count]) => ({ value, count }));
+    return {
+      folders: sorted(folders),
+      tags: sorted(new Map([...tagPaths].map(([tag, paths]) => [tag, paths.size]))),
+    };
   }
 
   /** Grafo de enlaces resueltos. Con `focus`, solo el vecindario (no dirigido) hasta `depth`; si no, los `max` nodos más conectados. */
