@@ -794,7 +794,7 @@ function ReadOnlyProps({ fm, type }: { fm: Record<string, unknown>; type: string
 
 function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const host = useRef<HTMLDivElement>(null);
-  const s = useRef({ fm: "", hash: "", dirty: false, timer: 0, saving: false, savePromise: null as Promise<void> | null, sent: "", editor: null as EditorHandle | null });
+  const s = useRef({ fm: "", hash: "", dirty: false, timer: 0, saving: false, savePromise: null as Promise<void> | null, sent: "", kept: false, editor: null as EditorHandle | null });
   const [state, setState] = useState<SaveState>("saved");
   const [msg, setMsg] = useState("");
   const [info, setInfo] = useState<NoteInfo | null>(null);
@@ -837,7 +837,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     if (!pendingDraft) return;
     const ok = await askConfirm({
       title: "¿Descartar el texto sin guardar?",
-      body: "Se borrará la copia guardada de cuando esta nota desapareció. El archivo actual no se toca.",
+      body: "Se borrará la copia de lo que escribiste y no se pudo guardar. El archivo actual no se toca.",
       confirm: "Descartar", danger: true,
     });
     if (!ok) return;
@@ -846,6 +846,9 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     setShowDraft(false);
     say("Texto sin guardar descartado.");
   };
+
+  /** Copia local de lo escrito mientras no se puede guardar (conflicto o error): sobrevive a salir de la nota o cerrar la ventana. */
+  const keepDraft = (text: string) => { s.current.kept = true; writeMissingDraft(path, text); };
 
   const save = (force = false): Promise<void> => {
     const c = s.current;
@@ -858,21 +861,29 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
       c.saving = true;
       mark("saving");
       const body = ed.getBody();
+      const fullText = c.fm + body;
       c.sent = body;
       try {
         let hash = c.hash;
         if (force) hash = (await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)).hash;
-        const r = await api<{ hash: string }>("PUT", "/api/note", { path, text: c.fm + body, hash });
+        const r = await api<{ hash: string }>("PUT", "/api/note", { path, text: fullText, hash });
+        if (c.editor && c.editor !== ed) { if (readMissingDraft(path) === fullText) clearMissingDraft(path); return; } // ya se está en otra nota
         if (missingRef.current) return;
         saveErrorRef.current = "";
         c.hash = r.hash;
-        const savedText = c.fm + body;
-        if (readMissingDraft(path) === savedText) { clearMissingDraft(path); setPendingDraft(null); setShowDraft(false); }
+        if (c.kept || readMissingDraft(path) === fullText) { c.kept = false; clearMissingDraft(path); setPendingDraft(null); setShowDraft(false); }
         c.dirty = c.editor === ed && ed.getBody() !== body;
         mark(c.dirty ? "dirty" : "saved");
         if (c.dirty) c.timer = window.setTimeout(() => void save(), 800);
       } catch (e) {
+        if (c.editor !== ed) {
+          // Se salió de la nota sin poder guardar: lo escrito se conserva y se ofrece al volver a abrirla.
+          writeMissingDraft(path, fullText);
+          say("No se pudo guardar lo último de la nota. Tu texto está a salvo: ábrela otra vez para recuperarlo.", true);
+          return;
+        }
         if (missingRef.current) return;
+        keepDraft(fullText);
         if (e instanceof ApiError && e.code === "conflict") {
           const m = "El archivo cambió fuera de Kioku.";
           saveErrorRef.current = m;
@@ -906,8 +917,11 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const reloadFromDisk = async () => {
     const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     const { fm, body } = splitNote(d.text);
+    // Lo que se deja al cargar la versión del disco queda como texto sin guardar, por si hacía falta.
+    if (s.current.dirty && s.current.editor) writeMissingDraft(path, s.current.fm + s.current.editor.getBody());
     s.current.fm = fm;
     s.current.hash = d.hash;
+    s.current.kept = false;
     s.current.dirty = false;
     s.current.editor?.setBody(body);
     s.current.dirty = false;
@@ -940,7 +954,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   useEffect(() => {
     let dead = false;
     const c = s.current;
-    c.editor = null; c.dirty = false; c.hash = ""; c.fm = ""; c.saving = false; c.savePromise = null;
+    c.editor = null; c.dirty = false; c.hash = ""; c.fm = ""; c.saving = false; c.savePromise = null; c.kept = false;
     setLoadErr(null); mark("saved"); setWritable(false);
     api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`).then(
       (d) => {
@@ -1014,15 +1028,17 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
         clearTimeout(c.timer); setTimeout(() => ed?.destroy(), 0); c.editor = null; return;
       }
       // Si se sale mientras se guarda, lo escrito después de empezar ese guardado se envía al terminar.
+      const fmAtLeave = c.fm;
       const finish = async () => {
         if (!c.savePromise) { if (c.dirty) await save(); return; }
         await c.savePromise;
-        if (c.sent !== body) c.hash = (await api<{ hash: string }>("PUT", "/api/note", { path, text: c.fm + body, hash: c.hash })).hash;
+        if (c.sent !== body) c.hash = (await api<{ hash: string }>("PUT", "/api/note", { path, text: fmAtLeave + body, hash: c.hash })).hash;
       };
       if (ed && !handledRef.current) {
+        const full = c.fm + body;
         const saved = finish();
         if (isUntitledPath(path)) void nameUntitled(body, saved);
-        else void saved.catch((e: unknown) => say(`No se guardó lo último de la nota: ${e instanceof Error ? e.message : String(e)}`, true));
+        else void saved.catch((e: unknown) => { writeMissingDraft(path, full); say(`No se guardó lo último de la nota: ${e instanceof Error ? e.message : String(e)}. Tu texto está a salvo: ábrela otra vez para recuperarlo.`, true); });
       }
       clearTimeout(c.timer);
       // destruir tras iniciar el guardado (que ya capturó el cuerpo)
@@ -1054,6 +1070,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
       if (c.editor.getBody() !== body) { c.editor.setBody(body); c.dirty = false; }
       setReading(body);
     } else if (state !== "saving") {
+      keepDraft(c.fm + c.editor.getBody());
       mark("conflict", "El archivo cambió fuera de Kioku mientras editabas.");
     }
   }, [fresh]);
@@ -1267,10 +1284,10 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
           </div>
         </header>
         {renaming && n && writable && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleRename} />}
-        {pendingDraft && (
+        {pendingDraft && state !== "conflict" && state !== "error" && (
           <>
             <div class="banner warn" role="alert">
-              <span><b>Tienes texto sin guardar de cuando esta nota desapareció.</b> El archivo actual no se ha tocado.</span>
+              <span><b>Tienes texto tuyo sin guardar en esta nota.</b> El archivo actual no se ha tocado.</span>
               <button type="button" onClick={() => setShowDraft((v) => !v)}>{showDraft ? "Ocultar texto" : "Ver o copiar"}</button>
               <button type="button" onClick={() => void discardPendingDraft()}>Descartar</button>
             </div>

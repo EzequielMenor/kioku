@@ -703,7 +703,8 @@ export class Calendar {
     if (!vault.exists(path)) {
       const last = (await vault.listTrash()).filter((e) => e.path === path).sort((a, b) => b.trashName.localeCompare(a.trashName))[0];
       const text = last ? await vault.readInternal(`trash/${last.trashName}`) : null;
-      if (text === null || parseNote(text, path).frontmatter.type !== "block") throw new VaultError("invalid", "No es una actividad de calendario válida");
+      // Sin copia en la papelera, dentro de Calendario/ lo explica restoreNote; fuera, no es una actividad.
+      if (text === null ? !path.startsWith("Calendario/") : parseNote(text, path).frontmatter.type !== "block") throw new VaultError("invalid", "No es una actividad de calendario válida");
     }
     await this.host.restoreNote(path);
     return this.item(path);

@@ -124,7 +124,7 @@ export function TemplatesSettings() {
               const r = await api<{ path: string }>("POST", "/api/template/create", { name });
               window.location.hash = `#${encodeRoute(`/nota/${r.path}`)}`;
             }, "Plantilla creada.");
-          })}>Nueva plantilla</button>
+          })()}>Nueva plantilla</button>
         </div>
         {info.templates.length === 0 ? <p class="muted">Todavía no hay plantillas en <code>{info.folder}/</code>. Crea una aquí o escribe un <code>.md</code> en esa carpeta.</p> : (
           <ul class="rows templates-list">

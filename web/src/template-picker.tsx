@@ -19,7 +19,12 @@ export function TemplatePicker({ info, onClose, onPick }: TemplatePickerProps) {
   const [err, setErr] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { titleRef.current?.focus(); }, []);
+  const boxRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    titleRef.current?.focus();
+    return () => { if (opener?.isConnected) opener.focus(); };
+  }, []);
   const options: { key: string; label: string; template: string | null; detail?: string }[] = [
     { key: "__blank", label: "En blanco", template: null, detail: "Sin plantilla" },
     ...info.templates.map((t) => ({ key: t.path, label: t.name, template: t.path, detail: t.relative !== `${t.name}.md` ? t.relative : undefined })),
@@ -40,6 +45,12 @@ export function TemplatePicker({ info, onClose, onPick }: TemplatePickerProps) {
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (!busy) onClose(); return; }
+    if (e.key === "Tab") {
+      const els = [...(boxRef.current?.querySelectorAll<HTMLElement>("input:not([disabled]), button:not([disabled]), a[href]") ?? [])];
+      const edge = e.shiftKey ? els[0] : els[els.length - 1];
+      if (els.length && (document.activeElement === edge || !boxRef.current?.contains(document.activeElement))) { e.preventDefault(); (e.shiftKey ? els[els.length - 1] : els[0])!.focus(); }
+      return;
+    }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const target = e.target as HTMLElement;
       if (target === titleRef.current || target.closest(".template-list")) {
@@ -50,7 +61,7 @@ export function TemplatePicker({ info, onClose, onPick }: TemplatePickerProps) {
   };
   return (
     <div class="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }} onKeyDown={onKeyDown}>
-      <form class="modal dialog template-picker" role="dialog" aria-modal="true" aria-label="Nueva nota" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+      <form ref={boxRef} class="modal dialog template-picker" role="dialog" aria-modal="true" aria-label="Nueva nota" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <h2>Nueva nota</h2>
         <label class="field-lbl">Título
           <input ref={titleRef} value={title} maxLength={200} placeholder="Sin título (o escribe el título)" disabled={busy}

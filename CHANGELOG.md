@@ -4,9 +4,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
-Escritorio `0.14.0` (previsto).
-
-### Escritorio
+## [0.14.0] — 2026-12-23
 
 - **Tareas que se repiten:** escribe «t Regar las plantas cada lunes» en la captura o pídeselo a Kio («cada mes», «cada lunes y jueves», «3 días después de hacerla»). Al marcarla como hecha en Kioku, se crea la siguiente con su fecha, también si la marcaste en el iPhone sin conexión, y nunca salen dos. Si la desmarcas o deshaces, la siguiente va a la papelera, salvo que ya la hayas cambiado. Marcarla desde Obsidian todavía no crea la siguiente.
 - **Recordatorios por tarea:** escribe «recuérdame mañana a las 9 llamar a Ana» en Captura rápida, aunque Kio no esté disponible, o pídeselo a Kio. El Mac avisa a esa hora, y también los móviles con avisos activados en la web. Si el Mac estaba dormido, el aviso atrasado sale una vez, hasta 24 horas después; si hay varios, se agrupan. También puedes escribir «recuérdame cada lunes a las 9 sacar la basura».
@@ -34,6 +32,7 @@ Escritorio `0.14.0` (previsto).
 - **Si estropeas una nota sin querer:** su versión anterior queda guardada, también si el cambio vino de Obsidian y Kioku ya conocía la nota. Si la vaciaste, se conserva 30 días. Con el tiempo quedan menos versiones: una por hora del último día, una por día del último mes y una por semana de lo anterior.
 - **Espacio y privacidad del historial:** en Ajustes → Historial ves cuánto ocupa, cambias el límite (200 MB de serie) o lo borras. Kio no lo lee, no sale en la búsqueda y los móviles no ven versiones de notas privadas.
 - **Vaciar la papelera:** en el ordenador puedes borrar definitivamente una nota o vaciar la papelera, con confirmación. También se borra su historial.
+- **Sin perder lo que escribes si la nota cambia fuera:** si editas una nota en el ordenador mientras Obsidian u otro programa la modifica y sales sin resolver el conflicto, o eliges la versión del disco, Kioku guarda tu texto y te lo ofrece al volver a abrirla. Antes se perdía.
 - **Rutinas listas para activar:** en Kio → Rutinas hay tres, apagadas de serie: revisión semanal (lo hecho, lo pendiente, lo vencido, los proyectos parados y la Bandeja), resumen de lo que capturaste o leíste en la semana y aviso de proyectos parados. Un proyecto cuenta como parado si lleva 14 días sin cambios y no tiene tareas con fecha de hoy o posterior.
 - **Cómo escriben esas rutinas:** Kioku calcula los datos y Kio solo los redacta; sin modelo disponible, llega un resumen sencillo. No cambian nada, no incluyen carpetas privadas y respetan el horario, el máximo diario y el foco. Si te pillan en foco, esperan. Con «Ejecutar ahora» salen al momento.
 - **Grafo más fluido:** con miles de notas, colocarlas ya no bloquea la ventana al abrir, mover o arrastrar. El cálculo se detiene cuando el grafo se estabiliza o la pestaña queda oculta. Con «reducir movimiento» aparece ya colocado, sin animación.

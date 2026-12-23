@@ -56,13 +56,22 @@ test("navegador · escritorio: Nueva nota ofrece plantillas, filtra privadas y c
     // Teclado: flechas hasta la plantilla, Enter la elige y crea la nota.
     await t.p.ev(`location.hash = "#/notas"`);
     await until(() => t.p.ev<boolean>(`!![...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Nueva nota")`), "volver a Notas");
-    await t.p.ev(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Nueva nota").click()`);
+    await t.p.ev(`(() => { const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === "Nueva nota"); b.focus(); b.click(); })()`);
     await until(() => t.p.ev<boolean>(`document.activeElement?.matches(".template-picker input")`), "selector con teclado", 2000);
-    await t.p.send("Input.insertText", { text: "Nota teclado" });
     const key = async (name: string, code: string, windowsVirtualKeyCode: number) => {
       await t.p.send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code, windowsVirtualKeyCode });
       await t.p.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code, windowsVirtualKeyCode });
     };
+    // Tab no sale del diálogo y Escape devuelve el foco al botón que lo abrió.
+    for (let i = 0; i < 12; i++) {
+      await key("Tab", "Tab", 9);
+      assert.equal(await t.p.ev<boolean>(`!!document.activeElement?.closest(".template-picker")`), true, `Tab ${i + 1} dentro del diálogo`);
+    }
+    await key("Escape", "Escape", 27);
+    await until(() => t.p.ev<boolean>(`!document.querySelector(".template-picker") && document.activeElement?.textContent?.trim() === "Nueva nota"`), "foco de vuelta en Nueva nota");
+    await t.p.ev(`document.activeElement.click()`);
+    await until(() => t.p.ev<boolean>(`document.activeElement?.matches(".template-picker input")`), "selector otra vez", 2000);
+    await t.p.send("Input.insertText", { text: "Nota teclado" });
     await key("ArrowDown", "ArrowDown", 40); // En blanco
     await key("ArrowDown", "ArrowDown", 40); // Secreta (orden por ruta)
     await key("ArrowDown", "ArrowDown", 40); // Reunión
@@ -104,5 +113,11 @@ test("navegador · Ajustes · Plantillas permite activar de forma explícita sin
     await until(() => p.ev<boolean>(`document.body.textContent.includes("Activadas en")`), "activadas");
     await until(() => p.ev<boolean>(`!!document.querySelector(".templates-list a")`), "lista de plantillas");
     assert.deepEqual(j.index.listNotes().filter((n) => n.path.startsWith("Plantillas/")), []);
+    await p.ev(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Nueva plantilla").click()`);
+    await until(() => p.ev<boolean>(`!!document.activeElement?.closest("[role=alertdialog]") && document.activeElement.matches("input")`), "pide el nombre");
+    await p.send("Input.insertText", { text: "Viaje" });
+    await p.ev(`[...document.querySelectorAll("[role=alertdialog] button")].find((b) => b.textContent.trim() === "Crear").click()`);
+    await until(() => p.ev<boolean>(`decodeURIComponent(location.hash).endsWith("/Plantillas/Viaje.md")`), "plantilla nueva abierta");
+    assert.equal(existsSync(path.join(root, "Plantillas/Viaje.md")), true);
   } finally { await p.close(); await srv.close(); j.close(); cleanup(); }
 });

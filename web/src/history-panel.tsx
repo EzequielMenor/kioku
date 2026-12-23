@@ -295,7 +295,7 @@ export function HistorySettingsPanel() {
   const saveLimit = async (e: Event) => {
     e.preventDefault();
     const mb = Number(limitMb.replace(",", "."));
-    if (!Number.isFinite(mb) || mb < 1) { setError("El límite debe ser al menos 1 MB"); return; }
+    if (!Number.isFinite(mb) || mb < 1) { setMessage(""); setError("El límite debe ser un número de 1 MB o más. No se ha cambiado."); return; }
     setBusy(true); setError(""); setMessage("");
     try {
       const s = await api<HistorySettingsState>("PUT", "/api/history/settings", { limitBytes: Math.round(mb * 1_048_576) });
@@ -338,7 +338,7 @@ export function HistorySettingsPanel() {
           <p class="muted small">
             Al llegar al límite se borran primero las versiones más antiguas. Vaciar la papelera o borrar definitivamente una nota borra también su historial.
           </p>
-          <form class="row history-limit" onSubmit={(e) => void saveLimit(e)}>
+          <form class="row history-limit" noValidate onSubmit={(e) => void saveLimit(e)}>
             <label class="field-lbl">Límite (MB)
               <input type="number" min="1" step="0.5" value={limitMb} disabled={busy} onInput={(e) => setLimitMb(e.currentTarget.value)} />
             </label>

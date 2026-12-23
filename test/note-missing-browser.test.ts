@@ -139,7 +139,7 @@ test("navegador · escritorio: si el archivo reaparece con una copia distinta av
   const p = await launch(mkdtempSync(path.join(tmpdir(), "kioku-draft-reappear-")));
   const file = path.join(root, note.path);
   const key = `kioku.missingDraft:${note.path}`;
-  const pendingNotice = `[...document.querySelectorAll('[role=alert]')].find((b) => /Tienes texto sin guardar de cuando esta nota desapareció/.test(b.textContent ?? ""))`;
+  const pendingNotice = `[...document.querySelectorAll('[role=alert]')].find((b) => /Tienes texto tuyo sin guardar en esta nota/.test(b.textContent ?? ""))`;
   try {
     await p.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await p.send("Page.navigate", { url: `${srv.url}/?k=${KEY}#/nota/${noteUrl(note.path)}` });
@@ -189,7 +189,7 @@ test("navegador · escritorio: vista recuperada sin editor y el archivo reaparec
   const p = await launch(mkdtempSync(path.join(tmpdir(), "kioku-draft-recovered-")));
   const file = path.join(root, note.path);
   const key = `kioku.missingDraft:${note.path}`;
-  const pendingNotice = `[...document.querySelectorAll('[role=alert]')].find((b) => /Tienes texto sin guardar de cuando esta nota desapareció/.test(b.textContent ?? ""))`;
+  const pendingNotice = `[...document.querySelectorAll('[role=alert]')].find((b) => /Tienes texto tuyo sin guardar en esta nota/.test(b.textContent ?? ""))`;
   try {
     await p.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await p.send("Page.navigate", { url: `${srv.url}/?k=${KEY}#/nota/${noteUrl(note.path)}` });
@@ -255,6 +255,53 @@ test("navegador · móvil: nota sin cambios propios que deja de estar disponible
     await until(() => p.ev<boolean>(`document.body.textContent.includes("Falta la clave de Kioku")`), "pantalla bloqueada");
     assert.equal(await p.ev<boolean>(`Object.keys(localStorage).some((k) => k.startsWith("kioku.missingDraft")) || Object.values(localStorage).some((v) => (v ?? "").includes("Contenido confidencial"))`), false, "tras retirar acceso sigue limpio");
     assert.equal((await drafts()).some((t) => t.includes("Contenido confidencial")), false, "sin borrador tras retirar acceso");
+  } finally {
+    await p.close(); await srv.close(); j.close(); cleanup();
+  }
+});
+
+test("navegador · nota en conflicto: salir sin resolverlo o cargar la del disco no pierde lo escrito", { skip: browserSkip, timeout: 90_000 }, async () => {
+  const { root, cleanup } = tmpVault();
+  const j = await Kioku.open({ root });
+  const note = await j.createNote({ title: "Plan en conflicto", type: "note", body: "Texto inicial\n" });
+  const srv = await startServer(j, { port: 0, webDir: WEB, key: KEY });
+  const p = await launch(mkdtempSync(path.join(tmpdir(), "kioku-conflict-d-")));
+  const file = path.join(root, note.path);
+  const url = `#/nota/${noteUrl(note.path)}`;
+  const offer = `[...document.querySelectorAll('[role=alert]')].some((b) => b.textContent.includes("texto tuyo sin guardar"))`;
+  const conflict = `[...document.querySelectorAll('[role=alert]')].some((b) => b.textContent.includes("Cargar versión del disco"))`;
+  const click = (label: string) => p.ev(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click()`);
+  const write = async (text: string) => {
+    await until(() => p.ev<boolean>(`!!document.querySelector(".note-edit")`), "nota abierta");
+    if (await p.ev<boolean>(`document.querySelector(".editor").hidden`)) await p.ev(`document.querySelector(".note-edit").click()`);
+    await until(() => p.ev<boolean>(`!document.querySelector(".editor").hidden && document.activeElement?.classList.contains("cm-content")`), "editor enfocado");
+    writeFileSync(file, `${readFileSync(file, "utf8")}externo\n`);
+    await p.send("Input.insertText", { text });
+    await until(() => p.ev<boolean>(conflict), "conflicto a la vista");
+  };
+  try {
+    await p.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await p.send("Page.navigate", { url: `${srv.url}/?k=${KEY}${url}` });
+    await write("LOCAL_UNO ");
+    await p.ev(`location.hash = "#/notas"`);
+    await until(() => p.ev<boolean>(`!document.querySelector(".note-layout")`), "fuera de la nota");
+    assert.equal(readFileSync(file, "utf8").includes("LOCAL_UNO"), false, "el archivo externo no se pisa");
+    await p.ev(`location.hash = ${JSON.stringify(url)}`);
+    await until(() => p.ev<boolean>(offer), "al volver se ofrece el texto");
+    await click("Ver o copiar");
+    await until(() => p.ev<boolean>(`document.querySelector(".note-draft-text")?.textContent.includes("LOCAL_UNO")`), "texto recuperable");
+    await click("Descartar");
+    await until(() => p.ev<boolean>(`!!document.querySelector('[role=dialog], [role=alertdialog]')`), "confirmación");
+    await p.ev(`[...document.querySelectorAll("[role=dialog] button, [role=alertdialog] button")].find((b) => b.textContent.trim() === "Descartar").click()`);
+    await until(() => p.ev<boolean>(`!(${offer})`), "descartado");
+
+    await write("LOCAL_DOS ");
+    await click("Cargar versión del disco");
+    await until(() => p.ev<boolean>(`!(${conflict}) && ${offer}`), "la del disco, con lo propio a salvo");
+    await write("LOCAL_TRES ");
+    await click("Conservar la mía (sobrescribe)");
+    await until(() => readFileSync(file, "utf8").includes("LOCAL_TRES"), "la propia gana");
+    await until(() => p.ev<boolean>(`!(${conflict}) && !(${offer})`), "sin avisos pendientes");
   } finally {
     await p.close(); await srv.close(); j.close(); cleanup();
   }
