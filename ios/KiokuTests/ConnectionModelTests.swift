@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Kioku
 
@@ -231,6 +232,26 @@ final class ConnectionModelTests: XCTestCase {
         XCTAssertFalse(model.isConnecting)
         if case .naming = model.phase {} else { XCTFail("Debe poder reintentar o cancelar sin perder el código") }
         XCTAssertNil(try store.load())
+    }
+
+    /// Cada publicación repinta la ventana entera: la comprobación periódica no puede publicar si nada ha cambiado.
+    func testAPeriodicCheckThatChangesNothingDoesNotPublish() async {
+        let connection = StoredConnection(origin: ServerOrigin(host: "mac.tail1234.ts.net")!, deviceID: "x", deviceName: "Mi iPhone", credential: credential)
+        let transport = FakeTransport()
+        transport.handler = { _ in (200, [:], Data(#"{"role":"mobile"}"#.utf8)) }
+        let model = ConnectionModel(store: InMemoryCredentialStore(connection), client: KiokuClient(transport: transport))
+        model.start()
+        await model.checkConnection()
+        XCTAssertEqual(model.health, .connected)
+
+        var publications = 0
+        let watching = model.objectWillChange.sink { publications += 1 }
+        await model.checkConnection(showChecking: false)
+        await model.checkConnection(showChecking: false)
+        watching.cancel()
+
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertEqual(publications, 0)
     }
 
     func testSessionWatchDetectsRevocationWithoutAnotherAction() async throws {

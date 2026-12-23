@@ -120,7 +120,53 @@ final class NotesColumnsTests: XCTestCase {
         XCTAssertEqual(shell.services.drafts.draft(DraftStore.Key.edit(first.path))?.text, "Hola\na medias")
     }
 
+    /// En columnas, lo apilado no heredaba el `NoteNavigator` de su pila: pulsar un enlace cerraba la app.
+    /// Se pulsa el retroenlace de verdad en la pila de cada sección; sin el entorno, el proceso de pruebas se cae.
+    func testViewsStackedInEveryColumnReceiveTheirNavigator() async throws {
+        try enableAccessibility()
+        http.handler = { request in
+            guard request.url?.path == "/api/note" else { return (500, [:], Data()) }
+            let backlink = #"{"path":"Notas/Otra.md","title":"Enlaza aquí","type":"note","context":"ver"}"#
+            return (200, [:], Data(#"{"path":"Notas/Idea.md","text":"Hola","note":{"title":"Idea"},"backlinks":[\#(backlink)],"outgoing":[]}"#.utf8))
+        }
+        let shell = try makeShell(width: 1366, .regular)
+        for tab in WorkspaceRouter.Tab.allCases {
+            let navigator = shell.workspace.navigator(for: tab)
+            shell.workspace.selection = tab
+            navigator.path = [.note(first)]
+            await eventually("retroenlace a la vista en \(tab.title)") { self.element(labeled: "Enlaza aquí") != nil }
+            await settle()
+            let backlink = try XCTUnwrap(element(labeled: "Enlaza aquí"), tab.title)
+            XCTAssertTrue(backlink.accessibilityActivate(), tab.title)
+            await eventually("el retroenlace abre su nota en \(tab.title)") { navigator.path.count == 2 }
+            navigator.path = []
+            await settle()
+        }
+    }
+
     // MARK: - Apoyo
+
+    /// SwiftUI solo construye el árbol de accesibilidad cuando algo lo usa: se enciende como hacen las pruebas de interfaz.
+    private func enableAccessibility() throws {
+        let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] ?? ""
+        let library = try XCTUnwrap(dlopen(root + "/usr/lib/libAccessibility.dylib", RTLD_NOW))
+        let symbol = try XCTUnwrap(dlsym(library, "_AXSSetAutomationEnabled"))
+        unsafeBitCast(symbol, to: (@convention(c) (Int32) -> Void).self)(1)
+    }
+
+    private func element(labeled text: String) -> NSObject? {
+        func search(_ object: NSObject) -> NSObject? {
+            if object.accessibilityTraits.contains(.button), object.accessibilityLabel?.contains(text) == true { return object }
+            var children: [Any] = object.accessibilityElements ?? []
+            let count = object.accessibilityElementCount()
+            if children.isEmpty, count != NSNotFound, count > 0 {
+                children = (0..<count).compactMap { object.accessibilityElement(at: $0) }
+            }
+            if let view = object as? UIView { children += view.subviews }
+            return children.lazy.compactMap { ($0 as? NSObject).flatMap(search) }.first
+        }
+        return window.flatMap { search($0) }
+    }
 
     private struct Shell {
         let workspace: WorkspaceRouter

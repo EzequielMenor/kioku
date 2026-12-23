@@ -83,14 +83,23 @@ final class TaskFormModel: ObservableObject {
 
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// Campos que se apartarían de lo cargado desde el Mac si se recarga ahora.
+    /// Campos que se perderían si se recarga o se cierra ahora: los que se apartan de lo cargado desde el Mac o,
+    /// antes de tenerlo, de lo que el formulario enseñó al abrirse.
     var unsavedFields: [String] {
-        guard let original else { return [] }
+        let start: (title: String, due: String?, priority: Int?, projectPath: String?)
+        if let original {
+            start = (original.title, original.due, original.priority, original.projectPath)
+        } else if case .edit(let task) = mode {
+            start = (task.title, task.due, task.priority, task.projectPath)
+        } else {
+            start = ("", nil, nil, nil)
+        }
         var fields: [String] = []
-        if title != original.title { fields.append("el título") }
-        if due != original.due { fields.append("la fecha de vencimiento") }
-        if priority != original.priority { fields.append("la prioridad") }
-        if projectPath != original.projectPath { fields.append("el proyecto") }
+        // En un alta, unos espacios no son nada que perder.
+        if isEditing ? title != start.title : !trimmedTitle.isEmpty { fields.append("el título") }
+        if due != start.due { fields.append("la fecha de vencimiento") }
+        if priority != start.priority { fields.append("la prioridad") }
+        if projectPath != start.projectPath { fields.append("el proyecto") }
         return fields
     }
 

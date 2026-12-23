@@ -9,6 +9,7 @@ struct TaskFormSheet: View {
     private let onSaved: () -> Void
     @FocusState private var titleFocused: Bool
     @State private var confirmReload = false
+    @State private var confirmDiscard = false
 
     init(mode: TaskFormModel.Mode, client: CreationClient, onSaved: @escaping () -> Void) {
         _model = StateObject(wrappedValue: TaskFormModel(mode: mode, client: client))
@@ -17,58 +18,66 @@ struct TaskFormSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                Form {
-                    loadSection
-                    Section("Título") {
-                        TextField("Título de la tarea", text: $model.title)
-                            .focused($titleFocused)
-                            .submitLabel(.done)
-                            .disabled(model.saving)
-                    }
-                    Section("Vencimiento") {
-                        Toggle("Con vencimiento", isOn: dueToggle)
-                            .disabled(model.saving || !model.loaded)
-                        if let due = model.due {
-                            DatePicker("Fecha", selection: dueBinding(due), displayedComponents: .date)
-                                .disabled(model.saving)
-                        }
-                    }
-                    Section("Prioridad") {
-                        Picker("Prioridad", selection: $model.priority) {
-                            Text("Sin prioridad").tag(Int?.none)
-                            Text("Alta").tag(Int?.some(1))
-                            Text("Media").tag(Int?.some(2))
-                            Text("Baja").tag(Int?.some(3))
-                        }
+            Form {
+                loadSection
+                Section("Título") {
+                    TextField("Título de la tarea", text: $model.title)
+                        .focused($titleFocused)
+                        .submitLabel(.done)
+                        .disabled(model.saving)
+                }
+                Section("Vencimiento") {
+                    Toggle("Con vencimiento", isOn: dueToggle)
                         .disabled(model.saving || !model.loaded)
-                    }
-                    projectSection
-                    statusSection
-                }
-                .scrollContentBackground(.hidden)
-                .background(Color.kiokuPage)
-                .navigationTitle(model.navigationTitle)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancelar") { dismiss() }
+                    if let due = model.due {
+                        DatePicker("Fecha", selection: dueBinding(due), displayedComponents: .date)
                             .disabled(model.saving)
                     }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(model.saving ? "Guardando…" : "Guardar") { Task { await save(proxy: proxy) } }
-                            .fontWeight(.semibold)
-                            .disabled(!model.canSave)
+                }
+                Section("Prioridad") {
+                    Picker("Prioridad", selection: $model.priority) {
+                        Text("Sin prioridad").tag(Int?.none)
+                        Text("Alta").tag(Int?.some(1))
+                        Text("Media").tag(Int?.some(2))
+                        Text("Baja").tag(Int?.some(3))
                     }
+                    .disabled(model.saving || !model.loaded)
                 }
-                .task {
-                    await model.load()
-                    guard !model.isEditing, !Task.isCancelled else { return }
-                    try? await Task.sleep(for: .milliseconds(150))
-                    titleFocused = true
-                }
-                .interactiveDismissDisabled(model.saving)
+                projectSection
+                // Con un fallo al guardar, el mensaje pasa al aviso fijo de abajo.
+                if model.saveError == nil { statusSection }
             }
+            .scrollContentBackground(.hidden)
+            .background(Color.kiokuPage)
+            // Queda encima del teclado, sin depender de desplazar la lista ni de quitar el foco.
+            .safeAreaInset(edge: .bottom, spacing: 0) { saveNotice }
+            .alert("¿Descartar los cambios?", isPresented: $confirmDiscard) {
+                Button("Descartar", role: .destructive) { dismiss() }
+                Button("Seguir editando", role: .cancel) {}
+            } message: {
+                Text("Lo que has cambiado en este formulario no se guardará.")
+            }
+            .navigationTitle(model.navigationTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancelar") { requestClose() }
+                        .disabled(model.saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(model.saving ? "Guardando…" : "Guardar") { Task { await save() } }
+                        .fontWeight(.semibold)
+                        .disabled(!model.canSave)
+                }
+            }
+            .task {
+                await model.load()
+                guard !model.isEditing, !Task.isCancelled else { return }
+                try? await Task.sleep(for: .milliseconds(150))
+                titleFocused = true
+            }
+            .interactiveDismissDisabled(model.saving || model.hasUnsavedChanges)
+            .background(DismissAttemptObserver { if !model.saving { confirmDiscard = true } })
         }
         .privacyShield()
         .alert("¿Recargar desde el Mac?", isPresented: $confirmReload) {
@@ -133,44 +142,34 @@ struct TaskFormSheet: View {
 
     private var statusSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 8) {
-                if model.needsRetryConfirmation {
-                    Text(model.saveError ?? "")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button(model.retryConfirmationTitle) { model.allowRetry() }
-                        .font(.subheadline)
-                } else if model.needsReload {
-                    Text(model.saveError ?? "")
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Recargar desde el Mac") { requestReload() }
-                        .font(.subheadline)
-                        .disabled(model.isLoading)
-                } else if let error = model.saveError {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if let validation = model.validationMessage {
+            Group {
+                if let validation = model.validationMessage {
                     Text(validation)
-                        .font(.footnote)
                         .foregroundStyle(model.trimmedTitle.isEmpty ? Color.secondary : Color.red)
-                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(TaskFormModel.connectionHint)
-                        .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .id("taskStatus")
         }
         .listRowBackground(Color.kiokuPage)
-        .disabled(model.saving)
+    }
+
+    @ViewBuilder
+    private var saveNotice: some View {
+        if let error = model.saveError {
+            if model.needsRetryConfirmation {
+                PinnedNotice(message: error, actionTitle: model.retryConfirmationTitle) { model.allowRetry() }
+            } else if model.needsReload {
+                PinnedNotice(message: error, actionTitle: "Recargar desde el Mac") { requestReload() }
+                    .disabled(model.isLoading)
+            } else {
+                PinnedNotice(message: error)
+            }
+        }
     }
 
     private var dueToggle: Binding<Bool> {
@@ -193,6 +192,14 @@ struct TaskFormSheet: View {
         )
     }
 
+    private func requestClose() {
+        if model.hasUnsavedChanges {
+            confirmDiscard = true
+        } else {
+            dismiss()
+        }
+    }
+
     private func requestReload() {
         if model.hasUnsavedChanges {
             confirmReload = true
@@ -201,7 +208,7 @@ struct TaskFormSheet: View {
         }
     }
 
-    private func save(proxy: ScrollViewProxy) async {
+    private func save() async {
         guard model.canSave else { return }
         if await model.save() != nil {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -209,19 +216,99 @@ struct TaskFormSheet: View {
             dismiss()
         } else {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
-            showFailure(proxy: proxy)
+            if let message = model.saveError {
+                UIAccessibility.post(notification: .announcement, argument: message)
+            }
+        }
+    }
+}
+
+/// Aviso con su acción, fijo al pie de un formulario. Con letra grande o en horizontal el texto se desplaza dentro de
+/// su hueco para no comerse la pantalla; el botón queda siempre a la vista.
+private struct PinnedNotice: View {
+    let message: String
+    var actionTitle: String?
+    var action: () -> Void = {}
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var textHeight: CGFloat = 0
+
+    private var compact: Bool { verticalSizeClass == .compact }
+
+    var body: some View {
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        layout {
+            ScrollView {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(textHeight, compact ? 64 : 140))
+            if let actionTitle {
+                Button(action: action) {
+                    Text(actionTitle).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(.bordered)
+                .font(.subheadline)
+                .frame(maxWidth: compact ? 260 : nil)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, compact ? 6 : 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.kiokuPage)
+        .overlay(alignment: .top) { Divider() }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+}
+
+/// SwiftUI no avisa cuando alguien intenta cerrar deslizando una hoja bloqueada con `interactiveDismissDisabled`;
+/// UIKit sí. Se intercala en el delegado de la hoja sin quitarle a SwiftUI el resto de avisos.
+private struct DismissAttemptObserver: UIViewControllerRepresentable {
+    let onAttempt: () -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.proxy.onAttempt = onAttempt
+        DispatchQueue.main.async { controller.attach() }
+    }
+
+    final class Controller: UIViewController {
+        let proxy = Proxy()
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            attach()
+        }
+
+        func attach() {
+            var top: UIViewController = self
+            while let parent = top.parent { top = parent }
+            guard let presentation = top.presentationController, presentation.delegate !== proxy else { return }
+            proxy.original = presentation.delegate
+            presentation.delegate = proxy
         }
     }
 
-    /// Al fallar, cierra el teclado, lleva hasta el aviso y lo anuncia para que no quede escondido.
-    private func showFailure(proxy: ScrollViewProxy) {
-        titleFocused = false
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        DispatchQueue.main.async {
-            withAnimation { proxy.scrollTo("taskStatus", anchor: .bottom) }
+    final class Proxy: NSObject, UIAdaptivePresentationControllerDelegate {
+        var onAttempt: () -> Void = {}
+        weak var original: UIAdaptivePresentationControllerDelegate?
+
+        func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
+            original?.presentationControllerDidAttemptToDismiss?(presentationController)
+            onAttempt()
         }
-        if let message = model.saveError {
-            UIAccessibility.post(notification: .announcement, argument: message)
+
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || original?.responds(to: selector) == true
+        }
+
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
         }
     }
 }

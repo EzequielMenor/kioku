@@ -205,7 +205,8 @@ struct ItemSheet: View {
             } message: {
                 Text("Va a la papelera de Kioku; podrás restaurarla en Ajustes → Papelera.")
             }
-            .sheet(item: $editingTask) { task in
+            // Aunque se cierre sin guardar (por ejemplo, tras un conflicto), la lista y la ficha vuelven a leer.
+            .sheet(item: $editingTask, onDismiss: { workspace.refreshSignal += 1 }) { task in
                 if let creator {
                     TaskFormSheet(mode: .edit(task), client: creator) {
                         editingTask = nil
@@ -361,14 +362,47 @@ struct ItemSheet: View {
     }
 }
 
+/// Ficha pedida desde una fila. Lleva la pila y el modo de columnas de esa fila, porque la hoja cuelga de la ventana.
+struct ItemSheetRequest: Identifiable {
+    var item: ItemRef
+    let navigator: NoteNavigator
+    let selectsInDetail: Bool
+    var id: String { item.id }
+}
+
+/// Dónde se presenta la ficha: en la ventana o, si la fila está dentro de una hoja, en esa hoja.
+private struct ItemSheetSlotKey: EnvironmentKey {
+    static let defaultValue: ReferenceWritableKeyPath<WorkspaceRouter, ItemSheetRequest?> = \.itemSheet
+}
+
+extension EnvironmentValues {
+    var itemSheetSlot: ReferenceWritableKeyPath<WorkspaceRouter, ItemSheetRequest?> {
+        get { self[ItemSheetSlotKey.self] }
+        set { self[ItemSheetSlotKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// La ficha, y los formularios que abre, no pueden colgar de una fila: al repintarse la lista SwiftUI los
+    /// reconstruía y se perdía lo escrito. Se presentan desde una vista que no cambia.
+    func itemSheet(_ request: Binding<ItemSheetRequest?>) -> some View {
+        sheet(item: request) { request in
+            ItemSheet(item: request.item)
+                .environmentObject(request.navigator)
+                .environment(\.selectsInDetail, request.selectsInDetail)
+        }
+    }
+}
+
 /// Fila de lista: las notas abren la nota con un toque; tareas, eventos y bases abren su ficha con opciones.
 struct ItemRow<Content: View>: View {
     let item: ItemRef
     let content: Content
     @EnvironmentObject private var navigator: NoteNavigator
     @EnvironmentObject private var outbox: OutboxModel
+    @EnvironmentObject private var workspace: WorkspaceRouter
     @Environment(\.selectsInDetail) private var selectsInDetail
-    @State private var isPresented = false
+    @Environment(\.itemSheetSlot) private var sheetSlot
 
     init(item: ItemRef, @ViewBuilder content: () -> Content) {
         self.item = item
@@ -386,12 +420,23 @@ struct ItemRow<Content: View>: View {
                     .modifier(SelectedRow(active: selectsInDetail,
                                           selected: navigator.path.first == .note(NoteRoute(path: item.path))))
             } else {
-                Button { isPresented = true } label: { row }
+                Button {
+                    workspace[keyPath: sheetSlot] = ItemSheetRequest(item: item, navigator: navigator,
+                                                                     selectsInDetail: selectsInDetail)
+                } label: { row }
                     .buttonStyle(.plain)
                     .accessibilityHint("Abre las opciones de \(item.displayLabel.lowercased())")
-                    .sheet(isPresented: $isPresented) { ItemSheet(item: item) }
+                    .onChange(of: item, initial: true) { _, fresh in refreshOpenSheet(with: fresh) }
             }
         }
+    }
+
+    /// La ficha abierta guarda lo que tenía la fila al pedirla: cuando la lista se recarga, la fila la pone al día.
+    /// Solo la de su misma pila, porque la misma tarea se enseña con otros textos en otras secciones.
+    private func refreshOpenSheet(with fresh: ItemRef) {
+        guard let open = workspace[keyPath: sheetSlot], open.id == fresh.id, open.navigator === navigator,
+              open.item != fresh else { return }
+        workspace[keyPath: sheetSlot]?.item = fresh
     }
 
     private var row: some View {

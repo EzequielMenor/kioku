@@ -33,6 +33,9 @@ final class WorkspaceRouter: ObservableObject {
     var showsKioPanel: Bool { kioPanel && selection != .kio }
     /// La hoja de Bases lleva la suya aparte.
     @Published var panelEditing: NoteEditSession?
+    /// La ficha de una fila (tarea, evento o base), presentada desde la ventana o desde la hoja de Bases.
+    @Published var itemSheet: ItemSheetRequest?
+    @Published var panelItemSheet: ItemSheetRequest?
     let todayNav = NoteNavigator()
     let kioNav = NoteNavigator()
     let notesNav = NoteNavigator()
@@ -167,7 +170,7 @@ struct MainTabView: View {
             }
             .privacyShield()
         }
-        .sheet(item: $workspace.panel, onDismiss: { workspace.panelEditing = nil }) { panel in
+        .sheet(item: $workspace.panel, onDismiss: { workspace.panelEditing = nil; workspace.panelItemSheet = nil }) { panel in
             Group {
                 switch panel {
                 case .settings:
@@ -181,7 +184,9 @@ struct MainTabView: View {
                             .toolbar { Button("Listo") { workspace.panel = nil } }
                     }
                     .noteEditorSheet($workspace.panelEditing)
+                    .itemSheet($workspace.panelItemSheet)
                     .environment(\.noteEditorSlot, \.panelEditing)
+                    .environment(\.itemSheetSlot, \.panelItemSheet)
                 case .proposals:
                     NavigationStack {
                         ProposalsView(model: model)
@@ -193,6 +198,7 @@ struct MainTabView: View {
         }
         .modifier(WindowNoteEditor(workspace: workspace, navigator: workspace.navigator(for: workspace.selection),
                                    inline: layout == .sidebar && workspace.selection == .notes))
+        .itemSheet($workspace.itemSheet)
         .environmentObject(outbox)
         .environmentObject(workspace)
         .environment(\.kioLook, kioLook)
@@ -387,15 +393,20 @@ private struct NoteStack<Root: View>: View {
         NavigationStack(path: $navigator.path) {
             root
                 .navigationDestination(for: NoteNavigator.Destination.self) { destination in
-                    switch destination {
-                    case .note(let route):
-                        NoteView(route: route, reader: reader).id(route.path)
-                            .environment(\.editsInline, editsInline)
-                            .navigationBarBackButtonHidden(hidesFirstBack && navigator.path.count <= 1)
-                    case .graph: NoteGraphView(reader: reader)
-                    case .projects: TaskProjectsView(reader: reader)
-                    case .project(let path, let title): ProjectTasksView(path: path, title: title, reader: reader, tasks: tasks)
+                    // Dentro de una columna el destino no hereda lo que se pone sobre la propia pila: sin esto, tocar
+                    // un enlace o una fila en una vista apilada del iPad cerraba la app.
+                    Group {
+                        switch destination {
+                        case .note(let route):
+                            NoteView(route: route, reader: reader).id(route.path)
+                                .environment(\.editsInline, editsInline)
+                                .navigationBarBackButtonHidden(hidesFirstBack && navigator.path.count <= 1)
+                        case .graph: NoteGraphView(reader: reader)
+                        case .projects: TaskProjectsView(reader: reader)
+                        case .project(let path, let title): ProjectTasksView(path: path, title: title, reader: reader, tasks: tasks)
+                        }
                     }
+                    .environmentObject(navigator)
                 }
         }
         .environmentObject(navigator)

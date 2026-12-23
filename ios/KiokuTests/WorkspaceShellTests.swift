@@ -168,6 +168,48 @@ final class WorkspaceShellTests: XCTestCase {
         XCTAssertTrue(presented === sheet)
     }
 
+    /// La ficha colgaba de la fila: al repintarse la ventana se reconstruía y cerraba el formulario abierto encima.
+    func testTheItemSheetStaysThroughRepaintsAndResizes() async throws {
+        let shell = try makeShell(.compact)
+        let task = TaskItem(path: "Tareas/Pintar.md", title: "Pintar")
+        shell.workspace.itemSheet = ItemSheetRequest(
+            item: ItemRef(path: task.path, title: task.title, kind: .task, task: task),
+            navigator: shell.workspace.tasksNav, selectsInDetail: false)
+        await eventually("ficha abierta") { self.presented != nil }
+        let sheet = presented
+
+        shell.workspace.selection = .tasks
+        shell.workspace.refreshSignal += 1
+        resize(.regular)
+        await settle()
+
+        XCTAssertNotNil(shell.workspace.itemSheet)
+        XCTAssertTrue(presented === sheet)
+    }
+
+    func testTheOpenItemSheetFollowsItsRowAfterAReload() async throws {
+        let title = LockedText("Pintar hoy")
+        http.handler = { request in
+            guard request.url?.path == "/api/tasks" else { return (500, [:], Data()) }
+            return (200, [:], Data(#"[{"path":"Tareas/Pintar.md","title":"\#(title.value)","status":"todo"}]"#.utf8))
+        }
+        let shell = try makeShell(.compact)
+        shell.workspace.selection = .tasks
+        let stale = TaskItem(path: "Tareas/Pintar.md", title: "Pintar ayer")
+        shell.workspace.itemSheet = ItemSheetRequest(
+            item: ItemRef(path: stale.path, title: stale.title, kind: .task, task: stale),
+            navigator: shell.workspace.tasksNav, selectsInDetail: false)
+        await eventually("la ficha toma lo que enseña la lista") {
+            shell.workspace.itemSheet?.item.task?.title == "Pintar hoy"
+        }
+
+        title.value = "Pintar mañana"
+        shell.workspace.refreshSignal += 1
+        await eventually("y lo nuevo tras recargar") {
+            shell.workspace.itemSheet?.item.task?.title == "Pintar mañana"
+        }
+    }
+
     // MARK: - Kio al lado
 
     private let idea = NoteRoute(path: "Notas/Idea.md")
@@ -386,5 +428,15 @@ final class WorkspaceShellTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
         XCTAssertTrue(condition(), message)
+    }
+}
+
+private final class LockedText: @unchecked Sendable {
+    private let lock = NSLock()
+    private var text: String
+    init(_ text: String) { self.text = text }
+    var value: String {
+        get { lock.withLock { text } }
+        set { lock.withLock { text = newValue } }
     }
 }

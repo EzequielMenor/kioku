@@ -186,7 +186,7 @@ final class ConnectionModel: ObservableObject {
                 enrollmentError = .storage
                 return
             }
-            health = .checking
+            setHealth(.checking)
             sessionToken = SessionToken()
             phase = .connected(connection)
         } catch is ConnectTimeout {
@@ -222,6 +222,11 @@ final class ConnectionModel: ObservableObject {
         }
     }
 
+    /// Solo publica si cambia. Cada publicación repinta la ventana entera, y la comprobación periódica no debe hacerlo.
+    private func setHealth(_ value: Health) {
+        if health != value { health = value }
+    }
+
     /// Mientras la app está abierta comprueba de vez en cuando la sesión: si el Mac retira el acceso, se vuelve a la bienvenida sin tocar nada.
     func watchSession() async {
         while !Task.isCancelled {
@@ -235,11 +240,11 @@ final class ConnectionModel: ObservableObject {
         guard case .connected(let connection) = phase else { return }
         checkGeneration += 1
         let generation = checkGeneration
-        if showChecking { health = .checking }
+        if showChecking { setHealth(.checking) }
         func isCurrent() -> Bool { generation == checkGeneration && phase == .connected(connection) }
         do {
             try await client.verifySession(origin: connection.origin, credential: connection.credential, token: sessionToken)
-            if isCurrent() { health = .connected }
+            if isCurrent() { setHealth(.connected) }
         } catch is CancellationError {
             return
         } catch is SessionToken.Ended {
@@ -249,10 +254,10 @@ final class ConnectionModel: ObservableObject {
             if error == .revoked || error == .wrongRole {
                 forget(after: .accessRevoked)
             } else {
-                health = .unreachable(error)
+                setHealth(.unreachable(error))
             }
         } catch {
-            if isCurrent() { health = .unreachable(.unreachable) }
+            if isCurrent() { setHealth(.unreachable(.unreachable)) }
         }
     }
 
@@ -394,7 +399,7 @@ final class ConnectionModel: ObservableObject {
         if !failed { do { try store.delete() } catch { failed = true } }
         if !failed, retirementMarker?.clear() == false { failed = true }
         if failed {
-            health = .unreachable(.storage)
+            setHealth(.unreachable(.storage))
             disconnectFailed = true
             return
         }

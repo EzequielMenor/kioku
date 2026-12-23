@@ -486,6 +486,36 @@ final class TaskEditingTests: XCTestCase {
         XCTAssertNil(model.reloadWarning)
     }
 
+    func testCreateFormKnowsThereIsSomethingToLoseBeforeClosing() async {
+        let fake = FakeTaskActions()
+        fake.projects = .success([])
+        let model = TaskFormModel(mode: .create, actions: fake.actions())
+        await model.load()
+        XCTAssertFalse(model.hasUnsavedChanges)
+
+        model.title = "   "
+        XCTAssertFalse(model.hasUnsavedChanges)
+        model.title = "Llamar"
+        XCTAssertTrue(model.hasUnsavedChanges)
+        model.title = ""
+        model.due = "2026-12-24"
+        XCTAssertTrue(model.hasUnsavedChanges)
+        model.due = nil
+        model.priority = 1
+        XCTAssertTrue(model.hasUnsavedChanges)
+        model.priority = nil
+        model.projectPath = "Proyectos/Casa.md"
+        XCTAssertTrue(model.hasUnsavedChanges)
+    }
+
+    func testEditFormCountsWhatWasTypedBeforeTheMacAnswered() {
+        let task = TaskItem(path: "Tareas/Pintar.md", title: "Pintar")
+        let model = TaskFormModel(mode: .edit(task), actions: FakeTaskActions().actions())
+        XCTAssertFalse(model.hasUnsavedChanges)
+        model.title = "Pintar el salón"
+        XCTAssertTrue(model.hasUnsavedChanges)
+    }
+
     func testAmbiguousOutcomeRequiresExplicitConfirmationBeforeRetrying() async {
         let fake = FakeTaskActions()
         fake.projects = .success([])
