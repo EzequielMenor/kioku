@@ -290,7 +290,7 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .chip-x:hover { color: var(--bad); }
 .inline-add { display: flex; gap: 4px; }
 .inline-add button { padding: 2px 8px; }
-.save { font-size: 12px; color: var(--muted); flex: none; } .save-conflict, .save-error { color: var(--bad); font-weight: 600; }
+.save { font-size: 12px; color: var(--muted); flex: none; } .save-conflict, .save-error, .save-missing { color: var(--bad); font-weight: 600; }
 .save-saved::before { content: "● "; color: var(--good); font-size: 9px; } .save-dirty::before, .save-saving::before { content: "● "; color: var(--accent); font-size: 9px; }
 .banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 9px 14px; border-radius: 6px; margin-bottom: 12px; }
 .banner.warn { background: var(--warn-bg); border: 1px solid var(--warn-line); }
@@ -988,7 +988,7 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .meetings { list-style: none; margin: 0; padding: 0; }
 .meeting-row { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 4px; border-bottom: 1px solid var(--line); }
 .meeting-when { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.meeting-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meeting-title { font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
 .meeting-title:hover { color: var(--accent); }
 .meeting-people { display: inline-flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
 @media (max-width: 720px) {

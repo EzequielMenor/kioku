@@ -119,7 +119,7 @@ export const dropTarget = (say: Say, enabled = true) => ({
 });
 
 /** El pie del chat: adjuntos, cuadro que crece, modelo, contexto y enviar. */
-export function KioComposer({ s, enabled, say, onSend, value, onValue, focusKey }: { s: CompanionState; enabled: boolean; say: Say; onSend(text: string): void; value: string; onValue(v: string): void; focusKey?: unknown }) {
+export function KioComposer({ s, enabled, say, onSend, value, onValue, focusKey, autoFocus = true }: { s: CompanionState; enabled: boolean; say: Say; onSend(text: string): void; value: string; onValue(v: string): void; focusKey?: unknown; autoFocus?: boolean }) {
   const [picking, setPicking] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -127,7 +127,7 @@ export function KioComposer({ s, enabled, say, onSend, value, onValue, focusKey 
   const busy = s.agent.busy || s.sending;
   const reading = s.pending.some((f) => !f.ref);
   const can = enabled && !busy && !reading && (!!value.trim() || s.pending.length > 0);
-  useEffect(() => { if (enabled) input.current?.focus(); }, [enabled, focusKey]);
+  useEffect(() => { if (enabled && autoFocus) input.current?.focus(); }, [enabled, focusKey, autoFocus]);
   useLayoutEffect(() => { const t = input.current; if (t) { t.style.height = "auto"; t.style.height = `${Math.min(140, t.scrollHeight)}px`; } }, [value]);
   const send = () => { if (can) { companion.listening(false); onSend(value); } };
   const usage = s.usage ?? s.msgs.findLast((m) => m.role === "assistant")?.usage ?? null;

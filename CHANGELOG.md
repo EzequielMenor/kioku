@@ -29,6 +29,8 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 - **Hoy abre al momento en bóvedas grandes:** con 10 000 notas de prueba, prepararlo pasó de casi 600 ms a unos 20. El calendario lee solo los días que pides. Los resultados y su orden no cambian.
 - **La web abre antes:** cada sección se descarga al entrar en ella por primera vez. Abrir Hoy pasa de unos 1.700 KB de código a unos 330, y el Kio en 3D llega justo después. En el móvil, sin conexión puedes usar las secciones que ya hayas abierto en ese dispositivo; si una no se puede cargar, un aviso te deja recargar la página.
 - **Volver atrás:** si vuelves muy deprisa a una lista, ya no pierde el punto donde estabas.
+- **Notas que desaparecen fuera de Kioku:** si borras o mueves una nota desde el Finder u Obsidian mientras la tienes abierta, Kioku te avisa en lugar de decir «Guardado». Si estabas escribiendo, conserva tu texto y te deja copiarlo o volver a crear la nota. Si el archivo reaparece, no lo sobrescribe.
+- **Panel de Kio y formularios:** al abrir el panel ya puedes escribir, y Escape lo cierra desde el primer uso. «Nueva reunión» y «Renombrar» empiezan con el cursor en el título. Los títulos largos de las reuniones se leen en dos líneas.
 
 ## [0.12.1] — 2026-12-22
 

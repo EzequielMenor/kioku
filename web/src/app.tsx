@@ -242,13 +242,24 @@ function App() {
     return () => removeEventListener(UNAUTHORIZED_EVENT, on);
   }, [demo]);
   const [, setRoleTick] = useState(0);
+  const [roleChecked, setRoleChecked] = useState(() => bootDemo || lsGet("role") === "mobile" || lsGet("role") === "full");
   useEffect(() => {
-    if (demo) { setRole("full"); return; }
+    if (demo) { setRole("full"); setRoleChecked(true); return; }
+    let dead = false;
     startOffline(); // sin red el rol sale de lo último visto; startOffline solo actúa en el móvil
     api<{ role: "full" | "mobile"; admin?: boolean }>("GET", "/api/session").then(
-      (r) => { const admin = r.admin !== false && r.role === "full"; const changed = r.role !== getRole() || admin !== isAdmin(); setRole(r.role, admin); startOffline(); if (changed) setRoleTick((n) => n + 1); },
-      () => {},
+      (r) => {
+        if (dead) return;
+        const admin = r.admin !== false && r.role === "full";
+        const changed = r.role !== getRole() || admin !== isAdmin();
+        setRole(r.role, admin);
+        startOffline();
+        setRoleChecked(true);
+        if (changed) setRoleTick((n) => n + 1);
+      },
+      () => { if (!dead) setRoleChecked(true); },
     );
+    return () => { dead = true; };
   }, [demo]);
   const off = useOffline();
   const mobile = isMobile();
@@ -338,6 +349,7 @@ function App() {
     );
   }
 
+  if (!roleChecked) return <div class="empty muted" role="status">Cargando…</div>;
   if (locked) {
     return <LockedScreen />;
   }
@@ -455,6 +467,8 @@ function FocusBar({ focus, onEnd, go }: { focus: FocusState; onEnd(): void; go: 
 function EndFocus({ focus, onClose, say, guard }: { focus: FocusState; onClose(): void; say: Say; guard: Guard }) {
   const [cp, setCp] = useState("");
   const [done, setDone] = useState(false);
+  const cpInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { cpInput.current?.focus(); }, []);
   const submit = async () => {
     const cpText = cp.trim();
     const r = await guard(() => api<{ minutes: number }>("POST", "/api/focus/end", { checkpoint: cpText || undefined, done }));
@@ -466,7 +480,7 @@ function EndFocus({ focus, onClose, say, guard }: { focus: FocusState; onClose()
   return (
     <Modal title="Terminar foco" onClose={onClose}>
       <p class="muted">Deja una nota para tu yo futuro: ¿dónde lo dejas y cuál es el siguiente paso?</p>
-      <textarea autofocus rows={3} aria-label="Checkpoint" placeholder="Checkpoint (opcional)…" value={cp} onInput={(e) => setCp(e.currentTarget.value)}
+      <textarea ref={cpInput} rows={3} aria-label="Checkpoint" placeholder="Checkpoint (opcional)…" value={cp} onInput={(e) => setCp(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void submit(); }} />
       {focus.taskPath && <label class="check"><input type="checkbox" checked={done} onChange={(e) => setDone(e.currentTarget.checked)} /> Marcar «{focus.taskTitle}» como hecha</label>}
       {!focus.projectPath && cp.trim() && <p class="muted">Sin proyecto asociado: el checkpoint no se guardará.</p>}

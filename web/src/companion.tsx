@@ -194,6 +194,26 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
   usePresence(s.ready);
   const [open, setOpenRaw] = useState(lsGet("companion.open") === "1");
   const setOpen = (v: boolean) => { setOpenRaw(v); lsSet("companion.open", v ? "1" : "0"); };
+  const opener = useRef<HTMLElement | null>(null);
+  const focusPending = useRef(false);
+  /** Abre o cierra el panel recordando dónde estaba el foco para devolvérselo al cerrar. */
+  const showPanel = (next: boolean) => {
+    if (next) {
+      const active = document.activeElement;
+      opener.current = active instanceof HTMLElement && active !== document.body && !active.closest(".kio-panel") ? active : null;
+      focusPending.current = true;
+    }
+    setOpen(next);
+    if (!next) {
+      focusPending.current = false;
+      const target = opener.current;
+      opener.current = null;
+      window.setTimeout(() => {
+        const back = target?.isConnected && !target.closest(".kio-panel") ? target : document.querySelector<HTMLElement>(".kio-button");
+        back?.focus();
+      }, 0);
+    }
+  };
   const onAssistantPage = route.split("/").filter(Boolean)[0] === "asistente";
 
   // «.» abre o cierra el panel cuando no se está escribiendo.
@@ -203,17 +223,34 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
       if ((e.target as HTMLElement).closest("input, textarea, select, .cm-editor, [contenteditable]")) return;
       if (document.querySelector(".scrim")) return;
       e.preventDefault();
-      setOpen(!(lsGet("companion.open") === "1"));
+      showPanel(!(lsGet("companion.open") === "1"));
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, []);
 
+  // Esc cierra el panel cuando el foco está dentro del panel o en body; si está en otro control, ese control decide.
+  useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector(".scrim, dialog[open]")) return;
+      const panel = document.querySelector(".kio-panel");
+      const active = document.activeElement;
+      const inPanel = !!panel && !!active && active !== document.body && panel.contains(active);
+      if (!inPanel && active !== document.body) return;
+      e.preventDefault();
+      showPanel(false);
+    };
+    addEventListener("keydown", onEsc);
+    return () => removeEventListener("keydown", onEsc);
+  }, [open]);
+
   if (!s.ready || s.companion.mode === "hidden" || onAssistantPage) return null;
   const quiet = s.companion.quiet;
   // Un archivo soltado encima de Kio: se le pasa y se abre el chat.
   const drop = dropTarget(say, lsGet("assistant.privacy.v2") === "1");
-  const dropKio = { onDragOver: drop.onDragOver, onDrop: (e: DragEvent) => { drop.onDrop(e); setOpen(true); } };
+  const dropKio = { onDragOver: drop.onDragOver, onDrop: (e: DragEvent) => { drop.onDrop(e); showPanel(true); } };
   const fs = faceState(s.agent, quiet);
   const label = s.agent.label ?? STATE_TEXT[fs];
   const px = kioSizePx(s.companion.size);
@@ -223,9 +260,9 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
 
   return (
     <div class={`kio ${open ? "open" : ""} ${quiet ? "quiet" : ""}`} data-state={fs} data-kio-size={s.companion.size ?? DEFAULT_KIO_SIZE} style={{ "--kio-size": `${faceSize}px` } as Record<string, string>}>
-      {open && <CompanionPanel s={s} route={route} go={go} say={say} onClose={() => setOpen(false)} />}
-      {peek && <button class="kio-peek" onClick={() => setOpen(true)}>{label}</button>}
-      <button class="kio-button" aria-label={`${CHARACTER_NAME}, tu compañero: ${label}. ${open ? "Cerrar" : "Abrir"} el panel`} aria-expanded={open} {...dropKio} title={`${CHARACTER_NAME} · ${label}  (.)`} onClick={() => setOpen(!open)}>
+      {open && <CompanionPanel s={s} route={route} go={go} say={say} onClose={() => showPanel(false)} focusOnOpen={focusPending.current} onFocusConsumed={() => { focusPending.current = false; }} />}
+      {peek && <button class="kio-peek" onClick={() => showPanel(true)}>{label}</button>}
+      <button class="kio-button" aria-label={`${CHARACTER_NAME}, tu compañero: ${label}. ${open ? "Cerrar" : "Abrir"} el panel`} aria-expanded={open} {...dropKio} title={`${CHARACTER_NAME} · ${label}  (.)`} onClick={() => showPanel(!open)}>
         <KioFace state={fs} size={faceSize} activity={s.agent.activity}
           appearance={s.companion.appearance} animation={s.companion.animation} fur={furOf(s.companion)} watches />
       </button>
@@ -233,15 +270,27 @@ export function Companion({ route, go, say }: { route: string; go(r: string): vo
   );
 }
 
-function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; route: string; go(r: string): void; say: Say; onClose(): void }) {
+function CompanionPanel({ s, route, go, say, onClose, focusOnOpen, onFocusConsumed }: { s: CompanionState; route: string; go(r: string): void; say: Say; onClose(): void; focusOnOpen: boolean; onFocusConsumed(): void }) {
   const [text, setText] = useState("");
   const [ack, setAck] = useState(lsGet("assistant.privacy.v2") === "1");
+  const [engaged, setEngaged] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; reason?: string } | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const focusOnMount = useRef(focusOnOpen).current;
   const ctx = viewContext(route);
   const busy = s.agent.busy || s.sending;
   const fs = faceState(s.agent, false);
 
+  // Al abrir el panel la persona (no cuando solo se recuerda abierto), el foco entra en su primer control útil.
+  useEffect(() => {
+    if (!focusOnMount) return;
+    const el = panel.current;
+    if (!el) return;
+    const target = el.querySelector<HTMLElement>("[data-autofocus]") ?? el.querySelector<HTMLElement>("textarea:not(:disabled)") ?? el.querySelector<HTMLElement>("button:not(:disabled)");
+    target?.focus();
+    onFocusConsumed();
+  }, []);
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [s.msgs.length, s.streaming, s.steps.length]);
   useEffect(() => { api<{ ok: boolean; reason?: string }>("GET", "/api/assistant/status").then(setStatus, () => setStatus(null)); }, [s.engine?.model, s.problem]);
 
@@ -252,7 +301,7 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
   const engine = s.engine;
 
   return (
-    <section class="kio-panel" role="dialog" aria-label={`Conversación con ${CHARACTER_NAME}`} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }} {...dropTarget(say, ack)}>
+    <section ref={panel} class="kio-panel" role="dialog" aria-label={`Conversación con ${CHARACTER_NAME}`} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }} {...dropTarget(say, ack)}>
       <header class="kio-head">
         <div class="kio-title">
           <strong>{CHARACTER_NAME}</strong>
@@ -277,7 +326,7 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
         {!ack && (
           <div class="kio-ack">
             <p>Para responder, {CHARACTER_NAME} <b>lee las notas que necesita</b> y envía ese texto a tu modelo{engine?.model ? <> ({engine.model}, {engine.local ? "en tus equipos" : "remoto"})</> : null}. Puede buscar en internet: siempre ves qué busca. Lo que cambia se puede <b>deshacer</b>, y <b>borrar</b> te lo pregunta antes.</p>
-            <button class="primary" onClick={() => { lsSet("assistant.privacy.v2", "1"); setAck(true); }}>Entendido</button>
+            <button class="primary" data-autofocus onClick={() => { lsSet("assistant.privacy.v2", "1"); setAck(true); setEngaged(true); }}>Entendido</button>
           </div>
         )}
         {ack && s.msgs.length === 0 && !busy && (
@@ -294,7 +343,7 @@ function CompanionPanel({ s, route, go, say, onClose }: { s: CompanionState; rou
         <div ref={bottom} />
       </div>
 
-      <KioComposer s={s} enabled={ack} say={say} onSend={send} value={text} onValue={setText} focusKey={s.conversation + (text === "")} />
+      <KioComposer s={s} enabled={ack} say={say} onSend={send} value={text} onValue={setText} focusKey={s.conversation + (text === "")} autoFocus={focusOnMount || engaged} />
     </section>
   );
 }

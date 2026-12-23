@@ -12,7 +12,7 @@ import { taskStatusLabel } from "./task-views.tsx";
 import { RowMenu } from "./row-menu.tsx";
 import { isMobile } from "./role.ts";
 
-import { loadMutations, persistDraft, readDraft, submitMutation, deleteNote as deleteOffline, flushEditsFor } from "./offline/runtime.ts";
+import { loadMutations, persistDraft, readDraft, submitMutation, deleteNote as deleteOffline, flushEditsFor, resetMutationPath } from "./offline/runtime.ts";
 import { trashNote, type TrashGuard, type TrashSay } from "./trash.ts";
 import type { StoredMutation } from "./offline/store.ts";
 import { backFallback, navBack, navPrevious, navRename, navReplace, routeLabel } from "./nav-history.ts";
@@ -22,12 +22,51 @@ import { sendToKio } from "./assistant.tsx";
 import { MOD } from "./keys.ts";
 import { KIO_NOTE_ACTIONS, kioNotePrompt, type KioNoteAction } from "./kio-actions.ts";
 import { followNoteTarget, NoteMarkdown } from "./note-markdown.tsx";
+import { askConfirm } from "./dialogs.tsx";
 
-type SaveState = "saved" | "dirty" | "saving" | "conflict" | "error";
+type SaveState = "saved" | "dirty" | "saving" | "conflict" | "error" | "missing";
 
 const SAVE_LABEL: Record<SaveState, string> = {
-  saved: "Guardado", dirty: "Sin guardar…", saving: "Guardando…", conflict: "Conflicto", error: "Error al guardar",
+  saved: "Guardado", dirty: "Sin guardar…", saving: "Guardando…", conflict: "Conflicto", error: "Error al guardar", missing: "Ya no existe",
 };
+
+const missingDraftKey = (path: string) => `kioku.missingDraft:${path}`;
+function writeMissingDraft(path: string, text: string): void {
+  try { if (text) localStorage.setItem(missingDraftKey(path), text); } catch { /* sin almacenamiento */ }
+}
+function readMissingDraft(path: string): string | null {
+  try { return localStorage.getItem(missingDraftKey(path)); } catch { return null; }
+}
+function clearMissingDraft(path: string): void {
+  try { localStorage.removeItem(missingDraftKey(path)); } catch { /* sin almacenamiento */ }
+}
+function recoveredNoteInfo(path: string, text: string): NoteInfo {
+  const { base } = splitPathParts(path);
+  return { path, text, hash: "", note: { title: base, type: "note", tags: [], fm: { title: base }, fmError: false }, backlinks: [], outgoing: [], unlinked: [] };
+}
+
+async function copyText(text: string, say: TrashSay): Promise<void> {
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error("No hay portapapeles");
+    await navigator.clipboard.writeText(text);
+    say("Texto copiado.");
+  } catch {
+    say("No se pudo copiar el texto.", true);
+  }
+}
+
+/** Vuelve a crear la nota que desapareció del disco con el texto actual, conservando su frontmatter y propiedades. */
+async function recreateMissingNote(o: { path: string; title: string; type: string; fullText: string }) {
+  const { folder, base } = splitPathParts(o.path);
+  const created = await api<{ path: string }>("POST", "/api/note/create", {
+    title: o.title || base, type: o.type || "note", folder: folder || undefined, body: "",
+  });
+  const current = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(created.path)}`);
+  await api<{ hash: string }>("PUT", "/api/note", { path: created.path, text: o.fullText, hash: current.hash });
+  const info = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(created.path)}`);
+  const { fm, body } = splitNote(o.fullText);
+  return { path: created.path, info, hash: info.hash, fm, body };
+}
 
 // Se escriben a mano las notas, los recursos y el diario; tareas, proyectos y lo demás se consulta y lo cambia Kio.
 const WRITABLE_TYPES = new Set(["note", "resource", "journal"]);
@@ -117,6 +156,8 @@ function RenameModal({
   const [folder, setFolder] = useState(curFolder);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { titleInput.current?.focus(); titleInput.current?.select(); }, []);
   const effectiveFile = syncFile ? cleanSlugName(title) : fileName.replace(/\.md$/i, "").trim();
   const cleanFolder = folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const previewPath = cleanFolder ? `${cleanFolder}/${effectiveFile || "…"}.md` : `${effectiveFile || "…"}.md`;
@@ -158,7 +199,7 @@ function RenameModal({
         <h2>Renombrar o mover</h2>
         {err && <div class="banner warn" role="alert">{err}</div>}
         <label class="field-lbl">Título
-          <input autofocus value={title} onInput={(e) => {
+          <input ref={titleInput} value={title} onInput={(e) => {
             const next = e.currentTarget.value;
             setTitle(next);
             if (syncFile) setFileName(cleanSlugName(next));
@@ -275,11 +316,16 @@ function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId, canEdit, cl
   </div>;
 }
 
-function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
+function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorHandle | null>(null);
   const flush = useRef<(() => void) | null>(null);
   const toggleReadingRef = useRef<((line: number, checked: boolean) => void) | null>(null);
+  const hashRef = useRef("");
+  const latestRef = useRef("");
+  const syncRef = useRef<((hash: string, fm: string, latest: string) => void) | null>(null);
+  const missingCheck = useRef(0);
+  const missingRef = useRef(false);
   const [info, setInfo] = useState<NoteInfo | null>(null);
   const [reading, setReading] = useState("");
   const [writable, setWritable] = useState(false);
@@ -292,21 +338,33 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
   const panelId = useId();
   const [label, setLabel] = useState("Cargando…");
   const [message, setMessage] = useState("");
+  const [recovered, setRecovered] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const ownChangesRef = useRef(false);
+  const [ownChanges, setOwnChanges] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const deletingRef = useRef(false);
   const renamedRef = useRef(false);
+  const setMissingState = (v: boolean) => { missingRef.current = v; setMissing(v); };
+  const setOwnChangesState = (v: boolean) => { ownChangesRef.current = v; setOwnChanges(v); };
   useEffect(() => {
     let dead = false, timer = 0, generation = 0, queued = 0;
     let editor: EditorHandle | null = null, fm = "", hash = "", latest = "";
     const showError = (e: unknown) => { if (!dead) { setLabel("Error local"); setMessage(e instanceof Error ? e.message : String(e)); } };
+    const persistMissingDraft = () => {
+      if (!latest) return;
+      void persistDraft(path, latest, hashRef.current || hash).catch(() => undefined);
+    };
+    syncRef.current = (h, f, l) => { hash = h; fm = f; latest = l; hashRef.current = h; latestRef.current = l; };
     const enqueue = (): Promise<boolean> => {
       clearTimeout(timer);
+      if (missingRef.current) { if (ownChangesRef.current) persistMissingDraft(); return Promise.resolve(true); }
       if (!generation || generation === queued) return Promise.resolve(true);
       const version = generation, text = latest;
       queued = version;
       return submitMutation({ kind: "edit", path, text, baseHash: hash }).then(
-        () => { if (!dead && version === generation) setLabel("Pendiente de sincronizar"); return true; },
+        () => { if (!dead && version === generation && !missingRef.current) setLabel("Pendiente de sincronizar"); return true; },
         e => { if (queued === version) queued = 0; showError(e); return false; },
       );
     };
@@ -314,15 +372,48 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     const change = () => {
       if (!editor) return;
       latest = fm + editor.getBody(); generation++;
+      latestRef.current = latest;
+      ownChangesRef.current = true;
       const version = generation;
+      if (missingRef.current) { if (!dead) setLabel("Ya no existe"); persistMissingDraft(); return; }
       if (!dead) setLabel("Guardando en el dispositivo…");
-      void persistDraft(path, latest, hash).then(() => { if (!dead && generation === version) setLabel("Guardado en el dispositivo"); }, showError);
+      void persistDraft(path, latest, hash).then(() => { if (!dead && generation === version && !missingRef.current) setLabel("Guardado en el dispositivo"); }, showError);
       clearTimeout(timer); timer = window.setTimeout(enqueue, 800);
     };
     (async () => {
-      const d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
+      let d: NoteInfo;
+      try { d = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`); }
+      catch (e) {
+        if (e instanceof ApiError && e.status === 404) {
+          const savedDraft = await readDraft(path).catch(() => undefined);
+          if (dead || !host.current) return;
+          if (savedDraft?.text) {
+            const parts = splitNote(savedDraft.text);
+            latestRef.current = savedDraft.text;
+            setInfo(recoveredNoteInfo(path, savedDraft.text));
+            setReading(parts.body);
+            setWritable(true);
+            setRecovered(true);
+            setEditing(false);
+            forgetEditing(path);
+            setOwnChangesState(true);
+            setMissingState(true);
+            setLabel("Ya no existe");
+            return;
+          }
+          setOwnChangesState(false);
+          setWritable(false);
+          setEditing(false);
+          setMissingState(true);
+          setLabel("No disponible");
+          return;
+        }
+        throw e;
+      }
       const draft = await readDraft(path);
       if (dead || !host.current) return;
+      setRecovered(false);
+      if (draft) ownChangesRef.current = true;
       const canWrite = canWriteNote(d, path);
       const parts = splitNote(d.text);
       setInfo(d);
@@ -337,6 +428,7 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
       }
       const text = draft?.text ?? d.text;
       const draftParts = splitNote(text); fm = draftParts.fm; hash = draft?.baseHash ?? d.hash; latest = text;
+      hashRef.current = hash; latestRef.current = latest;
       const operations = await loadMutations();
       if (dead || !host.current) return;
       setLabel(operations.some(o => o.body.path === path && o.state === "conflict") ? "Conflicto" : draft ? "Pendiente de sincronizar" : "Guardado");
@@ -353,10 +445,13 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
         const body = toggleTaskInBody(cur.body, line, checked);
         if (body === cur.body) return;
         latest = cur.fm + body;
+        latestRef.current = latest;
+        ownChangesRef.current = true;
         generation++;
         const version = generation;
+        if (missingRef.current) { if (!dead) setLabel("Ya no existe"); persistMissingDraft(); editor?.setBody(body); setReading(body); return; }
         if (!dead) setLabel("Guardando en el dispositivo…");
-        void persistDraft(path, latest, hash).then(() => { if (!dead && generation === version) setLabel("Guardado en el dispositivo"); }, showError);
+        void persistDraft(path, latest, hash).then(() => { if (!dead && generation === version && !missingRef.current) setLabel("Guardado en el dispositivo"); }, showError);
         clearTimeout(timer); timer = window.setTimeout(enqueue, 800);
         editor?.setBody(body);
         setReading(body);
@@ -367,28 +462,70 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
       void api("POST", "/api/note/open", { path }).catch(() => {});
     })().catch(showError);
     const onMutations = (e: Event) => {
+      if (missingRef.current) return;
       const operations = (e as CustomEvent<StoredMutation[]>).detail.filter(o => o.body.path === path);
       for (const op of operations) if (op.state === "applied" && op.result && op.body.baseHash === hash) {
         hash = op.result.hash;
+        hashRef.current = hash;
         if (generation > queued) void persistDraft(path, latest, hash).catch(showError);
       }
       if (operations.some(o => o.state === "conflict")) setLabel("Conflicto");
       else if (operations.some(o => o.state === "failed")) setLabel("Error al sincronizar");
       else if (operations.some(o => o.state === "pending")) setLabel("Pendiente de sincronizar");
-      else if (queued === generation) setLabel("Guardado");
+      else if (queued === generation) { setLabel("Guardado"); ownChangesRef.current = false; }
     };
     window.addEventListener("kioku:mutations", onMutations);
     return () => {
       const ed = editor;
       if (editingRef.current && ed && !deletingRef.current && !dropSessionRef.current) rememberEditing(path, ed.getCursor());
-      const autoName = !deletingRef.current && !renamedRef.current && isUntitledPath(path) && !!ed;
+      const autoName = !missingRef.current && !deletingRef.current && !renamedRef.current && isUntitledPath(path) && !!ed;
       const body = ed?.getBody() ?? "";
       const hashAtLeave = hash;
       const saving = !deletingRef.current && ed ? enqueue() : Promise.resolve(true);
       if (autoName) void saving.then((ok) => { if (ok) return finishUntitledMobile(path, body, hashAtLeave); }).catch(() => { /* la cola conserva el texto */ });
-      dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); editor?.destroy(); editorRef.current = null; toggleReadingRef.current = null; flush.current = null;
+      dead = true; clearTimeout(timer); window.removeEventListener("kioku:mutations", onMutations); editor?.destroy(); editorRef.current = null; toggleReadingRef.current = null; flush.current = null; syncRef.current = null;
     };
   }, [path]);
+  // Cambios externos: en el móvil un 404 también puede significar que la nota ya es privada. Confirmar antes de actuar;
+  // sin cambios propios no se guarda nada y se quita el texto de la pantalla.
+  const loaded = !!info;
+  useEffect(() => {
+    if (!loaded) return;
+    let dead = false, retry = 0;
+    const token = ++missingCheck.current;
+    const confirmMissing = async () => {
+      const draft = await readDraft(path).catch(() => undefined);
+      if (dead || token !== missingCheck.current || missingRef.current) return;
+      const hasOwn = !!draft?.text || ownChangesRef.current;
+      setOwnChangesState(hasOwn);
+      setMissingState(true);
+      if (hasOwn) {
+        setLabel("Ya no existe");
+        const full = latestRef.current || info?.text || "";
+        if (full) void persistDraft(path, full, hashRef.current || info?.hash || "").catch(() => undefined);
+      } else {
+        setLabel("No disponible");
+      }
+    };
+    const check = (attempt: number) => {
+      api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`).then(
+        () => {
+          if (dead || token !== missingCheck.current || !missingRef.current) return;
+          if (!ownChangesRef.current) { window.location.reload(); return; }
+          setMissingState(false);
+          setLabel("Pendiente de sincronizar");
+        },
+        (e) => {
+          if (dead || token !== missingCheck.current) return;
+          if (!(e instanceof ApiError && e.status === 404)) return;
+          if (attempt === 0) { retry = window.setTimeout(() => check(1), 350); return; }
+          void confirmMissing();
+        },
+      );
+    };
+    check(0);
+    return () => { dead = true; clearTimeout(retry); };
+  }, [rev, path, loaded]);
   const toggleEditing = () => {
     if (!writable) return;
     if (editing) {
@@ -435,8 +572,38 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
     setInfo(fresh);
   };
+  const copyNoteText = async () => { await copyText(editorRef.current?.getBody() ?? reading, say); };
+  const recreateNote = async () => {
+    const full = latestRef.current || info?.text || "";
+    if (!full.trim()) return;
+    await guard(async () => {
+      const oldPath = path;
+      const r = await recreateMissingNote({ path: oldPath, title: info?.note?.title || splitPathParts(oldPath).base, type: info?.note?.type ?? "note", fullText: full });
+      await resetMutationPath(oldPath).catch(() => undefined);
+      setMissingState(false);
+      setOwnChangesState(false);
+      setRecovered(false);
+      if (r.path !== oldPath) {
+        dropSessionRef.current = true;
+        forgetEditing(oldPath);
+        say("Nota creada de nuevo con tu texto.");
+        navReplace(`/nota/${r.path}`);
+        return;
+      }
+      syncRef.current?.(r.hash, r.fm, full);
+      if (editorRef.current && editorRef.current.getBody() !== r.body) editorRef.current.setBody(r.body);
+      setReading(r.body);
+      setInfo(r.info);
+      setLabel("Guardado");
+      say("Nota creada de nuevo con tu texto.");
+      if (!editorRef.current) window.setTimeout(() => location.reload(), 80);
+    });
+  };
+  if (missing && !ownChanges) {
+    return <section class="note-layout note-unavailable"><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}</header><div class="banner warn" role="alert">Esta nota ya no está disponible en este dispositivo.</div></div></section>;
+  }
   return <div class={`note-layout ${clean && editing && writable ? "clean" : ""}`}><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{!writable && info && <span class="chip">Solo lectura</span>}{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}{writable && n && <button type="button" class="link small danger-link mobile-trash" disabled={deleting} onClick={() => void trashMobile()}>Borrar</button>}</div>{writable && <div class="save" title={message}>{label}</div>}
-    {info && <NoteActions editing={editing && writable} onEdit={toggleEditing} canEdit={writable} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
+    {info && <NoteActions editing={editing && writable && !recovered} onEdit={toggleEditing} canEdit={writable && !recovered} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
     </header>
     <aside id={panelId} class="note-side" hidden={!panelOpen || (clean && editing && writable)} aria-label="Panel de la nota">
       {n && <KioNoteActions path={path} go={go} beforeAsk={async () => { flush.current?.(); }} />}
@@ -444,6 +611,11 @@ function MobileNoteView({ path, go, embedded, say, guard }: ViewProps) {
     </aside>
     {renaming && n && writable && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleMobileRename} />}
     {message && <div class="banner warn" role="alert">{message}</div>}
+    {missing && ownChanges && <div class="banner warn" role="alert">
+      <span><b>Esta nota ya no existe en el disco.</b> Puede que la hayas borrado o movido fuera de Kioku.{writable ? " Tu texto no se ha perdido." : ""}</span>
+      {writable && <button type="button" class="primary" onClick={() => void recreateNote()}>Volver a crear la nota con este texto</button>}
+      <button type="button" onClick={() => void copyNoteText()}>Copiar texto</button>
+    </div>}
     {label === "Conflicto" && <div class="banner warn">El original se conservó. Revisa la copia y resuelve el conflicto en Más.</div>}
     {isKioJournal(path) && <KioJournalBanner />}
     {n && (n.type === "task" || n.type === "capture" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
@@ -536,15 +708,45 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const [panelOpen, setPanelOpen] = useState(false);
   const panelId = useId();
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [recovered, setRecovered] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const missingRef = useRef(false);
+  const missingCheck = useRef(0);
+  const recreatingRef = useRef(false);
+  const [pendingDraft, setPendingDraft] = useState<string | null>(null);
+  const [showDraft, setShowDraft] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const handledRef = useRef(false);
 
   const mark = (st: SaveState, m = "") => { setState(st); setMsg(m); };
+  const setMissingState = (v: boolean) => { missingRef.current = v; setMissing(v); };
+  const missingFullText = () => {
+    const c = s.current;
+    return c.editor ? c.fm + c.editor.getBody() : (info?.text ?? "");
+  };
+  const syncPendingDraft = (fileText: string) => {
+    const draft = readMissingDraft(path);
+    setPendingDraft(draft && draft !== fileText ? draft : null);
+  };
+  const discardPendingDraft = async () => {
+    if (!pendingDraft) return;
+    const ok = await askConfirm({
+      title: "¿Descartar el texto sin guardar?",
+      body: "Se borrará la copia guardada de cuando esta nota desapareció. El archivo actual no se toca.",
+      confirm: "Descartar", danger: true,
+    });
+    if (!ok) return;
+    if (readMissingDraft(path) === pendingDraft) clearMissingDraft(path);
+    setPendingDraft(null);
+    setShowDraft(false);
+    say("Texto sin guardar descartado.");
+  };
 
   const save = (force = false): Promise<void> => {
     const c = s.current;
     const ed = c.editor;
     if (!ed) return Promise.resolve();
+    if (missingRef.current) return Promise.resolve();
     if (c.saving) return c.savePromise ?? Promise.resolve();
     const run = async () => {
       clearTimeout(c.timer);
@@ -556,11 +758,15 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
         let hash = c.hash;
         if (force) hash = (await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)).hash;
         const r = await api<{ hash: string }>("PUT", "/api/note", { path, text: c.fm + body, hash });
+        if (missingRef.current) return;
         c.hash = r.hash;
+        const savedText = c.fm + body;
+        if (readMissingDraft(path) === savedText) { clearMissingDraft(path); setPendingDraft(null); setShowDraft(false); }
         c.dirty = c.editor === ed && ed.getBody() !== body;
         mark(c.dirty ? "dirty" : "saved");
         if (c.dirty) c.timer = window.setTimeout(() => void save(), 800);
       } catch (e) {
+        if (missingRef.current) return;
         if (e instanceof ApiError && e.code === "conflict") mark("conflict", "El archivo cambió fuera de Kioku.");
         else mark("error", (e as Error).message);
       } finally {
@@ -594,6 +800,9 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     s.current.dirty = false;
     setReading(body);
     setInfo(d);
+    syncPendingDraft(d.text);
+    setMissingState(false);
+    setShowDraft(false);
     mark("saved");
   };
 
@@ -623,7 +832,9 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`).then(
       (d) => {
         if (dead || !host.current) return;
+        setRecovered(false);
         setInfo(d);
+        syncPendingDraft(d.text);
         const { fm, body } = splitNote(d.text);
         setReading(body);
         const canWrite = canWriteNote(d, path);
@@ -636,7 +847,16 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
         }
         c.fm = fm; c.hash = d.hash;
         c.editor = createEditor(host.current, body, {
-          onChange: () => { c.dirty = true; mark("dirty"); clearTimeout(c.timer); c.timer = window.setTimeout(() => void save(), 800); },
+          onChange: () => {
+            c.dirty = true;
+            if (missingRef.current) {
+              mark("missing", "Esta nota ya no existe en el disco.");
+              const full = c.fm + c.editor!.getBody();
+              writeMissingDraft(path, full);
+              return;
+            }
+            mark("dirty"); clearTimeout(c.timer); c.timer = window.setTimeout(() => void save(), 800);
+          },
           onSave: () => void save(),
           ...(isUntitledPath(path) ? { placeholder: "Empieza a escribir: la primera línea será el título de la nota" } : {}),
           onFollow: target => void followNoteTarget(target, go),
@@ -648,13 +868,35 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
           else if (isUntitledPath(path)) c.editor.focus();
         }
       },
-      (e: Error) => { if (!dead) setLoadErr(e.message); },
+      (e: Error) => {
+        if (dead) return;
+        if (e instanceof ApiError && e.status === 404) {
+          const draft = readMissingDraft(path);
+          if (draft) {
+            const parts = splitNote(draft);
+            setInfo(recoveredNoteInfo(path, draft));
+            setReading(parts.body);
+            setWritable(true);
+            setRecovered(true);
+            setEditing(false);
+            forgetEditing(path);
+            setMissingState(true);
+            mark("missing", "Esta nota ya no existe en el disco.");
+            return;
+          }
+        }
+        setLoadErr(e.message);
+      },
     );
     return () => {
       dead = true;
       const ed = c.editor;
       const body = ed?.getBody() ?? "";
       if (editingRef.current && ed && !dropSessionRef.current) rememberEditing(path, ed.getCursor());
+      if (missingRef.current) {
+        if (c.dirty && ed) writeMissingDraft(path, c.fm + body);
+        clearTimeout(c.timer); setTimeout(() => ed?.destroy(), 0); c.editor = null; return;
+      }
       // Si se sale mientras se guarda, lo escrito después de empezar ese guardado se envía al terminar.
       const finish = async () => {
         if (!c.savePromise) { if (c.dirty) await save(); return; }
@@ -674,10 +916,16 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   }, [path]);
 
   // Cambios externos (otro programa, Obsidian, CLI): refrescar panel y, si no hay edición local, el cuerpo.
-  const { data: fresh } = useApi<NoteInfo>(`/api/note?path=${encodeURIComponent(path)}`, rev);
+  const { data: fresh, status: freshStatus } = useApi<NoteInfo>(`/api/note?path=${encodeURIComponent(path)}`, rev);
   useEffect(() => {
     const c = s.current;
-    if (!fresh || fresh.path !== path) return;
+    if (!fresh || fresh.path !== path || recreatingRef.current) return;
+    if (missingRef.current) {
+      // El archivo reapareció (deshacer en Finder/Obsidian/iCloud): nunca pisar el archivo ni borrar la copia.
+      if (!c.editor) { window.location.reload(); return; }
+      setMissingState(false);
+    }
+    syncPendingDraft(fresh.text);
     setInfo(fresh);
     if (!c.editor) {
       if (!writable) setReading(splitNote(fresh.text).body);
@@ -693,6 +941,30 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
       mark("conflict", "El archivo cambió fuera de Kioku mientras editabas.");
     }
   }, [fresh]);
+
+  // Borrado o movimiento externo: solo un 404 confirmado tras una pequeña espera; un corte de red no es borrado.
+  useEffect(() => {
+    if (freshStatus !== 404) return;
+    const token = ++missingCheck.current;
+    const timer = window.setTimeout(() => {
+      api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`).then(
+        () => {},
+        (e) => {
+          if (token !== missingCheck.current || missingRef.current) return;
+          if (!(e instanceof ApiError && e.status === 404)) return;
+          const c = s.current;
+          clearTimeout(c.timer);
+          setMissingState(true);
+          mark("missing", "Esta nota ya no existe en el disco.");
+          if (c.dirty) {
+            const full = missingFullText();
+            if (full) writeMissingDraft(path, full);
+          }
+        },
+      );
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [freshStatus, rev, path]);
 
   const handleRename = async (payload: { title?: string; fileName?: string; folder?: string }) => {
     if (!writable) throw new Error("Esta nota es de solo lectura");
@@ -734,9 +1006,51 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     ed.setBody(body);
     setReading(body);
     c.dirty = true;
+    if (missingRef.current) {
+      mark("missing", "Esta nota ya no existe en el disco.");
+      writeMissingDraft(path, c.fm + body);
+      return;
+    }
     mark("dirty");
     clearTimeout(c.timer);
     void save();
+  };
+
+  const copyNoteText = async () => { await copyText(s.current.editor?.getBody() ?? reading, say); };
+
+  const recreateNote = async () => {
+    const c = s.current;
+    const full = missingFullText();
+    if (!full.trim()) return;
+    await guard(async () => {
+      const oldPath = path;
+      recreatingRef.current = true;
+      let r;
+      try {
+        r = await recreateMissingNote({ path: oldPath, title: info?.note?.title || splitPathParts(oldPath).base, type: info?.note?.type ?? "note", fullText: full });
+      } finally {
+        recreatingRef.current = false;
+      }
+      const draftCopy = readMissingDraft(oldPath);
+      if (draftCopy === full) { clearMissingDraft(oldPath); setPendingDraft(null); setShowDraft(false); }
+      if (r.path !== oldPath) {
+        dropSessionRef.current = true;
+        forgetEditing(oldPath);
+        handledRef.current = true;
+        say("Nota creada de nuevo con tu texto.");
+        go(`/nota/${r.path}`);
+        return;
+      }
+      setMissingState(false);
+      setRecovered(false);
+      c.fm = r.fm; c.hash = r.hash; c.dirty = false; c.sent = "";
+      if (c.editor && c.editor.getBody() !== r.body) c.editor.setBody(r.body);
+      setReading(r.body);
+      setInfo(r.info);
+      mark("saved");
+      say("Nota creada de nuevo con tu texto.");
+      if (!c.editor) window.setTimeout(() => location.reload(), 80);
+    });
   };
 
   const trash = async () => {
@@ -767,7 +1081,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
           <div class="note-head-right">
             {writable && <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>}
             {!writable && info && <span class="chip">Solo lectura</span>}
-            {info && <NoteActions editing={editing && writable} onEdit={toggleEditing} canEdit={writable} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
+            {info && <NoteActions editing={editing && writable && !recovered} onEdit={toggleEditing} canEdit={writable && !recovered} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
             {n && writable && <RowMenu label="Opciones de la nota" items={[
               canRename && { label: "Renombrar o mover", icon: "edit", run: () => setRenaming(true) },
               { label: "Ver en el grafo", icon: "graph", run: () => go(`/grafo/${path}`) },
@@ -776,6 +1090,28 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
           </div>
         </header>
         {renaming && n && writable && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleRename} />}
+        {pendingDraft && (
+          <>
+            <div class="banner warn" role="alert">
+              <span><b>Tienes texto sin guardar de cuando esta nota desapareció.</b> El archivo actual no se ha tocado.</span>
+              <button type="button" onClick={() => setShowDraft((v) => !v)}>{showDraft ? "Ocultar texto" : "Ver o copiar"}</button>
+              <button type="button" onClick={() => void discardPendingDraft()}>Descartar</button>
+            </div>
+            {showDraft && (
+              <div class="card note-draft-preview" role="region" aria-label="Texto sin guardar">
+                <pre class="note-draft-text">{splitNote(pendingDraft).body || pendingDraft}</pre>
+                <div class="row"><button type="button" class="primary" onClick={() => void copyText(splitNote(pendingDraft).body || pendingDraft, say)}>Copiar texto</button></div>
+              </div>
+            )}
+          </>
+        )}
+        {missing && (
+          <div class="banner warn" role="alert">
+            <span><b>Esta nota ya no existe en el disco.</b> Puede que la hayas borrado o movido fuera de Kioku.{writable ? " Tu texto no se ha perdido." : ""}</span>
+            {writable && <button type="button" class="primary" onClick={() => void recreateNote()}>Volver a crear la nota con este texto</button>}
+            <button type="button" onClick={() => void copyNoteText()}>Copiar texto</button>
+          </div>
+        )}
         {state === "conflict" && writable && (
           <div class="banner warn" role="alert">
             <span>{msg || "El archivo cambió fuera de Kioku."}</span>

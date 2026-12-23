@@ -1,5 +1,5 @@
 // Reuniones: notas de `Meetings/` con fecha, hora y participantes. Se crean aquí y se escriben como cualquier nota.
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { useApi } from "./hooks.ts";
 import { filterMeetings, nextSlot, participantCounts, splitMeetings, type MeetingItem } from "./meetings-model.ts";
@@ -28,7 +28,7 @@ export function MeetingsView({ rev, go, guard }: { rev: number; go: Go; guard: G
   const row = (m: MeetingItem) => (
     <li key={m.path} class="meeting-row">
       <span class="meeting-when">{humanWhen(m)}</span>
-      <a class="meeting-title" href={`#/nota/${enc(m.path)}`}>{m.title}</a>
+      <a class="meeting-title" href={`#/nota/${enc(m.path)}`} title={m.title}>{m.title}</a>
       <span class="meeting-people">
         {m.participants.map((p) => (
           <button key={p} type="button" class={`chip btn person ${who && who.toLowerCase() === p.toLowerCase() ? "on" : ""}`} onClick={() => setWho(who?.toLowerCase() === p.toLowerCase() ? null : p)}>@{p}</button>
@@ -67,6 +67,8 @@ export function MeetingsView({ rev, go, guard }: { rev: number; go: Go; guard: G
 
 function MeetingForm({ people, onCreate, onCancel }: { people: string[]; onCreate(input: { title: string; date: string; time: string; participants: string[] }): Promise<unknown>; onCancel(): void }) {
   const slot = nextSlot(new Date());
+  const titleInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { titleInput.current?.focus(); }, []);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(slot.date);
   const [time, setTime] = useState(slot.time);
@@ -89,7 +91,7 @@ function MeetingForm({ people, onCreate, onCancel }: { people: string[]; onCreat
   return (
     <form class="card meeting-form" onSubmit={(e) => void submit(e)}>
       <label class="field wide"><span>Título</span>
-        <input autoFocus placeholder={`Reunión ${date}`} value={title} maxLength={120} onInput={(e) => setTitle(e.currentTarget.value)} />
+        <input ref={titleInput} placeholder={`Reunión ${date}`} value={title} maxLength={120} onInput={(e) => setTitle(e.currentTarget.value)} />
       </label>
       <label class="field"><span>Fecha</span><input type="date" required value={date} onInput={(e) => setDate(e.currentTarget.value)} /></label>
       <label class="field"><span>Hora</span><input type="time" required value={time} onInput={(e) => setTime(e.currentTarget.value)} /></label>

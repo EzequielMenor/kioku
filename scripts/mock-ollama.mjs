@@ -33,13 +33,21 @@ const call = (res, name, args, native) => native
     { index: 0, delta: {}, finish_reason: "tool_calls" },
   ]);
 
+/** El mensaje que escribió la persona, sin los bloques de contexto que Kio antepone tras «[Mensaje del usuario]». */
+function userText(raw) {
+  const after = String(raw ?? "").split("[Mensaje del usuario]\n").pop() ?? "";
+  const blocks = after.split(/\n{2,}/);
+  const context = ["[Captura rápida]", "[Contexto de la interfaz", "[Tu sugerencia anterior", "[Adjuntos del usuario"];
+  while (blocks.length > 1 && context.some((p) => blocks[0].startsWith(p))) blocks.shift();
+  return blocks.join("\n\n").trim();
+}
+
 function chat(body, res0, native) {
   const res = { say: (t) => say(res0, t, native), call: (n, a) => call(res0, n, a, native) };
   const msgs = body.messages ?? [];
   const tools = new Set((body.tools ?? []).map((t) => t.function?.name));
   const lastUser = msgs.map((m, i) => [m, i]).filter(([m]) => m.role === "user").pop();
-  // Kio antepone al mensaje los datos de la consulta (hora, espacio, memoria): el simulador solo mira lo que escribió el usuario.
-  const text = String(lastUser?.[0]?.content ?? "").split("[Mensaje del usuario]\n").pop();
+  const text = userText(lastUser?.[0]?.content);
   const after = msgs.slice((lastUser?.[1] ?? -1) + 1);
   const calledTools = after.filter((m) => m.role === "assistant").flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name);
   const lastTool = [...after].reverse().find((m) => m.role === "tool");
@@ -47,7 +55,7 @@ function chat(body, res0, native) {
   try { parsed = JSON.parse(lastTool?.content ?? "null"); } catch { /* texto */ }
   if (!body.tools) return res.say("Listo.");
   if (/tarea/i.test(text)) {
-    if (!calledTools.includes("create_task") && tools.has("create_task")) return res.call("create_task", { title: text.replace(/.*tarea:?\s*/i, "").slice(0, 80) || "Tarea" });
+    if (!calledTools.includes("create_task") && tools.has("create_task")) return res.call("create_task", { title: text.replace(/^[\s\S]*?tarea:?\s*/i, "").slice(0, 80) || "Tarea" });
     return res.say("He creado la tarea. Si no era lo que querías, pulsa Deshacer.");
   }
   if (!calledTools.includes("inbox") && tools.has("inbox")) return res.call("inbox", {});

@@ -62,9 +62,10 @@ export function SettingsView({ route, mobile, demo, theme, setTheme, onManageKio
 
 /** Kio en una línea: qué modelo usa, dónde corre y si responde. Lo avanzado (proveedores, endpoints) queda detrás de un botón. */
 function KioSettings({ mobile, onManage }: { mobile: boolean; onManage(): void }) {
-  const state = useApi<{ engine: EngineInfo | null }>("/api/assistant/state", 0).data;
+  const state = useApi<{ engine: EngineInfo | null }>(mobile ? null : "/api/assistant/state", 0).data;
+  const mobileEngine = useApi<{ model: string | null; local: boolean; origin: string | null } | null>(mobile ? "/api/assistant/engine" : null, 0).data;
   const status = useApi<{ ok: boolean; reason?: string }>("/api/assistant/status", 0);
-  const e = state?.engine;
+  const e: { model: string | null; local: boolean; origin: string | null } | null | undefined = mobile ? mobileEngine : state?.engine;
   const where = e?.local ? "en tu ordenador" : e?.origin ? `en ${e.origin.replace(/^https?:\/\//, "")}` : "";
   return (
     <section class="card">

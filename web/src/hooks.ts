@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import { api, onChange, type ChangeEvent } from "./api.ts";
+import { api, ApiError, onChange, type ChangeEvent } from "./api.ts";
 import { isStaticDemoHost } from "./demo/mode.ts";
 import { navEnter } from "./nav-history.ts";
 
@@ -22,22 +22,23 @@ export function useRevision(onEvent?: (e: ChangeEvent) => void): number {
   return rev;
 }
 
-export function useApi<T>(path: string | null, rev: number): { data: T | null; error: string | null; reload(): void } {
+export function useApi<T>(path: string | null, rev: number): { data: T | null; error: string | null; status: number | null; reload(): void } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
   const last = useRef<string | null>(null);
   useEffect(() => {
     if (!path) return;
     let dead = false;
-    if (last.current !== path) { setData(null); last.current = path; }
+    if (last.current !== path) { setData(null); setError(null); setStatus(null); last.current = path; }
     api<T>("GET", path).then(
-      (d) => { if (!dead) { setData(d); setError(null); } },
-      (e: Error) => { if (!dead) setError(e.message); },
+      (d) => { if (!dead) { setData(d); setError(null); setStatus(200); } },
+      (e: Error) => { if (!dead) { setError(e.message); setStatus(e instanceof ApiError ? e.status : null); } },
     );
     return () => { dead = true; };
   }, [path, rev, tick]);
-  return { data, error, reload: useCallback(() => setTick((t) => t + 1), []) };
+  return { data, error, status, reload: useCallback(() => setTick((t) => t + 1), []) };
 }
 
 /** ¿Cumple la ventana esta consulta? Se actualiza al redimensionar. */
