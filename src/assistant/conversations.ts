@@ -91,7 +91,7 @@ export class ConversationStore {
       const cur = (await this.get(id)) ?? { id, title: "", createdAt: now.toISOString(), updatedAt: now.toISOString(), messages: [] };
       const msg: StoredMessage = { ...m, id: ulid(Math.max(now.getTime(), 0)), ts: m.ts ?? now.toISOString() };
       cur.messages = [...cur.messages, msg].slice(-MAX_MESSAGES);
-      if (!cur.title && m.role === "assistant" && m.surface === "initiative") cur.title = "Sugerencias de Kio";
+      if (!cur.title && m.role === "assistant" && (m.surface === "initiative" || m.surface === "routine")) cur.title = m.surface === "initiative" ? "Sugerencias de Kio" : "Mensajes de Kio";
       if (!cur.title && m.role === "user") cur.title = titleOf(m.text);
       cur.updatedAt = msg.ts;
       await this.vault.writeInternal(conversationFile(id), JSON.stringify(cur, null, 2) + "\n");

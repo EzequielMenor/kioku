@@ -40,6 +40,7 @@ export class Initiative {
   private d: Dependencies;
   private timer?: ReturnType<typeof setInterval>;
   private active?: AbortController;
+  private activeKind?: "initiative" | "routine";
   private nextChatScan = 0;
   private writes = Promise.resolve();
 
@@ -64,7 +65,7 @@ export class Initiative {
   }
 
   async configure(change: { enabled: boolean } | { dismiss: string }): Promise<void> {
-    if ("enabled" in change && !change.enabled) this.active?.abort();
+    if ("enabled" in change && !change.enabled && this.activeKind === "initiative") this.active?.abort();
     await this.change((s) => {
       if ("enabled" in change) s.enabled = change.enabled;
       else s.dismissed = change.dismiss;
@@ -73,10 +74,11 @@ export class Initiative {
 
   async view(): Promise<{ enabled: boolean; id?: string; text?: string }> {
     const { enabled, dismissed } = await this.state();
-    if (!enabled) return { enabled };
     const last = (await this.d.chats.get(INITIATIVE_CHAT))?.messages.at(-1);
-    if (!last || last.surface !== "initiative" || last.id === dismissed ||
+    if (!last || last.role !== "assistant" || (last.surface !== "initiative" && last.surface !== "routine") || last.id === dismissed ||
         localDate(new Date(last.ts)) !== localDate(this.d.now())) return { enabled };
+    // Los mensajes de una rutina activada se ven en Hoy aunque «Dejar que Kio me escriba» esté apagado.
+    if (!enabled && last.surface !== "routine") return { enabled };
     return { enabled, id: last.id, text: last.text };
   }
 
@@ -124,6 +126,7 @@ export class Initiative {
     if (this.active || now.getHours() < 8 || now.getHours() >= 21 || !d.idle()) return;
     const controller = new AbortController();
     this.active = controller;
+    this.activeKind = "initiative";
     try {
       const state = await this.state();
       if (!state.enabled || await d.quiet()) return;
@@ -153,7 +156,58 @@ export class Initiative {
       d.j.bus.emit("change", { kind: "assistant.initiative" });
       const config = parseNotifyConfig(await d.j.vault.readInternal("notifications.json"));
       if (config.desktop && !controller.signal.aborted) await d.notify("Tienes un mensaje de Kio en Hoy.");
-    } finally { this.active = undefined; }
+    } finally {
+      if (this.active === controller) { this.active = undefined; this.activeKind = undefined; }
+    }
+  }
+
+  /** Motivo para esperar a otro momento: horario, foco, Kio ocupado o cupo de mensajes. Null si se puede escribir ya. */
+  async waitReason(): Promise<string | null> {
+    const d = this.d, now = d.now();
+    if (this.active || !d.idle()) return "Kio está ocupado";
+    if (now.getHours() < 8 || now.getHours() >= 21) return "fuera del horario";
+    if (await d.quiet()) return "foco";
+    const { attempts } = await this.state();
+    if (attempts.some((a) => now.getTime() - a.at < 4 * HOUR)) return "mensaje reciente";
+    return attempts.filter((a) => localDate(new Date(a.at)) === localDate(now)).length >= 2 ? "máximo diario" : null;
+  }
+
+  /**
+   * Publica un mensaje ya calculado por una rutina lista con los mismos límites que las sugerencias: de 8:00 a 21:00,
+   * fuera del foco, sin dos envíos separados por menos de 4 horas, como máximo dos intentos al día entre todas las
+   * sugerencias y rutinas, y sin repetir la misma clave en 15 días. Reserva el intento antes de redactar (un fallo o
+   * un «SILENCIO» no generan un bucle). Devuelve si quedó publicado. `manual`: lo acabas de pedir, así que no cuentan el
+   * horario, el foco, el cupo ni la repetición.
+   */
+  async publish(o: { key: string; manual?: boolean; draft(signal: AbortSignal): Promise<string>; currentKey(): Promise<string | null> }): Promise<boolean> {
+    const d = this.d;
+    const now = d.now();
+    if (this.active || (!o.manual && await this.waitReason()) || this.active) return false;
+    const controller = new AbortController();
+    this.active = controller;
+    this.activeKind = "routine";
+    try {
+      const state = await this.state();
+      const attempts = state.attempts.filter((a) => now.getTime() - a.at < 15 * DAY);
+      if (!o.manual && attempts.some((a) => a.key === o.key)) return false;
+      await this.change((s) => { s.attempts = [...attempts, { key: o.key, at: now.getTime() }]; });
+      if (controller.signal.aborted) return false;
+      let text = "";
+      try { text = (await o.draft(controller.signal)).trim(); } catch { return false; }
+      if (!text || text.length > 4000 || /https?:|<[a-z!/]|!\[/i.test(text)) return false;
+      const after = d.now();
+      if (controller.signal.aborted) return false;
+      if (!o.manual && (!d.idle() || await d.quiet() || after.getHours() < 8 || after.getHours() >= 21)) return false;
+      try { if (await o.currentKey() !== o.key) return false; } catch { return false; }
+      const message = await d.chats.append(INITIATIVE_CHAT, { role: "assistant", surface: "routine", text, ts: after.toISOString() });
+      d.j.bus.emit("change", { kind: "assistant.message", conversation: INITIATIVE_CHAT, message: { ...message, actions: [], proposals: [] } });
+      d.j.bus.emit("change", { kind: "assistant.initiative" });
+      const config = parseNotifyConfig(await d.j.vault.readInternal("notifications.json"));
+      if (config.desktop && !controller.signal.aborted) await d.notify("Tienes un mensaje de Kio en Hoy.");
+      return true;
+    } finally {
+      if (this.active === controller) { this.active = undefined; this.activeKind = undefined; }
+    }
   }
 
   start(): void {

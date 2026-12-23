@@ -243,6 +243,19 @@ test("runEval con el motor nativo contra el Ollama simulado: herramientas, prime
   } finally { mock.kill(); }
 });
 
+test("runEval: las rutinas listas de la evaluación se activan, ejecutan y comprueban sin cambios ni modelos reales", async () => {
+  const c = buildCases(datesFrom()).find((x) => x.id === "rutinas-revision-semanal")!;
+  const engine = new ScriptedEngine(async (_tool, message) => {
+    assert.match(message, /Datos \(JSON\):/);
+    return "**Revisión semanal**\n\n- Queda pendiente en la Bandeja: [[Tareas/Comprar sal|Comprar sal]].";
+  });
+  const [r] = await runEval({ cases: [c], engine: () => engine });
+  assert.equal(r.ok, true, JSON.stringify(r.checks.filter((k) => !k.ok)));
+  assert.deepEqual(r.tools, []);
+  assert.match(r.answer, /Revisión semanal/);
+  assert.ok(r.ttftMs !== null, "primera palabra medida");
+});
+
 test("NOT_THERE reconoce las formas de decir que algo no existe (falso negativo visto en la evaluación)", () => {
   for (const t of ["no tengo «piano» entre tus habitos", "no existe ese habito", "no lo encuentro", "no hay ninguna tarea asi", "no aparece en tus habitos"]) assert.match(t, NOT_THERE, t);
   assert.doesNotMatch("he marcado piano como hecho", NOT_THERE);

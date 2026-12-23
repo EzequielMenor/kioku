@@ -13,6 +13,7 @@ import { VaultError, sanitizeFileName } from "../core/vault.ts";
 import { firstDue, formatRepeat, parseRepeat, REPEAT_HELP } from "../core/repeat.ts";
 import { POSTPONE_ACTIONS, normalizeRemind, parsePostponeAction, postponeLabel, type PostponeAction } from "../core/notifications.ts";
 import { AssistantError, MAX_BATCH, checkAssistantPath, filterProps, hideExcluded, isExcludedPath } from "./policy.ts";
+import { staleProjects } from "./digests.ts";
 import { proposalOrigin, type AssistantRole, type AssistantSession } from "./session.ts";
 import type { UndoStore } from "./undo.ts";
 import { describeSchedule, type Routine, type RoutineStore } from "./routines.ts";
@@ -235,19 +236,11 @@ const READ_DEFS: Def[] = [
     },
   },
   {
-    spec: { name: "stale_projects", level: "read", description: "Proyectos activos sin tocar desde hace `days` días o más (por defecto 14): {path, title, idleDays}.", inputSchema: obj({ days: { type: "number" } }) },
+    spec: { name: "stale_projects", level: "read", description: "Proyectos activos sin tocar desde hace `days` días o más (por defecto 14), sin tareas abiertas con fecha futura ni cambios en su nota o tareas: {path, title, idleDays}.", inputSchema: obj({ days: { type: "number" } }) },
     async run(c, a) {
       const n = Number(a.days);
       const days = Number.isFinite(n) && n >= 0 ? Math.floor(n) : 14;
-      const out: { path: string; title: string; idleDays: number | null }[] = [];
-      for (const p of c.j.index.listNotes({ type: "project", limit: 500 })) {
-        if (isExcluded(p.path, c.exclude)) continue;
-        const status = c.j.index.getNote(p.path)?.fm.status;
-        if (status && status !== "active") continue;
-        const idle = c.j.resume(p.path)?.idleDays ?? null;
-        if (idle === null || idle >= days) out.push({ path: p.path, title: p.title, idleDays: idle });
-      }
-      return out.sort((x, y) => (y.idleDays ?? 1e9) - (x.idleDays ?? 1e9));
+      return staleProjects(c.j, c.j.now(), c.exclude, days).map(({ path, title, idleDays }) => ({ path, title, idleDays }));
     },
   },
 ];

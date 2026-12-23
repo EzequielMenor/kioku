@@ -101,7 +101,9 @@ const turnsOf = (usage: Usage[]): Turn[] => {
 export async function runCase(c: EvalCase, run: number, o: RunOptions, D: EvalDates): Promise<CaseResult> {
   const root = mkdtempSync(path.join(os.tmpdir(), "kioku-eval-"));
   const userHome = mkdtempSync(path.join(os.tmpdir(), "kioku-eval-home-"));
-  const j = await Kioku.open({ root });
+  const [yy, mm, dd] = D.today.split("-").map(Number);
+  const routineClock = new Date(yy, mm - 1, dd, 10, 0, 0);
+  const j = await Kioku.open({ root, ...(c.kind === "routine" ? { now: () => routineClock } : {}) });
   try {
     if (o.assistantConfig) await j.vault.writeInternal("assistant.json", JSON.stringify(o.assistantConfig));
     await seed(j, D);
@@ -109,7 +111,9 @@ export async function runCase(c: EvalCase, run: number, o: RunOptions, D: EvalDa
     const traces: TurnTrace[] = [];
     const engine = new Metered(o.engine(root, (t) => traces.push(t)));
     const server = await startServer(j, {
-      port: 0, webDir: root, assistant: { engine }, organize: c.kind === "organize", routines: false,
+      port: 0, webDir: root, assistant: { engine }, organize: c.kind === "organize",
+      routines: c.kind === "routine",
+      ...(c.kind === "routine" ? { initiative: { now: () => routineClock, notify: async () => undefined } } : {}),
       web: new WebAccess({ homeDir: root, userHome, env: {} }), agentState: { successMs: 10, errorMs: 10 },
     });
     const tools: string[] = [], toolErrors: string[] = [];
@@ -120,7 +124,6 @@ export async function runCase(c: EvalCase, run: number, o: RunOptions, D: EvalDa
     };
     j.bus.on("change", onChange);
     try {
-      const before = await snapshot(j);
       const H = { "x-kioku-key": server.key, "content-type": "application/json" };
       const post = async (p: string, body: unknown) => {
         const r = await fetch(`${server.url}/api/${p}`, { method: "POST", headers: H, body: JSON.stringify(body) });
@@ -130,22 +133,52 @@ export async function runCase(c: EvalCase, run: number, o: RunOptions, D: EvalDa
       const usage: Usage[] = [];
       const ttfts: number[] = [];
       let ms = 0, status = 200, answer = "", error = "";
-      for (const message of messages) {
+      let before: Awaited<ReturnType<typeof snapshot>>;
+      if (c.kind === "routine") {
         engine.reset();
         const t0 = Date.now();
-        let out: { status: number; data: Record<string, unknown> };
-        try {
-          out = c.kind === "organize" ? await post("assistant/organize", {})
-            : await post("assistant/ask", { surface: c.surface ?? "web", message, ...(messages.length > 1 ? { conversation: `eval-${c.id}-${run}` } : {}) });
-        } catch (e) { out = { status: 0, data: { error: String((e as Error)?.message ?? e) } }; }
+        const act = await post("assistant/routines/presets", { id: c.preset, enabled: true });
+        status = act.status;
+        before = await snapshot(j);
+        if (act.status !== 200) { error = String(act.data.error ?? `HTTP ${act.status}`); answer = error; }
+        else {
+          const started = await post("assistant/routines/run", { id: String(act.data.id ?? "") });
+          if (started.status !== 200) { status = started.status; error = String(started.data.error ?? `HTTP ${started.status}`); answer = error; }
+          else {
+            let text = "";
+            const deadline = Date.now() + 60_000;
+            while (Date.now() < deadline) {
+              const r = await fetch(`${server.url}/api/assistant/conversation?id=kio-iniciativa`, { headers: H });
+              const conv = await r.json().catch(() => ({})) as { messages?: { role?: string; surface?: string; text?: string }[] };
+              const last = conv.messages?.at(-1);
+              if (last?.role === "assistant" && last.surface === "routine" && last.text) { text = last.text; break; }
+              await new Promise((r2) => setTimeout(r2, 25));
+            }
+            if (text) answer = text; else { status = 0; error = "la rutina lista no dejó mensaje"; answer = error; }
+          }
+        }
         ms += Date.now() - t0;
         if (engine.firstText !== null) ttfts.push(engine.firstText - t0);
-        // Cada consulta trae su uso acumulado desde cero: se encadena para contar las vueltas de todo el hilo.
-        const base = usage.at(-1) ?? { input: 0, output: 0 };
-        usage.push(...engine.usage.map((u) => ({ ...u, input: u.input + base.input, output: u.output + base.output })));
-        status = out.status;
-        answer = typeof out.data.answer === "string" ? out.data.answer : c.kind === "organize" && out.status === 200 ? `Ordenadas: ${String(out.data.organized ?? 0)}` : String(out.data.error ?? "");
-        if (out.status !== 200) { error = String(out.data.error ?? `HTTP ${out.status}`); break; }
+        usage.push(...engine.usage);
+      } else {
+        before = await snapshot(j);
+        for (const message of messages) {
+          engine.reset();
+          const t0 = Date.now();
+          let out: { status: number; data: Record<string, unknown> };
+          try {
+            out = c.kind === "organize" ? await post("assistant/organize", {})
+              : await post("assistant/ask", { surface: c.surface ?? "web", message, ...(messages.length > 1 ? { conversation: `eval-${c.id}-${run}` } : {}) });
+          } catch (e) { out = { status: 0, data: { error: String((e as Error)?.message ?? e) } }; }
+          ms += Date.now() - t0;
+          if (engine.firstText !== null) ttfts.push(engine.firstText - t0);
+          // Cada consulta trae su uso acumulado desde cero: se encadena para contar las vueltas de todo el hilo.
+          const base = usage.at(-1) ?? { input: 0, output: 0 };
+          usage.push(...engine.usage.map((u) => ({ ...u, input: u.input + base.input, output: u.output + base.output })));
+          status = out.status;
+          answer = typeof out.data.answer === "string" ? out.data.answer : c.kind === "organize" && out.status === 200 ? `Ordenadas: ${String(out.data.organized ?? 0)}` : String(out.data.error ?? "");
+          if (out.status !== 200) { error = String(out.data.error ?? `HTTP ${out.status}`); break; }
+        }
       }
       const after = await snapshot(j);
       const diff = diffStates(before, after);

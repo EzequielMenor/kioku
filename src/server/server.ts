@@ -28,7 +28,8 @@ import { filterCitationsInAnswer, matchingSourceRules, parseSourceRules } from "
 import { AttachmentStore, MAX_ATTACHMENT_BYTES } from "../assistant/attachments.ts";
 import { WebAccess, urlsIn } from "../assistant/web.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
-import { RoutineRunner, RoutineStore, describeSchedule, routinePrompt, routineLinks } from "../assistant/routines.ts";
+import { RoutineRunner, RoutineStore, ROUTINE_PRESETS, describeSchedule, routinePrompt, routineLinks, type Routine } from "../assistant/routines.ts";
+import { buildDigest, digestPrompt, validateDigestText } from "../assistant/digests.ts";
 import { JOURNAL_FOLDER, KioJournal } from "../assistant/journal.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
 import type { PushStore } from "./webpush.ts";
@@ -305,15 +306,19 @@ export async function startServer(
   const engineModel = async () => (await opts.assistant?.engine.describe?.().catch(() => null))?.model ?? null;
   /** Conversación donde Kio deja lo que hacen sus rutinas (la ves en el panel como cualquier otra). */
   const ROUTINE_CONVERSATION = "kio-rutinas";
+  const clock = opts.initiative?.now ?? (() => new Date());
+  let runPresetRoutine: ((r: Routine, manual: boolean) => Promise<void>) | null = null;
   const routineRunner = opts.assistant ? new RoutineRunner({
     store: routines,
     ready: async () => (await opts.assistant!.engine.available().catch(() => ({ ok: false }))).ok,
     idle: () => !hub.agent.snapshot().busy,
-    now: () => new Date(),
-    run: async (r) => {
+    now: clock,
+    wait: async () => (await initiative.waitReason()) !== null,
+    run: async (r, manual) => {
       await loadExclude();
+      if (r.preset) { if (runPresetRoutine) await runPresetRoutine(r, manual); return; }
       const sess = sessions.open("full", "", "routine");
-      const message = routinePrompt(r, new Date());
+      const message = routinePrompt(r, clock());
       const turn = await hub.begin({ conversation: ROUTINE_CONVERSATION, message, surface: "routine", session: sess, model: await engineModel() });
       openUrls(sess, ROUTINE_CONVERSATION, routineLinks(r));
       try {
@@ -338,7 +343,7 @@ export async function startServer(
   const loadExclude = async () => { exclude.splice(0, exclude.length, ...(await readAssistantExclude())); };
   const initiative = new Initiative({
     j, chats: hub.conversations,
-    now: opts.initiative?.now ?? (() => new Date()),
+    now: clock,
     idle: () => {
       const agent = hub.agent.snapshot();
       return !agent.busy && agent.state !== "listening";
@@ -364,6 +369,55 @@ export async function startServer(
       id: INITIATIVE_CHAT, kind: "digest", title: "Kioku", body, paths: [],
     })),
   });
+  /** Rutas que un resumen de rutina lista no puede leer ni mencionar: exclusiones del asistente + privadas del móvil. */
+  const presetPrivate = async (): Promise<string[]> => {
+    const assistantExclude = await readAssistantExclude(); // si assistant.json está roto, falla cerrado
+    let mobile: string[];
+    try { mobile = parseMobileConfig(await j.vault.readInternal("mobile.json")); }
+    catch { throw new Error("mobile.json no es JSON válido: no se generan mensajes con privacidad dudosa"); }
+    return [...new Set([...assistantExclude, ...mobile])];
+  };
+  runPresetRoutine = async (r, manual) => {
+    const preset = r.preset!;
+    const fresh = async () => buildDigest(j, preset, clock(), await presetPrivate());
+    const first = await fresh();
+    if (!first) {
+      await j.log.record("ai.routine", null, { op: "run", id: r.id, title: r.title, preset, result: "vacio" }).catch(() => undefined);
+      return;
+    }
+    await initiative.publish({
+      key: first.key,
+      manual,
+      currentKey: async () => (await fresh())?.key ?? null,
+      draft: async (signal) => {
+        const now = await fresh();
+        if (!now || now.key !== first.key) return ""; // cambió mientras esperaba: mejor no mandar datos viejos
+        let text = "";
+        let modelUsed = false;
+        const available = await opts.assistant?.engine.available().catch(() => ({ ok: false }));
+        if (available?.ok && !signal.aborted) {
+          const session = sessions.open("full", "", "initiative"); // sin herramientas: solo redacta
+          session.internet = false;
+          session.conversation = INITIATIVE_CHAT;
+          try {
+            await j.log.record("ai.routine", null, { op: "run", id: r.id, title: r.title, preset, model: true, sessionId: session.id });
+            const { answer } = await opts.assistant!.engine.ask({
+              message: digestPrompt(now), signal, session, conversation: INITIATIVE_CHAT, daemonUrl: `http://127.0.0.1:${boundPort}`,
+            });
+            modelUsed = true;
+            const clean = answer.trim();
+            if (clean && validateDigestText(clean, { index: j.index, allowed: now.allowed, hidden: await presetPrivate(), max: now.maxLength }) === null) text = clean;
+          } catch { /* modelo caído: resumen sencillo */ }
+          finally { sessions.close(session.id); }
+        }
+        if (!text) {
+          if (!modelUsed) await j.log.record("ai.routine", null, { op: "run", id: r.id, title: r.title, preset, model: false }).catch(() => undefined);
+          text = now.fallback;
+        }
+        return text;
+      },
+    });
+  };
   /**
    * Privacidad de una consulta del móvil, releída del disco cada vez y SIN tocar la lista compartida del escritorio:
    * assistant.json + mobile.json + actividades de calendario ocultas. `scope` cambia también al ocultarse una actividad.
@@ -863,6 +917,18 @@ export async function startServer(
         case "/api/assistant/routines": {
           if (role === "mobile") throw new HttpError(404, "No existe");
           return send(res, 200, (await routines.list()).map((r) => ({ ...r, when: describeSchedule(r.schedule) })));
+        }
+        case "/api/assistant/routines/presets": {
+          if (role === "mobile") throw new HttpError(404, "No existe");
+          const all = await routines.list();
+          return send(res, 200, ROUTINE_PRESETS.map((p) => {
+            const r = all.find((x) => x.preset === p.id);
+            return {
+              id: p.id, title: p.title, description: p.description, when: describeSchedule(p.schedule),
+              enabled: !!r?.enabled, hasRoutine: !!r, routineId: r?.id ?? null, lastRun: r?.lastRun ?? null,
+              ...(r?.lastStatus ? { lastStatus: r.lastStatus } : {}), ...(r?.lastError ? { lastError: r.lastError } : {}),
+            };
+          }));
         }
         case "/api/assistant/tools/list": {
           const sess = bearer(req);
@@ -1400,6 +1466,26 @@ export async function startServer(
           else await initiative.configure({ dismiss: str(body.dismiss, "dismiss") });
           return send(res, 200, await initiative.view());
         }
+        case "/api/assistant/routines/presets": {
+          if (role === "mobile") throw new HttpError(404, "No existe");
+          try {
+            const id = str(body.id, "id");
+            const preset = ROUTINE_PRESETS.find((p) => p.id === id);
+            if (!preset) throw new HttpError(400, "Rutina lista desconocida");
+            const existing = (await routines.list()).find((r) => r.preset === preset.id);
+            const enabled = body.enabled !== false;
+            if (existing) {
+              const updated = await routines.update(existing.id, { enabled });
+              return send(res, 200, { ...updated, preset: preset.id, when: describeSchedule(updated.schedule) });
+            }
+            if (!enabled) throw new HttpError(400, "Esa rutina lista aún no está activada");
+            const created = await routines.create({ title: preset.title, prompt: preset.description, schedule: preset.schedule, enabled: true, preset: preset.id }, "user");
+            return send(res, 200, { ...created, when: describeSchedule(created.schedule) });
+          } catch (e) {
+            if (e instanceof AssistantError) throw new HttpError(400, e.message);
+            throw e;
+          }
+        }
         case "/api/assistant/routines":
         case "/api/assistant/routines/update":
         case "/api/assistant/routines/delete":
@@ -1411,7 +1497,14 @@ export async function startServer(
             if (p === "/api/assistant/routines/update") return send(res, 200, await routines.update(id, { title: body.title, prompt: body.prompt, schedule: body.schedule, enabled: body.enabled }));
             if (p === "/api/assistant/routines/delete") return send(res, 200, await routines.remove(id));
             if (!routineRunner) throw new HttpError(503, "El asistente no está configurado");
-            if (!(await routines.list()).some((r) => r.id === id)) throw new HttpError(404, "Rutina no encontrada");
+            const routine = (await routines.list()).find((r) => r.id === id);
+            if (!routine) throw new HttpError(404, "Rutina no encontrada");
+            if (routine.preset) {
+              if (routineRunner.busy || hub.agent.snapshot().busy) throw new HttpError(409, "Kio está ocupado. Inténtalo cuando termine.");
+              if (!buildDigest(j, routine.preset, clock(), await presetPrivate())) return send(res, 200, { started: false, message: "No hay nada que contar ahora mismo." });
+              void routineRunner.tick({ id }).catch(() => undefined);
+              return send(res, 200, { started: true, conversation: INITIATIVE_CHAT });
+            }
             void routineRunner.tick({ id }).catch(() => undefined); // corre en segundo plano; el resultado llega a «Rutinas de Kio»
             return send(res, 200, { started: true, conversation: ROUTINE_CONVERSATION });
           } catch (e) {

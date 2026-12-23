@@ -5,6 +5,7 @@ import { urlsIn } from "./web.ts";
 import { ulid } from "../core/ids.ts";
 import type { Vault } from "../core/vault.ts";
 import { AssistantError } from "./policy.ts";
+import type { PresetId } from "./digests.ts";
 
 export type Schedule =
   | { every: "day"; time: string }
@@ -19,12 +20,30 @@ export interface Routine {
   enabled: boolean;
   createdBy: "user" | "kio";
   created: string;
+  /** Rutina lista del sistema (revisión semanal, resumen o proyectos parados): las redacta el código, no el modelo. */
+  preset?: PresetId;
   /** Solo en las de Kio: direcciones del encargo que ya eran legítimas al escribirlo. Las demás no se abren. */
   links?: string[];
   lastRun: string | null;
   lastStatus?: "ok" | "error" | "skipped";
   lastError?: string;
 }
+
+export interface RoutinePreset {
+  id: PresetId;
+  title: string;
+  /** Una frase para Kio → Rutinas. */
+  description: string;
+  schedule: Schedule;
+}
+
+/** Las tres rutinas listas para activar. Apagadas de serie: solo existen en routines.json al activarlas. */
+export const ROUTINE_PRESETS: readonly RoutinePreset[] = [
+  { id: "weekly-review", title: "Revisión semanal", description: "Cada lunes resume lo hecho, lo que quedó pendiente, los proyectos parados y la Bandeja.", schedule: { every: "week", time: "09:00", days: [1] } },
+  { id: "weekly-summary", title: "Resumen de la semana", description: "Cada domingo repasa lo que capturaste o leíste durante la semana.", schedule: { every: "week", time: "19:00", days: [7] } },
+  { id: "stale-projects", title: "Proyectos parados", description: "Cada jueves avisa de los proyectos activos que llevan 14 días o más sin cambios.", schedule: { every: "week", time: "09:00", days: [4] } },
+];
+export const isPresetId = (v: unknown): v is PresetId => typeof v === "string" && ROUTINE_PRESETS.some((p) => p.id === v);
 
 const FILE = "routines.json";
 export const MAX_ROUTINES = 30;
@@ -115,10 +134,14 @@ export class RoutineStore {
     return run;
   }
 
-  create(input: { title: unknown; prompt: unknown; schedule: unknown; enabled?: unknown; links?: string[] }, createdBy: "user" | "kio", now = new Date()): Promise<Routine> {
+  create(input: { title: unknown; prompt: unknown; schedule: unknown; enabled?: unknown; links?: string[]; preset?: unknown }, createdBy: "user" | "kio", now = new Date()): Promise<Routine> {
+    if (input.preset !== undefined && !isPresetId(input.preset)) throw new AssistantError("invalid", "Rutina lista desconocida");
+    if (input.preset !== undefined && createdBy === "kio") throw new AssistantError("invalid", "Kio no puede crear rutinas listas");
+    const preset = input.preset === undefined ? undefined : (input.preset as PresetId);
     const r: Routine = {
       id: ulid(now.getTime()), title: cleanText(input.title, "title", 120), prompt: cleanText(input.prompt, "prompt", 4000),
-      schedule: parseSchedule(input.schedule), enabled: input.enabled !== false, createdBy, created: now.toISOString(), lastRun: null, ...(createdBy === "kio" ? { links: input.links ?? [] } : {}),
+      schedule: parseSchedule(input.schedule), enabled: input.enabled !== false, createdBy, created: now.toISOString(), lastRun: null,
+      ...(preset ? { preset } : {}), ...(createdBy === "kio" ? { links: input.links ?? [] } : {}),
     };
     return this.mutate((all) => {
       if (all.length >= MAX_ROUTINES) throw new AssistantError("invalid", `Ya hay ${MAX_ROUTINES} rutinas: quita alguna antes de crear otra`);
@@ -168,7 +191,9 @@ export interface RoutineRunnerDeps {
   /** ¿Kio está libre? Las rutinas esperan a que termine lo que el usuario le pidió. */
   idle(): boolean;
   /** Lanza la rutina (una petición a Kio). Lo que falle lo cuenta el propio turno en la conversación. */
-  run(r: Routine): Promise<void>;
+  run(r: Routine, manual: boolean): Promise<void>;
+  /** ¿Conviene esperar? Una rutina lista no se da por hecha durante el foco o con el cupo de mensajes gastado: se reintenta. */
+  wait?(r: Routine): Promise<boolean>;
   now(): Date;
 }
 
@@ -180,20 +205,24 @@ export class RoutineRunner {
 
   constructor(d: RoutineRunnerDeps) { this.d = d; }
 
+  get busy(): boolean { return this.running; }
+
   /** Una pasada. `id`: «Ejecutar ahora» de una rutina concreta, aunque no toque. Devuelve la rutina lanzada. */
   async tick(o: { id?: string } = {}): Promise<Routine | null> {
     if (this.running) return null;
     const now = this.d.now();
     const all = await this.d.store.list();
     if (!o.id) for (const r of all) if (dueState(r, now) === "skip") await this.d.store.mark(r.id, now, "skipped");
-    const next = o.id ? all.find((r) => r.id === o.id) : all.find((r) => dueState(r, now) === "run");
-    if (!next) return null;
     if (!o.id && !this.d.idle()) return null;
     this.running = true;
     try {
-      if (!(await this.d.ready())) return null;
+      let next = o.id ? all.find((r) => r.id === o.id) : undefined;
+      if (!o.id) for (const r of all) if (dueState(r, now) === "run" && !(r.preset && await this.d.wait?.(r))) { next = r; break; }
+      if (!next) return null;
+      // Las rutinas listas calculan el resumen en código y, si no hay modelo, usan un resumen sencillo sin él.
+      if (!next.preset && !(await this.d.ready())) return null;
       await this.d.store.mark(next.id, now, "ok"); // se marca antes: si algo falla, no se relanza en bucle
-      try { await this.d.run(next); }
+      try { await this.d.run(next, !!o.id); }
       catch (e) { await this.d.store.mark(next.id, now, "error", e instanceof Error ? e.message : String(e)); }
       return next;
     } finally {

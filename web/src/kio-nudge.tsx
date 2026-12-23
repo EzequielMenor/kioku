@@ -57,6 +57,7 @@ export function KioInitiativeSetting({ rev }: { rev: number }) {
       <p class="muted small">Verás el mensaje en Hoy y un aviso de escritorio si está habilitado. Como máximo dos al día, de 8:00 a 21:00 y fuera de tus sesiones de foco.</p>
       {!data.available && <p class="muted small">Necesitas tener Kio y el servicio de rutinas disponibles en el ordenador principal.</p>}
       {data.enabled && <button class="ghost mini" disabled={busy} onClick={open}>Ver sugerencias de Kio</button>}
+      {!data.enabled && data.text && <button class="ghost mini" disabled={busy} onClick={open}>Ver el mensaje de Kio</button>}
       {error && <p class="bad-text" role="alert">{error}</p>}
     </section>
   );
