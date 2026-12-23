@@ -17,6 +17,11 @@ final class NoteNavigator: ObservableObject {
 
     @Published var path: [Destination] = []
 
+    /// La nota que está a la vista, si lo último abierto es una nota.
+    var visibleNotePath: String? {
+        if case .note(let route) = path.last { route.path } else { nil }
+    }
+
     /// `replacing`: elegir una fila de la lista que está al lado sustituye lo abierto en vez de apilarlo.
     func open(_ notePath: String, replacing: Bool) {
         guard replacing else { return open(notePath) }

@@ -16,6 +16,8 @@ Con ancho compacto (iPhone, o una ventana estrecha en el iPad) hay pestañas. Co
 
 En ancho regular, **Notas** va en columnas (lista, con búsqueda, filtros y Explorar, y a su lado la nota): elegir una fila cambia la nota abierta, los enlaces y «atrás» navegan dentro de la columna de la nota, y la nota se **edita en esa columna**, sin hoja. Cambiar de nota no cierra la edición: al volver siguen el texto y el cursor. Al estrechar la ventana, la misma edición pasa a la hoja de siempre, y vuelve a la columna al ensanchar.
 
+En ancho regular, **Kio puede ir al lado** de cualquier sección. «Preguntar a Kio» desde una nota (también mientras la editas) abre el panel con esa nota de referencia y el cursor en la pregunta, sin cerrar la nota; la barra lateral lo muestra y oculta (⌘⇧K) y ⌘↩ envía. El panel tiene su propia navegación, la misma que la sección y la pestaña de Kio: las fuentes se abren dentro de él. Una nota se edita en un solo sitio; si está abierta en la zona principal, la edición va allí. Con pestañas, Kio sigue en la suya.
+
 Cada pestaña (o sección de la barra lateral) conserva su navegación:
 
 - **Hoy**: cuéntale algo a Kio en Captura rápida o retoma el siguiente paso de un proyecto. La rueda de ajustes muestra la conexión, los cambios pendientes y la opción de desconectar el dispositivo.

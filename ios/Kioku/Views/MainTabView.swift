@@ -25,6 +25,12 @@ final class WorkspaceRouter: ObservableObject {
     @Published private var editors: [String: NoteEditSession] = [:]
     /// Si el editor de la nota visible va ahora en su columna. La hoja lo consulta al cerrarse, por eso vive aquí.
     var editsInColumn = false
+    /// El panel de Kio, al lado de la sección (solo en ancho regular).
+    @Published var kioPanel = false
+    @Published var kioWantsFocus = false
+    /// Si la ventana enseña Kio al lado en vez de ir a su sección. Lo fija la vista según el ancho.
+    var usesKioPanel = false
+    var showsKioPanel: Bool { kioPanel && selection != .kio }
     /// La hoja de Bases lleva la suya aparte.
     @Published var panelEditing: NoteEditSession?
     let todayNav = NoteNavigator()
@@ -49,15 +55,11 @@ final class WorkspaceRouter: ObservableObject {
 
     /// La edición de la nota que se está viendo en la sección actual.
     var editing: NoteEditSession? {
-        get { visibleNotePath.flatMap { editors[$0] } }
+        get { navigator(for: selection).visibleNotePath.flatMap { editors[$0] } }
         set {
             if let newValue { editors[newValue.path] = newValue }
-            else if let path = visibleNotePath { editors[path] = nil }
+            else if let path = navigator(for: selection).visibleNotePath { editors[path] = nil }
         }
-    }
-
-    private var visibleNotePath: String? {
-        if case .note(let route) = navigator(for: selection).path.last { route.path } else { nil }
     }
 
     func editor(for path: String) -> NoteEditSession? { editors[path] }
@@ -77,7 +79,12 @@ final class WorkspaceRouter: ObservableObject {
         }
         panel = nil
         kioNav.path = []
-        selection = .kio
+        if usesKioPanel, selection != .kio {
+            kioPanel = true
+            kioWantsFocus = true
+        } else {
+            selection = .kio
+        }
     }
 }
 
@@ -125,10 +132,12 @@ struct MainTabView: View {
     }
 
     private var layout: ShellLayout { ShellLayout(widthClass) }
+    @State private var windowWidth: CGFloat = 0
 
     var body: some View {
+        workspace.usesKioPanel = layout == .sidebar
         // Un ZStack y no un Group: las hojas y tareas de abajo deben colgar de una vista que no cambia con el ancho.
-        ZStack {
+        return ZStack {
             switch layout {
             case .tabs: tabs
             case .sidebar: split
@@ -238,6 +247,19 @@ struct MainTabView: View {
     }
 
     private var split: some View {
+        HStack(spacing: 0) {
+            sections
+            if workspace.showsKioPanel {
+                Divider().ignoresSafeArea()
+                kioPanel.frame(width: KioPanelLayout.width(in: windowWidth))
+            }
+        }
+        .background(GeometryReader { space in
+            Color.clear.onChange(of: space.size.width, initial: true) { _, width in windowWidth = width }
+        })
+    }
+
+    private var sections: some View {
         ZStack {
             // Notas pone la lista entre la barra lateral y la nota. Qué columnas caben a cada ancho lo decide el sistema.
             // La nota va en su propia columna porque NavigationSplitView se apropia de la pila que haya en el detalle.
@@ -251,7 +273,7 @@ struct MainTabView: View {
                         // Por debajo de esto, el título y los filtros de la lista se cortan.
                         .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
                 } detail: {
-                    stack(workspace.notesNav, besideList: true) { NotePlaceholder() }
+                    stack(workspace.notesNav, editsInline: true, hidesFirstBack: true) { NotePlaceholder() }
                 }
             } else {
                 NavigationSplitView {
@@ -260,6 +282,21 @@ struct MainTabView: View {
                     section(workspace.selection).environment(\.hasSidebar, true)
                 }
             }
+        }
+    }
+
+    /// Kio con su propia pila: las fuentes se abren aquí dentro, sin mover lo que estás viendo.
+    private var kioPanel: some View {
+        VisibleNote(navigator: workspace.navigator(for: workspace.selection)) { mainNote in
+            stack(workspace.kioNav, editsInline: true) {
+                KioView(model: kio).toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Ocultar Kio", systemImage: "xmark") { workspace.kioPanel = false }
+                    }
+                }
+            }
+            .environment(\.noteOpenElsewhere, mainNote)
+            .environment(\.kioWantsFocus, $workspace.kioWantsFocus)
         }
     }
 
@@ -329,9 +366,10 @@ struct MainTabView: View {
         }
     }
 
-    private func stack<Root: View>(_ navigator: NoteNavigator, besideList: Bool = false,
+    private func stack<Root: View>(_ navigator: NoteNavigator, editsInline: Bool = false, hidesFirstBack: Bool = false,
                                    @ViewBuilder root: () -> Root) -> some View {
-        NoteStack(navigator: navigator, reader: synced, tasks: tasks, besideList: besideList, root: root())
+        NoteStack(navigator: navigator, reader: synced, tasks: tasks, editsInline: editsInline,
+                  hidesFirstBack: hidesFirstBack, root: root())
     }
 }
 
@@ -339,8 +377,10 @@ private struct NoteStack<Root: View>: View {
     @ObservedObject var navigator: NoteNavigator
     let reader: SyncedReader
     let tasks: TasksModel
-    /// La pila está al lado de su lista: las notas se editan en su sitio y «atrás» no vuelve a un hueco vacío.
-    let besideList: Bool
+    /// Las notas se editan en su sitio, sin hoja.
+    let editsInline: Bool
+    /// La pila está al lado de su lista: «atrás» desde la primera nota solo llevaría a un hueco vacío.
+    let hidesFirstBack: Bool
     let root: Root
 
     var body: some View {
@@ -350,8 +390,8 @@ private struct NoteStack<Root: View>: View {
                     switch destination {
                     case .note(let route):
                         NoteView(route: route, reader: reader).id(route.path)
-                            .environment(\.editsInline, besideList)
-                            .navigationBarBackButtonHidden(besideList && navigator.path.count <= 1)
+                            .environment(\.editsInline, editsInline)
+                            .navigationBarBackButtonHidden(hidesFirstBack && navigator.path.count <= 1)
                     case .graph: NoteGraphView(reader: reader)
                     case .projects: TaskProjectsView(reader: reader)
                     case .project(let path, let title): ProjectTasksView(path: path, title: title, reader: reader, tasks: tasks)

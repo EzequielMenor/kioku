@@ -12,6 +12,7 @@ struct NoteView: View {
     @State private var toggleError: String?
     @Environment(\.noteEditorSlot) private var editorSlot
     @Environment(\.editsInline) private var editsInline
+    @Environment(\.noteOpenElsewhere) private var openElsewhere
     @State private var confirmTrash = false
     @State private var convertCapture = false
     @Environment(\.dismiss) private var dismiss
@@ -28,8 +29,9 @@ struct NoteView: View {
     }
 
     var body: some View {
-        if editsInline, let edit = workspace.editor(for: model.route.path) {
-            NoteEditor(session: edit, embedded: true, dismiss: { workspace.closeEditor(edit.path) })
+        if editsInline, openElsewhere != model.route.path, let edit = workspace.editor(for: model.route.path) {
+            NoteEditor(session: edit, embedded: true, askKio: { workspace.ask(about: edit.path) },
+                       dismiss: { workspace.closeEditor(edit.path) })
         } else {
             reader
         }
@@ -202,6 +204,8 @@ struct NoteView: View {
 
     private func beginEditing() {
         guard let note = model.output, let hash = note.hash, ChangeQueue.isHash(hash) else { return }
+        // Si ya se está editando en otro sitio de la ventana, esa edición sigue: no se empieza otra encima.
+        if editorSlot == \WorkspaceRouter.editing, workspace.editor(for: model.route.path) != nil { return }
         let pending = self.pending
         let path = model.route.path, title = note.title, pendingID = pending?.opId
         workspace[keyPath: editorSlot] = NoteEditSession(

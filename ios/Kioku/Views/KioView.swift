@@ -6,6 +6,7 @@ struct KioView: View {
     @EnvironmentObject private var navigator: NoteNavigator
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.drafts) private var drafts
+    @Environment(\.kioWantsFocus) private var wantsFocus
     @State private var pendingUndo: KioAction?
     @State private var pendingJob: [KioAction] = []
     @State private var activityUndo: KioAction?
@@ -93,6 +94,11 @@ struct KioView: View {
             composer
         }
         .background(Color.kiokuPaper.ignoresSafeArea())
+        .onChange(of: wantsFocus.wrappedValue, initial: true) { _, wants in
+            guard wants else { return }
+            wantsFocus.wrappedValue = false
+            Task { composing = true }
+        }
         .navigationTitle("Kio").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarLeading) {
@@ -432,6 +438,8 @@ struct KioView: View {
                         Task { await model.send() }
                     }
                     .labelStyle(.iconOnly).font(.largeTitle).frame(minWidth: 44, minHeight: 44)
+                        // Con teclado físico: ⌘↩ envía; ↩ solo sigue añadiendo líneas.
+                        .keyboardShortcut(.return, modifiers: .command)
                         .disabled(model.busy || model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                   || !model.metadataLoaded || model.available != true)
                 }

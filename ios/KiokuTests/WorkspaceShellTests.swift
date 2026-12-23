@@ -168,7 +168,161 @@ final class WorkspaceShellTests: XCTestCase {
         XCTAssertTrue(presented === sheet)
     }
 
+    // MARK: - Kio al lado
+
+    private let idea = NoteRoute(path: "Notas/Idea.md")
+    private let other = NoteRoute(path: "Notas/Otra.md")
+
+    func testAskingFromANoteOpensKioBesideItWithoutLeavingTheNote() {
+        let kio = services(connectedModel()).kio
+        let workspace = WorkspaceRouter(kio: kio)
+        workspace.usesKioPanel = true
+        workspace.selection = .notes
+        workspace.notesNav.path = [.note(idea)]
+        workspace.kioNav.path = [.graph]
+
+        workspace.ask(about: idea.path)
+
+        XCTAssertEqual(workspace.selection, .notes)
+        XCTAssertEqual(workspace.notesNav.path, [.note(idea)])
+        XCTAssertTrue(workspace.showsKioPanel)
+        XCTAssertTrue(workspace.kioWantsFocus)
+        XCTAssertEqual(kio.attachedPath, idea.path)
+        XCTAssertTrue(workspace.kioNav.path.isEmpty, "el panel vuelve a la conversación")
+
+        workspace.selection = .kio
+        XCTAssertFalse(workspace.showsKioPanel, "en la sección Kio no se repite al lado")
+    }
+
+    func testWithTabsAskingStillGoesToTheKioTab() {
+        let kio = services(connectedModel()).kio
+        let workspace = WorkspaceRouter(kio: kio)
+        workspace.selection = .notes
+
+        workspace.ask(about: idea.path)
+
+        XCTAssertEqual(workspace.selection, .kio)
+        XCTAssertFalse(workspace.kioPanel)
+        XCTAssertEqual(kio.attachedPath, idea.path)
+    }
+
+    func testTheNoteAndKioShareTheWindowAndNothingIsLostWhenItChanges() async throws {
+        http.handler = Self.quietKio
+        let shell = try makeShell(.regular)
+        window?.frame = CGRect(x: 0, y: 0, width: 1210, height: 834)
+        shell.workspace.selection = .notes
+        shell.workspace.notesNav.path = [.note(idea)]
+        await settle()
+        XCTAssertNil(composer(), "Kio no ocupa sitio hasta que se pide")
+
+        shell.workspace.ask(about: idea.path)
+        await eventually("panel con el cursor en la pregunta") { self.composer()?.isFirstResponder == true }
+        let input = try XCTUnwrap(composer())
+        XCTAssertGreaterThan(frame(input).minX, 605, "a la derecha, junto a la nota")
+        XCTAssertEqual(shell.workspace.notesNav.path, [.note(idea)])
+        XCTAssertNil(presented)
+        (input as? UIKeyInput)?.insertText("¿qué me queda?")
+        await settle()
+        XCTAssertEqual(shell.services.kio.draft, "¿qué me queda?")
+
+        shell.workspace.kioPanel = false
+        await eventually("panel oculto") { self.composer() == nil }
+        shell.workspace.kioPanel = true
+        await eventually("vuelve con lo escrito") { self.text(self.composer()) == "¿qué me queda?" }
+
+        resize(.compact)
+        await eventually("pestañas sin panel") { self.has(UITabBarController.self) && self.composer() == nil }
+        XCTAssertEqual(shell.workspace.selection, .notes)
+        XCTAssertEqual(shell.workspace.notesNav.path, [.note(idea)])
+        XCTAssertEqual(shell.services.kio.draft, "¿qué me queda?")
+        XCTAssertEqual(shell.services.kio.attachedPath, idea.path)
+
+        resize(.regular)
+        await eventually("el panel vuelve al ensanchar") { self.text(self.composer()) == "¿qué me queda?" }
+
+        // Con teclado físico, ⌘↩ envía lo escrito junto con la nota de referencia.
+        await eventually("Kio disponible") { shell.services.kio.available == true && self.composer() != nil }
+        composer()?.becomeFirstResponder()
+        await settle()
+        let command = try XCTUnwrap(sendCommand())
+        UIApplication.shared.sendAction(try XCTUnwrap(command.action), to: nil, from: command, for: nil)
+        await eventually("pregunta enviada") { self.question() != nil }
+        XCTAssertTrue(question()?.contains("¿qué me queda?") == true)
+        XCTAssertTrue(question()?.contains("Idea.md") == true)
+    }
+
+    func testANoteOpenInKioAndBesideItIsEditedInOnePlaceOnly() async throws {
+        http.handler = Self.quietKio
+        let shell = try makeShell(.regular)
+        window?.frame = CGRect(x: 0, y: 0, width: 1210, height: 834)
+        shell.workspace.selection = .notes
+        shell.workspace.notesNav.path = [.note(other)]
+        // Una fuente abierta dentro del panel, y en edición.
+        shell.workspace.kioPanel = true
+        shell.workspace.kioNav.path = [.note(idea)]
+        await settle()
+        shell.workspace.editing = NoteEditSession(path: idea.path, title: "Idea", text: "Hola\n",
+                                                  baseHash: String(repeating: "a", count: 40), pendingID: nil,
+                                                  save: { _, _ in })
+        await eventually("editor en el panel") { self.noteEditors().count == 1 }
+        let inPanel = try XCTUnwrap(noteEditors().first)
+        XCTAssertGreaterThan(frame(inPanel).minX, 605)
+        inPanel.selectedRange = NSRange(location: (inPanel.text as NSString).length, length: 0)
+        inPanel.insertText("a medias")
+        await settle()
+
+        // La misma nota pasa a la zona principal: el editor se muda con lo escrito, sin duplicarse.
+        shell.workspace.notesNav.path = [.note(idea)]
+        await eventually("editor solo en la nota") {
+            self.noteEditors().count == 1 && self.frame(self.noteEditors()[0]).minX < 605
+        }
+        await settle()
+        XCTAssertEqual(noteEditors().first?.text, "Hola\na medias")
+    }
+
     // MARK: - Apoyo
+
+    /// Un Mac que responde a Kio sin conversación previa.
+    private static let quietKio: (URLRequest) -> (Int, [String: String], Data) = { request in
+        switch request.url?.path {
+        case "/api/assistant/status": (200, [:], Data(#"{"ok":true}"#.utf8))
+        case "/api/assistant/engine": (200, [:], Data(#"{"model":"local","local":true}"#.utf8))
+        default: (500, [:], Data())
+        }
+    }
+
+    private func sendCommand() -> UIKeyCommand? {
+        var responder: UIResponder? = composer()
+        while let current = responder {
+            if let command = current.keyCommands?.first(where: { $0.input == "\r" && $0.modifierFlags == .command }) {
+                return command
+            }
+            responder = current.next
+        }
+        return nil
+    }
+
+    /// Lo que se ha preguntado al Mac.
+    private func question() -> String? {
+        http.requests.first { $0.url?.path == "/api/assistant/ask" }?.httpBody.map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// Los cuadros de texto a la vista, sin contar los buscadores.
+    private func inputs() -> [UIView] {
+        func search(_ view: UIView) -> [UIView] {
+            if view is UISearchBar || view.isHidden { return [] }
+            if (view as? UITextView)?.isEditable == true || view is UITextField { return [view] }
+            return view.subviews.flatMap(search)
+        }
+        return window.map(search) ?? []
+    }
+
+    private func text(_ view: UIView?) -> String? { (view as? UITextView)?.text ?? (view as? UITextField)?.text }
+    private func noteEditors() -> [UITextView] {
+        inputs().compactMap { $0 as? UITextView }.filter { $0.text.hasPrefix("Hola") }
+    }
+    private func composer() -> UIView? { inputs().first { text($0)?.hasPrefix("Hola") != true } }
+    private func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: window) }
 
     private struct Shell {
         let workspace: WorkspaceRouter

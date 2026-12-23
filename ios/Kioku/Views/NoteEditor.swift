@@ -12,6 +12,8 @@ struct NoteEditor: View {
     private let session: NoteEditSession
     /// Dentro de una columna usa la barra de navegación de esa pila, sin la suya.
     private let embedded: Bool
+    /// Solo en columna: abre Kio al lado con esta nota de referencia.
+    private let askKio: (() -> Void)?
 
     @Environment(\.drafts) private var drafts
     @State private var bodyText: String
@@ -26,7 +28,8 @@ struct NoteEditor: View {
     private var draftKey: String { DraftStore.Key.edit(path) }
     private var originalBody: String { Self.body(of: text) }
 
-    init(session: NoteEditSession, embedded: Bool = false, dismiss: @escaping () -> Void) {
+    init(session: NoteEditSession, embedded: Bool = false, askKio: (() -> Void)? = nil, dismiss: @escaping () -> Void) {
+        self.askKio = askKio
         path = session.path
         title = session.title
         text = session.text
@@ -68,6 +71,11 @@ struct NoteEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancelar") { requestDismiss() }.disabled(isSaving)
+                }
+                if let askKio {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Preguntar a Kio", systemImage: "sparkles", action: askKio)
+                    }
                 }
                 ToolbarItemGroup(placement: .confirmationAction) {
                     Button { editor.undo() } label: { Image(systemName: "arrow.uturn.backward") }

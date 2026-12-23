@@ -51,9 +51,35 @@ struct QueueStatus: Equatable {
     }
 }
 
+/// Kio al lado de lo que estés viendo, en ancho regular. Usa la misma pila que la sección y la pestaña de Kio, así que la
+/// conversación, el borrador y la fuente abierta son los mismos al ocultarlo o al estrechar la ventana.
+enum KioPanelLayout {
+    static func width(in window: CGFloat) -> CGFloat { window < 1000 ? 320 : 380 }
+}
+
+/// Dice qué nota se ve en la zona principal, para que el panel de Kio no la edite a la vez.
+struct VisibleNote<Content: View>: View {
+    @ObservedObject var navigator: NoteNavigator
+    @ViewBuilder let content: (String?) -> Content
+
+    var body: some View { content(navigator.visibleNotePath) }
+}
+
+private struct KioWantsFocusKey: EnvironmentKey { static let defaultValue: Binding<Bool> = .constant(false) }
+private struct NoteOpenElsewhereKey: EnvironmentKey { static let defaultValue: String? = nil }
 private struct HasSidebarKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
+    /// «Preguntar a Kio» pide el cursor en su cuadro de texto; quien lo atiende baja la petición.
+    var kioWantsFocus: Binding<Bool> {
+        get { self[KioWantsFocusKey.self] }
+        set { self[KioWantsFocusKey.self] = newValue }
+    }
+    /// Nota abierta en la zona principal: en el panel se lee, y su edición va allí.
+    var noteOpenElsewhere: String? {
+        get { self[NoteOpenElsewhereKey.self] }
+        set { self[NoteOpenElsewhereKey.self] = newValue }
+    }
     /// La sección se ve junto a la barra lateral.
     var hasSidebar: Bool {
         get { self[HasSidebarKey.self] }
@@ -88,6 +114,11 @@ struct WorkspaceSidebar: View {
             Section {
                 Button("Captura rápida", systemImage: "square.and.pencil") { workspace.capture = .quickCapture }
                 Button("Nueva nota", systemImage: "doc.badge.plus") { workspace.capture = .newNote }
+                Button(workspace.showsKioPanel ? "Ocultar Kio al lado" : "Kio al lado", systemImage: "sidebar.trailing") {
+                    workspace.kioPanel.toggle()
+                }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(workspace.selection == .kio)
             }
             Section {
                 Button("Ajustes y conexión", systemImage: "gearshape") { workspace.panel = .settings }
