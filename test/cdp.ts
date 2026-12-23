@@ -26,7 +26,12 @@ export async function launch(profile: string, o: { gpu?: boolean } = {}) {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   let id = 0;
   const pending = new Map<number, (m: { result?: unknown; error?: { message: string } }) => void>();
-  ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); pending.get(m.id)?.(m); };
+  const listeners = new Map<string, (params: any) => void>();
+  ws.onmessage = (e) => {
+    const m = JSON.parse(String(e.data));
+    if (m.id !== undefined) pending.get(m.id)?.(m);
+    else if (m.method) listeners.get(m.method)?.(m.params);
+  };
   const send = (method: string, params: object = {}) => new Promise<any>((resolve, reject) => {
     const n = ++id;
     pending.set(n, (m) => (m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
@@ -38,5 +43,9 @@ export async function launch(profile: string, o: { gpu?: boolean } = {}) {
     return r.result.value as T;
   };
   await send("Page.enable");
-  return { send, ev, close: async () => { ws.close(); proc.kill("SIGKILL"); await sleep(100); } };
+  return {
+    send, ev,
+    on(method: string, fn: (params: any) => void) { listeners.set(method, fn); return () => { listeners.delete(method); }; },
+    close: async () => { ws.close(); proc.kill("SIGKILL"); await sleep(100); },
+  };
 }

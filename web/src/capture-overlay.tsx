@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { WorkspaceDialog } from "./workspace-dialog.tsx";
 import { useOffline } from "./offline/runtime.ts";
 import { isMobile } from "./role.ts";
-import { isDemoMode } from "./demo/engine.ts";
+import { isDemoMode } from "./demo/mode.ts";
 import {
   acknowledgePrivacy, fetchAssistantEngine, privacyAcknowledged, privacyGate, sendNatural,
   type AssistantEngineInfo,

@@ -80,6 +80,33 @@ test("móvil: la barra inferior mide como una barra de pestañas de iOS (≈83 p
   assert.match(mobile, /\.bottomnav \.nav-add span\s*{[^}]*margin-top:\s*-14px/, "el «+» central sobresale de la barra");
 });
 
+test("el build separa las vistas en fragmentos con hash, sin precachear bot-fury.js", () => {
+  const b = readFileSync(path.join(web, "..", "scripts", "build-web.mjs"), "utf8");
+  assert.match(b, /splitting:\s*true/);
+  assert.match(b, /format:\s*"esm"/);
+  assert.match(b, /chunkNames:\s*"[^"]*\[hash\][^"]*"/);
+  assert.match(b, /const coreJs = new Set\(\["app\.js"\]\)/);
+  assert.match(b, /const precache = \["\/", "\/index\.html", "\/app\.js", \.\.\.\[\.\.\.coreJs\][^\n]*"\/app\.css", "\/manifest\.webmanifest", \.\.\.iconFiles\]/);
+  assert.doesNotMatch(b, /const precache = \[[^\]]*bot-fury\.js/);
+});
+
+test("la primera carga (app.js y sus fragmentos estáticos) cabe en 350 KB y es lo único que precachea el service worker", { skip: !existsSync(path.join(web, "..", "dist", "web", "sw.js")) && "falta npm run build:web" }, () => {
+  const dist = path.join(web, "..", "dist", "web");
+  const seen = new Set(["app.js"]);
+  const imports = /(?:from\s*|import\s*)"\.\/([^"]+\.js)"/g;
+  for (const file of seen) {
+    const src = readFileSync(path.join(dist, file), "utf8");
+    for (const m of src.matchAll(imports)) seen.add(m[1]);
+  }
+  let bytes = 0;
+  for (const file of seen) bytes += readFileSync(path.join(dist, file)).length;
+  assert.ok(bytes < 350 * 1024, `primera carga: ${(bytes / 1024).toFixed(1)} KB`);
+  assert.ok(!seen.has("bot-fury.js"), "bot-fury.js no está en la carga inicial de Hoy");
+  const sw = readFileSync(path.join(dist, "sw.js"), "utf8");
+  for (const file of seen) assert.ok(sw.includes(`/${file}`), `sw.js precachea /${file}`);
+  assert.ok(!sw.includes("/bot-fury.js"), "bot-fury.js queda fuera del precache");
+});
+
 test("el build genera sw.js con el id del build y la lista de precarga", () => {
   const b = readFileSync(path.join(web, "..", "scripts", "build-web.mjs"), "utf8");
   assert.match(b, /sw\.ts/);
@@ -89,22 +116,23 @@ test("el build genera sw.js con el id del build y la lista de precarga", () => {
   assert.match(b, /"iife"/);
 });
 
+test("la app arranca la capa offline y la captura móvil pasa por la cola", () => {
+  const app = read("src/app.tsx");
+  const settings = read("src/settings-view.tsx");
+  assert.match(app, /startOffline\(\)/);
+  const capture = read("src/capture-flow.ts");
+  assert.match(capture, /Guardada sin conexión/);
+  assert.match(app, /wipeOffline\(\)/);
+  assert.match(app, /offline-bar/);
+  assert.match(settings, /Sincronizar ahora/);
+});
+
 test("sw.ts limpia las cachés de shell antiguas y vacía la de la API ante un 401", () => {
   const sw = read("src/sw.ts");
   assert.match(sw, /kioku-shell-/);
   assert.match(sw, /caches\.delete/);
   assert.match(sw, /401/);
   assert.match(sw, /API_CACHE/);
-});
-
-test("la app arranca la capa offline y la captura móvil pasa por la cola", () => {
-  const app = read("src/app.tsx");
-  assert.match(app, /startOffline\(\)/);
-  const capture = read("src/capture-flow.ts");
-  assert.match(capture, /Guardada sin conexión/);
-  assert.match(app, /wipeOffline\(\)/);
-  assert.match(app, /offline-bar/);
-  assert.match(app, /Sincronizar ahora/);
 });
 
 test("el CSS móvil define la franja de sin conexión y la insignia de pendientes", () => {

@@ -7,7 +7,7 @@ declare const __PRECACHE__: string[];
 
 // Tipos mínimos: el proyecto compila con la librería DOM, no con la de workers.
 interface ExtEvent { waitUntil(p: Promise<unknown>): void }
-interface FetchEv { request: Request; respondWith(r: Promise<Response>): void }
+interface FetchEv extends ExtEvent { request: Request; respondWith(r: Promise<Response>): void }
 interface PushEv extends ExtEvent { data: { json(): unknown } | null }
 interface ClickEv extends ExtEvent { notification: { close(): void } }
 interface WindowClient { postMessage(m: unknown): void; focus(): Promise<unknown> }
@@ -99,8 +99,19 @@ async function navigation(req: Request): Promise<Response> {
   }
 }
 
-async function shellFirst(req: Request): Promise<Response> {
-  return (await caches.match(req, { cacheName: SHELL, ignoreSearch: true })) ?? fetch(req);
+async function shellFirst(req: Request, keepAlive: (p: Promise<unknown>) => void): Promise<Response> {
+  const cache = await caches.open(SHELL);
+  const hit = await cache.match(req, { ignoreSearch: true });
+  if (hit) return hit;
+  const res = await fetch(req);
+  // Los fragmentos con hash y los recursos perezosos (por ejemplo bot-fury.js) no van en el precache: se guardan
+  // al pedirlos por primera vez y quedan disponibles sin conexión, también tras recargar. Un 404 no se guarda.
+  // La respuesta se entrega ya: el guardado va en segundo plano y si falla (p. ej. sin espacio) no rompe la vista.
+  if (res.ok) {
+    const copy = res.clone();
+    keepAlive(cache.put(req, copy).catch(() => undefined));
+  }
+  return res;
 }
 
 sw.addEventListener("fetch", ((e: FetchEv) => {
@@ -110,5 +121,5 @@ sw.addEventListener("fetch", ((e: FetchEv) => {
   if (cacheableRead(req.method, url.pathname)) return e.respondWith(readFirstNetwork(req));
   if (!isShell(req.method, url.pathname)) return;
   if (req.mode === "navigate" && (url.pathname === "/" || url.pathname === "/index.html")) return e.respondWith(navigation(req));
-  e.respondWith(shellFirst(req));
+  e.respondWith(shellFirst(req, (p) => e.waitUntil(p)));
 }) as (e: never) => void);

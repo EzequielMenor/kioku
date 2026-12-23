@@ -65,6 +65,7 @@ test("navegador · /notas separa notas de conocimiento, filtra por carpeta y agr
     for (const [route, selector] of [["bandeja", "main > .page"], ["grafo", ".graph-page"]]) {
       await t.p.ev(`document.querySelector('.section-tabs a[href="#/${route}"]').click()`);
       await until(() => t.p.ev(`document.querySelector('.section-tabs a[href="#/${route}"]').getAttribute('aria-current') === 'page'`), route);
+      await until(() => t.p.ev<boolean>(`!!document.querySelector(${JSON.stringify(selector)})`), `vista ${route} cargada`);
       assert.deepEqual(await bounds(selector), notes);
       assert.deepEqual(await bounds(".section-tabs"), tabs);
     }
@@ -91,7 +92,7 @@ test("navegador · nota: renombrar título, .md y carpeta, escribir sin distracc
     assert.equal(await t.p.ev<string>(`document.querySelector(".note-reading h2").textContent.trim()`), "Lectura");
     assert.equal(await t.p.ev<string>(`document.querySelector(".note-reading strong").textContent`), "texto importante");
     assert.equal(await t.p.ev<string>(`document.querySelector(".note-reading blockquote").textContent.trim()`), "Una cita");
-    assert.equal(await t.p.ev<boolean>(`!!document.querySelector(".note-reading input:checked:disabled")`), true);
+    assert.equal(await t.p.ev<boolean>(`!!document.querySelector(".note-reading input:checked:not(:disabled)")`), true);
     assert.equal(await t.p.ev<string>(`document.querySelector(".note-reading td").textContent`), "Uno");
     assert.equal(await t.p.ev<boolean>(`!!document.querySelector(".note-reading script, .note-reading a[href^='javascript:'], .editor:not([hidden]), .note-side:not([hidden])")`), false);
     assert.deepEqual(await t.p.ev<string[]>(`[...document.querySelectorAll(".note-reading a")].map((a) => a.textContent)`), ["Recurso", "Web"]);

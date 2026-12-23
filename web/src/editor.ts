@@ -11,15 +11,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { api } from "./api.ts";
 import { clampCursor, type Cursor } from "./note-session.ts";
 
-const FM_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
-
-/** Separa el bloque de frontmatter (texto exacto) del cuerpo. */
-export function splitNote(text: string): { fm: string; body: string } {
-  const bom = text.charCodeAt(0) === 0xfeff ? "﻿" : "";
-  const src = bom ? text.slice(1) : text;
-  const m = FM_RE.exec(src);
-  return m ? { fm: bom + m[0], body: src.slice(m[0].length) } : { fm: bom, body: src };
-}
+export { splitNote } from "./note-text.ts";
 
 const highlight = HighlightStyle.define([
   { tag: t.heading1, class: "tok-h1" }, { tag: t.heading2, class: "tok-h2" }, { tag: t.heading3, class: "tok-h3" },

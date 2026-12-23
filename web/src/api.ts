@@ -19,36 +19,38 @@ type DemoEventSubscriber = (cb: (e: ChangeEvent) => void) => () => void;
 let demoApiHandler: DemoApiHandler | null = null;
 let demoEventSubscriber: DemoEventSubscriber | null = null;
 const activeChangeCallbacks = new Set<(e: ChangeEvent) => void>();
-const activeEventSources = new Set<EventSource>();
-const sseSubscriptions = new Map<(e: ChangeEvent) => void, { close(): void }>();
+let sharedSse: EventSource | null = null;
+let sseRetryTimer = 0;
 let demoUnsubscribe: (() => void) | null = null;
 
 /** Lector de respaldo para GET cuando no hay red (réplica local). `null` lo quita. */
 export function setOfflineReader(fn: OfflineReader | null): void { offlineReader = fn; }
 
-function openSse(cb: (e: ChangeEvent) => void): { close(): void } {
-  let es: EventSource | null = null;
-  let retry = 0;
-  let closed = false;
-  const open = () => {
-    if (closed || demoEventSubscriber) return;
-    es = new EventSource("/api/events");
-    activeEventSources.add(es);
-    es.onmessage = (m) => { try { cb(JSON.parse(m.data)); } catch { /* ignorar */ } };
-    es.onerror = () => {
-      if (es) activeEventSources.delete(es);
-      es?.close();
-      if (!closed && !demoEventSubscriber) retry = window.setTimeout(open, 1500) as unknown as number;
-    };
+/** Un solo EventSource para toda la página: cada pestaña abre una conexión SSE, no una por suscriptor. */
+function closeSse(): void {
+  clearTimeout(sseRetryTimer);
+  sseRetryTimer = 0;
+  sharedSse?.close();
+  sharedSse = null;
+}
+
+function connectSse(): void {
+  if (sharedSse || sseRetryTimer || demoEventSubscriber || typeof EventSource === "undefined" || !activeChangeCallbacks.size) return;
+  const es = new EventSource("/api/events");
+  sharedSse = es;
+  es.onmessage = (m) => {
+    let ev: ChangeEvent;
+    try { ev = JSON.parse(m.data) as ChangeEvent; } catch { return; }
+    for (const cb of activeChangeCallbacks) {
+      try { cb(ev); } catch { /* ignorar */ }
+    }
   };
-  open();
-  return {
-    close() {
-      closed = true;
-      clearTimeout(retry);
-      if (es) activeEventSources.delete(es);
-      es?.close();
-    },
+  es.onerror = () => {
+    if (sharedSse === es) sharedSse = null;
+    es.close();
+    if (demoEventSubscriber || !activeChangeCallbacks.size) return;
+    clearTimeout(sseRetryTimer);
+    sseRetryTimer = window.setTimeout(() => { sseRetryTimer = 0; connectSse(); }, 1500) as unknown as number;
   };
 }
 
@@ -58,10 +60,7 @@ export function setDemoTransport(apiFn: DemoApiHandler | null, eventFn: DemoEven
   demoEventSubscriber = eventFn;
   demoUnsubscribe?.();
   demoUnsubscribe = null;
-  for (const sub of sseSubscriptions.values()) sub.close();
-  sseSubscriptions.clear();
-  for (const es of activeEventSources) es.close();
-  activeEventSources.clear();
+  closeSse();
   if (eventFn) {
     demoUnsubscribe = eventFn((ev) => {
       for (const cb of activeChangeCallbacks) {
@@ -70,9 +69,7 @@ export function setDemoTransport(apiFn: DemoApiHandler | null, eventFn: DemoEven
     });
   } else if (!apiFn) {
     // De vuelta a Kioku real: reabre el SSE de los suscriptores que siguen vivos y refresca sus datos.
-    if (typeof EventSource !== "undefined") {
-      for (const cb of activeChangeCallbacks) if (!sseSubscriptions.has(cb)) sseSubscriptions.set(cb, openSse(cb));
-    }
+    connectSse();
     const refresh: ChangeEvent = { kind: "reindex", path: null };
     for (const cb of activeChangeCallbacks) {
       try { cb(refresh); } catch { /* ignorar */ }
@@ -121,16 +118,10 @@ export interface ChangeEvent { kind: string; path?: string | null; route?: strin
 /** Suscripción a cambios del vault (SSE) con reconexión, o en memoria en modo Demo. */
 export function onChange(cb: (e: ChangeEvent) => void): () => void {
   activeChangeCallbacks.add(cb);
-  if (!demoEventSubscriber && typeof EventSource !== "undefined" && !sseSubscriptions.has(cb)) {
-    sseSubscriptions.set(cb, openSse(cb));
-  }
+  if (!demoEventSubscriber) connectSse();
   return () => {
     activeChangeCallbacks.delete(cb);
-    const sub = sseSubscriptions.get(cb);
-    if (sub) {
-      sub.close();
-      sseSubscriptions.delete(cb);
-    }
+    if (!activeChangeCallbacks.size) closeSse();
   };
 }
 

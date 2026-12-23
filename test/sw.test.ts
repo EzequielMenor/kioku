@@ -14,7 +14,7 @@ const fakeCaches = {
     const m = store.get(n)!;
     return {
       async addAll(urls: string[]) { for (const u of urls) m.set(key(u), new Response("shell:" + u)); },
-      async put(r: Request, res: Response) { m.set(key(r), res); },
+      async put(r: Request, res: Response) { if (failPut) throw new Error("QuotaExceededError"); m.set(key(r), res); },
       async delete(r: Request) { return m.delete(key(r)); },
       async match(r: Request | string) { return m.get(key(r))?.clone(); },
     };
@@ -24,8 +24,9 @@ const fakeCaches = {
     return undefined;
   },
 };
-let skipped = false, claimed = false;
+let skipped = false, claimed = false, failPut = false;
 const messages: unknown[] = [];
+const waits: Promise<unknown>[] = [];
 Object.assign(globalThis, {
   self: { addEventListener: (t: string, h: Handler) => { handlers[t] = h; }, skipWaiting: async () => { skipped = true; }, clients: { claim: async () => { claimed = true; }, matchAll: async () => [{ postMessage: (m: unknown) => { messages.push(m); } }] }, location: { origin: "https://x" } },
   caches: fakeCaches,
@@ -35,7 +36,7 @@ Object.assign(globalThis, {
 await import("../web/src/sw.ts");
 
 const realFetch = globalThis.fetch;
-beforeEach(() => { store.clear(); messages.length = 0; skipped = claimed = false; globalThis.fetch = realFetch; });
+beforeEach(() => { store.clear(); messages.length = 0; waits.length = 0; skipped = claimed = false; failPut = false; globalThis.fetch = realFetch; });
 
 const run = async (type: string, e: Record<string, unknown> = {}) => {
   let p: Promise<unknown> | undefined;
@@ -45,9 +46,10 @@ const run = async (type: string, e: Record<string, unknown> = {}) => {
 const doFetch = async (url: string, init: RequestInit & { mode?: string } = {}) => {
   const req = new Request("https://x" + url, init);
   let out: Promise<Response> | undefined;
-  handlers.fetch({ request: req, respondWith: (x: Promise<Response>) => { out = x; } });
+  handlers.fetch({ request: req, respondWith: (x: Promise<Response>) => { out = x; }, waitUntil: (p: Promise<unknown>) => { waits.push(p); } });
   return out;
 };
+const settle = () => Promise.all(waits);
 
 test("install: precarga el shell de este build y toma el control", async () => {
   await run("install");
@@ -95,6 +97,36 @@ test("shell: se sirve de la caché del build y, sin red, la navegación devuelve
   let out: Promise<Response> | undefined;
   handlers.fetch({ request: nav, respondWith: (x: Promise<Response>) => { out = x; } });
   assert.equal(await (await out!).text(), "shell:/");
+});
+
+test("shell: un estático no precacheado (fragmento, bot-fury) se cachea al pedirlo y sirve sin red después", async () => {
+  await run("install");
+  globalThis.fetch = (async (req: RequestInfo | URL) => new Response("net:" + new URL(req instanceof Request ? req.url : String(req)).pathname)) as typeof fetch;
+  assert.equal(await (await doFetch("/chunks/calendar-ABC123.js"))!.text(), "net:/chunks/calendar-ABC123.js");
+  assert.equal(await (await doFetch("/bot-fury.js"))!.text(), "net:/bot-fury.js");
+  await settle();
+  globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as typeof fetch;
+  assert.equal(await (await doFetch("/chunks/calendar-ABC123.js"))!.text(), "net:/chunks/calendar-ABC123.js");
+  assert.equal(await (await doFetch("/bot-fury.js"))!.text(), "net:/bot-fury.js");
+});
+
+test("shell: si guardar en la caché falla (sin espacio), la respuesta de red se sirve igual y el fallo de put se ignora", async () => {
+  await run("install");
+  failPut = true;
+  globalThis.fetch = (async () => new Response("net:ok", { status: 200 })) as typeof fetch;
+  const res = await doFetch("/chunk-sin-espacio.js");
+  assert.equal(await (await res)!.text(), "net:ok");
+  await settle();
+  assert.equal(store.get("kioku-shell-nuevo")!.has("/chunk-sin-espacio.js"), false, "el fallo de put no deja copia ni rompe la respuesta");
+});
+
+test("shell: un estático no visitado que da 404 no se cachea; sin red falla en vez de devolver el index", async () => {
+  await run("install");
+  globalThis.fetch = (async () => new Response("no", { status: 404 })) as typeof fetch;
+  assert.equal((await (await doFetch("/chunk-desaparecido.js"))!)?.status, 404);
+  assert.equal(store.get("kioku-shell-nuevo")!.has("/chunk-desaparecido.js"), false);
+  globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as typeof fetch;
+  await assert.rejects(Promise.resolve(doFetch("/chunk-desaparecido.js")).then((p) => p!), TypeError);
 });
 
 test("avisa a la página de si el servidor contesta o si se sirvió la copia (la copia le oculta el fallo de red)", async () => {

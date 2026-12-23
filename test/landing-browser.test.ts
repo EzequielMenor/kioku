@@ -43,7 +43,7 @@ test("portada: el primer clic en tema con Sistema cambia el aspecto y Esc cierra
       await page.ev<boolean>(`[...document.querySelectorAll('#kio [role="log"] .lp-msg.lp-from-me')].map((m) => m.textContent).join('|').includes('iPhone')`),
       "lo que pulsa el usuario queda como su mensaje",
     );
-    const themeBtn = () => page!.ev<{ text: string; bg: string; theme: string }>(`(() => { const b = document.querySelector('.landing-cta-group button'); return { text: b.textContent.trim(), bg: getComputedStyle(document.body).backgroundColor, theme: document.documentElement.dataset.theme }; })()`);
+    const themeBtn = () => page!.ev<{ text: string; bg: string; theme: string }>(`(() => { const b = document.querySelector('.landing-cta-group button'); return { text: b.getAttribute('aria-label'), bg: getComputedStyle(document.body).backgroundColor, theme: document.documentElement.dataset.theme }; })()`);
     const before = await themeBtn();
     assert.match(before.text, /automático|sistema/i, "Sistema se ve como automático, no como tinta");
     await page.ev(`document.querySelector('.landing-cta-group button').click()`);

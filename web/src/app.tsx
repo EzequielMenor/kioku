@@ -1,52 +1,41 @@
 import { render } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "./typography.css";
 import "./app.css";
 import { UNAUTHORIZED_EVENT, api, lsGet, lsSet, setDemoTransport } from "./api.ts";
-import { AssistantActivity, AssistantMemory, AssistantView, MANAGE_KIO_EVENT } from "./assistant.tsx";
-import { AssistantRoutines } from "./assistant-routines.tsx";
-import { AssistantManagement } from "./assistant-management.tsx";
-import { Companion, CompanionModeButton, KioFace, furOf } from "./companion.tsx";
-import { KioAppearanceSettings, useLocalKioAppearance } from "./kio-appearance-settings.tsx";
-import { ConnectionsView } from "./connections.tsx";
-import { UpdateBanner, UpdateSection } from "./update-panel.tsx";
+import { MANAGE_KIO_EVENT } from "./kio-events.ts";
+import { Companion, KioFace, furOf } from "./companion.tsx";
+import { useLocalKioAppearance } from "./kio-appearance-settings.tsx";
+import { UpdateBanner } from "./update-panel.tsx";
 import { MOD } from "./keys.ts";
-import { DeviceEnrollment } from "./device-access.tsx";
 import { enrollmentToken } from "./device-access-model.ts";
-import { DatabasesList, DatabaseView } from "./databases.tsx";
-import { CalendarView } from "./calendar.tsx";
-import { disableDemoMode, enableDemoMode, handleDemoApi, isDemoMode, isStaticDemoHost, onDemoChange, resetDemoState } from "./demo/engine.ts";
+import { disableDemoMode, enableDemoMode, isDemoMode, isStaticDemoHost } from "./demo/mode.ts";
 import { askConfirm } from "./dialogs.tsx";
 import { WorkspaceDialog } from "./workspace-dialog.tsx";
 import { CaptureOverlay } from "./capture-overlay.tsx";
 import { useApi, useMedia, useRevision, useRoute, encodeRoute } from "./hooks.ts";
-import { GraphView } from "./graph.tsx";
-import { DemoBar, LandingView } from "./landing.tsx";
 import { extractKey } from "./pairing.ts";
 import { SEAL_PATH } from "./seal.ts";
 import { MOBILE_HIDDEN, getRole, isAdmin, isMobile, setRole } from "./role.ts";
-import { discardCapture, formatAgo, loadQueue, retryCapture, startOffline, syncNow, useOffline, wipeOffline, loadMutations, retryMutation, resetMutationPath, setTaskStatus, type OfflineState } from "./offline/runtime.ts";
-import type { QueuedCapture, StoredMutation } from "./offline/store.ts";
-import { NoteView, TYPE_LABEL } from "./note-view.tsx";
+import { formatAgo, startOffline, useOffline, wipeOffline, setTaskStatus } from "./offline/runtime.ts";
+import { TYPE_LABEL } from "./type-label.ts";
 import { KioRecent } from "./kio-box.tsx";
 import { KioNudge } from "./kio-nudge.tsx";
 import { HabitsToday } from "./db-trackers.tsx";
 import { navPrevious, navSaveScroll, navSavedScroll } from "./nav-history.ts";
 import { UNTITLED, extractFolders, isKioJournal, isKnowledgeNote, listKnowledgeNotes, noteFolder, splitBaseRows, splitKioJournal } from "./notes-model.ts";
-import { TrashView } from "./trash-view.tsx";
-import { MeetingsView } from "./meetings.tsx";
-import { DecisionsView } from "./decisions.tsx";
 import { trashNote } from "./trash.ts";
 import { priorityLabel } from "./priority.ts";
 import { OpView } from "./proposal-ops.tsx";
-import { currentState, disablePush, enablePush, type PushState } from "./push.ts";
-import { pushDeniedLabel } from "./push-state.ts";
 import { TaskBoard, TaskTable, taskStatusLabel } from "./task-views.tsx";
 import { groupOpenTasks, filterTasks } from "./task-groups.ts";
 import { ItemPanel } from "./item-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
 import { LineIcon, type IconName } from "./icons.tsx";
 import { draftAbout } from "./kio-draft.ts";
+import { SectionTabs } from "./section-tabs.tsx";
+import { lazyNamed } from "./lazy.tsx";
+import type { SettingsViewProps } from "./settings-view.tsx";
 import type {
   CalendarEntry, CalendarResponse, FocusState, NoteListItem, Proposal, ResumeCard, SearchHit, TaskRow, TaskStatus, TodayView,
 } from "./types.ts";
@@ -56,6 +45,36 @@ type Go = (route: string) => void;
 type Toast = { text: string; error?: boolean; action?: { label: string; run(): void } };
 /** Aviso de la app, para lo que vive fuera del componente (completar una tarea desde cualquier lista). */
 let toastApi: ((t: Toast) => void) | null = null;
+type Say = (t: string, e?: boolean) => void;
+type Guard = <T>(fn: () => Promise<T>) => Promise<T | undefined>;
+
+// Vistas perezosas: cada ruta descarga su fragmento (con hash) al entrar por primera vez.
+const CalendarView = lazyNamed<{ rev: number; guard?: unknown; say?: unknown }>(() => import("./calendar.tsx"), "CalendarView");
+const DatabasesList = lazyNamed<{ rev: number; go?: unknown; guard?: unknown }>(() => import("./databases.tsx"), "DatabasesList");
+const DatabaseView = lazyNamed<{ path: string; rev: number; go?: unknown; guard?: unknown; say?: unknown }>(() => import("./databases.tsx"), "DatabaseView");
+const GraphView = lazyNamed<{ rev: number; go: Go; focus?: string }>(() => import("./graph.tsx"), "GraphView");
+const NoteView = lazyNamed<{ path: string; rev: number; go(route: string): void; say: Say; guard: Guard; embedded?: boolean }>(() => import("./note-view.tsx"), "NoteView");
+const AssistantView = lazyNamed<{ rev: number; say: Say; go: Go; demo?: boolean }>(() => import("./assistant.tsx"), "AssistantView");
+const AssistantActivity = lazyNamed<{ rev: number; say: Say }>(() => import("./assistant.tsx"), "AssistantActivity");
+const AssistantMemory = lazyNamed<{ rev: number; say: Say }>(() => import("./assistant.tsx"), "AssistantMemory");
+const AssistantRoutines = lazyNamed<{ rev: number; say: Say; go: Go }>(() => import("./assistant-routines.tsx"), "AssistantRoutines");
+const AssistantManagement = lazyNamed<{ onClose(): void; go?(route: string): void }>(() => import("./assistant-management.tsx"), "AssistantManagement");
+const SettingsView = lazyNamed<SettingsViewProps>(() => import("./settings-view.tsx"), "SettingsView");
+const DeviceEnrollment = lazyNamed<object>(() => import("./device-access.tsx"), "DeviceEnrollment");
+const DemoBar = lazyNamed<{ onReset(): void; onLanding(): void; onExit?(): void }>(() => import("./landing.tsx"), "DemoBar");
+const LandingView = lazyNamed<{ theme: string; setTheme(t: string): void; onStartDemo(route?: string): void }>(() => import("./landing.tsx"), "LandingView");
+const TrashView = lazyNamed<{ rev: number; guard: Guard; say: Say }>(() => import("./trash-view.tsx"), "TrashView");
+const MeetingsView = lazyNamed<{ rev: number; go: Go; guard: Guard }>(() => import("./meetings.tsx"), "MeetingsView");
+const DecisionsView = lazyNamed<{ rev: number; go: Go }>(() => import("./decisions.tsx"), "DecisionsView");
+
+let demoEnginePending: Promise<typeof import("./demo/engine.ts")> | null = null;
+function loadDemoEngine(): Promise<typeof import("./demo/engine.ts")> {
+  demoEnginePending ??= import("./demo/engine.ts").then(
+    (m) => m,
+    (e: unknown) => { demoEnginePending = null; throw e; },
+  );
+  return demoEnginePending;
+}
 
 const ICONS: Record<string, string> = {
   hoy: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -141,10 +160,7 @@ function listNav(e: KeyboardEvent): boolean {
 // ───────────────────────────── App ─────────────────────────────
 
 const bootDemo = isDemoMode();
-if (bootDemo) {
-  enableDemoMode();
-  setDemoTransport(handleDemoApi, onDemoChange);
-}
+if (bootDemo) enableDemoMode();
 
 function App() {
   const [route, setRoute] = useRoute();
@@ -156,10 +172,11 @@ function App() {
   const wide = useMedia("(min-width: 721px)");
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => setItem(null), [route, wide]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Una visita nueva empieza arriba; al volver con «Atrás» se recupera el scroll que tenía (JARV-2). Los datos llegan
     // después del primer pintado, así que se reintenta unos fotogramas hasta que la página es lo bastante alta.
     // El panel de la nota en escritorio tiene su propio scroll (.note-main) y no se toca.
+    // Antes de pintar: un aviso de scroll rezagado de la pantalla anterior pisaría la posición guardada antes de leerla.
     const el = mainRef.current;
     const set = (y: number) => { if (el) el.scrollTop = y; else if (typeof window !== "undefined") window.scrollTo(0, y); };
     const y = navSavedScroll();
@@ -185,12 +202,17 @@ function App() {
   const [locked, setLocked] = useState(false);
 
   const canExitDemo = !isStaticDemoHost(location.hostname);
-  const activateDemo = (targetRoute = "/hoy") => {
-    enableDemoMode();
-    setDemoTransport(handleDemoApi, onDemoChange);
-    setDemo(true);
-    setLocked(false);
-    setRoute(targetRoute);
+  const activateDemo = async (targetRoute = "/hoy") => {
+    try {
+      const m = await loadDemoEngine();
+      enableDemoMode();
+      setDemoTransport(m.handleDemoApi, m.onDemoChange);
+      setDemo(true);
+      setLocked(false);
+      setRoute(targetRoute);
+    } catch (e) {
+      say(`No se pudo cargar la demo: ${errText(e)}`, true);
+    }
   };
   const exitDemo = () => {
     disableDemoMode();
@@ -199,10 +221,12 @@ function App() {
     setLocked(false);
     setRoute("/hoy");
   };
-  const resetDemo = () => { resetDemoState(); say("Datos de prueba restaurados."); };
+  const resetDemo = () => {
+    void loadDemoEngine().then((m) => { m.resetDemoState(); say("Datos de prueba restaurados."); }, (e) => say(errText(e), true));
+  };
 
   useEffect(() => {
-    if (route === "/demo") activateDemo("/hoy");
+    if (route === "/demo") void activateDemo("/hoy");
     if (route === "/captura") { setRoute("/hoy"); setOverlay("capture"); } // «Captura rápida» de la app de Mac al abrir la ventana
   }, [route]);
   useEffect(() => {
@@ -308,7 +332,7 @@ function App() {
     return (
       <>
         {demo && canExitDemo && <DemoBar onReset={resetDemo} onLanding={() => setRoute("/inicio")} onExit={exitDemo} />}
-        <LandingView theme={theme} setTheme={setTheme} onStartDemo={(r) => activateDemo(r ?? "/hoy")} />
+        <LandingView theme={theme} setTheme={setTheme} onStartDemo={(r) => void activateDemo(r ?? "/hoy")} />
         {toast && <div class={`toast ${toast.error ? "err" : ""}`} role="status"><span>{toast.text}</span>{toast.action && <button onClick={() => { const a = toast.action!; setToast(null); a.run(); }}>{toast.action.label}</button>}</div>}
       </>
     );
@@ -340,7 +364,7 @@ function App() {
     case "grafo": view = <GraphView key={arg} rev={rev} go={setRoute} focus={arg || undefined} />; break;
     case "asistente": view = arg === "decisiones" ? <DecisionsView rev={rev} go={setRoute} /> : arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} />; break;
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
-    case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route}><ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView></SettingsView>; break;
+    case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route} off={off} />; break;
     case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} />; break;
     case "hoy": view = <TodayScreen demo={demo} rev={rev} go={setRoute} guard={guard} say={say} openItem={openItem} item={item} />; break;
     default:
@@ -407,18 +431,6 @@ function App() {
     </div>
   );
 }
-
-/** Subpantallas de una sección (Notas · Sin organizar · Grafo…): una fila discreta encima de la página. */
-function SectionTabs({ tabs, active, label = "Secciones" }: { tabs: [string, string][]; active: string; label?: string }) {
-  return (
-    <nav class="section-tabs" aria-label={label}>
-      {tabs.map(([route, label]) => <a key={route} href={`#${route}`} class={route === active ? "on" : ""} aria-current={route === active ? "page" : undefined}>{label}</a>)}
-    </nav>
-  );
-}
-
-type Guard = <T>(fn: () => Promise<T>) => Promise<T | undefined>;
-type Say = (t: string, e?: boolean) => void;
 
 // ───────────────────────────── Foco ─────────────────────────────
 
@@ -1137,116 +1149,6 @@ function MoreSheet({ onClose, onSearch, onJournal }: { onClose(): void; onSearch
   );
 }
 
-function SettingsView({ route, mobile, demo, theme, setTheme, onManageKio, children }: { route: string; mobile: boolean; demo: boolean; theme: string; setTheme(t: string): void; onManageKio(): void; children: preact.ComponentChildren }) {
-  const tabs: { route: string; label: string; content: preact.ComponentChildren }[] = [{
-    route: "/ajustes",
-    label: "Apariencia",
-    content: <section class="card">
-      <div class="eyebrow">Tema</div>
-      <div class="seg" role="radiogroup" aria-label="Tema">
-        {([["auto", "Sistema"], ["light", "Claro"], ["dark", "Oscuro"]] as const).map(([v, l]) => <button key={v} role="radio" aria-checked={theme === v} class={theme === v ? "on" : ""} onClick={() => setTheme(v)}>{l}</button>)}
-      </div>
-    </section>,
-  }];
-  tabs.push({
-    route: "/ajustes/kio", label: "Kio",
-    content: <><KioAppearanceSettings local={mobile || demo} />{!demo && <KioSettings mobile={mobile} onManage={onManageKio} />}{!demo && !mobile && <div class="row"><CompanionModeButton /></div>}</>,
-  });
-  tabs.push({ route: "/ajustes/conexiones", label: "Conexiones y sincronización", content: children });
-  if (!demo && !mobile && isAdmin()) tabs.push({ route: "/ajustes/actualizaciones", label: "Actualizaciones", content: <UpdateSection /> });
-  if (!demo && mobile) tabs.push({ route: "/ajustes/avisos", label: "Avisos", content: <PushSetting /> });
-  const active = tabs.find((tab) => tab.route === route) ?? tabs[0];
-  return (
-    <div class="page narrow settings">
-      <h1>Ajustes</h1>
-      <SectionTabs tabs={tabs.map((tab) => [tab.route, tab.label])} active={active.route} label="Ajustes" />
-      {active.content}
-    </div>
-  );
-}
-
-type EngineInfo = { engine: string; provider: string | null; model: string | null; origin: string | null; local: boolean };
-
-/** Kio en una línea: qué modelo usa, dónde corre y si responde. Lo avanzado (proveedores, endpoints) queda detrás de un botón. */
-function KioSettings({ mobile, onManage }: { mobile: boolean; onManage(): void }) {
-  const state = useApi<{ engine: EngineInfo | null }>("/api/assistant/state", 0).data;
-  const status = useApi<{ ok: boolean; reason?: string }>("/api/assistant/status", 0);
-  const e = state?.engine;
-  const where = e?.local ? "en tu ordenador" : e?.origin ? `en ${e.origin.replace(/^https?:\/\//, "")}` : "";
-  return (
-    <section class="card">
-      <div class="eyebrow">Kio</div>
-      <h2 class={status.data && !status.data.ok ? "bad-text" : ""}>
-        {status.data ? (status.data.ok ? "✓ " : "✕ ") : ""}{e?.model ?? "Modelo sin configurar"}{where && <span class="muted"> · {where}</span>}
-      </h2>
-      <p class="muted">{!status.data ? "Comprobando…" : status.data.ok ? (e?.local ? "Responde. Tus notas no salen de tu ordenador." : "Responde. Las notas que lee se envían a ese servidor.") : status.data.reason ?? "No responde."}</p>
-      <p class="muted small">Kioku funciona igual sin Kio: puedes escribir notas, buscar y consultar. Lo que captures mientras no responde se guarda en «Sin organizar» y lo ordena después.</p>
-      {!mobile && <div class="row">{isAdmin() ? <button onClick={onManage}>Cambiar modelo…</button> : <span class="muted small">El modelo se cambia en el ordenador principal.</span>}<a class="pill" href="#/asistente/actividad">Lo que ha hecho Kio</a></div>}
-    </section>
-  );
-}
-
-function PushSetting() {
-  const [push, setPush] = useState<PushState>("unsupported");
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-  useEffect(() => { void currentState().then(setPush).catch((e) => setError(errText(e))).finally(() => setBusy(false)); }, []);
-  const toggle = async () => {
-    setBusy(true); setError("");
-    try { if (push === "on") await disablePush(); else await enablePush(); }
-    catch (e) { setError(errText(e)); }
-    try { setPush(await currentState()); } catch (e) { setError(errText(e)); }
-    setBusy(false);
-  };
-  const label = { on: "Avisos: activados", off: "Activar avisos", denied: pushDeniedLabel(navigator.userAgent, navigator.platform, navigator.maxTouchPoints), unsupported: "No disponibles: instala la app en la pantalla de inicio" }[push];
-  return (
-    <section class="card">
-      <div class="eyebrow">Avisos</div>
-      <button disabled={busy || push === "unsupported" || push === "denied"} onClick={() => void toggle()}>{label}</button>
-      {error && <p class="bad-text" role="alert">{error}</p>}
-    </section>
-  );
-}
-
-/** Estado de la copia sin conexión: capturas sin enviar, última sincronización y espacio usado. */
-function OfflineSection({ off }: { off: OfflineState }) {
-  const [queue, setQueue] = useState<QueuedCapture[]>([]);
-  const [used, setUsed] = useState<string | null>(null);
-  const [mutations, setMutations] = useState<StoredMutation[]>([]);
-  const [error, setError] = useState("");
-  const refreshMutations = () => void loadMutations().then(setMutations);
-  useEffect(() => { void loadQueue().then(setQueue); refreshMutations(); }, [off.pending, off.failed, off.mutations, off.syncing]);
-  useEffect(() => {
-    navigator.storage?.estimate?.().then((e) => { if (e.usage != null) setUsed(e.usage < 1_048_576 ? `${Math.max(1, Math.round(e.usage / 1024))} KB` : `${(e.usage / 1_048_576).toFixed(1)} MB`); }, () => {});
-  }, [off.lastSync]);
-  const failed = queue.filter((c) => c.state === "failed");
-  return (
-    <div class="offline-info">
-      {off.pending > 0 && <p>{off.pending === 1 ? "1 captura sin enviar" : `${off.pending} capturas sin enviar`}: se enviará{off.pending === 1 ? "" : "n"} al abrir con red.</p>}
-      {failed.map((c) => (
-        <div class="failed-capture" key={c.opId}>
-          <p><b>No se pudo enviar:</b> {c.text}<br /><span class="muted small">{c.error}</span></p>
-          <div class="row"><button onClick={() => void retryCapture(c.opId)}>Reenviar</button><button onClick={() => void discardCapture(c.opId)}>Descartar</button></div>
-        </div>
-      ))}
-      {!off.durable && <p class="bad-text">El almacenamiento persistente no está disponible; no se pueden guardar ediciones ni tareas.</p>}
-      {error && <p class="bad-text" role="alert">{error}</p>}
-      {mutations.filter(o => o.state !== "applied").map(o => <div class="failed-capture" key={o.body.opId}>
-        <p><b>{o.state === "conflict" ? "Conflicto" : o.state === "failed" ? "No se pudo enviar" : "Pendiente o bloqueado"}</b> · {o.body.path}<br />
-          {o.state === "conflict" && o.result && <>El original se conservó. <a href={`#/nota/${enc(o.result.path)}`}>Abrir copia de conflicto</a>.</>}
-          {o.error && <span class="muted small">{o.error}</span>}</p>
-        {o.state === "failed" && <button onClick={() => void retryMutation(o.body.opId).then(refreshMutations).catch(e => setError(errText(e)))}>Reintentar</button>}
-        {(o.state === "conflict" || o.state === "failed") && <button onClick={() => void (async () => {
-          if (!await askConfirm({ title: "¿Descartar cambios locales de esta nota?", body: "Se descartan el borrador y los cambios sin enviar de esta nota. La copia de conflicto del servidor se conserva.", confirm: "Descartar cambios locales", danger: true })) return;
-          try { await resetMutationPath(o.body.path); await syncNow(); refreshMutations(); } catch (e) { setError(errText(e)); }
-        })()}>Resolver y descartar cambios locales</button>}
-      </div>)}
-      <p class="muted small">Última sincronización: {off.lastSync ? formatAgo(off.lastSync, Date.now()) : "todavía ninguna"}{used ? ` · ${used} en este dispositivo` : ""}</p>
-      <button disabled={off.syncing} onClick={() => void syncNow()}>{off.syncing ? "Sincronizando…" : "Sincronizar ahora"}</button>
-    </div>
-  );
-}
-
 // ───────────────────────────── Overlays ─────────────────────────────
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose(): void; children: preact.ComponentChildren; wide?: boolean }) {
@@ -1404,11 +1306,28 @@ function ContextDialog({ path, onClose }: { path: string; onClose(): void }) {
 /** Un enlace de vinculación abierto en una pestaña de Kioku ya cargada solo cambia el hash: la pantalla debe seguirlo sin recargar. */
 function Root() {
   const [token, setToken] = useState(() => enrollmentToken(location.hash));
+  const [demoReady, setDemoReady] = useState(!bootDemo);
+  const [demoFailed, setDemoFailed] = useState(false);
   useEffect(() => {
     const h = () => setToken(enrollmentToken(location.hash));
     addEventListener("hashchange", h);
     return () => removeEventListener("hashchange", h);
   }, []);
+  useEffect(() => {
+    if (!bootDemo) return;
+    let dead = false;
+    loadDemoEngine().then((m) => {
+      if (dead) return;
+      setDemoTransport(m.handleDemoApi, m.onDemoChange);
+      setDemoReady(true);
+    }, () => { if (!dead) setDemoFailed(true); });
+    return () => { dead = true; };
+  }, []);
+  if (bootDemo && !demoReady) {
+    return demoFailed
+      ? <div class="empty locked"><h2>No se pudo cargar la demo</h2><p>Comprueba la conexión y recarga la página.</p><div class="row" style="justify-content:center"><button class="primary" onClick={() => location.reload()}>Recargar</button></div></div>
+      : <div class="empty muted" role="status">Cargando…</div>;
+  }
   return !bootDemo && token ? <DeviceEnrollment key={token} /> : <App />;
 }
 

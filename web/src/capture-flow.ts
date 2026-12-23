@@ -4,7 +4,7 @@ import { ApiError, api, lsGet, lsSet } from "./api.ts";
 import type { CaptureResult } from "./types.ts";
 import { postCapture } from "./offline/capture.ts";
 import { submit as submitMobileCapture } from "./offline/runtime.ts";
-import { isDemoMode } from "./demo/engine.ts";
+import { isDemoMode } from "./demo/mode.ts";
 import { isMobile } from "./role.ts";
 import type { QueuedCapture } from "./offline/store.ts";
 

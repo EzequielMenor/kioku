@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { enrollmentLink, enrollmentToken, localQrSvg, deviceRequest } from "../web/src/device-access-model.ts";
+import { enrollmentLink, enrollmentToken, deviceRequest } from "../web/src/device-access-model.ts";
+import { localQrSvg } from "../web/src/device-qr.ts";
 
 const token = "b".repeat(64);
 test("device UI uses private HTTPS links with one-use code only in fragment and generates QR locally", () => {

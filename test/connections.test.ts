@@ -128,9 +128,10 @@ test("ConnectionsView: usa useOffline/formatAgo existentes, sondea /api/health s
 
 test("navigation: Conexiones vive dentro de Ajustes (escritorio y «Más») y la ruta antigua lleva allí", () => {
   const app = src("app.tsx");
+  const settings = src("settings-view.tsx");
   assert.match(app, /case "conexiones": case "ajustes": view = <SettingsView/);
-  assert.match(app, /<ConnectionsView mobile=\{mobile\} demo=\{demo\}/);
-  assert.match(app, /mobile && <OfflineSection off=\{off\}/);
+  assert.match(settings, /<ConnectionsView mobile=\{mobile\} demo=\{demo\}/);
+  assert.match(settings, /mobile && <OfflineSection off=\{off\}/);
   assert.match(app, /const rest = visibleNav\(\)\.filter/);
   assert.ok(/const MORE_ROUTES = \[[^\n]*"\/ajustes"/.test(app), "Ajustes marca «Más» como activo");
 });
@@ -145,10 +146,11 @@ test("ConnectionsView: la demo no sondea la red y el panel de cola solo aparece 
 
 test("Conexiones y sincronización: pestaña de Ajustes, lista visual de Tailscale, sonda y recuperación sin terminal", () => {
   const app = src("app.tsx");
+  const settings = src("settings-view.tsx");
   const view = src("connections.tsx");
   const panel = src("device-access.tsx");
   assert.doesNotMatch(app, /href="#\/conexiones"/);
-  assert.match(app, /route: "\/ajustes\/conexiones", label: "Conexiones y sincronización"/);
+  assert.match(settings, /route: "\/ajustes\/conexiones", label: "Conexiones y sincronización"/);
   assert.match(view, /data-connection-recovery/);
   assert.match(panel, /data-tailscale-checklist/);
   assert.match(panel, /data-probe-private/);

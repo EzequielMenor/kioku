@@ -43,6 +43,8 @@ export interface Face {
   draw(t?: number): void;
   start(): void;
   stop(): void;
+  /** Pide el bot 3D si se difirió su descarga (ver `deferFur` en `createFace`). Sin efecto si no usa `fur`. */
+  startFur(): void;
 }
 
 export function poseTarget(state: FaceState, palette: Palette): Pose {
@@ -320,7 +322,7 @@ export function furSupported(): Promise<boolean> {
 }
 
 /** `fur`: forma y color elegidos para el bot de pelo; solo cuentan en los diseños que lo usan (el Clásico). */
-export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; reducedMotion?: boolean; appearance?: KioAppearance; preview?: boolean; fur?: { shape?: string; color?: string } }): Face {
+export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; reducedMotion?: boolean; appearance?: KioAppearance; preview?: boolean; deferFur?: boolean; fur?: { shape?: string; color?: string } }): Face {
   const ctx = canvas.getContext("2d")!;
   const appearanceId: KioAppearance = isKioAppearance(o.appearance) ? o.appearance : DEFAULT_KIO_APPEARANCE;
   const design = KIO_DESIGNS[appearanceId];
@@ -351,17 +353,21 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
   // `disposed` al crearlo: `stop()` también se llama al ocultar la pestaña y el mismo Face sigue vivo al volver.
   let bot: FurBot | null = null;
   let frameDt = 0;
-  // Mientras llega el 3D no se pinta el PNG de respaldo: es la esfera azul y, si se eligió otra forma o color, se vería
-  // un Kio que no es el tuyo un momento antes del bueno. Si no llega (sin GPU, sin fichero, o tarda), se pinta el PNG.
   let furPending = !!furConfig && typeof document !== "undefined";
+  let furStarted = false;
   const giveUp = () => { if (furPending && !bot) { furPending = false; if (!disposed) draw(); } };
   // Si ya se preparó antes (otra pestaña, otro Kio de la página) se crea al momento, sin pasar ni un fotograma en blanco.
   const warm = furConfig ? furWarm.get(furConfig.shape ?? "sphere") : undefined;
   if (warm && furConfig) { bot = warm.createFurBot({ ...furConfig, still: !!o.reducedMotion }); if (bot) furPending = false; }
-  if (furPending) window.setTimeout(giveUp, 4000);
   // `data-render` dice cómo se está pintando: «png» (carga o sin WebGL) o «fur» (el bot 3D en vivo).
   if (furConfig) canvas.dataset.render = "png"; else delete canvas.dataset.render;
-  if (furConfig && !bot && typeof document !== "undefined") {
+  /** Pide el fichero del bot 3D (si `deferFur`, se llama tras `load` y en un hueco libre; ver `KioFace`). */
+  function startFur(): void {
+    if (!furConfig || bot || furStarted || typeof document === "undefined") return;
+    furStarted = true;
+    // Mientras llega el 3D no se pinta el PNG de respaldo: es la esfera azul y, si se eligió otra forma o color, se vería
+    // un Kio que no es el tuyo un momento antes del bueno. Si no llega (sin GPU, sin fichero, o tarda), se pinta el PNG.
+    window.setTimeout(giveUp, 4000);
     void loadFur().then(async (m) => {
       if (!(await m.warmFur(furConfig.shape))) return giveUp(); // sin GPU de verdad: se queda con el PNG
       furWarm.set(furConfig.shape ?? "sphere", m);
@@ -371,6 +377,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
       if (!disposed) draw();
     }).catch(giveUp); // sin el fichero o sin WebGL se queda con el PNG
   }
+  if (furConfig && !bot && !o.deferFur) startFur();
 
   /** Un fotograma del bot 3D con la mirada y los ojos que pide el estado; null si no hay bot o ya no hay WebGL. */
   function furFrame(S: number, t: number, sp: StateSpec, curPose: Pose): CanvasImageSource | null {
@@ -1321,6 +1328,7 @@ export function createFace(canvas: HTMLCanvasElement, o: { palette(): Palette; r
     draw,
     start() { if (o.reducedMotion) { draw(); return; } if (!running) { running = true; raf = requestAnimationFrame(loop); } },
     stop() { disposed = true; running = false; cancel(); },
+    startFur,
   };
 }
 

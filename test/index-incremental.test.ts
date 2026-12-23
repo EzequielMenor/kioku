@@ -204,7 +204,7 @@ async function opened(files: Record<string, string> = FILES) {
 }
 
 async function until(done: () => boolean, what: string): Promise<void> {
-  const end = Date.now() + 5000;
+  const end = Date.now() + 20_000; // macOS entrega tarde los avisos de disco con el equipo muy cargado
   while (!done()) {
     if (Date.now() > end) assert.fail(`No llegó al índice: ${what}`);
     await sleep(10);

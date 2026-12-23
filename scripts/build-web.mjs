@@ -1,11 +1,13 @@
 // Empaqueta la UI (Preact + CodeMirror 6) en dist/web. Sin framework de build: solo esbuild.
 import { build } from "esbuild";
-import { cpSync, copyFileSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { cpSync, copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const out = path.join(root, "dist", "web");
+// Los nombres de los fragmentos llevan hash: cada build limpia dist/web para no dejar restos de la versión anterior.
+rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
 const watch = process.argv.includes("--dev");
@@ -16,6 +18,7 @@ const furSeparate = {
   name: "bot-fury-aparte",
   setup(b) { b.onResolve({ filter: /(^|\/)bot-fury\.ts$/ }, () => ({ path: "/bot-fury.js", external: true })); },
 };
+// `splitting` + ESM: las vistas de ruta se cargan en fragmentos con hash bajo demanda (app.js queda como núcleo).
 await build({
   entryPoints: {
     app: path.join(root, "web/src/app.tsx"),
@@ -25,6 +28,8 @@ await build({
   },
   outdir: out,
   bundle: true,
+  splitting: true,
+  chunkNames: "[name]-[hash]",
   minify: !watch,
   sourcemap: watch ? "inline" : false,
   target: ["chrome120"],
@@ -50,7 +55,7 @@ for (const f of ["index.html", "quick.html", "kio-float.html", "manifest.webmani
 cpSync(path.join(root, "web", "icons"), path.join(out, "icons"), { recursive: true });
 // Service worker: el id del build (hash de lo que cambia entre versiones) nombra su caché de shell,
 // de modo que cada despliegue estrena caché y borra la anterior al activarse.
-const listing = (dir, prefix) => {
+const listing = (dir, prefix = "") => {
   const files = [];
   for (const entry of readdirSync(path.join(out, dir), { withFileTypes: true })) {
     const rel = path.join(dir, entry.name);
@@ -60,15 +65,19 @@ const listing = (dir, prefix) => {
   return files.sort();
 };
 const iconFiles = listing("icons", "/icons/");
-const precache = ["/", "/index.html", "/app.js", "/bot-fury.js", "/app.css", "/manifest.webmanifest", ...iconFiles];
+// Precache solo del núcleo necesario para arrancar sin red: app.js y los fragmentos compartidos que importa de forma
+// estática. Las vistas perezosas, bot-fury.js y el resto de fragmentos con hash se guardan en tiempo de ejecución
+// cuando se piden por primera vez (ver web/src/sw.ts).
+const staticImports = /(?:from\s*|import\s*)"\.\/([^"]+\.js)"/g;
+const coreJs = new Set(["app.js"]);
+for (const file of coreJs) {
+  const src = readFileSync(path.join(out, file), "utf8");
+  for (const m of src.matchAll(staticImports)) coreJs.add(m[1]);
+}
+const precache = ["/", "/index.html", "/app.js", ...[...coreJs].filter((f) => f !== "app.js").sort().map((f) => `/${f}`), "/app.css", "/manifest.webmanifest", ...iconFiles];
+const buildFiles = listing("").filter((f) => f !== "sw.js");
 const buildId = createHash("sha256")
-  .update([
-    "app.js",
-    "bot-fury.js",
-    "app.css",
-    "index.html",
-    ...iconFiles.map((f) => f.slice(1)),
-  ].map((f) => readFileSync(path.join(out, f))).join("\0"))
+  .update(buildFiles.flatMap((f) => [f, readFileSync(path.join(out, f))]).join("\0"))
   .digest("hex").slice(0, 12);
 await build({
   entryPoints: { sw: path.join(root, "web/src/sw.ts") },

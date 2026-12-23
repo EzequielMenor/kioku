@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { api, onChange, type ChangeEvent } from "./api.ts";
-import { isStaticDemoHost } from "./demo/engine.ts";
+import { isStaticDemoHost } from "./demo/mode.ts";
 import { navEnter } from "./nav-history.ts";
 
 /** Contador que sube con cada cambio del vault (SSE) para refrescar las vistas. */

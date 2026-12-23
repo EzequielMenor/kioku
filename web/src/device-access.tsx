@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { askConfirm } from "./dialogs.tsx";
-import { deviceRequest, enrollmentLink, enrollmentToken, localQrSvg } from "./device-access-model.ts";
+import { deviceRequest, enrollmentLink, enrollmentToken } from "./device-access-model.ts";
+import { localQrSvg } from "./device-qr.ts";
 import "./device-access.css";
 
 type Access = "mobile" | "computer";

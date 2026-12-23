@@ -102,19 +102,21 @@ test("móvil · Buscar no muestra atajos de teclado", { skip: browserSkip, timeo
 });
 
 
-test("móvil · al cambiar de sección la pantalla nueva empieza arriba, también al volver atrás", { skip: browserSkip, timeout: 60_000 }, async () => {
+test("móvil · al cambiar de sección la pantalla nueva empieza arriba, y al volver atrás recupera su sitio", { skip: browserSkip, timeout: 60_000 }, async () => {
   const t = await openMobile("/notas");
   try {
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".notes-section .rows") && document.querySelector("main").scrollHeight > innerHeight + 400`), "lista larga de notas");
     await t.p.ev(`document.querySelector("main").scrollTop = 500`);
     const moved = await t.p.ev<boolean>(`document.querySelector("main").scrollTop > 400`);
     assert.ok(moved, "se desplazó la lista");
+    // El navegador avisa del scroll en el fotograma siguiente; nadie pulsa antes de eso.
+    await t.p.ev(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
     await t.p.ev(`[...document.querySelectorAll(".bottomnav a, .bottomnav button")].find((x) => /Tareas/.test(x.textContent)).click()`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".tasks-section")`), "sección Tareas");
     assert.equal(await t.p.ev<number>(`document.querySelector("main").scrollTop`), 0, "Tareas empieza arriba");
     await t.p.ev(`history.back()`);
     await until(() => t.p.ev<boolean>(`!!document.querySelector(".notes-section")`), "volver a Notas con atrás");
-    assert.equal(await t.p.ev<number>(`document.querySelector("main").scrollTop`), 0, "al volver atrás, la pantalla también empieza arriba");
+    await until(() => t.p.ev<boolean>(`document.querySelector("main").scrollTop === 500`), "al volver atrás, la lista sigue donde estaba");
   } finally { await t.done(); }
 });
 

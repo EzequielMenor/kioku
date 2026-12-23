@@ -22,8 +22,9 @@ import { faceState } from "./companion-store.ts";
 import { takeDraft } from "./kio-draft.ts";
 import "./assistant-layered.css";
 
-/** Abre la configuración de Kio desde cualquier vista (la escucha app.tsx). */
-export const MANAGE_KIO_EVENT = "kioku:manage-kio";
+import { MANAGE_KIO_EVENT } from "./kio-events.ts";
+
+export { MANAGE_KIO_EVENT };
 
 type Say = (text: string, error?: boolean, action?: { label: string; run(): void }) => void;
 

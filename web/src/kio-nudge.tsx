@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { companion } from "./companion.tsx";
-import { isDemoMode } from "./demo/engine.ts";
+import { isDemoMode } from "./demo/mode.ts";
 import { useApi } from "./hooks.ts";
 import { isAdmin } from "./role.ts";
 

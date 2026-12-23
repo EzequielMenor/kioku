@@ -5,7 +5,7 @@ import "./quick.css";
 import { api } from "./api.ts";
 import { useOffline } from "./offline/runtime.ts";
 import { isMobile } from "./role.ts";
-import { isDemoMode } from "./demo/engine.ts";
+import { isDemoMode } from "./demo/mode.ts";
 import {
   acknowledgePrivacy, fetchAssistantEngine, privacyAcknowledged, privacyGate, sendNatural,
   type AssistantEngineInfo,

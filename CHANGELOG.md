@@ -23,6 +23,8 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 - **Guardar es mucho más rápido en bóvedas grandes:** Kioku actualiza solo lo que cambia, sin repasar toda la bóveda. Con 10 000 notas de prueba, guardar una pasó de unos 70 ms a unos 9.
 - **Cambios hechos fuera de Kioku:** renombrar una carpeta o cambiar solo mayúsculas desde Obsidian o el Finder ya se refleja bien. Si una nota no se puede leer, queda avisado en el registro.
 - **Hoy abre al momento en bóvedas grandes:** con 10 000 notas de prueba, prepararlo pasó de casi 600 ms a unos 20. El calendario lee solo los días que pides. Los resultados y su orden no cambian.
+- **La web abre antes:** cada sección se descarga al entrar en ella por primera vez. Abrir Hoy pasa de unos 1.700 KB de código a unos 330, y el Kio en 3D llega justo después. En el móvil, sin conexión puedes usar las secciones que ya hayas abierto en ese dispositivo; si una no se puede cargar, un aviso te deja recargar la página.
+- **Volver atrás:** si vuelves muy deprisa a una lista, ya no pierde el punto donde estabas.
 
 ## [0.12.1] — 2026-12-22
 

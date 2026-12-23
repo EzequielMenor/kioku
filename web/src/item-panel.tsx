@@ -2,7 +2,7 @@
 // iniciar foco o preguntar a Kio. Los cambios se piden a Kio en lenguaje natural.
 import { useEffect, useRef } from "preact/hooks";
 import { ChatText } from "./chat-text.tsx";
-import { splitNote } from "./editor.ts";
+import { splitNote } from "./note-text.ts";
 import { useApi } from "./hooks.ts";
 import { LineIcon } from "./icons.tsx";
 import { previewText } from "./item-preview.ts";

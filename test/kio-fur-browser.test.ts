@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,12 +10,15 @@ import { tmpVault } from "./helpers.ts";
 
 const dist = (f: string) => path.join(WEB, f);
 
-test("el build deja el bot 3D en su propio fichero, precacheado, y app.js lo pide bajo demanda", { skip: !existsSync(dist("app.js")) && "falta npm run build:web" }, () => {
+test("el build deja el bot 3D en su propio fichero, fuera del precache, y un fragmento lo pide bajo demanda", { skip: !existsSync(dist("app.js")) && "falta npm run build:web" }, () => {
   const app = readFileSync(dist("app.js"), "utf8");
-  assert.ok(app.includes('import("/bot-fury.js")'), "app.js pide el bot con import()");
+  const jsFiles = readdirSync(WEB).filter((f) => f.endsWith(".js") && f !== "bot-fury.js");
+  assert.ok(jsFiles.some((f) => readFileSync(dist(f), "utf8").includes('import("/bot-fury.js")')), "un fragmento pide el bot con import()");
   assert.ok(!app.includes("WebGLRenderer"), "three.js no va dentro de app.js");
   assert.ok(readFileSync(dist("bot-fury.js"), "utf8").includes("WebGLRenderer"), "bot-fury.js lleva three.js");
-  assert.ok(readFileSync(dist("sw.js"), "utf8").includes("/bot-fury.js"), "sw.js precachea bot-fury.js");
+  const sw = readFileSync(dist("sw.js"), "utf8");
+  assert.ok(!sw.includes("/bot-fury.js"), "sw.js no precachea bot-fury.js");
+  for (const core of ["/app.js", "/app.css", "/index.html"]) assert.ok(sw.includes(core), `sw.js precachea ${core}`);
   // La página del Kio flotante de la app de Mac (WKWebView) y su script salen del mismo build.
   assert.match(readFileSync(dist("kio-float.html"), "utf8"), /src="\/kio-float\.js"/);
   assert.ok(readFileSync(dist("kio-float.js"), "utf8").includes("kioFloat"), "kio-float.js expone window.kioFloat");
@@ -84,6 +87,51 @@ test("Kio Clásico: PNG sin GPU y bot 3D de pelo con ella, siguiendo al puntero"
     await server.close();
     j.close();
     cleanup();
+  }
+});
+
+test("Kio Clásico: con forma y color propios no se pinta el PNG azul de respaldo antes de que llegue el 3D", { skip: browserSkip, timeout: 60_000 }, async (t) => {
+  const { root, cleanup } = tmpVault();
+  const j = await Kioku.open({ root });
+  const key = "b".repeat(64);
+  const server = await startServer(j, { port: 0, webDir: WEB, key });
+  const profile = mkdtempSync(path.join(tmpdir(), "kioku-fur-wait-"));
+  let page: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    const saved = await fetch(`${server.url}/api/assistant/companion`, {
+      method: "POST",
+      headers: { "x-kioku-key": key, "content-type": "application/json" },
+      body: JSON.stringify({ furShape: "clover", furColor: "#FF329E" }),
+    });
+    assert.equal(saved.status, 200);
+    page = await launch(profile, { gpu: true });
+    const hasGpu = await page.ev<boolean>(`!!document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true })`);
+    if (!hasGpu) { t.diagnostic("este Chromium no tiene WebGL por GPU: se omite la prueba de espera del 3D"); return; }
+
+    const paused: string[] = [];
+    page.on("Fetch.requestPaused", (p: { requestId: string; request: { url: string } }) => {
+      if (p.request.url.endsWith("/bot-fury.js")) paused.push(p.requestId);
+      else void page!.send("Fetch.continueRequest", { requestId: p.requestId });
+    });
+    await page.send("Fetch.enable", { patterns: [{ urlPattern: "*bot-fury.js*", requestStage: "Request" }] });
+    await page.send("Page.navigate", { url: `${server.url}/?k=${key}#/hoy` });
+    await until(() => page!.ev<boolean>(`!!document.querySelector('.kio-button canvas[data-appearance="classic"]')`), "Kio en Hoy", 10_000);
+    await until(() => paused.length > 0, "bot-fury.js pedido tras load", 10_000);
+
+    const tile = `document.querySelector('.kio-button canvas[data-appearance="classic"]')`;
+    const isBlank = () => page!.ev<boolean>(`(() => { const c = ${tile}, b = document.createElement("canvas"); b.width = c.width; b.height = c.height; return c.toDataURL() === b.toDataURL(); })()`);
+    await sleep(600); // menos que los 4 s de margen desde que se pidió el 3D
+    assert.equal(await isBlank(), true, "antes de que llegue el 3D no se pinta el PNG azul de respaldo");
+
+    for (const requestId of paused) await page.send("Fetch.continueRequest", { requestId });
+    await until(() => page!.ev<boolean>(`${tile}.dataset.render === "fur"`), "el bot 3D con la forma y color elegidos está en vivo", 20_000);
+    await until(async () => !(await isBlank()), "el bot 3D se pinta", 10_000);
+  } finally {
+    await page?.close();
+    await server.close();
+    j.close();
+    cleanup();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
 

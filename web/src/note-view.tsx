@@ -1,8 +1,10 @@
 import { Fragment } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "./api.ts";
-import { createEditor, splitNote, type EditorHandle } from "./editor.ts";
+import { createEditor, type EditorHandle } from "./editor.ts";
+import { splitNote } from "./note-text.ts";
 import { toggleTaskInBody, type FormatKind } from "./editor-commands.ts";
+import { TYPE_LABEL } from "./type-label.ts";
 import { useApi, encodeRoute } from "./hooks.ts";
 import type { NoteInfo, TaskStatus } from "./types.ts";
 import { priorityLabel } from "./priority.ts";
@@ -201,7 +203,7 @@ function folderCrumb(path: string): string {
 }
 
 const PROJECT_LABEL: Record<string, string> = { active: "Activo", paused: "En pausa", done: "Terminado", someday: "Algún día" };
-export const TYPE_LABEL: Record<string, string> = { note: "Nota", resource: "Recurso", project: "Proyecto", task: "Tarea", capture: "Captura", journal: "Diario", area: "Área", block: "Bloque", event: "Evento", database: "Base de datos" };
+export { TYPE_LABEL };
 
 type ViewProps = { path: string; rev: number; go(route: string): void; say: TrashSay; guard: TrashGuard; embedded?: boolean };
 

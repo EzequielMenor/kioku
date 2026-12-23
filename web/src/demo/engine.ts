@@ -8,13 +8,15 @@ import { addDays, diffDays, localDate, localTime } from "../../../src/core/dates
 import type { NoteType, SearchHit, TaskRow, TaskStatus } from "../../../src/core/index.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter } from "../../../src/core/markdown.ts";
 import type { Proposal } from "../../../src/core/proposals.ts";
-import { ApiError, lsGet, lsSet, type ChangeEvent } from "../api.ts";
+import { ApiError, api, lsGet, lsSet, type ChangeEvent } from "../api.ts";
+import { disableDemoMode, enableDemoMode, isDemoMode, isStaticDemoHost } from "./mode.ts";
 import type { AreaRow, CalendarEntry, CalendarProject, CalendarResponse, CalendarTask, CaptureResult, FocusState, NoteInfo, NoteListItem, ResumeCard, Suggestion, TodayView, UndoRecord, AgentSnapshot, CompanionView, MessageView } from "../types.ts";
 import { buildSeedState, simpleHash, type DemoState } from "./seed.ts";
 import { DEFAULT_FURY_COLOR, DEFAULT_FURY_SHAPE, DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE } from "../../../src/assistant/kio-appearance.ts";
 
+export { disableDemoMode, enableDemoMode, isDemoMode, isStaticDemoHost };
+
 const STORAGE_KEY = "kioku.demo.state.v1";
-const DEMO_MODE_KEY = "kioku.demo.active";
 
 const FOLDERS: Record<string, string> = {
   capture: "Bandeja",
@@ -46,44 +48,6 @@ function emitChange(kind: string, path?: string | null, extra?: Partial<ChangeEv
     } catch {
       /* ignorar */
     }
-  }
-}
-
-/** Alojamientos estáticos que solo sirven la demo (no hay daemon detrás). Un host propio o privado nunca se da por demo. */
-export function isStaticDemoHost(hostname: string): boolean {
-  return hostname.endsWith(".vercel.app");
-}
-
-/** La demo solo arranca en un host estático reconocido o si el usuario la pide (`?demo=1`, `#/demo` o la marca que dejó al activarla). */
-export function isDemoMode(): boolean {
-  if (typeof window === "undefined") return memState !== null;
-  const params = new URLSearchParams(location.search);
-  if (params.get("demo") === "1" || location.hash.startsWith("#/demo")) return true;
-  if (isStaticDemoHost(location.hostname)) return true;
-  return lsGet(DEMO_MODE_KEY) === "1";
-}
-
-export function enableDemoMode(): void {
-  lsSet(DEMO_MODE_KEY, "1");
-  getState();
-}
-
-export function disableDemoMode(): void {
-  try {
-    localStorage.removeItem(DEMO_MODE_KEY);
-  } catch {
-    /* ignorar */
-  }
-  if (typeof window === "undefined" || typeof location === "undefined") return;
-  const params = new URLSearchParams(location.search);
-  if (!params.has("demo")) return;
-  params.delete("demo");
-  const query = params.toString();
-  const next = `${location.pathname}${query ? `?${query}` : ""}${location.hash}`;
-  try {
-    history.replaceState(history.state, "", next);
-  } catch {
-    /* sin History API: al menos queda borrada la marca */
   }
 }
 

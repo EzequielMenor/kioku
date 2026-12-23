@@ -37,6 +37,18 @@ const STATE_TEXT: Record<FaceState, string> = {
 /** Forma y color del bot de pelo según los ajustes (compartidos o locales). */
 export const furOf = (o: { furShape?: string; furColor?: string }) => ({ shape: o.furShape, color: o.furColor });
 
+/** Espera al hueco libre del navegador tras `load`; devuelve una función para cancelar la espera. */
+const FUR_IDLE_TIMEOUT_MS = 1000;
+function scheduleIdle(run: () => void): () => void {
+  const ric = typeof window !== "undefined" ? window.requestIdleCallback : undefined;
+  if (typeof ric === "function" && typeof window.cancelIdleCallback === "function") {
+    const id = ric.call(window, run, { timeout: FUR_IDLE_TIMEOUT_MS });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = window.setTimeout(run, 0);
+  return () => window.clearTimeout(id);
+}
+
 /** El personaje. Se anima solo mientras está a la vista y respeta «reducir movimiento». */
 const DOZE_MS = 45_000;
 
@@ -54,18 +66,49 @@ export function KioFace({ state, size, activity = null, watches = false, appeara
   pose.current = { state, activity: asleep && state === "idle" ? "doze" : activity };
   useEffect(() => {
     const preference = matchMedia("(prefers-reduced-motion: reduce)");
+    let furCancel = () => {};
+    let furClosed = false;
+    const scheduleFur = () => {
+      furCancel();
+      if (preview || furClosed) return;
+      let cancelled = false;
+      let cancelCurrent = () => {};
+      const arm = () => {
+        if (cancelled) return;
+        cancelCurrent = scheduleIdle(() => {
+          if (cancelled) return;
+          cancelled = true;
+          cancelCurrent = () => {};
+          face.current?.startFur();
+        });
+      };
+      if (document.readyState === "complete") {
+        arm();
+      } else {
+        const onLoad = () => {
+          cancelCurrent = () => {};
+          arm();
+        };
+        addEventListener("load", onLoad, { once: true });
+        cancelCurrent = () => removeEventListener("load", onLoad);
+      }
+      furCancel = () => { cancelled = true; cancelCurrent(); furCancel = () => {}; };
+    };
     const reset = () => {
       face.current?.stop();
-      const f = createFace(ref.current!, { palette: themePalette, reducedMotion: !animation || preference.matches, appearance, preview, fur: { shape: furShape, color: furColor } });
+      const f = createFace(ref.current!, { palette: themePalette, reducedMotion: !animation || preference.matches, appearance, preview, deferFur: !preview, fur: { shape: furShape, color: furColor } });
       face.current = f;
       f.set(pose.current.state, pose.current.activity);
       if (!document.hidden) f.start();
+      scheduleFur();
     };
     reset();
     const vis = () => (document.hidden ? face.current?.stop() : face.current?.start());
     document.addEventListener("visibilitychange", vis);
     preference.addEventListener("change", reset);
     return () => {
+      furClosed = true;
+      furCancel();
       document.removeEventListener("visibilitychange", vis);
       preference.removeEventListener("change", reset);
       face.current?.stop();
