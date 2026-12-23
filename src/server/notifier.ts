@@ -50,14 +50,18 @@ export class Notifier {
       const active = ready.filter((c) => c.enabled(config));
       if (!active.length) return;
       const events = this.j.calendar.range(today, addDays(today, 1)).items;
-      const allTasks = this.j.index.tasks({ status: ["todo", "doing"] });
+      const allTasks = this.j.index.tasks();
       for (const ch of active) {
         const file = `notify-${ch.name}.json`;
         const ledger = await this.readLedger(file, now);
         let changed = false;
         const tasks = allTasks.filter((t) => !t.projectPath || ch.visible(t.projectPath));
         for (const n of dueNotifications({ now, events, tasks, fired: new Set(Object.keys(ledger)), config, visible: ch.visible })) {
-          try { await ch.send(n); ledger[n.id] = now.toISOString(); changed = true; } catch (e) { this.onError(ch.name, e); }
+          try {
+            await ch.send(n);
+            for (const id of n.ids ?? [n.id]) ledger[id] = now.toISOString();
+            changed = true;
+          } catch (e) { this.onError(ch.name, e); }
         }
         if (changed) await this.j.vault.writeInternal(file, JSON.stringify(ledger));
       }

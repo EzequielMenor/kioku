@@ -427,7 +427,7 @@ function App() {
         {focus?.active && !mobile && <FocusBar focus={focus} onEnd={() => setOverlay("endfocus")} go={setRoute} />}
         <main class={sectionClass} ref={mainRef} onScroll={(e) => navSaveScroll(e.currentTarget.scrollTop)}>{mobile && !off.online && <div class="offline-bar" role="status">{off.lastSync ? `Sin conexión · datos de ${formatAgo(off.lastSync, Date.now())}` : "Sin conexión · aún sin copia"}</div>}{tabs && <SectionTabs tabs={tabs} active={subRoute!} />}{view}</main>
       </div>
-      {item && openItem && <ItemPanel key={item} path={item} rev={rev} go={setRoute} onClose={() => setItem(null)}
+      {item && openItem && <ItemPanel key={item} path={item} rev={rev} go={setRoute} onClose={() => setItem(null)} say={say}
         onFocus={focus?.active ? undefined : startFocus} />}
 
       <BottomNav active={activeRoute} pending={off.pending + off.failed + off.mutations} proposals={counts?.proposals ?? 0} onMore={() => setOverlay("more")} />

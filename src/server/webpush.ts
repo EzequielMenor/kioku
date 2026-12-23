@@ -111,7 +111,9 @@ export function pushChannel(j: Kioku, store: PushStore, o: { fetch?: typeof fetc
     enabled: () => store.list().length > 0,
     visible: (p) => !hidden.some((x) => isHidden(p, x)),
     async send(n: Notification) {
-      const payload = Buffer.from(JSON.stringify({ title: n.title, body: n.body, tag: n.id }));
+      // Los avisos de tarea llevan sus rutas y acciones para que el móvil (una versión futura de iOS) pueda ofrecer «Posponer».
+      const extra = n.kind === "reminder" ? { kind: "reminder", paths: n.paths, actions: n.actions ?? [] } : {};
+      const payload = Buffer.from(JSON.stringify({ title: n.title, body: n.body, tag: n.id, ...extra }));
       let failed = 0;
       await Promise.all(store.list().map(async (sub) => {
         const body = encryptPayload(payload, { uaPublic: Buffer.from(sub.keys.p256dh, "base64url"), authSecret: Buffer.from(sub.keys.auth, "base64url") });

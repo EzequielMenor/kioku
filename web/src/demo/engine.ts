@@ -481,7 +481,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       if (!explicitProject) throw new ApiError(400, "El proyecto no existe o no es válido");
     }
     const natural = payload.natural === true;
-    const parsed = parseCapture(input, today, natural);
+    const parsed = parseCapture(input, today, natural, now);
     if (!parsed.title) throw new ApiError(400, "Nada que capturar");
     const warnings = parsed.unparsed.map((u) => `No entendí la fecha «${u}»`);
     const parkedId = st.focus.active ? (st.focus.id ?? "focus") : null;
@@ -505,12 +505,13 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       if (proj) fm.project = `[[${proj.path.replace(/\.md$/i, "")}]]`;
       if (parsed.repeat) fm.repeat = parsed.repeat;
       if (parsed.due) fm.due = parsed.due;
+      if (parsed.remind && parsed.due) fm.remind = parsed.remind;
       if (parsed.priority) fm.priority = parsed.priority;
       const created = createDemoNote(st, { title: parsed.title, type: "task", fm });
       const res: CaptureResult = {
         kind: "task",
         path: created.path,
-        message: `Tarea creada${parsed.due ? ` para ${parsed.due}` : ""}`,
+        message: `Tarea creada${parsed.due ? ` para ${parsed.due}${parsed.remind ? ` a las ${parsed.remind}` : ""}` : ""}`,
         parked: false,
         warnings,
       };

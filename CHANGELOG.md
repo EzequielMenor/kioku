@@ -9,6 +9,10 @@ Escritorio `0.14.0` (previsto).
 ### Escritorio
 
 - **Tareas que se repiten:** escribe «t Regar las plantas cada lunes» en la captura o pídeselo a Kio («cada mes», «cada lunes y jueves», «3 días después de hacerla»). Al marcarla como hecha en Kioku, se crea la siguiente con su fecha, también si la marcaste en el iPhone sin conexión, y nunca salen dos. Si la desmarcas o deshaces, la siguiente va a la papelera, salvo que ya la hayas cambiado. Marcarla desde Obsidian todavía no crea la siguiente.
+- **Recordatorios por tarea:** escribe «recuérdame mañana a las 9 llamar a Ana» en Captura rápida, aunque Kio no esté disponible, o pídeselo a Kio. El Mac avisa a esa hora, y también los móviles con avisos activados en la web. Si el Mac estaba dormido, el aviso atrasado sale una vez, hasta 24 horas después; si hay varios, se agrupan. También puedes escribir «recuérdame cada lunes a las 9 sacar la basura».
+- **Si no se entiende el recordatorio:** una frase sin hora clara, con una hora ya pasada o de varias líneas se guarda en la Bandeja tal como la escribiste. Si escribes a mano una hora que no vale, la ficha dice «Aviso no válido».
+- **Posponer tareas:** desde la ficha, desde la nota (también en la web del móvil) o con Kio: una hora, mañana, la semana que viene o algún día. Se puede deshacer. La notificación del Mac todavía no lleva botones.
+- **Avisos privados:** las tareas privadas no generan avisos en el móvil.
 - **Subtareas:** las casillas de una tarea, también las anidadas, se cuentan en la lista y en la ficha («2/5»).
 - **Búsqueda con operadores:** combina lo que buscas con `tag:`, `carpeta:`, `type:`, `is:tarea`, `antes:`, `después:` y frases exactas entre comillas. El buscador te sugiere etiquetas y carpetas mientras escribes, muestra cada filtro para que puedas quitarlo y explica los operadores. También funciona sin conexión en la web del móvil.
 - **Fechas en la búsqueda:** `antes:` y `después:` usan la fecha en que creaste la nota o, si no la tiene, la de su último cambio. Aceptan un año, un mes (`2026-11`) o un día.

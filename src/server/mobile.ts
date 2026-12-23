@@ -17,7 +17,7 @@ export type Role = "full" | "mobile";
 const WRITES = new Set([
   "POST /api/capture", "POST /api/mobile/quick-capture", "POST /api/capture/convert", "POST /api/note/create", "POST /api/meeting/create", "PUT /api/note", "POST /api/note/props", "POST /api/note/rename",
   "POST /api/note/restore",
-  "POST /api/task/status", "POST /api/task/create", "POST /api/task/update", "POST /api/journal", "POST /api/note/open", "POST /api/mobile/operation",
+  "POST /api/task/status", "POST /api/task/create", "POST /api/task/update", "POST /api/task/postpone", "POST /api/journal", "POST /api/note/open", "POST /api/mobile/operation",
   "POST /api/database/query", // lectura que viaja por POST
   "POST /api/push/subscribe", "POST /api/push/unsubscribe", // avisos al móvil: cada móvil gestiona su propia suscripción
   "POST /api/calendar/create", "POST /api/calendar/move", "POST /api/calendar/finish", // calendario en línea; sin cola sin conexión

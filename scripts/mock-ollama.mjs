@@ -54,6 +54,19 @@ function chat(body, res0, native) {
   let parsed = null;
   try { parsed = JSON.parse(lastTool?.content ?? "null"); } catch { /* texto */ }
   if (!body.tools) return res.say("Listo.");
+  const remind = /^recu[eé]rdame\s+(?:(pasado\s+ma[nñ]ana|ma[nñ]ana|hoy)\s+)?(?:a\s+las?\s+(\d{1,2})(?::(\d{2}))?\s+)?(.+)$/iu.exec(text.trim());
+  if (remind) {
+    const args = { title: remind[4].trim() };
+    if (remind[1]) {
+      const days = /^pasado/i.test(remind[1]) ? 2 : /^hoy/i.test(remind[1]) ? 0 : 1;
+      const d = new Date(); d.setDate(d.getDate() + days);
+      const pad = (n) => String(n).padStart(2, "0");
+      args.due = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      if (remind[2]) args.remind = `${pad(Number(remind[2]))}:${remind[3] ?? "00"}`;
+    }
+    if (!calledTools.includes("create_task") && tools.has("create_task")) return res.call("create_task", args);
+    return res.say("He creado la tarea con su aviso. Si no era lo que querías, pulsa Deshacer.");
+  }
   if (/tarea/i.test(text)) {
     if (!calledTools.includes("create_task") && tools.has("create_task")) return res.call("create_task", { title: text.replace(/^[\s\S]*?tarea:?\s*/i, "").slice(0, 80) || "Tarea" });
     return res.say("He creado la tarea. Si no era lo que querías, pulsa Deshacer.");

@@ -944,6 +944,14 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .db-view:hover { color: var(--fg); }
 .db-spacer { flex: 1; }
 
+
+/* Posponer en la ficha lateral y en la nota de una tarea (escritorio y web móvil) */
+.postpone { margin: 16px 0 0; }
+.postpone h3 { margin: 0 0 8px; font: 600 13px/1.25 var(--sans); letter-spacing: 0; text-transform: none; color: var(--fg2); }
+.postpone-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.postpone-actions button { width: auto; margin: 0; }
+.note-postpone { margin: 12px 0 0; }
+
 /* Rutinas de Kio */
 .card.routine.paused { opacity: .6; }
 .card.routine .row { display: flex; gap: 6px; flex-wrap: wrap; }

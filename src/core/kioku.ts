@@ -23,6 +23,7 @@ import { MEETING_BODY, MEETINGS_FOLDER, meetingFrontmatter, type MeetingInput } 
 import { BIBLE_BOOKS } from "./bible.ts";
 import { firstDue, formatRepeat, parseRepeat, REPEAT_HELP } from "./repeat.ts";
 import { TaskSeries, type RepeatOutcome } from "./task-series.ts";
+import { normalizeRemind, parseRemind, postponeTaskSchedule, type PostponeAction } from "./notifications.ts";
 
 export const FOLDERS: Record<NoteType, string> = {
   capture: "Bandeja", task: "Tareas", project: "Proyectos", note: "Notas", journal: "Diario", resource: "Recursos", database: "Bases", block: "Calendario", area: "Areas",
@@ -33,6 +34,7 @@ export const FOLDERS: Record<NoteType, string> = {
 export interface TaskInput {
   title: string;
   due?: string | null;
+  remind?: string | null;
   estimate?: number | null;
   projectPath?: string | null;
   areaPath?: string | null;
@@ -62,6 +64,12 @@ function taskDue(value: unknown): string {
   const ok = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && localDate(new Date(`${value}T00:00`)) === value;
   if (!ok) throw new VaultError("invalid", "Fecha inválida (YYYY-MM-DD)");
   return value as string;
+}
+
+function taskRemind(value: unknown): string {
+  const time = normalizeRemind(value);
+  if (!time) throw new VaultError("invalid", "Hora de aviso inválida (HH:MM)");
+  return time;
 }
 
 function taskMinutes(value: unknown): number {
@@ -182,7 +190,7 @@ function compareSuggestions(a: Suggestion, b: Suggestion): number {
 export const DATABASE_TEMPLATES = ["vacía", "tareas", "proyectos", "libros", "hábitos", "biblia"] as const;
 export type DatabaseTemplate = typeof DATABASE_TEMPLATES[number];
 
-export interface CaptureConversion { title?: string; tags?: string[]; due?: string | null; repeat?: string | null }
+export interface CaptureConversion { title?: string; tags?: string[]; due?: string | null; remind?: string | null; repeat?: string | null }
 
 /** Una tarea guardada y, si se repite, lo que ha pasado con su serie. */
 export type SavedTask = NoteRow & { repeat?: RepeatOutcome };
@@ -463,6 +471,13 @@ export class Kioku {
       props.repeat = formatRepeat(rule);
       const due = props.due ?? firstDue(rule, this.today_());
       if (due) props.due = due;
+    }
+    if (opts.remind) {
+      if (kind !== "task") throw new VaultError("invalid", "Solo las tareas llevan hora de aviso");
+      const time = normalizeRemind(opts.remind);
+      if (!time) throw new VaultError("invalid", "Hora de aviso inválida (HH:MM)");
+      if (typeof props.due !== "string") throw new VaultError("invalid", "Para el aviso hace falta una fecha (due)");
+      props.remind = time;
     }
     const tags = (opts.tags ?? []).map((t) => t.trim().replace(/^#+/, "")).filter(Boolean).slice(0, 10);
     if (tags.length) {
@@ -1061,7 +1076,7 @@ export class Kioku {
 
   /* ---------------- captura (Quick) ---------------- */
 
-  async capture(input: string, opts: { projectPath?: string | null; natural?: boolean; mobile?: { id: string; tag: string } } = {}): Promise<CaptureResult> {
+  async capture(input: string, opts: { projectPath?: string | null; natural?: boolean; /** Guardar literal aunque empiece por «recuérdame …». */ literal?: boolean; mobile?: { id: string; tag: string } } = {}): Promise<CaptureResult> {
     if (!input.trim()) throw new VaultError("invalid", "Nada que capturar");
     let explicitProject: NoteRow | null = null;
     if (opts.projectPath !== undefined && opts.projectPath !== null) {
@@ -1070,8 +1085,9 @@ export class Kioku {
       if (project?.type !== "project") throw new VaultError("invalid", "El proyecto no existe o no es válido");
       explicitProject = project;
     }
-    const today = this.today_();
-    const p = parseCapture(input, today, opts.natural);
+    const now = this.now();
+    const today = localDate(now);
+    const p = parseCapture(input, today, opts.natural, now, { reminder: opts.literal !== true });
     if (!p.title) throw new VaultError("invalid", "Nada que capturar");
     const focus = this.focusState();
     const parkedId = focus.active ? focus.id! : null;
@@ -1092,12 +1108,16 @@ export class Kioku {
       const rule = p.repeat ? parseRepeat(p.repeat) : null;
       const due = p.due ?? (rule ? firstDue(rule, today) : null);
       if (due) fm.due = due;
+      if (p.remind && due) fm.remind = p.remind;
       if (rule) fm.repeat = formatRepeat(rule);
       if (p.badRepeat) warnings.push(`No entendí la repetición «${p.badRepeat}»: la tarea se guardó sin repetir`);
       if (p.priority) fm.priority = p.priority;
+      // Captura desde el iPhone: el id de la operación evita duplicar la tarea si se reenvía.
+      if (opts.mobile) fm.id = opts.mobile.id;
       const note = await this.createNote({ title: p.title, type: "task", fm, parked: parkedId });
       await this.log.record("capture", note.path, { kind: "task", project: proj?.path ?? null });
-      return { kind: "task", path: note.path, message: `Tarea creada${due ? ` para ${due}` : ""}${rule ? ` (se repite ${formatRepeat(rule)})` : ""}`, parked: !!parkedId, warnings };
+      const when = due ? `${due}${p.remind ? ` a las ${p.remind}` : ""}` : "";
+      return { kind: "task", path: note.path, message: `Tarea creada${due ? ` para ${when}` : ""}${rule ? ` (se repite ${formatRepeat(rule)})` : ""}`, parked: !!parkedId, warnings };
     }
 
     const type: NoteType = p.kind === "note" ? "note" : "capture";
@@ -1131,6 +1151,9 @@ export class Kioku {
   async createTask(input: TaskInput): Promise<NoteRow> {
     const title = taskTitle(input.title);
     const props = this.taskProps(input);
+    if (props.remind !== undefined && props.remind !== null && (typeof props.due !== "string" || !props.due)) {
+      throw new VaultError("invalid", "Para el aviso indica también la fecha (due)");
+    }
     const note = await this.createNote({ title, type: "task", fm: { status: "todo", ...props } });
     await this.log.record("capture", note.path, { kind: "task", project: this.projectOf(note) });
     return note;
@@ -1150,7 +1173,13 @@ export class Kioku {
     }
     if (changes.title !== undefined) props.title = taskTitle(changes.title);
     const current = (key: string) => (note.fm[key] === undefined || note.fm[key] === null ? null : note.fm[key]);
-    for (const key of ["title", "due", "estimate", "priority", "area"]) if (key in props && (props[key] ?? null) === (key === "title" ? note.title : current(key))) delete props[key];
+    // Quitar la fecha quita también su aviso; un aviso necesita fecha.
+    if ("due" in props && props.due === null && !("remind" in props) && current("remind") !== null) props.remind = null;
+    const finalDue = "due" in props ? props.due : current("due");
+    if ("remind" in props && props.remind !== null && (typeof finalDue !== "string" || !finalDue)) {
+      throw new VaultError("invalid", "Para el aviso indica también la fecha (due)");
+    }
+    for (const key of ["title", "due", "remind", "estimate", "priority", "area"]) if (key in props && (props[key] ?? null) === (key === "title" ? note.title : current(key))) delete props[key];
     // El mismo proyecto escrito de otra forma (`[[Título]]` de una captura) no cuenta como cambio.
     if ("project" in props && (props.project === null ? !current("project") : this.projectOf(note) === this.index.resolve(relationTarget(props.project) ?? ""))) delete props.project;
     // El hash se exige antes de decidir que no hay nada que escribir: un cambio nulo con un hash viejo también es un conflicto.
@@ -1162,6 +1191,34 @@ export class Kioku {
     try { text = setFrontmatter(cur.text, props); } catch (e) { throw new VaultError("invalid", (e as Error).message); }
     const saved = await this.saveNote(rel, text, hash);
     return withRepeat(saved.note, saved.repeat);
+  }
+
+  /** Fecha y aviso que dejaría posponer una tarea (sin escribir); valida que sea una tarea y que la acción se pueda aplicar. */
+  planPostpone(rel: string, action: PostponeAction): { due: string | null; remind?: string | null } {
+    const note = this.index.getNote(rel);
+    if (!note || note.type !== "task" || note.fmError) throw new VaultError("invalid", "No es una tarea válida");
+    const due = typeof note.fm.due === "string" ? note.fm.due : null;
+    try { return postponeTaskSchedule(due, parseRemind(note.fm.remind), action, this.now()); }
+    catch (e) { throw new VaultError("invalid", e instanceof Error ? e.message : String(e)); }
+  }
+
+  /** Posponer mueve fecha y aviso de la tarea; usa el mismo control de conflictos (hash) que cualquier edición. */
+  async postponeTask(rel: string, action: PostponeAction, hash: string): Promise<SavedTask> {
+    return this.vault.exclusive(async () => {
+      const note = this.index.getNote(rel);
+      if (!note || note.type !== "task" || note.fmError) throw new VaultError("invalid", "No es una tarea válida");
+      if (typeof hash !== "string" || !hash) throw new VaultError("invalid", "Falta el hash de la tarea");
+      const cur = await this.vault.read(rel);
+      if (cur.hash !== hash) throw new VaultError("conflict", "La tarea cambió: recargá antes de modificarla");
+      const fm = parseNote(cur.text, rel).frontmatter;
+      const due = typeof fm.due === "string" ? fm.due : null;
+      let schedule: { due: string | null; remind?: string | null };
+      try { schedule = postponeTaskSchedule(due, parseRemind(fm.remind), action, this.now()); }
+      catch (e) { throw new VaultError("invalid", e instanceof Error ? e.message : String(e)); }
+      const changes: Partial<TaskInput> = { due: schedule.due };
+      if ("remind" in schedule) changes.remind = schedule.remind ?? null;
+      return this.updateTask(rel, changes, hash);
+    });
   }
 
   /** Propiedades validadas de fecha, estimación y proyecto (solo las presentes); el título lo trata cada operación. */
@@ -1182,6 +1239,7 @@ export class Kioku {
       props.area = area ? "[[" + area.path.replace(/\.md$/i, "") + "]]" : null;
     }
     if (input.due !== undefined) props.due = input.due === null ? null : taskDue(input.due);
+    if (input.remind !== undefined) props.remind = input.remind === null ? null : taskRemind(input.remind);
     if (input.estimate !== undefined) props.estimate = input.estimate === null ? null : taskMinutes(input.estimate);
     if (input.projectPath !== undefined) {
       const ref = input.projectPath;

@@ -20,7 +20,7 @@ export interface SubmitDeps {
 
 export async function postCapture(text: string, opId?: string, natural?: true): Promise<CaptureResult> {
   const result = await api<CaptureResult>("POST", "/api/capture", { text, natural }, opId ? { "x-kioku-op": opId } : undefined);
-  if (!result?.path || (natural && result.kind !== "capture")) throw new Error("No se pudo confirmar la captura.");
+  if (!result?.path || (natural && result.kind !== "capture" && result.kind !== "task")) throw new Error("No se pudo confirmar la captura.");
   return result;
 }
 

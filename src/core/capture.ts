@@ -3,8 +3,10 @@
 //   t Llamar !mañana @Proy   → tarea (fecha, proyecto, prioridad p1..p3)
 //   d Usar SQLite            → decisión (proyecto en foco o @proyecto)
 //   n Título                 → nota
-import { parseWhen } from "./dates.ts";
-import { extractRepeat, formatRepeat } from "./repeat.ts";
+import { addDays, parseWhen } from "./dates.ts";
+import { extractRepeat, firstDue, formatRepeat } from "./repeat.ts";
+import { parseQuickAdd } from "./quick-add.ts";
+import { reminderInstant } from "./notifications.ts";
 
 export type CaptureKind = "capture" | "task" | "decision" | "note";
 
@@ -20,6 +22,8 @@ export interface ParsedCapture {
   unparsed: string[];
   /** Regla de repetición escrita en una tarea («cada lunes»), ya en su forma canónica. */
   repeat?: string;
+  /** Hora local del aviso («HH:MM») cuando la captura es del tipo «recuérdame mañana a las 9…». */
+  remind?: string;
   /** Lo que parecía una repetición y no se entiende: se avisa y se conserva en el título. */
   badRepeat?: string;
 }
@@ -45,7 +49,51 @@ export function hasCaptureContent(input: string): boolean {
   return splitCapturePrefix(input).text.trim().length > 0;
 }
 
-export function parseCapture(input: string, today: string, natural = false): ParsedCapture {
+/**
+ * «recuérdame mañana a las 9 llamar a Ana»: una tarea con fecha y aviso, también sin Kio y aunque la captura venga del móvil.
+ * Solo esta forma; «t …» sigue exactamente igual. Varias líneas con contenido, una repetición o una hora que no se entienden,
+ * o un aviso que ya pasó, devuelven null y la captura se guarda literal sin inventar nada.
+ */
+function parseReminder(input: string, today: string, nowDate?: Date): ParsedCapture | null {
+  const trimmed = input.trim();
+  if (trimmed.split(/\r?\n/).filter((line) => line.trim()).length > 1) return null;
+  const m = /^recu[eé]rdame(?:\s+|[:,-]\s*)(.+)$/isu.exec(trimmed);
+  if (!m) return null;
+  let rest = m[1].trim();
+  if (!rest) return null;
+  const found = extractRepeat(rest);
+  if (found.unparsed) return null;
+  let repeat: ReturnType<typeof extractRepeat>["rule"] = null;
+  if (found.rule) {
+    repeat = found.rule;
+    rest = found.rest.trim();
+    if (!rest) return null;
+  }
+  const [year, month, day] = today.split("-").map(Number);
+  const now = nowDate ?? new Date(year, month - 1, day, 12, 0, 0);
+  const q = parseQuickAdd(rest, now);
+  if (!q.ok || !q.title) return null;
+  let due = q.start.slice(0, 10);
+  const remind = q.start.slice(11, 16);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due) || !/^\d{2}:\d{2}$/.test(remind)) return null;
+  if (repeat) {
+    let first = firstDue(repeat, today);
+    // «cada día a las 8» escrito por la tarde: la regla ya dice cuál es la siguiente, no hay nada que inventar.
+    if (first === today && (reminderInstant(first, remind)?.getTime() ?? 0) <= now.getTime()) first = firstDue(repeat, addDays(today, 1));
+    if (!first) return null;
+    due = first;
+  }
+  const instant = reminderInstant(due, remind);
+  if (!instant || instant.getTime() <= now.getTime()) return null;
+  return {
+    kind: "task", title: q.title, text: q.title, due, priority: null, projectQuery: null, unparsed: [], remind,
+    ...(repeat ? { repeat: formatRepeat(repeat) } : {}),
+  };
+}
+
+export function parseCapture(input: string, today: string, natural = false, now?: Date, opts: { reminder?: boolean } = {}): ParsedCapture {
+  const reminder = opts.reminder === false ? null : parseReminder(input, today, now);
+  if (reminder) return reminder;
   // Texto aplazado para Kio: «Todo esto…» o «Nota que…» no son comandos de la CLI.
   const parsed = natural ? { kind: "capture" as const, text: input } : splitCapturePrefix(input);
   const kind = parsed.kind;

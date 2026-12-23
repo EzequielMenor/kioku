@@ -2,6 +2,8 @@
 import { Organizer, ORGANIZE_TOOLS, organizePrompt } from "./organizer.ts";
 import { Initiative, INITIATIVE_CHAT } from "./initiative.ts";
 import { desktopChannel } from "./notifier.ts";
+import { parseCapture } from "../core/capture.ts";
+import { parsePostponeAction } from "../core/notifications.ts";
 import { listDecisions } from "../core/decisions.ts";
 import { listMeetings, MEETINGS_FOLDER, MeetingInputError, parseMeetingInput } from "../core/meetings.ts";
 import http from "node:http";
@@ -154,6 +156,7 @@ function taskFields(b: Record<string, unknown>, extended = false): Partial<TaskI
   const out: Partial<TaskInput> = {};
   if (b.title !== undefined) out.title = str(b.title, "title");
   if (b.due !== undefined) out.due = b.due === null ? null : str(b.due, "due");
+  if (b.remind !== undefined) out.remind = b.remind === null ? null : str(b.remind, "remind");
   if (b.estimate !== undefined) {
     if (b.estimate !== null && typeof b.estimate !== "number") throw new HttpError(400, "La estimación debe ser un número de minutos");
     out.estimate = b.estimate;
@@ -1023,8 +1026,15 @@ export async function startServer(
         }
         case "/api/capture": {
           const text = str(body.text, "text");
+          const natural = body.natural === true;
           const projectPath = body.projectPath === undefined || body.projectPath === null ? undefined : userPath(body.projectPath);
-          const run = () => j.capture(text, { projectPath, natural: body.natural === true });
+          let literal = false;
+          if (role === "mobile") {
+            // «recuérdame…» que acabaría en Tareas privada se guarda literal en Bandeja, como antes; el resto no cambia.
+            const parsed = parseCapture(text, (await j.today()).date as string, natural, j.now());
+            literal = !!parsed.remind && isPrivate(j.buildNote({ title: parsed.title, type: "task" }).rel, mobileExclude);
+          }
+          const run = () => j.capture(text, { projectPath, natural, literal });
           const op = req.headers["x-kioku-op"];
           if (op === undefined) return send(res, 200, await run());
           let id: string;
@@ -1038,12 +1048,15 @@ export async function startServer(
           try { operation = validOp(String(req.headers["x-kioku-op"] ?? "")); }
           catch (e) { throw new HttpError(400, (e as Error).message); }
           if (isPrivate(`${FOLDERS.capture}/captura.md`, mobileExclude)) throw new HttpError(403, "La Bandeja es privada en el Mac");
+          const today = (await j.today()).date as string;
+          const parsed = parseCapture(text, today, true, j.now());
+          const literal = !!parsed.remind && isPrivate(j.buildNote({ title: parsed.title, type: "task" }).rel, mobileExclude);
           const owner = credentialDigest(presentedKey(req.headers)!);
           const id = mobileCaptureID(owner, operation);
           return send(res, 200, await ops.run(id, async () => {
             if (!ownerPaired(owner)) throw new HttpError(401, "El iPhone ya no está vinculado");
             if (!j.index.getNoteByUid(id)) {
-              await j.capture(text, { natural: true, mobile: { id, tag: signMobileCapture(key, owner, id) } });
+              await j.capture(text, { natural: true, literal, mobile: { id, tag: signMobileCapture(key, owner, id) } });
             }
             return { ok: true };
           }));
@@ -1159,6 +1172,15 @@ export async function startServer(
           if (role === "mobile" && fm && [fm.project, fm.area].some((r) => hiddenRelation(r, (t) => j.index.resolve(t), mobileExclude))) throw new HttpError(403, "Esa carpeta es privada y no se toca desde el móvil");
           const n = await j.updateTask(rel, taskFields(body, true), str(body.hash, "hash"));
           return send(res, 200, { path: n.path, title: n.title, hash: n.hash, ...(n.repeat ? { repeat: n.repeat } : {}) });
+        }
+        case "/api/task/postpone": {
+          const rel = userPath(body.path);
+          const fm = j.index.getNote(rel)?.fm;
+          if (role === "mobile" && fm && [fm.project, fm.area].some((r) => hiddenRelation(r, (t) => j.index.resolve(t), mobileExclude))) throw new HttpError(403, "Esa carpeta es privada y no se toca desde el móvil");
+          const action = parsePostponeAction(body.action);
+          if (!action) throw new HttpError(400, "Acción de posponer inválida (1h, tomorrow, next-week o someday)");
+          const n = await j.postponeTask(rel, action, str(body.hash, "hash"));
+          return send(res, 200, { ok: true, path: n.path, title: n.title, hash: n.hash, due: typeof n.fm.due === "string" ? n.fm.due : null, remind: typeof n.fm.remind === "string" ? n.fm.remind : null });
         }
         case "/api/calendar/link": {
           const rel = userPath(body.path), hash = str(body.hash, "hash");

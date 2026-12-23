@@ -2,13 +2,15 @@ import { Fragment } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "./api.ts";
 import { createEditor, type EditorHandle } from "./editor.ts";
-import { splitNote } from "./note-text.ts";
+import { remindLabel, splitNote } from "./note-text.ts";
 import { toggleTaskInBody, type FormatKind } from "./editor-commands.ts";
 import { TYPE_LABEL } from "./type-label.ts";
 import { useApi, encodeRoute, decodeRoute } from "./hooks.ts";
 import type { NoteInfo, TaskStatus } from "./types.ts";
 import { priorityLabel } from "./priority.ts";
 import { taskStatusLabel } from "./task-views.tsx";
+import { lazyNamed } from "./lazy.tsx";
+import type { PostponeActionsProps } from "./postpone.tsx";
 import { RowMenu } from "./row-menu.tsx";
 import { isMobile } from "./role.ts";
 
@@ -24,6 +26,8 @@ import { KIO_NOTE_ACTIONS, kioNotePrompt, type KioNoteAction } from "./kio-actio
 import { followNoteTarget, NoteMarkdown } from "./note-markdown.tsx";
 import { askCaptureConvert, askConfirm } from "./dialogs.tsx";
 import { captureUndoError, undoCaptureConvert } from "./capture-convert.ts";
+
+const PostponeActions = lazyNamed<PostponeActionsProps>(() => import("./postpone.tsx"), "PostponeActions", true);
 
 type SaveState = "saved" | "dirty" | "saving" | "conflict" | "error" | "missing";
 
@@ -78,7 +82,7 @@ function canWriteNote(info: NoteInfo, path: string): boolean {
 
 // Claves que el panel no enseña como propiedades libres: son del sistema o ya tienen su sitio.
 const SYSTEM_PROPS = new Set(["id", "type", "created", "title", "tags", "aliases", "icon", "parked", "done_at"]);
-const TYPED_PROPS: Record<string, string[]> = { task: ["status", "due", "priority", "project"], project: ["status"] };
+const TYPED_PROPS: Record<string, string[]> = { task: ["status", "due", "remind", "priority", "project"], project: ["status"] };
 const isScalar = (v: unknown) => ["string", "number", "boolean"].includes(typeof v) || v instanceof Date;
 const asText = (v: unknown) => (Array.isArray(v) ? v.join(", ") : v === null || v === undefined ? "" : String(v));
 
@@ -537,6 +541,11 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     setEditing(!editing);
   };
   const n = info?.note;
+  const fm = n?.fm ?? {};
+  const reminder = remindLabel(fm.due, fm.remind);
+  const refreshAfterPostpone = async () => {
+    try { setInfo(await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)); } catch { /* la vista se actualizará con el siguiente aviso */ }
+  };
   const canRename = writable && !!n && n.type !== "block" && n.type !== "area";
   const mobileIcon = typeof n?.fm.icon === "string" && n.fm.icon ? n.fm.icon : "";
   const back = () => navBack(go, backFallback(n?.type));
@@ -642,6 +651,10 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     {label === "Conflicto" && <div class="banner warn">El original se conservó. Revisa la copia y resuelve el conflicto en Más.</div>}
     {isKioJournal(path) && <KioJournalBanner />}
     {n && (n.type === "task" || n.type === "capture" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
+    {n?.type === "task" && !n.fmError && (
+      <p class="muted small task-remind">{fm.due ? `Vence ${String(fm.due)}` : "Sin fecha"}{reminder !== null && ` · ${reminder === "Aviso no válido" ? reminder : `Aviso ${reminder}`}`}</p>
+    )}
+    {n?.type === "task" && !n.fmError && info && <div class="note-postpone"><PostponeActions path={path} hash={info.hash} text={info.text} due={fm.due} remind={fm.remind} status={String(fm.status ?? "todo")} say={say} onChanged={() => void refreshAfterPostpone()} /></div>}
     {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} onToggleTask={writable ? (line, checked) => toggleReadingRef.current?.(line, checked) : undefined} />}
     {editing && writable && <FormatBar
       onFormat={(kind) => editorRef.current?.format(kind)}
@@ -1114,6 +1127,14 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   if (loadErr) return <div class="empty">No se pudo abrir la nota: {loadErr}</div>;
   const n = info?.note;
   const fm = n?.fm ?? {};
+  const reminder = remindLabel(fm.due, fm.remind);
+  const refreshAfterPostpone = async () => {
+    try {
+      const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
+      setInfo(fresh);
+      setReading(splitNote(fresh.text).body);
+    } catch { /* la vista se actualizará con el siguiente aviso */ }
+  };
   const aliases = Array.isArray(fm.aliases) ? fm.aliases.map(String) : [];
   const canRename = writable && !!n && n.type !== "block" && n.type !== "area";
   return (
@@ -1190,6 +1211,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
                 <>
                   <dt>Estado</dt><dd>{taskStatusLabel((fm.status ?? "todo") as TaskStatus)}</dd>
                   <dt>Fecha</dt><dd>{fm.due ? String(fm.due) : "—"}</dd>
+                  {reminder !== null && <><dt>Aviso</dt><dd>{reminder}</dd></>}
                   <dt>Prioridad</dt><dd>{priorityLabel(fm.priority != null ? Number(fm.priority) : null) || "—"}</dd>
                   <dt>Proyecto</dt><dd>{fm.project ? String(fm.project) : "—"}</dd>
                 </>
@@ -1202,6 +1224,9 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
               <dd>{n.tags.length > 0 ? <span class="tagrow">{n.tags.map((t) => <span class="chip" key={t}>#{t}</span>)}</span> : <span class="muted">—</span>}</dd>
               {aliases.length > 0 && <><dt>Alias</dt><dd class="tagrow">{aliases.map((a) => <span class="chip" key={a}>{a}</span>)}</dd></>}
             </dl>
+            {n.type === "task" && !n.fmError && info && String(fm.status ?? "todo") !== "done" && String(fm.status ?? "todo") !== "dropped" && (
+              <PostponeActions path={path} hash={info.hash} text={info.text} due={fm.due} remind={fm.remind} status={String(fm.status ?? "todo")} say={say} onChanged={() => void refreshAfterPostpone()} />
+            )}
             {n.type === "project" && !embedded && <button class="link" onClick={() => go(`/proyecto/${path}`)}>Abrir panel del proyecto →</button>}
           </section>
         )}

@@ -16,8 +16,8 @@ const DAYS = "lunes|martes|miercoles|jueves|viernes|sabado|domingo";
 // Las expresiones se aplican al texto en minúsculas y sin tildes.
 export const TOOL_GROUPS: Record<string, ToolGroup> = {
   tareas: {
-    label: "tareas (listar, crear, completar, cambiar fecha o prioridad)",
-    tools: ["list_tasks", "create_task", "set_task_status", "set_props"],
+    label: "tareas (listar, crear, completar, posponer, cambiar fecha o prioridad)",
+    tools: ["list_tasks", "create_task", "postpone_task", "set_task_status", "set_props"],
     when: /\b(tareas?|pendientes?|recuerdame|recordar|urgente|hech[oa]s?|termin\w*|complet\w*|pospon\w*|aplaz\w*|pasa (lo|la|el)|comprar|compra|llamar|pagar|enviar|hacer|he comprado|ya he|marca\w*|prioridad|vence|plazo)\b/,
   },
   agenda: {

@@ -11,6 +11,7 @@ import { appendToSection, normKey, parseNote, setFrontmatter, splitFrontmatter }
 import { mergeOps, pendingTexts, type Op, type Proposal } from "../core/proposals.ts";
 import { VaultError, sanitizeFileName } from "../core/vault.ts";
 import { firstDue, formatRepeat, parseRepeat, REPEAT_HELP } from "../core/repeat.ts";
+import { POSTPONE_ACTIONS, normalizeRemind, parsePostponeAction, postponeLabel, type PostponeAction } from "../core/notifications.ts";
 import { AssistantError, MAX_BATCH, checkAssistantPath, filterProps, hideExcluded, isExcludedPath } from "./policy.ts";
 import { proposalOrigin, type AssistantRole, type AssistantSession } from "./session.ts";
 import type { UndoStore } from "./undo.ts";
@@ -509,9 +510,29 @@ function checkTaskRepeat(c: ToolCtx, path: string, props: Record<string, unknown
   if (c.j.index.getNote(path)?.type === "task" && props.repeat !== undefined && props.repeat !== null) props.repeat = repeatRule(props.repeat).text;
 }
 
+/** Valida y normaliza el aviso de una tarea existente; el aviso siempre necesita fecha y quitarla quita el aviso. */
+function checkTaskRemind(c: ToolCtx, path: string, props: Record<string, unknown>): void {
+  const note = c.j.index.getNote(path);
+  if (note?.type !== "task") return;
+  if (props.remind !== undefined && props.remind !== null) {
+    const time = normalizeRemind(props.remind);
+    if (!time) throw new AssistantError("invalid", "«remind» debe ser una hora HH:MM (p. ej. 09:00)");
+    props.remind = time;
+  }
+  if (props.remind !== undefined && props.remind !== null) {
+    const due = "due" in props ? props.due : note.fm.due;
+    if (typeof due !== "string" || !due) throw new AssistantError("invalid", "Para el aviso hace falta una fecha (due)");
+  }
+  if (props.due === null && props.remind === undefined && note.fm.remind !== undefined && note.fm.remind !== null) props.remind = null;
+}
+
 const WRITE_DEFS: Def[] = [
   writeDef(
-    { name: "create_task", description: "Crea una tarea (opcionalmente en un proyecto, con fecha AAAA-MM-DD y prioridad alta, media o baja). Si es algo que la persona hace una y otra vez («cada lunes…»), es una sola tarea con repeat (la siguiente sale al completarla), no una rutina ni varias tareas. Sus subtareas son casillas «- [ ] …» en la nota (append_to_note).", inputSchema: obj({ title: S, project: S, due: S, priority: PRIORITY_SCHEMA, repeat: REPEAT_SCHEMA }, ["title"]) },
+    {
+      name: "create_task",
+      description: "Crea una tarea (opcionalmente en un proyecto, con fecha AAAA-MM-DD y prioridad alta, media o baja). Si pide un aviso a una hora concreta («recuérdame mañana a las 9 llamar a Ana»), pon due (AAAA-MM-DD) y remind (hora local HH:MM de ese día; sin due no hay remind). Si es algo que la persona hace una y otra vez («cada lunes…»), es una sola tarea con repeat (la siguiente sale al completarla), no una rutina ni varias tareas. Sus subtareas son casillas «- [ ] …» en la nota (append_to_note).",
+      inputSchema: obj({ title: S, project: S, due: S, remind: S, priority: PRIORITY_SCHEMA, repeat: REPEAT_SCHEMA }, ["title"]),
+    },
     async (c, a) => {
       const title = argStr(a, "title");
       const fm: Record<string, unknown> = { status: "todo" };
@@ -526,12 +547,45 @@ const WRITE_DEFS: Def[] = [
         const first = due ?? firstDue(rule, c.j.today_());
         if (first) fm.due = first;
       }
+      if (argOpt(a, "remind")) {
+        const time = normalizeRemind(a.remind);
+        if (!time) throw new AssistantError("invalid", "«remind» debe ser una hora HH:MM (p. ej. 09:00)");
+        if (typeof fm.due !== "string") throw new AssistantError("invalid", "Para el aviso hace falta una fecha (due)");
+        fm.remind = time;
+      }
       const opts = { title, type: "task" as NoteType, fm };
       const { rel } = c.j.buildNote(opts);
       return {
-        summary: `Crear tarea «${title}»`, touches: [], creates: [rel],
+        summary: `Crear tarea «${title}»${fm.remind ? ` (aviso ${fm.due} ${fm.remind})` : ""}`, touches: [], creates: [rel],
         ops: async () => { const b = c.j.buildNote(opts); return [{ op: "create", path: b.rel, text: b.text }]; },
         apply: async () => { const n = await c.j.createNote(opts); return { out: { path: n.path } }; },
+      };
+    },
+  ),
+  writeDef(
+    {
+      name: "postpone_task",
+      description: "Pospone una tarea existente sin crear otra. action: «1h» (una hora), «tomorrow» (mañana a la misma hora), «next-week» (la semana que viene, dentro de 7 días a la misma hora) o «someday» (algún día: quita fecha y aviso). Mueve la fecha due y el aviso remind juntos; «1h» necesita que la tarea tenga aviso. No cambia el estado ni el título.",
+      inputSchema: obj({ path: S, action: { type: "string", enum: POSTPONE_ACTIONS.map((p) => p.action), description: "1h, tomorrow, next-week o someday" } }, ["path", "action"]),
+    },
+    async (c, a) => {
+      const path = existingNote(c, a.path);
+      const note = c.j.index.getNote(path);
+      if (note?.type !== "task") throw new AssistantError("invalid", `«${path}» no es una tarea`);
+      const action = parsePostponeAction(a.action) as PostponeAction | null;
+      if (!action) throw new AssistantError("invalid", "«action» debe ser 1h, tomorrow, next-week o someday");
+      let plan: { due: string | null; remind?: string | null };
+      try { plan = c.j.planPostpone(path, action); } catch (e) { throw new AssistantError("invalid", e instanceof Error ? e.message : String(e)); }
+      const props: Record<string, unknown> = { due: plan.due };
+      if ("remind" in plan) props.remind = plan.remind ?? null;
+      const when = plan.due ? `${plan.due}${plan.remind ? ` ${plan.remind}` : ""}` : "algún día";
+      return {
+        summary: `Posponer «${note.title}» (${postponeLabel(action)} → ${when})`, touches: [path],
+        ops: async () => [{ op: "setProp", path, before: await hashOf(c, path), props }],
+        apply: async () => {
+          const r = await c.j.postponeTask(path, action, await hashOf(c, path));
+          return { out: { path: r.path, due: typeof r.fm.due === "string" ? r.fm.due : null, remind: typeof r.fm.remind === "string" ? r.fm.remind : null } };
+        },
       };
     },
   ),
@@ -658,6 +712,7 @@ const WRITE_DEFS: Def[] = [
       if (!Object.keys(props).length) throw new AssistantError("props", "«props» está vacío");
       if (c.j.index.getNote(path)?.type === "task" && props.priority !== undefined && props.priority !== null) props.priority = taskPriority(props.priority);
       checkTaskRepeat(c, path, props);
+      checkTaskRemind(c, path, props);
       return {
         summary: `Cambiar propiedades de «${path}» (${Object.keys(props).join(", ")})`, touches: [path],
         ops: async () => [{ op: "setProp", path, before: await hashOf(c, path), props }],
@@ -668,8 +723,8 @@ const WRITE_DEFS: Def[] = [
   writeDef(
     {
       name: "convert_capture",
-      description: "Convierte una captura de «Sin organizar» (Bandeja) en tarea (task) o nota (note) y la mueve a su carpeta. Pon un title corto y claro (será el nombre de la nota), tags útiles, si es una tarea con día due (AAAA-MM-DD) y, si pertenece a un proyecto, project (ruta o título). El texto del usuario se conserva tal cual.",
-      inputSchema: obj({ path: S, kind: S, title: S, tags: { type: "array", items: S }, due: S, project: S, repeat: REPEAT_SCHEMA }, ["path", "kind"]),
+      description: "Convierte una captura de «Sin organizar» (Bandeja) en tarea (task) o nota (note) y la mueve a su carpeta. Pon un title corto y claro (será el nombre de la nota), tags útiles, si es una tarea con día due (AAAA-MM-DD), remind (hora local HH:MM del aviso; requiere due) y, si pertenece a un proyecto, project (ruta o título). El texto del usuario se conserva tal cual.",
+      inputSchema: obj({ path: S, kind: S, title: S, tags: { type: "array", items: S }, due: S, remind: S, project: S, repeat: REPEAT_SCHEMA }, ["path", "kind"]),
     },
     async (c, a) => {
       const path = existingNote(c, a.path);
@@ -680,6 +735,7 @@ const WRITE_DEFS: Def[] = [
         title: typeof a.title === "string" ? a.title.slice(0, 120) : undefined,
         tags: Array.isArray(a.tags) ? a.tags.filter((t): t is string => typeof t === "string").map((t) => t.slice(0, 60)) : undefined,
         due: typeof a.due === "string" ? a.due : undefined,
+        remind: typeof a.remind === "string" ? a.remind : undefined,
         repeat: argOpt(a, "repeat") ? repeatRule(a.repeat).text : undefined,
       };
       const proj = argOpt(a, "project");
@@ -906,6 +962,7 @@ const BULK_DEFS: Def[] = [
         const props = filterProps(ch.props, { database: c.j.index.getNote(path)?.type === "database" });
         if (!Object.keys(props).length) throw new AssistantError("props", `«props» de ${path} está vacío`);
         checkTaskRepeat(c, path, props);
+        checkTaskRemind(c, path, props);
         return { path, props };
       });
       const paths = [...new Set(changes.map((x) => x.path))];
