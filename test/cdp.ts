@@ -25,17 +25,47 @@ export async function launch(profile: string, o: { gpu?: boolean } = {}) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   let id = 0;
-  const pending = new Map<number, (m: { result?: unknown; error?: { message: string } }) => void>();
+  const pending = new Map<number, { method: string; resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   const listeners = new Map<string, (params: any) => void>();
+  const failPending = (reason: string) => {
+    for (const [n, p] of pending) {
+      pending.delete(n);
+      clearTimeout(p.timer);
+      p.reject(new Error(`${reason}: ${p.method}`));
+    }
+  };
   ws.onmessage = (e) => {
     const m = JSON.parse(String(e.data));
-    if (m.id !== undefined) pending.get(m.id)?.(m);
-    else if (m.method) listeners.get(m.method)?.(m.params);
+    if (m.id !== undefined) {
+      const p = pending.get(m.id);
+      if (!p) return;
+      pending.delete(m.id);
+      clearTimeout(p.timer);
+      if (m.error) p.reject(new Error(m.error.message));
+      else p.resolve(m.result);
+    } else if (m.method) listeners.get(m.method)?.(m.params);
   };
+  ws.onclose = () => failPending("La conexión con Chromium se cerró antes de responder");
+  const CDP_TIMEOUT_MS = 30_000;
   const send = (method: string, params: object = {}) => new Promise<any>((resolve, reject) => {
+    if (ws.readyState !== WebSocket.OPEN) {
+      reject(new Error(`No se puede enviar ${method}: la conexión con Chromium está cerrada`));
+      return;
+    }
     const n = ++id;
-    pending.set(n, (m) => (m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
-    ws.send(JSON.stringify({ id: n, method, params }));
+    const timer = setTimeout(() => {
+      if (!pending.has(n)) return;
+      pending.delete(n);
+      reject(new Error(`Chromium no respondió a ${method} en ${CDP_TIMEOUT_MS / 1000} s`));
+    }, CDP_TIMEOUT_MS);
+    pending.set(n, { method, resolve, reject, timer });
+    try {
+      ws.send(JSON.stringify({ id: n, method, params }));
+    } catch (e) {
+      clearTimeout(timer);
+      pending.delete(n);
+      reject(e instanceof Error ? e : new Error(String(e)));
+    }
   });
   const ev = async <T = unknown>(expression: string): Promise<T> => {
     const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });

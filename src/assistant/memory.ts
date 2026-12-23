@@ -854,11 +854,13 @@ export class MemoryStore {
       if (opts.essential !== undefined) { where.push("m.essential = ?"); args.push(opts.essential ? 1 : 0); }
       if (opts.scope) { where.push("m.scope = ?"); args.push(opts.scope); }
       args.push(opts.limit + (opts.excludeIds?.size ?? 0));
+      // CROSS JOIN fija el orden: sin estadísticas, SQLite elige memories_essential como tabla externa
+      // cuando se filtra por scope/essential y recorre todas las filas; con FTS primero solo toca las coincidencias.
       const rows = this.db
         .prepare(
           `SELECT m.*, bm25(memories_fts, 3.0, 0.5, 1.5) AS rank
            FROM memories_fts
-           JOIN memories m ON m.rid = memories_fts.rowid
+           CROSS JOIN memories m ON m.rid = memories_fts.rowid
            WHERE ${where.join(" AND ")}
            ORDER BY rank ASC, m.essential DESC, m.updated_at DESC
            LIMIT ?`,

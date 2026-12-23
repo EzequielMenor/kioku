@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { Kioku } from "../src/core/kioku.ts";
 import { AssistantTools } from "../src/assistant/tools.ts";
 import { SessionRegistry } from "../src/assistant/session.ts";
@@ -288,43 +288,143 @@ test("seguridad: tras leer internet no se toca la memoria; el móvil solo ve pre
   } finally { t.cleanup(); }
 });
 
-test("escala: 5.000 recuerdos — búsqueda rápida y tope fijo de <= 500 tokens igual que con 20", async () => {
+/** Captura las consultas SQL (all) y las filas devueltas durante una llamada, sin tocar la implementación. */
+function captureReads<T>(fn: () => T): { result: T; queries: { sql: string; rows: number }[] } {
+  const queries: { sql: string; rows: number }[] = [];
+  const origAll = StatementSync.prototype.all;
+  StatementSync.prototype.all = function (this: StatementSync, ...args: any[]): any {
+    const rows = (origAll as (...a: any[]) => unknown).apply(this, args);
+    const sql = (this as unknown as { expandedSQL?: string; sourceSQL?: string }).expandedSQL ?? (this as unknown as { sourceSQL?: string }).sourceSQL ?? "";
+    queries.push({ sql, rows: Array.isArray(rows) ? rows.length : 0 });
+    return rows;
+  } as typeof origAll;
+  try {
+    return { result: fn(), queries };
+  } finally {
+    StatementSync.prototype.all = origAll;
+  }
+}
+
+test("escala: 5.000 recuerdos — trabajo acotado (filas leídas, consultas y plan FTS) y tope fijo de <= 500 tokens igual que con 20", async () => {
   const t20 = await setup();
   const t5k = await setup();
   try {
-    for (let i = 0; i < 5; i++) await t20.call("remember", { section: "Sobre ti", text: `Esencial ${i}: dato clave del usuario`, essential: true });
-    for (let i = 0; i < 15; i++) await t20.call("remember", { section: "Contexto", text: `Recuerdo breve número ${i} sobre proyectos y recetas` });
+    type Seed = { text: string; section: "Sobre ti" | "Objetivos" | "Preferencias" | "Contexto"; essential?: boolean; scope?: "private" | "shared" };
+    const base: Seed[] = [];
+    for (let i = 0; i < 2; i++) base.push({ section: "Sobre ti", text: `Esencial ${i}: dato clave del usuario`, essential: true });
+    for (let i = 0; i < 2; i++) base.push({ section: "Preferencias", text: `Prefiere la receta ${i} con aceite de oliva`, scope: "shared" });
+    for (let i = 0; i < 16; i++) base.push({ section: i % 2 === 0 ? "Contexto" : "Preferencias", text: `Recuerdo base ${i}: cocina mediterránea con aceite de oliva y vegetales` });
+    t20.j.memory.seedBulk(base);
+    assert.equal(t20.j.memory.list().total, 20);
 
-    const batch: { text: string; section: "Sobre ti" | "Objetivos" | "Preferencias" | "Contexto"; essential?: boolean }[] = [];
-    for (let i = 0; i < 5; i++) batch.push({ section: "Sobre ti", text: `Esencial ${i}: dato clave del usuario`, essential: true });
-    for (let i = 0; i < 4995; i++) {
+    const batch: Seed[] = [...base];
+    for (let i = 0; i < 4980; i++) {
       const topic = i % 100 === 0 ? "cocina mediterránea y aceite de oliva" : `tema variado ${i} archivo diario trabajo lectura`;
       batch.push({ section: i % 2 === 0 ? "Contexto" : "Preferencias", text: `Recuerdo ${i}: ${topic}` });
     }
     t5k.j.memory.seedBulk(batch);
     assert.equal(t5k.j.memory.list().total, 5000);
 
-    const ctx20 = t20.j.memory.contextFor("Qué cocino hoy con aceite de oliva");
-    const medianMs = (fn: () => unknown) => {
-      const times: number[] = [];
-      for (let i = 0; i < 5; i++) {
-        const t0 = performance.now();
-        fn();
-        times.push(performance.now() - t0);
-      }
-      return times.sort((a, b) => a - b)[2];
-    };
-    const msCtx = medianMs(() => t5k.j.memory.contextFor("Qué cocino hoy con aceite de oliva"));
-    const msRecall = medianMs(() => t5k.j.memory.recall({ query: "aceite oliva", limit: 10 }));
-    const ctx5k = t5k.j.memory.contextFor("Qué cocino hoy con aceite de oliva " + "palabra ".repeat(40));
-    const rec5k = t5k.j.memory.recall({ query: "aceite oliva", limit: 10 });
+    const query = "Qué cocino hoy con aceite de oliva " + "palabra ".repeat(40);
+    const cap20 = captureReads(() => t20.j.memory.contextFor(query));
+    const cap5k = captureReads(() => t5k.j.memory.contextFor(query));
+    const ctx20 = cap20.result, ctx5k = cap5k.result;
 
     assert.ok(ctx20.tokens <= MAX_PROMPT_MEMORY_TOKENS);
     assert.ok(ctx5k.tokens <= MAX_PROMPT_MEMORY_TOKENS);
     assert.ok(ctx5k.related.some((m) => m.text.includes("aceite de oliva")));
-    assert.ok(rec5k.length > 0 && rec5k.length <= 10);
-    assert.ok(msCtx < 1000 && msRecall < 1000, `búsqueda lenta: ctx=${msCtx.toFixed(2)}ms recall=${msRecall.toFixed(2)}ms`);
+    assert.ok(ctx5k.essentials.length === 2 && ctx5k.shared.length === 2 && ctx5k.related.length === 8);
+    assert.deepEqual(ctx5k.essentials.map((m) => m.text), ctx20.essentials.map((m) => m.text));
+    assert.deepEqual(ctx5k.shared.map((m) => m.text), ctx20.shared.map((m) => m.text));
+
+    // Mismo trabajo con 20 que con 5.000: mismas consultas y mismas filas leídas (proporción 1).
+    assert.equal(cap5k.queries.length, cap20.queries.length);
+    const rows20 = cap20.queries.reduce((n, q) => n + q.rows, 0);
+    const rows5k = cap5k.queries.reduce((n, q) => n + q.rows, 0);
+    assert.equal(rows5k, rows20, `filas leídas: 20 recuerdos=${rows20}, 5.000=${rows5k}`);
+    assert.ok(rows5k <= 20, `contextFor no debe leer más de 20 filas (2+2+16), leyó ${rows5k}`);
+
+    // Las consultas FTS reales no recorren la tabla memories: el plan empieza por el índice FTS y
+    // busca cada fila por rowid; nunca usa memories_essential ni escanea memories completa.
+    const ftsQueries = cap5k.queries.filter((q) => q.sql.includes("memories_fts") && q.sql.includes("MATCH"));
+    assert.ok(ftsQueries.length > 0, "contextFor debe ejecutar la búsqueda FTS");
+    const check = new DatabaseSync(path.join(t5k.root, ".kioku", "memory.db"), { readOnly: true });
+    try {
+      for (const q of ftsQueries) {
+        const plan = (check.prepare("EXPLAIN QUERY PLAN " + q.sql).all() as { detail: string }[]).map((r) => r.detail);
+        assert.match(plan[0] ?? "", /SCAN memories_fts VIRTUAL TABLE INDEX/, `el plan FTS debe empezar por memories_fts: ${plan.join(" | ")}`);
+        for (const d of plan) {
+          assert.doesNotMatch(d, /USING INDEX memories_essential/, `plan no debe usar memories_essential: ${plan.join(" | ")}`);
+          assert.doesNotMatch(d, /\bSCAN memories\b|\bSCAN m\b/, `plan no debe escanear memories: ${plan.join(" | ")}`);
+        }
+      }
+    } finally { check.close(); }
   } finally { t20.cleanup(); t5k.cleanup(); }
+});
+
+test("contextFor: mismo texto y orden que la implementación anterior con datos variados (escritorio y móvil)", () => {
+  const golden = JSON.parse(readFileSync(path.join(import.meta.dirname, "fixtures", "memory-context-golden.json"), "utf8"));
+  const { root, cleanup } = tmpVault();
+  const dbPath = path.join(root, ".kioku", "memory.db");
+  let clock = Date.parse("2026-12-16T10:00:00.000Z");
+  const store = new MemoryStore(dbPath, { now: () => new Date((clock += 1000)) });
+  try {
+    const seed: { text: string; section?: string; essential?: boolean; scope?: "private" | "shared" }[] = [
+      { text: "Es celíaco y evita el trigo", section: "Sobre ti", essential: true },
+      { text: "Vive en Vigo desde 2019", section: "Sobre ti", essential: true },
+      { text: "Prefiere el café solo, sin azúcar", section: "Preferencias", essential: true },
+      { text: "Trabaja como médica los martes", section: "Sobre ti", essential: true },
+      { text: "Objetivo: correr una media maratón en 2027", section: "Objetivos", essential: true },
+      { text: "Es esencial compartida: usa formato ISO para fechas", section: "Preferencias", essential: true, scope: "shared" },
+      { text: "Prefiere té verde por la mañana (compartida)", section: "Preferencias", scope: "shared" },
+      { text: "Escucha jazz mientras cocina (compartida)", section: "Contexto", scope: "shared" },
+      { text: "Prefiere listas cortas y directas (compartida)", section: "Preferencias", scope: "shared" },
+      { text: "Usa el móvil para recordatorios (compartida)", section: "Contexto", scope: "shared" },
+      { text: "Cocina mediterránea con aceite de oliva virgen", section: "Preferencias" },
+      { text: "Prepara vegetales al horno con aceite de oliva los domingos", section: "Contexto" },
+      { text: "Receta de cocina: cocina lentejas con vegetales y aceite de oliva", section: "Preferencias" },
+      { text: "Compra aceite de oliva extra en la tienda del barrio", section: "Contexto" },
+      { text: "Le gusta cocinar con aceite de oliva y vegetales frescos", section: "Preferencias" },
+      { text: "Tiene dos gatos, uno se llama Mochi", section: "Contexto" },
+      { text: "Los gatos duermen en el sofá del salón", section: "Contexto" },
+      { text: "Cuida peces de colores en la pecera", section: "Contexto" },
+      { text: "Come panes integrales los fines de semana", section: "Preferencias" },
+      { text: "Prefiere el pan integral al pan blanco", section: "Preferencias" },
+      { text: "Es vegetariana los lunes y jueves", section: "Preferencias" },
+      { text: "PRIVADO SECRETO: contraseña del banco nunca sale al móvil", section: "Contexto" },
+      { text: "Nota privada con acentos: ¿dónde está la lluvia?", section: "Contexto" },
+      { text: "Tema repetido para empate: cocina vegetales", section: "Contexto" },
+      { text: "Tema repetido para empate: cocina vegetales dos", section: "Contexto" },
+    ];
+    for (const s of seed) store.remember(s);
+    // Empate exacto de updated_at entre dos recuerdos relacionados.
+    const raw = new DatabaseSync(dbPath);
+    raw.exec("PRAGMA busy_timeout = 3000;");
+    raw.prepare("UPDATE memories SET updated_at = ? WHERE text = ?").run("2026-12-10T00:00:00.000Z", "Tema repetido para empate: cocina vegetales");
+    raw.prepare("UPDATE memories SET updated_at = ? WHERE text = ?").run("2026-12-10T00:00:00.000Z", "Tema repetido para empate: cocina vegetales dos");
+    raw.close();
+
+    const plain = (ms: any[]) => ms.map((m) => ({ text: m.text, section: m.section, essential: m.essential, scope: m.scope, updatedAt: m.updatedAt }));
+    const got = (mode: "desktop" | "mobile" | "shared", q: string) => {
+      const scope = mode === "desktop" ? undefined : mode === "mobile" ? "shared" : "private";
+      const c = store.contextFor(q, scope ? { scope } : {});
+      return { tokens: c.tokens, text: c.text, essentials: plain(c.essentials), shared: plain(c.shared), related: plain(c.related) };
+    };
+    for (const q of Object.keys(golden.desktop)) {
+      assert.deepEqual(got("desktop", q), golden.desktop[q], `escritorio: ${q}`);
+      assert.deepEqual(got("mobile", q), golden.mobile[q], `móvil: ${q}`);
+      assert.deepEqual(got("shared", q), golden.shared[q], `solo compartidas: ${q}`);
+      const mobile = store.contextFor(q, { scope: "shared" });
+      assert.doesNotMatch(mobile.text, /PRIVADO SECRETO|contraseña|gatos|celíaco/i, "el móvil nunca recibe recuerdos privados");
+      assert.ok(mobile.essentials.length === 0 && mobile.related.length === 0);
+      assert.ok(mobile.shared.every((m) => m.scope === "shared"));
+    }
+    const secret = store.contextFor("PRIVADO SECRETO contraseña del banco gatos", { scope: "shared" });
+    assert.doesNotMatch(secret.text, /PRIVADO SECRETO|contraseña|gatos/i, "buscar en el móvil tampoco devuelve lo privado");
+    for (const [q, expected] of Object.entries(golden.recall)) {
+      assert.deepEqual(store.recall({ query: q, limit: 10 }).map((m) => m.text), expected, `recall: ${q}`);
+    }
+  } finally { store.close(); cleanup(); }
 });
 
 test("revisión: KioJournal no filtra recuerdos al diario, undoSession evita conflictos intermedios, concurrencia y cupo al deshacer", async () => {
