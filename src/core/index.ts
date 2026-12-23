@@ -8,6 +8,8 @@ import { parseBlock } from "./calendar.ts";
 import { checklistProgress } from "./repeat.ts";
 import { noteDate } from "./dates.ts";
 import { parseSearchQuery, type ParsedSearchQuery, type SearchFilter } from "./search-query.ts";
+import { extractAttachmentLinks, mightHaveAttachmentLinks, resolveRelativeNotePath, resolveRootNotePath, resolveWikiAttachment, wikiTargetMatches } from "./attachment-links.ts";
+import { attachmentKindByExtension, listAttachmentFilesSync, resolveExistingNoteAttachment, safeRegularFileSync } from "./attachments.ts";
 
 const SCHEMA_VERSION = 3;
 
@@ -124,6 +126,21 @@ CREATE INDEX IF NOT EXISTS blocks_range ON blocks(start_at, end_at);
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
   title, body, tags, tokenize = 'unicode61 remove_diacritics 2'
 );
+CREATE TABLE IF NOT EXISTS note_attachments(
+  src TEXT NOT NULL, raw TEXT NOT NULL, wiki INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(src, raw, wiki)
+);
+CREATE INDEX IF NOT EXISTS note_attachments_src ON note_attachments(src);
+CREATE TABLE IF NOT EXISTS attachments(
+  path TEXT PRIMARY KEY, hash TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'image', mtime REAL NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS attachments_hash ON attachments(hash);
+CREATE TABLE IF NOT EXISTS attachment_texts(
+  hash TEXT PRIMARY KEY, text TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS attachment_fts USING fts5(
+  path UNINDEXED, text, tokenize = 'unicode61 remove_diacritics 2'
+);
 `;
 
 export interface SyncResult { added: number; updated: number; removed: number }
@@ -214,12 +231,18 @@ export class Index {
   /** Nombres que han cambiado de dueño y notas reescritas: solo sus enlaces y tareas se vuelven a resolver. */
   private dirtyKeys = new Set<string>();
   private dirtySrc = new Set<string>();
+  /** Raíz de la bóveda cuando la conoce (para resolver adjuntos); puede no haberla en pruebas con índice en memoria. */
+  private vaultRoot: string | null;
+  /** Notas con referencias a adjuntos guardadas (evita borrar/consultar por nota en bóvedas sin adjuntos). */
+  private attachmentSources = new Set<string>();
+  private attachmentLinksReady = false;
   /** Lo que no se ha podido indexar. Nunca se calla. */
   onError: (path: string, error: unknown) => void = (rel, e) => {
     console.error(`Kioku: no se pudo indexar «${rel}»: ${e instanceof Error ? e.message : String(e)}`);
   };
 
-  constructor(dbPath: string) {
+  constructor(dbPath: string, opts: { root?: string } = {}) {
+    this.vaultRoot = opts.root ?? null;
     if (dbPath !== ":memory:") mkdirSync(path.dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
     try {
@@ -240,6 +263,60 @@ export class Index {
     this.db.exec(DDL);
     if (version === 2) this.migrateFromV2();
     else this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
+    try {
+      // Si la base es anterior a los adjuntos (main v3), rellena las referencias básicas ya; sync(vault) completará desde disco.
+      if (!this.attachmentLinksReady) this.backfillFromStoredBodies();
+      this.attachmentSources = new Set((this.db.prepare("SELECT DISTINCT src FROM note_attachments").all() as { src: string }[]).map((r) => r.src));
+    } catch { /* tablas aún no creadas: quedan vacías */ }
+  }
+
+  /** Rellena referencias de adjuntos desde el cuerpo ya guardado en `notes` (bases v3 de main, sin leer disco). */
+  private backfillFromStoredBodies(): void {
+    const marker = this.safeGet("SELECT value FROM meta WHERE key='attachment_links_v'");
+    if (marker?.value === "1") { this.attachmentLinksReady = true; return; }
+    const rows = this.db.prepare("SELECT path,body FROM notes").all() as { path: string; body: string }[];
+    if (!rows.length) return;
+    const del = this.db.prepare("DELETE FROM note_attachments WHERE src=?");
+    const ins = this.db.prepare("INSERT OR IGNORE INTO note_attachments(src,raw,wiki) VALUES(?,?,?)");
+    this.db.exec("BEGIN");
+    try {
+      for (const r of rows) {
+        if (!mightHaveAttachmentLinks(r.body)) continue;
+        del.run(r.path);
+        for (const ref of extractAttachmentLinks(r.body, r.path)) ins.run(r.path, ref.type === "path" ? ref.raw : ref.target, ref.type === "wiki" ? 1 : 0);
+      }
+      this.db.exec("COMMIT");
+    } catch (e) { this.db.exec("ROLLBACK"); throw e; }
+  }
+
+  /** Migración completa al abrir/actualizar: relee las notas existentes para guardar sus referencias sin borrar el índice. */
+  private async backfillAttachmentLinks(vault: Vault): Promise<void> {
+    const paths = (this.db.prepare("SELECT path FROM notes").all() as { path: string }[]).map((r) => r.path);
+    const rows: { path: string; refs: ReturnType<typeof extractAttachmentLinks> }[] = [];
+    for (const rel of paths) {
+      try {
+        const text = (await vault.read(rel)).text;
+        if (mightHaveAttachmentLinks(text)) rows.push({ path: rel, refs: extractAttachmentLinks(text, rel) });
+      } catch { /* nota desaparecida: se omite */ }
+    }
+    const existing = this.db.prepare("SELECT DISTINCT src FROM note_attachments").all() as { src: string }[];
+    const del = this.db.prepare("DELETE FROM note_attachments WHERE src=?");
+    const ins = this.db.prepare("INSERT OR IGNORE INTO note_attachments(src,raw,wiki) VALUES(?,?,?)");
+    const upsert = this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('attachment_links_v','1')");
+    this.db.exec("BEGIN");
+    try {
+      for (const e of existing) del.run(e.src);
+      for (const row of rows) for (const ref of row.refs) ins.run(row.path, ref.type === "path" ? ref.raw : ref.target, ref.type === "wiki" ? 1 : 0);
+      upsert.run();
+      this.db.exec("COMMIT");
+    } catch (e) { this.db.exec("ROLLBACK"); throw e; }
+    this.attachmentSources = new Set(rows.filter((r) => r.refs.length).map((r) => r.path));
+    this.attachmentLinksReady = true;
+  }
+
+  private markAttachmentLinksReady(): void {
+    this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('attachment_links_v','1')").run();
+    this.attachmentLinksReady = true;
   }
 
   /** De la versión 2 a la 3: añade el título normalizado y el índice de bloques sin reconstruir la base. */
@@ -284,13 +361,15 @@ export class Index {
 
   /** Borra todo el contenido derivado. */
   reset(): void {
-    for (const t of ["notes_fts", "notes", "links", "names", "tags", "tasks", "blocks", "events", "meta"]) {
+    for (const t of ["notes_fts", "notes", "links", "names", "tags", "tasks", "blocks", "events", "meta", "note_attachments", "attachments", "attachment_texts", "attachment_fts"]) {
       this.db.exec(`DROP TABLE IF EXISTS ${t}`);
     }
     this.db.exec(DDL);
     this.dirtyKeys.clear();
     this.dirtySrc.clear();
     this.rev++;
+    this.attachmentSources.clear();
+    this.attachmentLinksReady = false;
   }
 
   tx<T>(fn: () => T): T {
@@ -341,6 +420,15 @@ export class Index {
     }
 
     this.db.prepare("DELETE FROM notes_fts WHERE rowid=?").run(row.rid);
+
+    const refs = mightHaveAttachmentLinks(text) ? extractAttachmentLinks(text, rel) : [];
+    if (refs.length || this.attachmentSources.has(rel)) {
+      this.db.prepare("DELETE FROM note_attachments WHERE src=?").run(rel);
+      const insAttachment = this.db.prepare("INSERT OR IGNORE INTO note_attachments(src,raw,wiki) VALUES(?,?,?)");
+      for (const r of refs) insAttachment.run(rel, r.type === "path" ? r.raw : r.target, r.type === "wiki" ? 1 : 0);
+      if (refs.length) this.attachmentSources.add(rel);
+      else this.attachmentSources.delete(rel);
+    }
     this.db
       .prepare("INSERT INTO notes_fts(rowid,title,body,tags) VALUES(?,?,?,?)")
       .run(row.rid, parsed.title, parsed.body, parsed.tags.join(" "));
@@ -402,7 +490,105 @@ export class Index {
     if (r) this.db.prepare("DELETE FROM notes_fts WHERE rowid=?").run(r.rid);
     for (const t of ["notes", "tasks", "tags", "names", "blocks"]) this.db.prepare(`DELETE FROM ${t} WHERE path=?`).run(rel);
     this.db.prepare("DELETE FROM links WHERE src=?").run(rel);
+    if (this.attachmentSources.delete(rel)) this.db.prepare("DELETE FROM note_attachments WHERE src=?").run(rel);
     this.db.prepare("UPDATE links SET dst_path=NULL WHERE dst_path=?").run(rel);
+  }
+
+  /* ---------- adjuntos de notas (JARV-49) ---------- */
+
+  /** Resuelve las referencias guardadas de una nota o de un conjunto a archivos reales existentes. */
+  private resolveStoredAttachmentRefs(notes?: readonly string[]): { src: string; raw: string; wiki: number }[] {
+    try {
+      if (notes) return this.db.prepare("SELECT src,raw,wiki FROM note_attachments WHERE src IN (SELECT value FROM json_each(?))").all(JSON.stringify([...notes])) as { src: string; raw: string; wiki: number }[];
+      return this.db.prepare("SELECT DISTINCT src,raw,wiki FROM note_attachments").all() as { src: string; raw: string; wiki: number }[];
+    } catch { return []; }
+  }
+
+  /** Rutas de adjuntos enlazados (de unas notas o de todas), resueltas en el momento de comprobar. */
+  attachmentPathsForNotes(notes?: readonly string[]): string[] {
+    const root = this.vaultRoot;
+    if (!root) return [];
+    const refs = this.resolveStoredAttachmentRefs(notes);
+    const out = new Set<string>();
+    let files: string[] | null = null;
+    for (const r of refs) {
+      if (r.wiki) {
+        files ??= listAttachmentFilesSync(root);
+        for (const p of resolveWikiAttachment(r.raw, r.src, files)) if (safeRegularFileSync(root, p)) out.add(p);
+      } else {
+        const found = resolveExistingNoteAttachment(root, r.src, r.raw);
+        if (found) out.add(found.path);
+      }
+    }
+    return [...out].sort();
+  }
+
+  /** Notas (rutas) que enlazan actualmente a un adjunto concreto, resolviendo las referencias ahora. */
+  notesLinkingAttachment(dst: string): string[] {
+    const root = this.vaultRoot;
+    try {
+      const refs = this.db.prepare("SELECT DISTINCT src,raw,wiki FROM note_attachments").all() as { src: string; raw: string; wiki: number }[];
+      const out = new Set<string>();
+      for (const r of refs) {
+        if (r.wiki) {
+          if (wikiTargetMatches(r.raw, dst)) out.add(r.src);
+        } else if (root) {
+          const found = resolveExistingNoteAttachment(root, r.src, r.raw);
+          if (found?.path === dst) out.add(r.src);
+        } else {
+          const relative = resolveRelativeNotePath(r.src, r.raw);
+          const rootRel = resolveRootNotePath(r.raw);
+          if (relative === dst || rootRel === dst) out.add(r.src);
+        }
+      }
+      return [...out].sort();
+    } catch { return []; }
+  }
+
+  attachmentMeta(path: string): { hash: string; kind: string; mtime: number; size: number } | null {
+    try {
+      const r = this.db.prepare("SELECT hash,kind,mtime,size FROM attachments WHERE path=?").get(path) as { hash: string; kind: string; mtime: number; size: number } | undefined;
+      return r ?? null;
+    } catch { return null; }
+  }
+
+  attachmentText(hash: string): string | null {
+    try {
+      const r = this.db.prepare("SELECT text FROM attachment_texts WHERE hash=?").get(hash) as { text: string } | undefined;
+      return r?.text ?? null;
+    } catch { return null; }
+  }
+
+  /** Guarda la huella de contenido de un adjunto; si cambia, su texto en `attachment_fts` se recalcula. */
+  setAttachmentMeta(path: string, hash: string, kind: string, mtime: number, size: number): void {
+    const cur = this.attachmentMeta(path);
+    if (cur && cur.hash === hash && cur.kind === kind && cur.mtime === mtime && cur.size === size) return;
+    this.db
+      .prepare(`INSERT INTO attachments(path,hash,kind,mtime,size) VALUES(?,?,?,?,?)
+        ON CONFLICT(path) DO UPDATE SET hash=excluded.hash,kind=excluded.kind,mtime=excluded.mtime,size=excluded.size`)
+      .run(path, hash, kind, mtime, size);
+    this.syncAttachmentFts(path);
+  }
+
+  /** Guarda el texto extraído de un contenido (hash) y actualiza el FTS de sus adjuntos (no el cuerpo de las notas). */
+  setAttachmentText(hash: string, text: string): void {
+    if (this.attachmentText(hash) === text) return;
+    this.db.prepare("INSERT INTO attachment_texts(hash,text) VALUES(?,?) ON CONFLICT(hash) DO UPDATE SET text=excluded.text").run(hash, text);
+    try {
+      const paths = (this.db.prepare("SELECT path FROM attachments WHERE hash=?").all(hash) as { path: string }[]).map((r) => r.path);
+      for (const p of paths) this.syncAttachmentFts(p);
+    } catch { /* índice antiguo sin estas tablas */ }
+  }
+
+  /** Mantiene `attachment_fts` con una fila por adjunto cuyo contenido tiene texto extraído. */
+  private syncAttachmentFts(path: string): void {
+    try {
+      this.db.prepare("DELETE FROM attachment_fts WHERE path=?").run(path);
+      const meta = this.attachmentMeta(path);
+      if (!meta) return;
+      const text = this.attachmentText(meta.hash);
+      if (text) this.db.prepare("INSERT INTO attachment_fts(path,text) VALUES(?,?)").run(path, text);
+    } catch { /* índice antiguo sin estas tablas */ }
   }
 
   /** Resuelve todos los enlaces y relaciones contra la tabla de nombres. Idempotente. */
@@ -436,6 +622,8 @@ export class Index {
    * `periodic` (los repasos del vigilante): si nada cambió, no toca la base — resolver todo bloquea y reescribe cada enlace.
    */
   async sync(vault: Vault, opts: { periodic?: boolean } = {}): Promise<SyncResult> {
+    this.vaultRoot = vault.root;
+    const hadNotes = this.count() > 0;
     const files = await vault.listMarkdown();
     const rows = this.db.prepare("SELECT path,mtime,size FROM notes").all() as { path: string; mtime: number; size: number }[];
     const known = new Map(rows.map((r) => [r.path, r]));
@@ -447,8 +635,17 @@ export class Index {
     }
     // Lo que no salió en la lista se comprueba otra vez: pudo escribirse mientras se listaba.
     for (const gone of known.keys()) candidates.set(gone, true);
-    if (opts.periodic && !candidates.size) return { added: 0, updated: 0, removed: 0 };
-    return this.apply(vault, candidates, true);
+    if (opts.periodic && !candidates.size && this.attachmentLinksReady) return { added: 0, updated: 0, removed: 0 };
+    const result = await this.apply(vault, candidates, true);
+    await this.ensureAttachmentLinks(vault, hadNotes);
+    return result;
+  }
+
+  /** En bases ya existentes (main) rellena referencias de adjuntos una vez sin reconstruir el índice. */
+  private async ensureAttachmentLinks(vault: Vault, hadNotes: boolean): Promise<void> {
+    if (this.attachmentLinksReady) return;
+    if (hadNotes) await this.backfillAttachmentLinks(vault);
+    else this.markAttachmentLinksReady();
   }
 
   /**
@@ -456,6 +653,7 @@ export class Index {
    * Una nota nombrada se relee siempre y solo se analiza si cambió su contenido; una carpeta, solo lo que cambió dentro.
    */
   async syncPaths(vault: Vault, rels: readonly string[]): Promise<SyncResult> {
+    this.vaultRoot = vault.root;
     const candidates = new Map<string, boolean>();
     const under = this.db.prepare("SELECT path,mtime,size FROM notes WHERE path = ? OR (path >= ? AND path < ?)");
     const queue = [...new Set(rels)];
@@ -484,8 +682,11 @@ export class Index {
         this.onError(rel, e);
       }
     }
-    if (!candidates.size) return { added: 0, updated: 0, removed: 0 };
-    return this.apply(vault, candidates, false);
+    if (!candidates.size && this.attachmentLinksReady) return { added: 0, updated: 0, removed: 0 };
+    const hadNotes = this.count() > 0;
+    const result = candidates.size ? await this.apply(vault, candidates, false) : { added: 0, updated: 0, removed: 0 };
+    await this.ensureAttachmentLinks(vault, hadNotes);
+    return result;
   }
 
   /**
@@ -807,6 +1008,43 @@ export class Index {
     }
   }
 
+  /**
+   * Busca texto extraído de adjuntos en su propio FTS (fuera del cuerpo de las notas) y devuelve las
+   * notas que enlazan a esos adjuntos, resolviendo los enlaces ahora y respetando `allowed`/`paths`.
+   */
+  private attachmentQuery(
+    match: string,
+    limit: number,
+    opts: { paths?: ReadonlySet<string>; pathsJson?: string; filter?: { sql: string; args: (string | number)[] }; allowed?: (path: string) => boolean } = {},
+  ): SearchHit[] {
+    const out: SearchHit[] = [];
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT path AS attachment, snippet(attachment_fts, 1, '«', '»', '…', 14) AS snip, bm25(attachment_fts) AS rank
+           FROM attachment_fts WHERE attachment_fts MATCH ? ORDER BY rank LIMIT ?`,
+        )
+        .all(`text : ${match}`, Math.max(limit * 25, 200)) as { attachment: string; snip: string; rank: number }[];
+      const noteStmt = this.db.prepare("SELECT path,title,type FROM notes WHERE path=?");
+      const filterStmt = opts.filter?.sql ? this.db.prepare(`SELECT 1 AS x FROM notes n WHERE n.path=? AND (${opts.filter.sql})`) : null;
+      for (const r of rows) {
+        if (opts.allowed && !opts.allowed(r.attachment)) continue;
+        for (const notePath of this.notesLinkingAttachment(r.attachment)) {
+          if (opts.paths && !opts.paths.has(notePath)) continue;
+          const note = noteStmt.get(notePath) as { path: string; title: string; type: NoteType } | undefined;
+          if (!note) continue;
+          if (filterStmt && !filterStmt.get(notePath, ...opts.filter!.args)) continue;
+          out.push({
+            path: note.path, title: note.title, type: note.type,
+            snippet: `Adjunto: ${plainMarkdown(r.snip)}`, kind: "content", score: -r.rank,
+          });
+          if (out.length >= limit) return out;
+        }
+      }
+    } catch { /* sin índice de adjuntos o consulta FTS inválida */ }
+    return out;
+  }
+
   /* ---------- operadores (JARV-52): filtros en SQL con parámetros ---------- */
 
   /** Condiciones SQL sobre `notes n` para los filtros ya analizados; todo valor de la persona va como parámetro. */
@@ -870,7 +1108,7 @@ export class Index {
   }
 
   /** Operadores y/o frases combinados con el mismo ranking de siempre (título difuso, luego FTS5/bm25). */
-  private searchStructured(parsed: ParsedSearchQuery, limit: number, paths?: ReadonlySet<string>): SearchHit[] {
+  private searchStructured(parsed: ParsedSearchQuery, limit: number, paths?: ReadonlySet<string>, attachmentAllowed?: (path: string) => boolean): SearchHit[] {
     if (limit <= 0) return [];
     const hasText = parsed.text.trim().length > 0;
     const hasPhrases = parsed.phrases.length > 0;
@@ -906,6 +1144,11 @@ export class Index {
       for (const h of this.ftsQuery(match, limit, undefined, undefined, base)) {
         if (!out.has(h.path)) out.set(h.path, discount ? { ...h, score: h.score - discount } : h);
       }
+      if (out.size < limit) {
+        for (const h of this.attachmentQuery(match, limit, { paths, filter: base, allowed: attachmentAllowed })) {
+          if (!out.has(h.path)) out.set(h.path, discount ? { ...h, score: h.score - discount } : h);
+        }
+      }
     };
     if (phraseExprs.length) {
       if (termExprs.length) {
@@ -924,14 +1167,14 @@ export class Index {
   }
 
   /** Búsqueda combinada: coincidencia difusa de título primero, luego texto completo (FTS5/bm25). */
-  search(query: string, limit = 20, paths?: ReadonlySet<string>): SearchHit[] {
+  search(query: string, limit = 20, paths?: ReadonlySet<string>, opts?: { attachmentAllowed?: (path: string) => boolean }): SearchHit[] {
     const parsed = parseSearchQuery(query);
-    if (parsed.filters.length || parsed.phrases.length) return this.searchStructured(parsed, limit, paths);
-    return this.searchPlain(parsed.text, limit, paths);
+    if (parsed.filters.length || parsed.phrases.length) return this.searchStructured(parsed, limit, paths, opts?.attachmentAllowed);
+    return this.searchPlain(parsed.text, limit, paths, opts?.attachmentAllowed);
   }
 
   /** La búsqueda anterior a JARV-52, intacta: una consulta sin operadores da exactamente el mismo resultado y orden. */
-  private searchPlain(query: string, limit = 20, paths?: ReadonlySet<string>): SearchHit[] {
+  private searchPlain(query: string, limit = 20, paths?: ReadonlySet<string>, attachmentAllowed?: (path: string) => boolean): SearchHit[] {
     const q = query.trim();
     if (!q) return [];
     const qk = normKey(q);
@@ -955,10 +1198,17 @@ export class Index {
     if (!meaningful.length) return [...out.values()].sort((a, b) => b.score - a.score).slice(0, limit);
     const match = meaningful.map((t) => `"${t}"*`).join(" ");
     for (const h of this.ftsQuery(match, limit, undefined, pathFilter)) if (!out.has(h.path)) out.set(h.path, h);
+    for (const h of this.attachmentQuery(match, limit, { paths, pathsJson: pathFilter, allowed: attachmentAllowed })) {
+      if (!out.has(h.path)) out.set(h.path, h);
+    }
     // Si no todas las palabras aparecen («fontanero cocina precio»), se completa con las notas que tienen alguna,
     // por relevancia (bm25 premia las que tienen más), siempre por debajo de las que las tienen todas.
     if (meaningful.length > 1 && out.size < limit) {
-      for (const h of this.ftsQuery(meaningful.map((t) => `"${t}"*`).join(" OR "), limit, undefined, pathFilter)) {
+      const orMatch = meaningful.map((t) => `"${t}"*`).join(" OR ");
+      for (const h of this.ftsQuery(orMatch, limit, undefined, pathFilter)) {
+        if (!out.has(h.path)) out.set(h.path, { ...h, score: h.score - 1000 });
+      }
+      for (const h of this.attachmentQuery(orMatch, limit, { paths, pathsJson: pathFilter, allowed: attachmentAllowed })) {
         if (!out.has(h.path)) out.set(h.path, { ...h, score: h.score - 1000 });
       }
     }

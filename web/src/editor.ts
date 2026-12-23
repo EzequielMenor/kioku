@@ -8,7 +8,11 @@ import { Annotation, EditorState, Prec, RangeSetBuilder } from "@codemirror/stat
 import { Decoration, type DecorationSet, drawSelection, EditorView, keymap, placeholder, ViewPlugin, WidgetType, type ViewUpdate } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import type { SyntaxNode } from "@lezer/common";
-import { api } from "./api.ts";
+import { api, uploadNoteAttachment } from "./api.ts";
+import { attachmentNameUrl, noteAttachmentUrl } from "./attachment-ui.ts";
+import {
+  attachmentAltFromName, attachmentKindFromName, markdownAttachmentLink, resolveRelativeNotePath, type AttachmentKind,
+} from "../../src/core/attachment-links.ts";
 import { clampCursor, type Cursor } from "./note-session.ts";
 
 export { splitNote } from "./note-text.ts";
@@ -116,11 +120,58 @@ class BulletWidget extends WidgetType {
   }
 }
 
+/** Vista previa de una imagen o PDF enlazado dentro del editor (con texto alternativo). */
+class AttachmentWidget extends WidgetType {
+  readonly url: string;
+  readonly alt: string;
+  readonly kind: AttachmentKind;
+  constructor(url: string, alt: string, kind: AttachmentKind) {
+    super();
+    this.url = url;
+    this.alt = alt;
+    this.kind = kind;
+  }
+  eq(other: WidgetType): boolean {
+    return other instanceof AttachmentWidget && other.url === this.url && other.alt === this.alt && other.kind === this.kind;
+  }
+  toDOM(): HTMLElement {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-attachment-widget";
+    wrap.setAttribute("data-kind", this.kind);
+    if (this.kind === "pdf") {
+      wrap.classList.add("cm-attachment-pdf");
+      const link = document.createElement("a");
+      link.href = this.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.title = this.alt;
+      const badge = document.createElement("span");
+      badge.className = "pdf-badge";
+      badge.textContent = "PDF";
+      badge.setAttribute("aria-hidden", "true");
+      const label = document.createElement("span");
+      label.textContent = this.alt;
+      link.append(badge, label);
+      link.setAttribute("aria-label", `Abrir PDF: ${this.alt}`);
+      wrap.append(link);
+    } else {
+      const img = document.createElement("img");
+      img.src = this.url;
+      img.alt = this.alt;
+      img.title = this.alt;
+      img.loading = "lazy";
+      img.className = "cm-attachment-image";
+      wrap.appendChild(img);
+    }
+    return wrap;
+  }
+}
+
 /**
  * Opción «Sin símbolos»: las marcas se esconden con decoraciones de reemplazo y se ve la nota formateada;
  * en la línea del cursor se muestran en gris claro para poder editarlas.
  */
-function buildPreview(view: EditorView): DecorationSet {
+function buildPreview(view: EditorView, notePath = ""): DecorationSet {
   const state = view.state;
   const activeLines = new Set<number>();
   for (const r of state.selection.ranges) {
@@ -165,6 +216,19 @@ function buildPreview(view: EditorView): DecorationSet {
     while (pos <= to) {
       const line = state.doc.lineAt(pos);
       if (line.from > to) break;
+      const inlineImages: { from: number; to: number; value: Decoration }[] = [];
+      if (!codeLines.has(line.number) && !activeLines.has(line.number)) {
+        for (const m of line.text.matchAll(/!\[([^\]\n]*)\]\(([^)\n]+)\)/g)) {
+          const address = m[2]!.trim();
+          const path = resolveRelativeNotePath(notePath, address);
+          const kind = path ? attachmentKindFromName(path) : null;
+          if (!path || !kind) continue;
+          const start = line.from + m.index!;
+          const end = start + m[0].length;
+          const alt = m[1]!.trim() || attachmentAltFromName(path);
+          inlineImages.push({ from: start, to: end, value: Decoration.replace({ widget: new AttachmentWidget(noteAttachmentUrl(notePath, address), alt, kind) }) });
+        }
+      }
       if (!codeLines.has(line.number)) {
         const quote = /^([ \t]*)>[ \t]?/.exec(line.text);
         if (quote) {
@@ -190,20 +254,34 @@ function buildPreview(view: EditorView): DecorationSet {
               });
             }
           }
-          for (const m of line.text.matchAll(WIKI)) {
-            const start = line.from + m.index!;
-            const openLen = m[0].startsWith("!") ? 3 : 2;
-            const end = start + m[0].length;
-            items.push({ from: start, to: start + openLen, value: Decoration.replace({}) });
-            items.push({ from: end - 2, to: end, value: Decoration.replace({}) });
+        }
+        for (const m of line.text.matchAll(WIKI)) {
+          const start = line.from + m.index!;
+          const end = start + m[0].length;
+          const raw = m[0];
+          const embed = raw.startsWith("!");
+          const inner = raw.slice(embed ? 3 : 2, -2);
+          const dest = inner.split("|")[0]!.trim();
+          const kind = embed ? attachmentKindFromName(dest) : null;
+          if (kind) {
+            if (!activeLines.has(line.number)) {
+              const alias = inner.split("|").slice(1).join("|").trim();
+              const alt = alias && !/^\d+(?:x\d+)?$/.test(alias) ? alias : attachmentAltFromName(dest);
+              inlineImages.push({ from: start, to: end, value: Decoration.replace({ widget: new AttachmentWidget(attachmentNameUrl(dest.replace(/^\/+/, "")), alt, kind) }) });
+            }
+            continue;
           }
+          const openLen = embed ? 3 : 2;
+          items.push({ from: start, to: start + openLen, value: Decoration.replace({}) });
+          items.push({ from: end - 2, to: end, value: Decoration.replace({}) });
         }
       }
+      items.push(...inlineImages);
       if (line.to >= state.doc.length) break;
       pos = line.to + 1;
     }
   }
-  items.sort((a, b) => a.from - b.from || a.to - b.to);
+  items.sort((a, b) => a.from - b.from || b.to - a.to);
   const kept: typeof items = [];
   let lastEnd = -1;
   for (const it of items) {
@@ -216,12 +294,12 @@ function buildPreview(view: EditorView): DecorationSet {
   return Decoration.set(kept, true);
 }
 
-const livePreview = ViewPlugin.fromClass(
+const livePreview = (notePath: string) => ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
-    constructor(view: EditorView) { this.decorations = buildPreview(view); }
+    constructor(view: EditorView) { this.decorations = buildPreview(view, notePath); }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.viewportChanged || u.selectionSet) this.decorations = buildPreview(u.view);
+      if (u.docChanged || u.viewportChanged || u.selectionSet) this.decorations = buildPreview(u.view, notePath);
     }
   },
   { decorations: (v) => v.decorations },
@@ -332,11 +410,43 @@ export interface EditorHandle {
 
 const diskUpdate = Annotation.define<boolean>();
 
+function filesFrom(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const direct = [...(data.files ?? [])];
+  if (direct.length) return direct;
+  const out: File[] = [];
+  for (const item of [...(data.items ?? [])]) {
+    if (item.kind !== "file") continue;
+    const f = item.getAsFile();
+    if (f) out.push(f);
+  }
+  return out;
+}
+
+const uploadErrorMessage = (e: unknown, name: string, offline: boolean): string => {
+  if (offline) return `Sin conexión: no se pudo añadir «${name}». Se necesita conexión con el equipo donde está la bóveda.`;
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/Failed to fetch|NetworkError|Load failed|fetch/i.test(msg)) return `Sin conexión: no se pudo añadir «${name}».`;
+  return `No se pudo añadir «${name}»: ${msg || "error desconocido"}`;
+};
+
+export interface EditorHooks {
+  onChange(): void;
+  onFollow(target: string): void;
+  onSave(): void;
+  placeholder?: string;
+  notePath?: string;
+  onUploadStatus?(text: string | null, error?: boolean): void;
+  /** La subida terminó bien pero la nota ya se cerró: avisa dónde quedó el archivo. */
+  onUploadDetached?(saved: { path: string; name: string; kind: "image" | "pdf" }): void;
+}
+
 export function createEditor(
   parent: HTMLElement,
   initial: string,
-  hooks: { onChange(): void; onFollow(target: string): void; onSave(): void; placeholder?: string },
+  hooks: EditorHooks,
 ): EditorHandle {
+  let destroyed = false;
   /** Enlace o casilla bajo el cursor: seguir enlace / alternar casilla. */
   const activate = (view: EditorView): boolean => {
     const { head } = view.state.selection.main;
@@ -357,13 +467,59 @@ export function createEditor(
     return false;
   };
 
+  const notePath = hooks.notePath ?? "";
+  const pendingAnchors = new Set<{ pos: number }>();
+  const handleFiles = async (files: File[], position: number): Promise<void> => {
+    if (!files.length || destroyed) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      hooks.onUploadStatus?.(uploadErrorMessage(new Error("offline"), files.map((f) => f.name || "adjunto").join(", "), true), true);
+      return;
+    }
+    const anchor = { pos: Math.max(0, Math.min(position, view.state.doc.length)) };
+    pendingAnchors.add(anchor);
+    let errors = 0;
+    let lastError = "";
+    try {
+      for (const [index, file] of files.entries()) {
+        if (destroyed) return;
+        const name = file.name || "Imagen pegada";
+        hooks.onUploadStatus?.(files.length > 1 ? `Subiendo «${name}» (${index + 1} de ${files.length})…` : `Subiendo «${name}»…`);
+        try {
+          const saved = await uploadNoteAttachment(file, name);
+          if (destroyed) {
+            hooks.onUploadDetached?.(saved);
+            return;
+          }
+          const alt = attachmentAltFromName(saved.name);
+          const md = markdownAttachmentLink(notePath, saved.path, alt);
+          const insertAt = Math.max(0, Math.min(anchor.pos, view.state.doc.length));
+          const sel = view.state.selection.main;
+          const keepCursor = sel.empty && sel.head === insertAt;
+          view.dispatch({
+            changes: { from: insertAt, insert: md },
+            ...(keepCursor ? { selection: { anchor: insertAt + md.length }, scrollIntoView: true } : {}),
+            userEvent: "input",
+          });
+        } catch (e) {
+          errors++;
+          const offline = (typeof navigator !== "undefined" && navigator.onLine === false) || /Failed to fetch|NetworkError|Load failed/i.test(e instanceof Error ? e.message : String(e));
+          lastError = uploadErrorMessage(e, name, offline);
+          hooks.onUploadStatus?.(lastError, true);
+        }
+      }
+    } finally {
+      pendingAnchors.delete(anchor);
+    }
+    if (!destroyed && !errors) hooks.onUploadStatus?.(null);
+    else if (!destroyed && errors) hooks.onUploadStatus?.(lastError, true);
+  };
   const view = new EditorView({
     parent,
     state: EditorState.create({
       doc: initial,
       extensions: [
         placeholder(hooks.placeholder ?? "Escribe aquí…"), history(), drawSelection(), closeBrackets(), EditorView.lineWrapping,
-        markdown(), syntaxHighlighting(highlight), decorate, doneLines, livePreview,
+        markdown(), syntaxHighlighting(highlight), decorate, doneLines, livePreview(notePath),
         autocompletion({ override: [linkCompletions, slashCompletions], icons: false, interactionDelay: 0 }),
         Prec.highest(keymap.of([
           { key: "Enter", run: enterCommand },
@@ -377,6 +533,10 @@ export function createEditor(
           indentWithTab, ...defaultKeymap, ...historyKeymap,
         ]),
         EditorView.updateListener.of((u) => {
+          for (const tr of u.transactions) {
+            if (!tr.docChanged) continue;
+            for (const anchor of pendingAnchors) anchor.pos = tr.changes.mapPos(anchor.pos, 1);
+          }
           if (u.transactions.some((tr) => tr.docChanged && !tr.annotation(diskUpdate))) hooks.onChange();
         }),
         EditorView.domEventHandlers({
@@ -386,6 +546,39 @@ export function createEditor(
             if (pos === null) return false;
             v.dispatch({ selection: { anchor: pos } });
             return activate(v);
+          },
+          paste(e, v) {
+            // Si el portapapeles trae texto (Excel, Word, web), se pega el texto como siempre; no se pierde por una imagen.
+            const plain = (() => { try { return e.clipboardData?.getData("text/plain") ?? ""; } catch { return ""; } })();
+            if (plain !== "") return false;
+            const files = filesFrom(e.clipboardData);
+            if (!files.length) return false;
+            e.preventDefault();
+            e.stopPropagation();
+            void handleFiles(files, v.state.selection.main.head);
+            return true;
+          },
+          drop(e, v) {
+            const files = filesFrom(e.dataTransfer);
+            v.dom.classList.remove("cm-dropping");
+            if (!files.length) return false;
+            e.preventDefault();
+            e.stopPropagation();
+            const pos = v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? v.state.selection.main.head;
+            v.dispatch({ selection: { anchor: pos } });
+            void handleFiles(files, pos);
+            return true;
+          },
+          dragover(e, v) {
+            if (!e.dataTransfer?.types.includes("Files")) return false;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+            v.dom.classList.add("cm-dropping");
+            return true;
+          },
+          dragleave(e, v) {
+            v.dom.classList.remove("cm-dropping");
+            return false;
           },
         }),
         EditorView.contentAttributes.of({ "aria-label": "Editor de nota", spellcheck: "true", lang: "es" }),
@@ -405,7 +598,7 @@ export function createEditor(
       view.dispatch({ selection: { anchor, head }, scrollIntoView: true });
       view.focus();
     },
-    destroy: () => view.destroy(),
+    destroy: () => { destroyed = true; view.destroy(); },
     format: (kind) => {
       formatCommand(kind)(view);
       view.focus();

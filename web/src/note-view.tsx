@@ -349,6 +349,7 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const [ownChanges, setOwnChanges] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<{ text: string; error: boolean } | null>(null);
   const deletingRef = useRef(false);
   const renamedRef = useRef(false);
   const setMissingState = (v: boolean) => { missingRef.current = v; setMissing(v); };
@@ -437,7 +438,9 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
       const operations = await loadMutations();
       if (dead || !host.current) return;
       setLabel(operations.some(o => o.body.path === path && o.state === "conflict") ? "Conflicto" : draft ? "Pendiente de sincronizar" : "Guardado");
-      editor = createEditor(host.current, draftParts.body, { onChange: change, onSave: enqueue, onFollow: target => void followNoteTarget(target, go),
+      editor = createEditor(host.current, draftParts.body, { onChange: change, onSave: enqueue, onFollow: target => void followNoteTarget(target, go), notePath: path,
+        onUploadStatus: (text, error = false) => { if (!dead) setUploadStatus(text ? { text, error } : null); },
+        onUploadDetached: (saved) => say(`«${saved.name}» se guardó en ${saved.path}, pero cambiaste de nota antes de enlazarlo.`, true),
         ...(isUntitledPath(path) ? { placeholder: "Empieza a escribir: la primera línea será el título de la nota" } : {}) });
       editorRef.current = editor;
       if (editingRef.current) {
@@ -643,6 +646,7 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     </aside>
     {renaming && n && writable && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleMobileRename} />}
     {message && <div class="banner warn" role="alert">{message}</div>}
+    {uploadStatus && <div class={`banner upload-status ${uploadStatus.error ? "warn" : ""}`} role={uploadStatus.error ? "alert" : "status"}>{uploadStatus.text}</div>}
     {missing && ownChanges && <div class="banner warn" role="alert">
       <span><b>Esta nota ya no existe en el disco.</b> Puede que la hayas borrado o movido fuera de Kioku.{writable ? " Tu texto no se ha perdido." : ""}</span>
       {writable && <button type="button" class="primary" onClick={() => void recreateNote()}>Volver a crear la nota con este texto</button>}
@@ -655,7 +659,7 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
       <p class="muted small task-remind">{fm.due ? `Vence ${String(fm.due)}` : "Sin fecha"}{reminder !== null && ` · ${reminder === "Aviso no válido" ? reminder : `Aviso ${reminder}`}`}</p>
     )}
     {n?.type === "task" && !n.fmError && info && <div class="note-postpone"><PostponeActions path={path} hash={info.hash} text={info.text} due={fm.due} remind={fm.remind} status={String(fm.status ?? "todo")} say={say} onChanged={() => void refreshAfterPostpone()} /></div>}
-    {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} onToggleTask={writable ? (line, checked) => toggleReadingRef.current?.(line, checked) : undefined} />}
+    {!(editing && writable) && info && <NoteMarkdown body={reading} notePath={path} go={go} onToggleTask={writable ? (line, checked) => toggleReadingRef.current?.(line, checked) : undefined} />}
     {editing && writable && <FormatBar
       onFormat={(kind) => editorRef.current?.format(kind)}
       onUndo={() => editorRef.current?.undo()}
@@ -753,6 +757,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const [showDraft, setShowDraft] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const handledRef = useRef(false);
+  const [uploadStatus, setUploadStatus] = useState<{ text: string; error: boolean } | null>(null);
 
   const mark = (st: SaveState, m = "") => { setState(st); setMsg(m); };
   const setMissingState = (v: boolean) => { missingRef.current = v; setMissing(v); };
@@ -883,6 +888,9 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
         }
         c.fm = fm; c.hash = d.hash;
         c.editor = createEditor(host.current, body, {
+          notePath: path,
+          onUploadStatus: (text, error = false) => { if (!dead) setUploadStatus(text ? { text, error } : null); },
+          onUploadDetached: (saved) => say(`«${saved.name}» se guardó en ${saved.path}, pero cambiaste de nota antes de enlazarlo.`, true),
           onChange: () => {
             c.dirty = true;
             if (missingRef.current) {
@@ -1187,10 +1195,11 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
             <button onClick={() => void save(true)}>Conservar la mía (sobrescribe)</button>
           </div>
         )}
+        {uploadStatus && <div class={`banner upload-status ${uploadStatus.error ? "warn" : ""}`} role={uploadStatus.error ? "alert" : "status"}>{uploadStatus.text}</div>}
         {n?.fmError && <div class="banner warn">El frontmatter YAML de esta nota es inválido; Kioku no lo modificará.</div>}
         {isKioJournal(path) && <KioJournalBanner />}
         {n && !isUntitledPath(path) && (n.type === "capture" || n.type === "task" || needsTitleHeading(editing ? info?.text ?? "" : reading, n.title)) && <h1 class="note-title">{n.title}</h1>}
-        {!(editing && writable) && info && <NoteMarkdown body={reading} go={go} onToggleTask={writable ? toggleReadingTask : undefined} />}
+        {!(editing && writable) && info && <NoteMarkdown body={reading} notePath={path} go={go} onToggleTask={writable ? toggleReadingTask : undefined} />}
         {editing && writable && <FormatBar
           onFormat={(kind) => s.current.editor?.format(kind)}
           onUndo={() => s.current.editor?.undo()}

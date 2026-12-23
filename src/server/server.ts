@@ -26,6 +26,8 @@ import { AssistantTools, MEMORY_TOOLS, WEB_TOOLS } from "../assistant/tools.ts";
 import { MAX_ESSENTIALS, MAX_ESSENTIAL_TOKENS, MemoryError, matchMemoryScope } from "../assistant/memory.ts";
 import { filterCitationsInAnswer, matchingSourceRules, parseSourceRules } from "../assistant/source-policy.ts";
 import { AttachmentStore, MAX_ATTACHMENT_BYTES } from "../assistant/attachments.ts";
+import { ATTACHMENTS_FOLDER, detectAttachmentType, MAX_NOTE_ATTACHMENT_BYTES } from "../core/attachment-links.ts";
+import { listAttachmentFiles, resolveExistingNoteAttachment, resolveNamedAttachment, safeAttachmentPath } from "../core/attachments.ts";
 import { WebAccess, urlsIn } from "../assistant/web.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
 import { RoutineRunner, RoutineStore, ROUTINE_PRESETS, describeSchedule, routinePrompt, routineLinks, type Routine } from "../assistant/routines.ts";
@@ -596,6 +598,23 @@ export async function startServer(
   const unsubUpdates = updates.subscribe((status) => { j.bus.emit("change", { kind: "update", status }); });
   let mobileConfig: string[] = []; // carpetas privadas del móvil (`mobile.json`); se refresca en cada petición del rol `mobile`
   let mobileExclude: string[] = []; // lo anterior + actividades de calendario que apuntan a algo privado o sin resolver
+  /** Adjuntos recién subidos por cada móvil: se pueden previsualizar antes de que la nota que los enlaza se guarde. */
+  const mobileUploads = new Map<string, Map<string, number>>();
+  const MOBILE_UPLOAD_MS = 10 * 60_000;
+  const rememberMobileUpload = (owner: string, rel: string): void => {
+    const m = mobileUploads.get(owner) ?? new Map<string, number>();
+    const now = Date.now();
+    for (const [p, until] of m) if (until <= now) m.delete(p);
+    m.set(rel, now + MOBILE_UPLOAD_MS);
+    mobileUploads.set(owner, m);
+  };
+  const wasMobileUpload = (owner: string, rel: string): boolean => {
+    const m = mobileUploads.get(owner);
+    const until = m?.get(rel);
+    if (until === undefined) return false;
+    if (until <= Date.now()) { m!.delete(rel); return false; }
+    return true;
+  };
   /** Carpetas privadas más las actividades ocultas según el estado actual del índice (no el de la última petición). */
   const currentExclude = () => [...mobileConfig, ...hiddenCalendarPaths(j, mobileConfig)];
   // Cada cliente SSE lleva su rol: el móvil solo recibe eventos de notas visibles.
@@ -695,6 +714,24 @@ export async function startServer(
       try { mobileConfig = parseMobileConfig(await j.vault.readInternal("mobile.json")); }
       catch (e) { throw new HttpError(503, (e as Error).message); }
       mobileExclude = currentExclude();
+    }
+    if (p === "/api/attachment" && m === "POST") {
+      // Imagen o PDF pegado/arrastrado a una nota: en crudo, con el nombre original en una cabecera.
+      if (role !== "full" && role !== "mobile") throw new HttpError(403, "Los adjuntos se suben desde Kioku");
+      if (role === "mobile" && isPrivate(`${ATTACHMENTS_FOLDER}/adjunto.png`, mobileExclude)) {
+        throw new HttpError(403, "La carpeta de adjuntos es privada en el Mac");
+      }
+      const raw = await readBody(req, "application/octet-stream", MAX_NOTE_ATTACHMENT_BYTES, "El archivo es demasiado grande (máximo 20 MB)");
+      let name = "";
+      try { name = decodeURIComponent(String(req.headers["x-file-name"] ?? "")); } catch { /* nombre ilegible */ }
+      try {
+        const saved = await j.addAttachment(raw, name);
+        if (role === "mobile") rememberMobileUpload(credentialDigest(presentedKey(req.headers) ?? ""), saved.path);
+        return sendJson(res, 200, saved);
+      } catch (e) {
+        if (e instanceof VaultError) throw new HttpError(e.code === "exists" ? 409 : e.code === "not-found" ? 404 : 400, e.message);
+        throw e;
+      }
     }
     if (p === "/api/assistant/attachments" && m === "POST") {
       // Un archivo para Kio: va en crudo (no en JSON), con el nombre en una cabecera.
@@ -869,7 +906,8 @@ export async function startServer(
             ? mobileLibraryPaths(j.index, mobileExclude, filtered ? noteFilters(q) : undefined)
             : role === "mobile" ? mobileVisiblePaths(j.index, mobileExclude) : undefined;
           const limit = filtered ? filteredLimit(q, 100) : Number(q.get("limit") ?? 20);
-          return send(res, 200, j.index.search(q.get("q") ?? "", limit, paths));
+          const attachmentAllowed = role === "mobile" ? (attachmentPath: string) => !isPrivate(attachmentPath, mobileExclude) : undefined;
+          return send(res, 200, j.index.search(q.get("q") ?? "", limit, paths, attachmentAllowed ? { attachmentAllowed } : undefined));
         }
         case "/api/search/facets": {
           // Autocompletado de carpetas y etiquetas: el móvil recibe solo la biblioteca visible, sin nombres ni recuentos privados.
@@ -999,6 +1037,51 @@ export async function startServer(
           return send(res, 200, list.map((d) => (d.sessionId && !isOwnMobileConversation(d.sessionId, scope) ? { ...d, sessionId: null } : d)));
         }
         case "/api/trash": return send(res, 200, { items: role === "mobile" ? await mobileTrash(j, mobileExclude) : await j.listTrash() });
+        case "/api/attachment": {
+          const rawPath = q.get("path");
+          const rawName = q.get("name");
+          const mobileCanOpen = (attachmentRel: string): boolean => {
+            if (isPrivate(attachmentRel, mobileExclude)) return false;
+            const owner = deviceOf(req);
+            if (wasMobileUpload(owner, attachmentRel)) return true;
+            return j.index.notesLinkingAttachment(attachmentRel).some((note) => !isPrivate(note, mobileExclude));
+          };
+          let rel: string | null = null;
+          if (rawPath !== null) {
+            const noteHint = q.get("note");
+            if (noteHint !== null) {
+              let noteRel: string | null = null;
+              try { noteRel = userPath(noteHint); } catch { /* pista inválida: 404 */ }
+              rel = noteRel ? resolveExistingNoteAttachment(j.vault.root, noteRel, rawPath)?.path ?? null : null;
+            } else rel = safeAttachmentPath(rawPath);
+          } else if (rawName !== null) {
+            const files = await listAttachmentFiles(j.vault.root);
+            const allow = role === "mobile" ? (f: string) => mobileCanOpen(f) : undefined;
+            rel = resolveNamedAttachment(rawName, files, allow);
+          }
+          if (!rel) throw new HttpError(404, "No existe");
+          // El móvil solo ve un adjunto si puede ver alguna nota que lo enlaza (o acaba de subirlo él).
+          if (role === "mobile" && !mobileCanOpen(rel)) throw new HttpError(404, "No existe");
+          let file;
+          try { file = await j.vault.readBinary(rel); }
+          catch (e) { if (e instanceof VaultError) throw new HttpError(404, "No existe"); throw e; }
+          const type = detectAttachmentType(file.data);
+          if (!type) throw new HttpError(404, "No existe");
+          const base = path.posix.basename(rel);
+          const ascii = base.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_").slice(0, 120) || `adjunto.${type.ext}`;
+          res.writeHead(200, {
+            "content-type": type.mime,
+            "content-length": String(file.data.length),
+            "x-content-type-options": "nosniff",
+            "content-security-policy": type.kind === "pdf" ? "default-src 'none'" : "default-src 'none'; sandbox",
+            "content-disposition": `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`,
+            "cache-control": "private, no-store",
+            "cross-origin-resource-policy": "same-origin",
+            "referrer-policy": "no-referrer",
+          });
+          res.end(file.data);
+          return;
+        }
         case "/api/sync/manifest": return send(res, 200, j.index.listNotes({ limit: 1_000_000 }).map((n) => ({ path: n.path, mtime: n.mtime, hash: n.hash })));
         case "/api/sync/notes": {
           let want: unknown;

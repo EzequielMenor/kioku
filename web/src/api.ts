@@ -104,6 +104,22 @@ export async function api<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: st
   return data as T;
 }
 
+/** Guarda una imagen o un PDF como adjunto de una nota, en crudo. */
+export async function uploadNoteAttachment(data: Blob, name: string): Promise<{ path: string; name: string; kind: "image" | "pdf" }> {
+  if (demoApiHandler) throw new Error("En la demostración no se pueden añadir archivos");
+  const r = await fetch("/api/attachment", {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream", "x-file-name": encodeURIComponent(name || "Adjunto") },
+    body: data,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    throw new ApiError(r.status, j.error ?? `Error ${r.status}`, j.code);
+  }
+  return j;
+}
+
 /** Pasa un archivo a Kio, en crudo. */
 export async function uploadAttachment(data: Blob, name: string): Promise<{ id: string; name: string; kind: "text" | "pdf" | "image" | "selection" }> {
   if (demoApiHandler) throw new Error("En la demostración no se pueden pasar archivos");

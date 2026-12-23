@@ -2,6 +2,8 @@ import { GFM, parser as commonmark } from "@lezer/markdown";
 import { Fragment, type ComponentChildren } from "preact";
 import { useMemo, useRef } from "preact/hooks";
 import { api } from "./api.ts";
+import { attachmentNameUrl, noteAttachmentUrl } from "./attachment-ui.ts";
+import { attachmentAltFromName, attachmentKindFromName, resolveRelativeNotePath } from "../../src/core/attachment-links.ts";
 import { askConfirm } from "./dialogs.tsx";
 
 const parser = commonmark.configure([GFM, {
@@ -10,8 +12,11 @@ const parser = commonmark.configure([GFM, {
     name: "WikiLink",
     before: "Link",
     parse(cx, next, pos) {
-      if (next !== 91 || cx.char(pos + 1) !== 91 || cx.hasOpenLink) return -1;
-      const match = /^\[\[([^\]\n]+)\]\]/.exec(cx.slice(pos, cx.end));
+      const embed = next === 33; // !
+      if (embed) {
+        if (cx.char(pos + 1) !== 91 || cx.char(pos + 2) !== 91 || cx.hasOpenLink) return -1;
+      } else if (next !== 91 || cx.char(pos + 1) !== 91 || cx.hasOpenLink) return -1;
+      const match = /^(!?)\[\[([^\]\n]+)\]\]/.exec(cx.slice(pos, cx.end));
       return match ? cx.addElement(cx.elt("WikiLink", pos, pos + match[0].length)) : -1;
     },
   }],
@@ -40,7 +45,19 @@ function safeUrl(url: string, image = false): string | undefined {
   } catch { /* Enlaces relativos a la bóveda se resuelven por separado. */ }
 }
 
-function renderNote(body: string, follow: (target: string) => void, onToggleTask?: (line: number, checked: boolean) => void): ComponentChildren {
+function AttachmentPreview({ url, alt, kind }: { url: string; alt: string; kind: "image" | "pdf" }) {
+  if (kind === "pdf") {
+    return (
+      <div class="note-attachment note-pdf">
+        <iframe class="pdf-preview" src={url} title={alt} loading="lazy"></iframe>
+        <a href={url} target="_blank" rel="noopener noreferrer"><span class="pdf-badge" aria-hidden="true">PDF</span>{alt}</a>
+      </div>
+    );
+  }
+  return <img class="note-image" src={url} alt={alt} loading="lazy" />;
+}
+
+function renderNote(body: string, notePath: string, follow: (target: string) => void, onToggleTask?: (line: number, checked: boolean) => void): ComponentChildren {
   const root = parser.parse(body).topNode;
   const text = (node: MarkdownNode) => body.slice(node.from, node.to);
   const labelKey = (label: string) => label.replace(/^\[|\]$/g, "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -78,7 +95,13 @@ function renderNote(body: string, follow: (target: string) => void, onToggleTask
     if (!url) return text(node);
     const address = text(url).replace(/^<|>$/g, "");
     const href = safeUrl(address, image);
-    if (image) return href ? <img src={href} alt={alt} loading="lazy" referrerPolicy="no-referrer" /> : alt;
+    if (image) {
+      if (href) return <img src={href} alt={alt} loading="lazy" referrerPolicy="no-referrer" />;
+      const path = resolveRelativeNotePath(notePath, address);
+      const kind = path ? attachmentKindFromName(path) : null;
+      if (path && kind) return <AttachmentPreview url={noteAttachmentUrl(notePath, address)} alt={alt.trim() || attachmentAltFromName(path)} kind={kind} />;
+      return alt;
+    }
     const contents = inline(node, end, true);
     if (href) return <a href={href} target="_blank" rel="noopener noreferrer">{contents}</a>;
     if (address.startsWith("#")) return noteLink(address, contents);
@@ -138,9 +161,21 @@ function renderNote(body: string, follow: (target: string) => void, onToggleTask
         return href && !insideLink ? <a href={href} target="_blank" rel="noopener noreferrer">{address}</a> : address;
       }
       case "WikiLink": {
-        const [target, alias] = text(node).slice(2, -2).split("|");
+        const raw = text(node);
+        const embed = raw.startsWith("!");
+        const inner = raw.slice(embed ? 3 : 2, -2);
+        const [target, alias] = inner.split("|");
         const destination = target.trim();
-        return noteLink(destination.startsWith("#") ? destination : destination.split("#")[0].trim(), alias?.trim() || destination);
+        const clean = destination.startsWith("#") ? destination : destination.split("#")[0].trim();
+        const kind = embed ? attachmentKindFromName(clean) : null;
+        if (embed && kind) {
+          const cleanName = clean.replace(/^\/+/, "");
+          const aliasText = alias?.trim();
+          const alt = aliasText && !/^\d+(?:x\d+)?$/.test(aliasText) ? aliasText : attachmentAltFromName(clean);
+          return <AttachmentPreview url={attachmentNameUrl(cleanName)} alt={alt} kind={kind} />;
+        }
+        if (embed) return <Fragment><span>!</span>{noteLink(clean, alias?.trim() || destination)}</Fragment>;
+        return noteLink(clean, alias?.trim() || destination);
       }
       case "Escape": return text(node).slice(1);
       case "Entity": return decodeEntity(text(node));
@@ -162,9 +197,9 @@ export async function followNoteTarget(target: string, go: (route: string) => vo
   }
 }
 
-export function NoteMarkdown({ body, go, onToggleTask }: { body: string; go(route: string): void; onToggleTask?(line: number, checked: boolean): void }) {
+export function NoteMarkdown({ body, notePath, go, onToggleTask }: { body: string; notePath: string; go(route: string): void; onToggleTask?(line: number, checked: boolean): void }) {
   const article = useRef<HTMLElement>(null);
-  const rendered = useMemo(() => renderNote(body, async (target) => {
+  const rendered = useMemo(() => renderNote(body, notePath, async (target) => {
     if (target.startsWith("#")) {
       let label = target.slice(1);
       try { label = decodeURIComponent(label); } catch { /* Encabezado con % literal. */ }
@@ -174,6 +209,6 @@ export function NoteMarkdown({ body, go, onToggleTask }: { body: string; go(rout
       return;
     }
     await followNoteTarget(target, go);
-  }, onToggleTask), [body, go, onToggleTask]);
+  }, onToggleTask), [body, notePath, go, onToggleTask]);
   return <article ref={article} class="note-reading" aria-label="Contenido de la nota">{body.trim() ? rendered : <p class="muted">Nota vacía.</p>}</article>;
 }

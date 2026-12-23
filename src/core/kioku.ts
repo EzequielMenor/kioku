@@ -18,6 +18,10 @@ import { Calendar } from "./calendar-store.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, renameFrontmatterKey, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter, type RenameOpts } from "./markdown.ts";
 import { ProposalStore, type Op, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { hashText, sanitizeFileName, Vault, VaultError } from "./vault.ts";
+import { rewriteAttachmentRelativePaths, isKiokuAttachmentPath, isAttachmentExtension, mightHaveAttachmentLinks, extractAttachmentLinks, resolveRelativeNotePath, resolveRootNotePath, wikiTargetMatches, decodeMarkdownDestination, type AttachmentKind } from "./attachment-links.ts";
+import { attachmentsMentionedIn, linkedAttachments, listAttachmentFilesSync, listCanvasFiles, resolveExistingNoteAttachment, safeRegularFileSync, saveAttachment } from "./attachments.ts";
+import { AttachmentIndexer } from "./attachment-indexer.ts";
+import type { Extractor } from "../assistant/attachments.ts";
 import { DECISIONS_NOTE, DECISIONS_NOTE_TEXT, DECISIONS_SECTION, decisionText } from "./decisions.ts";
 import { MEETING_BODY, MEETINGS_FOLDER, meetingFrontmatter, type MeetingInput } from "./meetings.ts";
 import { BIBLE_BOOKS } from "./bible.ts";
@@ -156,6 +160,8 @@ export interface KiokuOptions {
   now?: () => Date;
   /** Proveedores de IA; por defecto solo reglas locales. */
   providers?: AIProvider[];
+  /** Extractor de texto de PDF/imágenes para la búsqueda (por defecto el binario de la app de Mac; `null` = sin OCR). */
+  extractAttachment?: Extractor | null;
 }
 
 export function scoreTask(
@@ -207,6 +213,7 @@ export class Kioku {
   readonly calendar: Calendar;
   readonly series: TaskSeries;
   readonly memory: MemoryStore;
+  readonly attachmentIndexer: AttachmentIndexer;
   readonly now: () => Date;
   private watcher: FSWatcher | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
@@ -221,7 +228,8 @@ export class Kioku {
   private constructor(opts: KiokuOptions) {
     this.now = opts.now ?? (() => new Date());
     this.vault = new Vault(opts.root);
-    this.index = new Index(path.join(this.vault.root, ".kioku", "index.db"));
+    this.index = new Index(path.join(this.vault.root, ".kioku", "index.db"), { root: this.vault.root });
+    this.attachmentIndexer = new AttachmentIndexer(this.vault, this.index, opts.extractAttachment);
     this.log = new ActivityLog(this.vault, this.index, this.now);
     this.proposals = new ProposalStore(this.vault);
     this.providers = opts.providers ?? [new RulesProvider()];
@@ -239,11 +247,14 @@ export class Kioku {
     j.memory.importLegacy(j.vault.root);
     await j.log.reload();
     await j.index.sync(j.vault);
+    // La revisión de adjuntos (huellas, caché, extracción) va en segundo plano: no retrasa el arranque.
+    j.queueAttachmentRefresh();
     return j;
   }
 
   close(): void {
     this.unwatch();
+    this.attachmentIndexer.close();
     this.index.close();
     this.memory.close();
   }
@@ -305,8 +316,14 @@ export class Kioku {
     this.syncing = this.syncing.then(async () => {
       if (!this.watcher) return;
       // Primero las rutas avisadas: el repaso solo mira fecha y tamaño, el aviso obliga a mirar el contenido.
-      if (paths.length) this.synced(await this.index.syncPaths(this.vault, paths));
-      if (sweep) this.synced(await this.index.sync(this.vault, { periodic: true }));
+      if (paths.length) {
+        this.synced(await this.index.syncPaths(this.vault, paths));
+        this.refreshAfterExternal(paths);
+      }
+      if (sweep) {
+        this.synced(await this.index.sync(this.vault, { periodic: true }));
+        this.queueAttachmentRefresh();
+      }
       this.syncFailed = false;
     }).catch((e) => {
       if (!this.watcher) return; // se cerró a mitad
@@ -323,10 +340,24 @@ export class Kioku {
     if (r.added || r.updated || r.removed) this.bus.emit("change", { kind: "external", ...r });
   }
 
+  /** Tras un aviso externo revisa solo las notas cambiadas; si llegó un adjunto, revisa las referencias pendientes. */
+  private refreshAfterExternal(paths: readonly string[]): void {
+    const notes = paths.filter((p) => p.toLowerCase().endsWith(".md"));
+    if (notes.length) this.queueAttachmentRefresh(notes);
+    if (paths.some((p) => isAttachmentExtension(p))) this.queueAttachmentRefresh();
+    if (!notes.length && !paths.some((p) => isAttachmentExtension(p))) this.queueAttachmentRefresh();
+  }
+
+  /** Revisa los adjuntos enlazados por las notas indicadas (o por todas) sin bloquear la escritura actual. */
+  private queueAttachmentRefresh(notes?: readonly string[]): void {
+    this.vault.outsideTurn(() => { void this.attachmentIndexer.refresh(notes).catch(() => undefined); });
+  }
+
   async reindex(): Promise<{ notes: number; events: number }> {
     this.index.reset();
     const events = await this.log.reload();
     await this.index.sync(this.vault);
+    await this.attachmentIndexer.refresh().catch(() => undefined);
     this.bus.emit("change", { kind: "reindex" });
     return { notes: this.index.count(), events };
   }
@@ -342,6 +373,7 @@ export class Kioku {
   /** Actualiza el índice y avisa de una nota publicada por otra puerta del vault. */
   async notifyNoteChanged(rel: string): Promise<void> {
     await this.reindexPath(rel);
+    this.queueAttachmentRefresh([rel]);
     this.changed("note", rel);
   }
 
@@ -376,6 +408,7 @@ export class Kioku {
       await this.log.record("note.edit", rel, { project: this.projectOf(note) });
     }
     this.changed("note", rel);
+    this.queueAttachmentRefresh([rel]);
     return { hash, note, ...(repeat ? { repeat } : {}) };
   }
 
@@ -414,6 +447,7 @@ export class Kioku {
       return this.reindexPath(rel);
     });
     this.changed("note", note.path);
+    this.queueAttachmentRefresh([note.path]);
     return note;
   }
 
@@ -432,6 +466,7 @@ export class Kioku {
       });
     });
     this.changed("note", rel);
+    this.queueAttachmentRefresh([rel]);
     return withRepeat(result, repeat);
   }
 
@@ -451,6 +486,7 @@ export class Kioku {
       const moved = await this.reindexPath(plan.to);
       await this.log.record("capture.convert", plan.to, { from: rel, kind });
       this.changed("note", plan.to);
+      this.queueAttachmentRefresh([plan.to]);
       return moved;
     });
   }
@@ -488,14 +524,68 @@ export class Kioku {
     // Una captura corta vive solo en el nombre del fichero: si el título cambia, ese texto pasa al cuerpo para no perderlo.
     const original = n?.title ?? path.posix.basename(rel, ".md");
     const renamed = base !== path.posix.basename(rel);
+    const to = this.vault.uniquePath(`${FOLDERS[kind]}/${base}`);
     const rewrite = (text: string) => {
       const next = setFrontmatter(text, props);
       const { body } = splitFrontmatter(next);
-      if (!renamed || body.includes(original)) return next;
-      const head = next.slice(0, next.length - body.length);
-      return `${head}${original}\n${body.trim() ? `\n${body.replace(/^\n+/, "")}` : ""}`;
+      if (!renamed || body.includes(original)) text = next;
+      else {
+        const head = next.slice(0, next.length - body.length);
+        text = `${head}${original}\n${body.trim() ? `\n${body.replace(/^\n+/, "")}` : ""}`;
+      }
+      return to !== rel ? rewriteAttachmentRelativePaths(text, rel, to, (noteRel, raw) => resolveExistingNoteAttachment(this.vault.root, noteRel, raw)) : text;
     };
-    return { to: this.vault.uniquePath(`${FOLDERS[kind]}/${base}`), props, rewrite };
+    return { to, props, rewrite };
+  }
+
+  /** Restaura adjuntos que se llevaron a la papelera junto con la última nota borrada en esa ruta (Deshacer del asistente). */
+  private async restoreTrashAttachments(noteRel: string): Promise<void> {
+    const entry = (await this.vault.listTrash()).find((e) => e.path === noteRel);
+    if (!entry) return;
+    const meta = await this.vault.readTrashMeta(entry.trashName);
+    for (const dep of meta?.attachments ?? []) {
+      if (!isKiokuAttachmentPath(dep.path) || safeRegularFileSync(this.vault.root, dep.path)) continue;
+      await this.vault.restoreFromTrash(dep.path, dep.trash).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Al restaurar una nota, recupera de la papelera cualquier adjunto que enlace y falte (aunque se hubiera
+   * llevado otra nota distinta). Respeta la resolución relativa y luego desde la raíz, y nunca pisa un archivo.
+   */
+  private async restoreLinkedAttachments(noteRel: string): Promise<void> {
+    const text = (await this.vault.read(noteRel).catch(() => null))?.text ?? "";
+    if (!mightHaveAttachmentLinks(text)) return;
+    const trashed = await this.vault.listTrashedAttachments();
+    const latest = new Map<string, { trashName: string; path: string }>();
+    for (const e of trashed) if (isKiokuAttachmentPath(e.path)) latest.set(e.path, { trashName: e.trashName, path: e.path });
+    if (!latest.size) return;
+    const restore = async (candidate: string): Promise<boolean> => {
+      if (safeRegularFileSync(this.vault.root, candidate)) return true;
+      const entry = latest.get(candidate);
+      if (!entry) return false;
+      try {
+        await this.vault.restoreFromTrash(candidate, entry.trashName);
+        latest.delete(candidate);
+        return true;
+      } catch { return false; }
+    };
+    for (const ref of extractAttachmentLinks(text, noteRel)) {
+      if (ref.type === "path") {
+        const decoded = decodeMarkdownDestination(ref.raw);
+        const candidates = decoded.startsWith("/")
+          ? [resolveRelativeNotePath(noteRel, ref.raw)]
+          : [resolveRelativeNotePath(noteRel, ref.raw), resolveRootNotePath(ref.raw)];
+        for (const candidate of candidates) {
+          if (!candidate || !isKiokuAttachmentPath(candidate)) continue;
+          if (await restore(candidate)) break;
+        }
+      } else {
+        for (const candidate of [...latest.keys()]) {
+          if (isKiokuAttachmentPath(candidate) && wikiTargetMatches(ref.target, candidate)) await restore(candidate);
+        }
+      }
+    }
   }
 
   /** Restaura ficheros a un estado anterior (Deshacer del asistente). `text: null` = el fichero no debe existir. */
@@ -505,32 +595,85 @@ export class Kioku {
       // quitar después de restaurar se llevaría la nota recién restaurada.
       for (const f of [...files.filter((x) => x.text === null), ...files.filter((x) => x.text !== null)]) {
         if (f.text === null) {
-          if (this.vault.existsExact(f.path)) await this.vault.trash(f.path);
-          this.index.tx(() => { this.index.removeNote(f.path); });
+          if (this.vault.existsExact(f.path) && f.path.toLowerCase().endsWith(".md")) await this.trashNoteWithOrphans(f.path);
+          else {
+            if (this.vault.existsExact(f.path)) await this.vault.trash(f.path);
+            this.index.tx(() => { this.index.removeNote(f.path); });
+          }
         } else {
+          const wasMissing = f.path.toLowerCase().endsWith(".md") && !this.vault.existsExact(f.path);
+          if (wasMissing) await this.restoreTrashAttachments(f.path);
           await this.vault.write(f.path, f.text);
           await this.reindexPath(f.path);
+          if (wasMissing) await this.restoreLinkedAttachments(f.path);
         }
       }
       for (const f of files) this.changed(f.text === null ? "delete" : "note", f.path);
+      this.queueAttachmentRefresh();
     });
+  }
+
+  /** Mueve a la papelera la nota y los adjuntos huérfanos de `Adjuntos/` (conservador con menciones en otros .md/.canvas). */
+  private async trashNoteWithOrphans(rel: string): Promise<string> {
+    let candidates = new Set<string>();
+    let uncertain = false;
+    try {
+      const cur = await this.vault.read(rel);
+      const files = listAttachmentFilesSync(this.vault.root);
+      for (const p of linkedAttachments(this.vault.root, rel, cur.text, files)) if (isKiokuAttachmentPath(p)) candidates.add(p);
+    } catch { uncertain = true; }
+    const dest = await this.vault.trash(rel);
+    this.index.tx(() => { this.index.removeNote(rel); });
+    if (candidates.size && !uncertain) {
+      const texts: string[] = [];
+      try {
+        for (const f of await this.vault.listMarkdown()) {
+          if (f.path === rel) continue;
+          try { texts.push((await this.vault.read(f.path)).text); }
+          catch { uncertain = true; break; }
+        }
+        if (!uncertain) {
+          for (const canvas of await listCanvasFiles(this.vault.root)) {
+            try { texts.push((await this.vault.read(canvas)).text); }
+            catch { uncertain = true; break; }
+          }
+        }
+      } catch { uncertain = true; }
+      if (!uncertain) {
+        // Conservador: cualquier aparición del nombre (tal cual o codificado) en otra nota o .canvas impide moverlo.
+        const mentioned = attachmentsMentionedIn(texts, [...candidates]);
+        const deps: { path: string; trash: string }[] = [];
+        for (const p of candidates) {
+          if (mentioned.has(p) || !isKiokuAttachmentPath(p) || !safeRegularFileSync(this.vault.root, p)) continue;
+          try { deps.push({ path: p, trash: path.posix.basename(await this.vault.trash(p)) }); }
+          catch { /* si no se puede mover, se conserva donde está */ }
+        }
+        if (deps.length) await this.vault.updateTrashMeta(dest, { attachments: deps });
+      }
+    }
+    return dest;
   }
 
   async deleteNote(rel: string): Promise<string> {
     return this.vault.exclusive(async () => {
-      const dest = await this.vault.trash(rel);
-      this.index.tx(() => { this.index.removeNote(rel); });
+      const dest = await this.trashNoteWithOrphans(rel);
       this.changed("delete", rel);
       return dest;
     });
   }
 
-  /** Saca una nota de la papelera y la vuelve a indexar. */
+  /** Saca una nota de la papelera (y los adjuntos que enlaza y falten) y la vuelve a indexar. */
   async restoreNote(rel: string, entry?: string): Promise<NoteRow> {
     return this.vault.exclusive(async () => {
-      await this.vault.restoreFromTrash(rel, entry);
+      const restored = await this.vault.restoreFromTrash(rel, entry);
+      for (const dep of restored.attachments ?? []) {
+        if (!isKiokuAttachmentPath(dep.path) || safeRegularFileSync(this.vault.root, dep.path)) continue;
+        await this.vault.restoreFromTrash(dep.path, dep.trash).catch(() => undefined);
+      }
+      await this.restoreLinkedAttachments(rel);
       const note = await this.reindexPath(rel);
       this.changed("note", rel);
+      this.queueAttachmentRefresh([rel]);
       return note;
     });
   }
@@ -592,6 +735,7 @@ export class Kioku {
         nextText = setFrontmatter(nextText, { title: nextTitle });
         nextText = replaceLeadingHeading(nextText, parsed.title, nextTitle);
       }
+      if (destRel !== rel) nextText = rewriteAttachmentRelativePaths(nextText, rel, destRel, (noteRel, raw) => resolveExistingNoteAttachment(this.vault.root, noteRel, raw));
 
       const backlinkPaths = this.index.backlinks(rel).map((b) => b.path);
       if (nextText !== cur.text) await this.vault.write(rel, nextText, cur.hash);
@@ -628,8 +772,23 @@ export class Kioku {
         for (const u of updatedRefs) this.index.upsertNote(u.path, u.text, { mtimeMs: u.mtimeMs, size: Buffer.byteLength(u.text) });
       });
       this.changed("note", destRel);
+      this.queueAttachmentRefresh([destRel]);
       return { path: destRel, title: parsed.frontmatterError ? parsed.title : nextTitle, hash: after.hash, moved: destRel !== rel };
     });
+  }
+
+  /* ---------------- adjuntos de notas (JARV-49) ---------------- */
+
+  /** Guarda una imagen/PDF en `Adjuntos/` (nombre legible y único) y prepara su texto para la búsqueda. */
+  async addAttachment(data: Buffer, name: string): Promise<{ path: string; name: string; kind: AttachmentKind }> {
+    const saved = await saveAttachment(this.vault, data, name);
+    await this.attachmentIndexer.uploaded(saved.path, saved.hash, saved.kind, saved.mtimeMs, saved.size).catch(() => undefined);
+    return { path: saved.path, name: saved.name, kind: saved.kind };
+  }
+
+  /** Espera a que terminen la indexación y extracción de adjuntos en segundo plano (pruebas/cierre). */
+  async waitForAttachmentIndexing(): Promise<void> {
+    await this.attachmentIndexer.idle();
   }
 
   /* ---------------- bases de datos ---------------- */
@@ -911,6 +1070,7 @@ export class Kioku {
         nextText = setFrontmatter(nextText, { title: nextTitle });
         nextText = replaceLeadingHeading(nextText, parsed.title, nextTitle);
       }
+      if (destRel !== curPath) nextText = rewriteAttachmentRelativePaths(nextText, curPath, destRel, (noteRel, raw) => resolveExistingNoteAttachment(this.vault.root, noteRel, raw));
       if (nextText !== text) {
         await readOrig(curPath);
         ops.push({ op: "update", path: curPath, before: orig.hash, text: nextText });
@@ -1698,9 +1858,15 @@ export class Kioku {
         break;
       }
       case "move": {
+        const cur = await this.vault.read(op.from).catch(() => null);
+        if (cur && op.from.toLowerCase().endsWith(".md")) {
+          const rewritten = rewriteAttachmentRelativePaths(cur.text, op.from, op.to, (noteRel, raw) => resolveExistingNoteAttachment(this.vault.root, noteRel, raw));
+          if (rewritten !== cur.text) await this.vault.write(op.from, rewritten, cur.hash);
+        }
         await this.vault.move(op.from, op.to);
         this.index.tx(() => { this.index.removeNote(op.from); });
         await this.reindexPath(op.to);
+        this.queueAttachmentRefresh([op.to]);
         break;
       }
       case "trash":

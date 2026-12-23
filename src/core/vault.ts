@@ -246,6 +246,101 @@ export class Vault {
     });
   }
 
+  /** Rutas de usuario seguras para adjuntos: relativas, sin `..`, ocultos ni enlaces simbólicos. */
+  assertSafeUserRel(rel: string): string[] {
+    if (typeof rel !== "string" || !rel || rel.includes("\\") || rel.includes("\0")) throw new VaultError("invalid", "Ruta inválida");
+    this.assertUserPath(rel);
+    const segs = rel.split("/");
+    if (segs.some((part) => !part || part === "." || part === ".." || part.startsWith("."))) throw new VaultError("invalid", "Ruta no permitida");
+    return segs;
+  }
+
+  /**
+   * Lee un archivo binario sin seguir enlaces simbólicos ni aceptar `..`, con tope de tamaño.
+   * Para adjuntos y su extracción; las notas de texto siguen usando `read`.
+   */
+  async readBinary(rel: string, maxBytes = 50_000_000): Promise<{ data: Buffer; mtimeMs: number; size: number }> {
+    const segs = this.assertSafeUserRel(rel);
+    let current = this.root;
+    let st: Stats | null = null;
+    for (const [i, part] of segs.entries()) {
+      current = path.join(current, part);
+      try {
+        st = await fs.lstat(current);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new VaultError("not-found", `No existe: ${rel}`);
+        throw translateReadError(e, rel);
+      }
+      if (st.isSymbolicLink()) throw new VaultError("invalid", "Ruta no permitida");
+      if (i < segs.length - 1 ? !st.isDirectory() : !st.isFile()) throw new VaultError("not-found", `No existe: ${rel}`);
+    }
+    if (!st) throw new VaultError("not-found", `No existe: ${rel}`);
+    if (st.size > maxBytes) throw new VaultError("invalid", "El archivo es demasiado grande");
+    try {
+      const data = await fs.readFile(current);
+      return { data, mtimeMs: st.mtimeMs, size: st.size };
+    } catch (e) {
+      throw translateReadError(e, rel);
+    }
+  }
+
+  /**
+   * Escritura binaria atómica y exclusiva (nunca pisa un archivo existente) dentro de la bóveda,
+   * sin seguir enlaces simbólicos ni aceptar `..`. No entra en `createdThisTurn` (no es una nota de texto).
+   */
+  async writeBinaryExclusive(rel: string, data: Uint8Array): Promise<void> {
+    return this.exclusive(async () => {
+      const segs = this.assertSafeUserRel(rel);
+      const full = this.abs(rel);
+      const parentSegs = segs.slice(0, -1);
+      let current = this.root;
+      for (const part of parentSegs) {
+        current = path.join(current, part);
+        try {
+          const st = await fs.lstat(current);
+          if (st.isSymbolicLink() || !st.isDirectory()) throw new VaultError("invalid", "Ruta no permitida");
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+          try { await fs.mkdir(current, { mode: 0o755 }); }
+          catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+            const st = await fs.lstat(current);
+            if (st.isSymbolicLink() || !st.isDirectory()) throw new VaultError("invalid", "Ruta no permitida");
+          }
+        }
+      }
+      try {
+        await fs.lstat(full);
+        throw new VaultError("exists", `Ya existe: ${rel}`);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
+      const tmp = path.join(path.dirname(full), `.${path.basename(full)}.${randomUUID()}.tmp`);
+      try {
+        await fs.writeFile(tmp, data, { flag: "wx", mode: 0o644 });
+        try {
+          await fs.link(tmp, full);
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException).code;
+          if (code === "EEXIST") throw new VaultError("exists", `Ya existe: ${rel}`);
+          // exFAT y algunas unidades de red no admiten enlaces duros: creación exclusiva que tampoco pisa nada.
+          let created = false;
+          try {
+            const fh = await fs.open(full, "wx", 0o644);
+            created = true;
+            try { await fh.writeFile(data); } finally { await fh.close(); }
+          } catch (err) {
+            if (created) await fs.unlink(full).catch(() => undefined);
+            if ((err as NodeJS.ErrnoException).code === "EEXIST") throw new VaultError("exists", `Ya existe: ${rel}`);
+            throw e;
+          }
+        }
+      } finally {
+        await fs.unlink(tmp).catch(() => undefined);
+      }
+    });
+  }
+
   private async writeRaw(full: string, text: string): Promise<void> {
     await fs.mkdir(path.dirname(full), { recursive: true });
     const tmp = `${full}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`;
@@ -288,7 +383,7 @@ export class Vault {
   }
 
   /** Mueve a .kioku/trash/ (nunca borra de verdad). Devuelve la ruta en la papelera. */
-  async trash(rel: string): Promise<string> {
+  async trash(rel: string, extra?: Record<string, unknown>): Promise<string> {
     return this.exclusive(async () => {
       this.assertUserPath(rel);
       const src = this.abs(rel);
@@ -297,9 +392,56 @@ export class Vault {
       await fs.mkdir(path.dirname(this.abs(dest)), { recursive: true });
       await fs.rename(src, this.abs(dest));
       // Metadatos junto a la entrada: la ruta original puede contener «__» y la heurística de nombres sería ambigua.
-      await fs.writeFile(this.abs(`${dest}.json`), JSON.stringify({ path: rel, at: stamp }), { encoding: "utf8", mode: 0o600 }).catch(() => undefined);
+      await fs.writeFile(this.abs(`${dest}.json`), JSON.stringify({ path: rel, at: stamp, ...(extra ?? {}) }), { encoding: "utf8", mode: 0o600 }).catch(() => undefined);
       return dest;
     });
+  }
+
+  /** Añade datos a los metadatos de una entrada de la papelera (p. ej. los adjuntos que se llevó una nota). */
+  async updateTrashMeta(trashRel: string, patch: Record<string, unknown>): Promise<void> {
+    return this.exclusive(async () => {
+      const prefix = `${INTERNAL_DIR}/trash/`;
+      if (!trashRel.startsWith(prefix) || trashRel.slice(prefix.length).includes("/") || trashRel.slice(prefix.length).includes("..")) {
+        throw new VaultError("invalid", "Entrada de papelera inválida");
+      }
+      const metaPath = this.abs(`${trashRel}.json`);
+      let current: Record<string, unknown> = {};
+      try { current = JSON.parse(await fs.readFile(metaPath, "utf8")) as Record<string, unknown>; } catch { /* sin metadatos previos */ }
+      const tmp = `${metaPath}.${randomUUID().slice(0, 8)}.tmp`;
+      await fs.writeFile(tmp, JSON.stringify({ ...current, ...patch }), { encoding: "utf8", mode: 0o600 });
+      await fs.rename(tmp, metaPath);
+    });
+  }
+
+  /** Adjuntos en la papelera (no salen en `listTrash`, que es solo de notas); se recuperan al restaurar su nota. */
+  async listTrashedAttachments(): Promise<{ trashName: string; path: string; mtimeMs: number }[]> {
+    const dir = this.abs(`${INTERNAL_DIR}/trash`);
+    let names: string[];
+    try { names = await fs.readdir(dir); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
+    const out: { trashName: string; path: string; mtimeMs: number }[] = [];
+    for (const name of names) {
+      if (name.endsWith(".json") || name.toLowerCase().endsWith(".md")) continue;
+      const meta = await this.readTrashMeta(name);
+      if (!meta?.path || meta.path.toLowerCase().endsWith(".md")) continue;
+      if (meta.path.split("/").some((s) => !s || s === ".." || s.startsWith("."))) continue;
+      const full = path.join(dir, name);
+      let st;
+      try { st = await fs.lstat(full); } catch { continue; }
+      if (st.isFile() && !st.isSymbolicLink()) out.push({ trashName: name, path: meta.path, mtimeMs: st.mtimeMs });
+    }
+    return out.sort((a, b) => a.trashName.localeCompare(b.trashName));
+  }
+
+  async readTrashMeta(trashName: string): Promise<{ path?: string; attachments?: { path: string; trash: string }[] } | null> {
+    if (!trashName || trashName.includes("/") || trashName.includes("..")) return null;
+    try {
+      const parsed = JSON.parse(await fs.readFile(this.abs(`${INTERNAL_DIR}/trash/${trashName}.json`), "utf8")) as { path?: unknown; attachments?: unknown };
+      const attachments = Array.isArray(parsed.attachments)
+        ? parsed.attachments.filter((a): a is { path: string; trash: string } =>
+          !!a && typeof a === "object" && typeof (a as { path?: unknown }).path === "string" && typeof (a as { trash?: unknown }).trash === "string")
+        : undefined;
+      return { ...(typeof parsed.path === "string" ? { path: parsed.path } : {}), ...(attachments ? { attachments } : {}) };
+    } catch { return null; }
   }
 
   /** Entradas de la papelera, de la más reciente a la más antigua. Las copias antiguas sin metadatos se leen como antes. */
@@ -335,7 +477,7 @@ export class Vault {
    * Devuelve a su sitio la última copia de `rel` que está en la papelera, o la copia `entry` (un `trashName` de `listTrash`).
    * Falla si ya hay algo en `rel` o si no hay copia.
    */
-  async restoreFromTrash(rel: string, entry?: string): Promise<void> {
+  async restoreFromTrash(rel: string, entry?: string): Promise<{ path: string; attachments?: { path: string; trash: string }[] }> {
     return this.exclusive(async () => {
       this.assertUserPath(rel);
       if (this.exists(rel)) throw new VaultError("exists", `Ya existe: ${rel}`);
@@ -344,10 +486,12 @@ export class Vault {
       const names = (await fs.readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(suffix) && !n.slice(0, -suffix.length).includes("__")).sort();
       const last = entry === undefined ? names[names.length - 1] : names.find((n) => n === entry);
       if (!last) throw new VaultError("not-found", "No hay copia en la papelera");
+      const meta = await this.readTrashMeta(last);
       await fs.mkdir(path.dirname(this.abs(rel)), { recursive: true });
       await fs.rename(path.join(dir, last), this.abs(rel));
       await fs.rm(path.join(dir, `${last}.json`), { force: true }).catch(() => undefined);
       this.turn.getStore()?.created.add(rel);
+      return { path: rel, ...(meta?.attachments?.length ? { attachments: meta.attachments } : {}) };
     });
   }
 

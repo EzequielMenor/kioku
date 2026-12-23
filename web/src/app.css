@@ -337,6 +337,18 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .note-reading pre { padding: 10px 14px; border-radius: 6px; background: var(--raised); overflow: auto; }
 .note-reading pre code { border: 0; padding: 0; }
 .note-reading img { max-width: 100%; height: auto; }
+.note-reading .note-image { display: block; max-width: 100%; height: auto; margin: .7em 0; border-radius: 6px; }
+.note-reading .note-attachment { margin: .8em 0; }
+.note-reading .note-pdf { border: 1px solid var(--line2); border-radius: 8px; background: var(--raised); overflow: hidden; }
+.note-reading .pdf-preview { display: block; width: 100%; height: min(70vh, 620px); border: 0; background: var(--bg); }
+.note-reading .note-pdf > a { display: flex; align-items: center; gap: 8px; padding: 8px 12px; text-decoration: none; color: var(--fg); border-top: 1px solid var(--line2); }
+.pdf-badge, .cm-pdf-badge { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .06em; color: var(--accent); border: 1px solid currentColor; border-radius: 4px; padding: 1px 4px; line-height: 1.2; }
+.upload-status { margin: 8px 0; }
+.cm-attachment-widget { display: block; margin: .35em 0; }
+.cm-attachment-widget img { display: block; max-width: 100%; height: auto; border-radius: 6px; }
+.cm-attachment-pdf { display: block; margin: .4em 0; }
+.cm-attachment-pdf > a { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--line2); border-radius: 6px; text-decoration: none; color: var(--fg); background: var(--raised); }
+.cm-dropping { outline: 2px dashed var(--accent); outline-offset: -4px; border-radius: 6px; }
 .note-check input { margin-inline-end: 4px; vertical-align: middle; accent-color: var(--accent); }
 .note-check input:not(:disabled) { cursor: pointer; width: 18px; height: 18px; }
 .note-table { overflow-x: auto; }

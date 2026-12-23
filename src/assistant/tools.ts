@@ -84,7 +84,8 @@ const READ_DEFS: Def[] = [
   {
     spec: { name: "search", level: "read", description: "Busca notas por texto (título, cuerpo, etiquetas). Devuelve ruta, título y fragmento.", inputSchema: obj({ query: S, limit: { type: "number" } }, ["query"]) },
     async run(c, a) {
-      return c.j.index.search(argStr(a, "query"), argInt(a, "limit", 15, 30)).filter((h) => !isExcluded(h.path, c.exclude));
+      const attachmentAllowed = (attachmentPath: string) => !isExcluded(attachmentPath, c.exclude);
+      return c.j.index.search(argStr(a, "query"), argInt(a, "limit", 15, 30), undefined, { attachmentAllowed }).filter((h) => !isExcluded(h.path, c.exclude));
     },
   },
   {
