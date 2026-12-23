@@ -440,6 +440,10 @@ details { margin-top: 12px; } summary { cursor: pointer; color: var(--muted); fo
 .modal.dialog { width: min(440px, 100%); }
 .modal.dialog p { margin: 0 0 4px; }
 .wide-input { width: 100%; font-size: 15px; padding: 9px 12px; margin-top: 4px; }
+.capture-convert-form .field-lbl > .seg { margin-top: 4px; display: flex; width: 100%; }
+.capture-convert-form .seg button { flex: 1; }
+.capture-convert-form > p { margin: 10px 0 0; }
+.capture-convert-form .banner { margin: 12px 0 0; }
 button.danger-solid { background: var(--bad); border-color: var(--bad); color: #1a0806; font-weight: 600; }
 button.danger-solid:hover { background: var(--bad); filter: brightness(1.08); border-color: var(--bad); }
 button:disabled { opacity: .5; cursor: default; }

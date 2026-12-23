@@ -13,6 +13,7 @@ Escritorio `0.14.0` (previsto).
 - **Búsqueda con operadores:** combina lo que buscas con `tag:`, `carpeta:`, `type:`, `is:tarea`, `antes:`, `después:` y frases exactas entre comillas. El buscador te sugiere etiquetas y carpetas mientras escribes, muestra cada filtro para que puedas quitarlo y explica los operadores. También funciona sin conexión en la web del móvil.
 - **Fechas en la búsqueda:** `antes:` y `después:` usan la fecha en que creaste la nota o, si no la tiene, la de su último cambio. Aceptan un año, un mes (`2026-11`) o un día.
 - **Buscar en la web del móvil:** las notas privadas ya no ocupan sitio en los resultados, y las sugerencias no muestran sus carpetas ni etiquetas.
+- **Convertir capturas en la web:** en la Bandeja o en la propia captura, también desde el móvil, elige «Convertir», ajusta el título y decide si será tarea o nota. Puedes deshacerlo; si ya cambiaste la nota creada, Kioku te avisa y no la borra. Necesita conexión.
 
 ## [iOS 0.4.0 (3)] — 2026-12-23
 

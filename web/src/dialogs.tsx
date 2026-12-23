@@ -2,6 +2,12 @@
 // encima de otros modales como «Editar tarea»; Esc cancela, Enter acepta y el foco queda atrapado.
 import { render, type ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useOffline } from "./offline/runtime.ts";
+import { isMobile } from "./role.ts";
+import {
+  captureConvertMessage, captureConvertTitleError, convertCapture, newConvertOpId,
+  type CaptureConvertDone, type CaptureConvertKind,
+} from "./capture-convert.ts";
 
 function mount<T>(view: (done: (v: T) => void) => ComponentChildren): Promise<T> {
   return new Promise((resolve) => {
@@ -88,6 +94,79 @@ function ChoiceDialog<T extends string>({ title, body, choices, done }: { title:
 
 export function askText(o: { title: string; placeholder?: string; confirm: string }): Promise<string | null> {
   return mount<string | null>((done) => <TextDialog {...o} done={done} />);
+}
+
+/** Convierte una captura de la Bandeja: título editable, tipo tarea o nota, foco inicial y Escape. */
+export function askCaptureConvert(o: { path: string; title: string; hash?: string }): Promise<CaptureConvertDone | null> {
+  return mount<CaptureConvertDone | null>((done) => <CaptureConvertDialog {...o} done={done} />);
+}
+
+function CaptureConvertDialog({ path, title: initialTitle, hash, done }: {
+  path: string; title: string; hash?: string; done(v: CaptureConvertDone | null): void;
+}) {
+  const [title, setTitle] = useState(initialTitle);
+  const [kind, setKind] = useState<CaptureConvertKind>("task");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  const attempt = useRef<{ key: string; id: string } | null>(null);
+  const mobile = isMobile();
+  const offlineState = useOffline();
+  const offline = mobile && !(offlineState.online && (typeof navigator === "undefined" || navigator.onLine !== false));
+  const problem = captureConvertTitleError(title);
+
+  useEffect(() => { input.current?.focus(); input.current?.select(); }, []);
+
+  const cancel = () => { if (!sending) done(null); };
+  const submit = async (e: Event) => {
+    e.preventDefault();
+    if (sending || offline) return;
+    if (problem) { setError(problem); input.current?.focus(); return; }
+    const clean = title.trim();
+    const key = [path, kind, clean, hash ?? ""].join("\u0000");
+    // Mismo intento (mismos datos) reutiliza el opId: si se perdió la respuesta, el reintento no duplica la conversión.
+    if (!attempt.current || attempt.current.key !== key) attempt.current = { key, id: newConvertOpId() };
+    setSending(true);
+    setError("");
+    try {
+      const res = await convertCapture({ path, kind, title: clean, hash, opId: attempt.current.id });
+      done({ ...res, kind, title: clean });
+    } catch (err) {
+      setError(captureConvertMessage(err));
+      setSending(false);
+    }
+  };
+
+  return (
+    <Shell title="Convertir captura" onCancel={cancel}>
+      <form class="capture-convert-form" onSubmit={(e) => void submit(e)}>
+        <label class="field-lbl">Título
+          <input ref={input} value={title} disabled={sending} onInput={(e) => setTitle(e.currentTarget.value)} />
+        </label>
+        {problem && !error && <p class="muted small bad-text" role="note">{problem}</p>}
+        <div class="field-lbl">Tipo
+          <div class="seg" role="radiogroup" aria-label="Convertir en">
+            {(["task", "note"] as const).map((k) => (
+              <button key={k} type="button" role="radio" aria-checked={kind === k} class={kind === k ? "on" : ""} disabled={sending} onClick={() => setKind(k)}>
+                {k === "task" ? "Tarea" : "Nota"}
+              </button>
+            ))}
+          </div>
+        </div>
+        <p class="muted small">
+          {kind === "task" ? "Se moverá a Tareas como una tarea por hacer." : "Se moverá a Notas como una nota."} La captura original no se duplica; si falla, sigue en Bandeja.
+        </p>
+        {offline && (
+          <p class="banner warn" role="status">Sin conexión: para convertir la captura hace falta el portátil. La captura sigue en Bandeja y no se guarda para después.</p>
+        )}
+        {error && <p class="banner warn" role="alert">{error}</p>}
+        <div class="row end">
+          <button type="button" disabled={sending} onClick={cancel}>Cancelar</button>
+          <button type="submit" class="primary" disabled={sending || offline || !!problem}>{sending ? "Convirtiendo…" : "Convertir"}</button>
+        </div>
+      </form>
+    </Shell>
+  );
 }
 
 function TextDialog({ title, placeholder, confirm, done }: { title: string; placeholder?: string; confirm: string; done(v: string | null): void }) {

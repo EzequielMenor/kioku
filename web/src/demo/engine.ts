@@ -55,10 +55,13 @@ function emitChange(kind: string, path?: string | null, extra?: Partial<ChangeEv
 export function resetDemoState(now = new Date()): DemoState {
   const fresh = buildSeedState(now);
   memState = fresh;
+  demoConvertOps.clear();
   lsSet(STORAGE_KEY, JSON.stringify(fresh));
   emitChange("reindex", null);
   return fresh;
 }
+
+const demoConvertOps = new Map<string, { path: string; undoId: string }>();
 
 function getState(): DemoState {
   if (memState) return memState;
@@ -351,7 +354,7 @@ const DEMO_CONVERSATION = "demo";
 let demoThread: MessageView[] = [];
 let demoMessageId = 0;
 
-export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE", rawPath: string, body?: unknown): Promise<T> {
+export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE", rawPath: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   const st = getState();
   const entries = allEntries(st);
   const now = new Date();
@@ -461,6 +464,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
         path: e.path,
         title: e.title,
         mtime: e.mtime,
+        hash: e.hash,
         excerpt: e.body.replace(/^#+\s+.*$/gm, "").trim().slice(0, 180) || e.title,
       }));
     return list as T;
@@ -531,16 +535,57 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
   }
 
   if (route === "/api/capture/convert" && method === "POST") {
+    const op = headers["x-kioku-op"];
+    if (op !== undefined) {
+      if (!/^[0-9a-f-]{8,64}$/i.test(op)) throw new ApiError(400, "x-kioku-op no válido");
+      const hit = demoConvertOps.get(op);
+      if (hit) return hit as T;
+    }
     const path = String(payload.path ?? "");
-    const kind = payload.kind === "task" ? "task" : "note";
+    const kind = payload.kind;
+    if (kind !== "task" && kind !== "note") throw new ApiError(400, "Tipo inválido");
+    let title: string | undefined;
+    if (payload.title !== undefined && payload.title !== null) {
+      if (typeof payload.title !== "string") throw new ApiError(400, "Falta «title»");
+      const clean = payload.title.trim();
+      if (clean.length > 120) throw new ApiError(400, "El título admite hasta 120 caracteres");
+      if (/[\u0000-\u001f\u007f]/.test(clean)) throw new ApiError(400, "El título no puede llevar caracteres de control");
+      if (clean) title = clean;
+    }
     const file = st.files[path];
     if (!file) throw new ApiError(404, "Captura no encontrada");
-    const updated = setFrontmatter(file.text, kind === "task" ? { type: "task", status: "todo" } : { type: "note" });
-    const base = path.split("/").pop() ?? "nota.md";
+    if (typeof payload.hash === "string" && simpleHash(file.text) !== payload.hash) {
+      throw new ApiError(409, "La captura cambió; vuelve a abrirla y revisa el título antes de convertirla", "conflict");
+    }
+    const original = parseNote(file.text, path).title;
+    let updated = setFrontmatter(file.text, kind === "task" ? { type: "task", status: "todo" } : { type: "note" });
+    const oldBase = path.split("/").pop() ?? "nota.md";
+    const base = title ? `${cleanFileName(title)}.md` : oldBase;
+    if (base !== oldBase) {
+      const { body } = splitFrontmatter(updated);
+      if (!body.includes(original)) {
+        const head = updated.slice(0, updated.length - body.length);
+        updated = `${head}${original}\n${body.trim() ? `\n${body.replace(/^\n+/, "")}` : ""}`;
+      }
+    }
     const dest = uniquePath(st, `${FOLDERS[kind]}/${base}`);
+    const undoId = `demo-convert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    st.actions.unshift({
+      id: undoId,
+      ts: new Date().toISOString(),
+      sessionId: "ui",
+      tool: "capture.convert",
+      summary: kind === "task" ? "Convertir captura en tarea" : "Convertir captura en nota",
+      files: [
+        { path, beforeText: file.text, afterHash: null },
+        { path: dest, beforeText: null, afterHash: simpleHash(updated) },
+      ],
+    });
     delete st.files[path];
     writeNote(st, dest, updated);
-    return { path: dest } as T;
+    const result = { path: dest, undoId };
+    if (op !== undefined) demoConvertOps.set(op, result);
+    return result as T;
   }
 
   // ── Proyectos ──
@@ -1410,6 +1455,12 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
     const id = String(payload.id ?? "");
     const act = st.actions.find((a) => a.id === id);
     if (!act) throw new ApiError(404, "Acción no encontrada");
+    if (act.tool === "capture.convert") {
+      for (const f of act.files) {
+        const current = st.files[f.path] ? simpleHash(st.files[f.path].text) : null;
+        if (current !== f.afterHash) throw new ApiError(409, `«${f.path}» cambió después de la acción: no se deshace para no pisar tus cambios`, "conflict");
+      }
+    }
     for (const f of act.files) {
       if (f.beforeText === null) delete st.files[f.path];
       else st.files[f.path] = { text: f.beforeText, mtime: Date.now() };

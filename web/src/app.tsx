@@ -9,7 +9,8 @@ import { useLocalKioAppearance } from "./kio-appearance-settings.tsx";
 import { MOD } from "./keys.ts";
 import { enrollmentToken } from "./device-access-model.ts";
 import { disableDemoMode, enableDemoMode, isDemoMode, isStaticDemoHost } from "./demo/mode.ts";
-import { askConfirm } from "./dialogs.tsx";
+import { askCaptureConvert, askConfirm } from "./dialogs.tsx";
+import { captureUndoError, undoCaptureConvert } from "./capture-convert.ts";
 import { WorkspaceDialog } from "./workspace-dialog.tsx";
 import { CaptureOverlay } from "./capture-overlay.tsx";
 import { useApi, useMedia, useRevision, useRoute, encodeRoute } from "./hooks.ts";
@@ -46,7 +47,7 @@ type Go = (route: string) => void;
 type Toast = { text: string; error?: boolean; action?: { label: string; run(): void } };
 /** Aviso de la app, para lo que vive fuera del componente (completar una tarea desde cualquier lista). */
 let toastApi: ((t: Toast) => void) | null = null;
-type Say = (t: string, e?: boolean) => void;
+type Say = (t: string, e?: boolean, action?: Toast["action"]) => void;
 type Guard = <T>(fn: () => Promise<T>) => Promise<T | undefined>;
 
 // Vistas perezosas: cada ruta descarga su fragmento (con hash) al entrar por primera vez.
@@ -736,11 +737,32 @@ function ResumeTile({ r, go }: { r: ResumeCard; go: Go }) {
 // ───────────────────────────── Bandeja ─────────────────────────────
 
 function InboxView({ rev, say, guard }: { rev: number; say: Say; guard: Guard }) {
-  const { data } = useApi<{ path: string; title: string; mtime: number; excerpt: string }[]>("/api/inbox", rev);
+  const { data, reload } = useApi<{ path: string; title: string; mtime: number; hash?: string; excerpt: string }[]>("/api/inbox", rev);
   const mobile = isMobile();
   const organizeReady = useApi<{ available: boolean }>(mobile ? null : "/api/assistant/organize", rev).data?.available === true;
   const props = useApi<Proposal[]>(mobile ? null : "/api/proposals", rev).data ?? [];
   const triaged = new Set(props.map((p) => p.key));
+  const undo = (done: { path: string; kind: "task" | "note"; undoId?: string }) => {
+    if (!done.undoId) return undefined;
+    return {
+      label: "Deshacer",
+      run: () => {
+        void (async () => {
+          try {
+            await undoCaptureConvert(done.undoId!);
+            say("Conversión deshecha: la captura volvió a la Bandeja.");
+            reload();
+          } catch (e) { say(captureUndoError(e), true); }
+        })();
+      },
+    };
+  };
+  const convert = (n: { path: string; title: string; hash?: string }) => guard(async () => {
+    const done = await askCaptureConvert({ path: n.path, title: n.title, hash: n.hash });
+    if (!done) return;
+    say(`Convertida en ${done.kind === "task" ? "tarea" : "nota"}.`, false, undo(done));
+    reload();
+  });
   const organize = () => guard(async () => {
     const r = await api<{ organized: number }>("POST", "/api/assistant/organize");
     say(r.organized ? `Kio ha ordenado ${plural(r.organized, "cosa", "cosas")}. Puedes deshacerlo en Actividad.` : "Nada que ordenar ahora.");
@@ -767,6 +789,7 @@ function InboxView({ rev, say, guard }: { rev: number; say: Say; guard: Guard })
               <span class="muted">{mobile ? formatAgo(n.mtime, Date.now()) : new Date(n.mtime).toLocaleString("es")}</span>
               {triaged.has(`triage:${n.path}`) && <a class="chip accent" href="#/propuestas">tiene propuesta</a>}
               <span class="grow" />
+              <button class="mini" onClick={() => void convert(n)}>Convertir</button>
               {!mobile && <button class="mini danger" onClick={() => void discard(n.path, n.title)}>Descartar</button>}
             </div>
           </li>

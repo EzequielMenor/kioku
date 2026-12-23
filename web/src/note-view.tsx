@@ -5,7 +5,7 @@ import { createEditor, type EditorHandle } from "./editor.ts";
 import { splitNote } from "./note-text.ts";
 import { toggleTaskInBody, type FormatKind } from "./editor-commands.ts";
 import { TYPE_LABEL } from "./type-label.ts";
-import { useApi, encodeRoute } from "./hooks.ts";
+import { useApi, encodeRoute, decodeRoute } from "./hooks.ts";
 import type { NoteInfo, TaskStatus } from "./types.ts";
 import { priorityLabel } from "./priority.ts";
 import { taskStatusLabel } from "./task-views.tsx";
@@ -22,7 +22,8 @@ import { sendToKio } from "./assistant.tsx";
 import { MOD } from "./keys.ts";
 import { KIO_NOTE_ACTIONS, kioNotePrompt, type KioNoteAction } from "./kio-actions.ts";
 import { followNoteTarget, NoteMarkdown } from "./note-markdown.tsx";
-import { askConfirm } from "./dialogs.tsx";
+import { askCaptureConvert, askConfirm } from "./dialogs.tsx";
+import { captureUndoError, undoCaptureConvert } from "./capture-convert.ts";
 
 type SaveState = "saved" | "dirty" | "saving" | "conflict" | "error" | "missing";
 
@@ -549,6 +550,28 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     forgetEditing(path);
     go("/hoy");
   };
+  const convert = async () => {
+    if (!n || n.type !== "capture") return;
+    await guard(async () => {
+      const done = await askCaptureConvert({ path, title: n.title, hash: info?.hash });
+      if (!done) return;
+      dropSessionRef.current = true;
+      forgetEditing(path);
+      say(`Convertida en ${done.kind === "task" ? "tarea" : "nota"}.`, false, done.undoId ? {
+        label: "Deshacer",
+        run: () => {
+          void (async () => {
+            try {
+              await undoCaptureConvert(done.undoId!);
+              say("Conversión deshecha: la captura volvió a la Bandeja.");
+              if (typeof location !== "undefined" && decodeRoute(location.hash) === `/nota/${done.path}`) navReplace(`/nota/${path}`);
+            } catch (e) { say(captureUndoError(e), true); }
+          })();
+        },
+      } : undefined);
+      navReplace(`/nota/${done.path}`);
+    });
+  };
   const handleMobileRename = async (payload: { title?: string; fileName?: string; folder?: string }) => {
     if (!writable) throw new Error("Esta nota es de solo lectura");
     if (!navigator.onLine) throw new Error("Renombrar requiere conexión con el portátil");
@@ -602,7 +625,7 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   if (missing && !ownChanges) {
     return <section class="note-layout note-unavailable"><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}</header><div class="banner warn" role="alert">Esta nota ya no está disponible en este dispositivo.</div></div></section>;
   }
-  return <div class={`note-layout ${clean && editing && writable ? "clean" : ""}`}><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{!writable && info && <span class="chip">Solo lectura</span>}{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}{writable && n && <button type="button" class="link small danger-link mobile-trash" disabled={deleting} onClick={() => void trashMobile()}>Borrar</button>}</div>{writable && <div class="save" title={message}>{label}</div>}
+  return <div class={`note-layout ${clean && editing && writable ? "clean" : ""}`}><div class="note-main"><header class="note-head">{!embedded && <button class="back subtle" onClick={back}>‹ Atrás</button>}<div class="note-head-left">{mobileIcon && <span class="note-head-icon" aria-hidden="true">{mobileIcon}</span>}<div class="crumbs" title={path}>{folderCrumb(path)}</div>{!writable && info && <span class="chip">Solo lectura</span>}{n?.type === "capture" && <button type="button" class="link small convert-capture" onClick={() => void convert()}>Convertir</button>}{canRename && <button type="button" class="link small rename-btn" onClick={() => setRenaming(true)}>Renombrar</button>}{writable && n && <button type="button" class="link small danger-link mobile-trash" disabled={deleting} onClick={() => void trashMobile()}>Borrar</button>}</div>{writable && <div class="save" title={message}>{label}</div>}
     {info && <NoteActions editing={editing && writable && !recovered} onEdit={toggleEditing} canEdit={writable && !recovered} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
     </header>
     <aside id={panelId} class="note-side" hidden={!panelOpen || (clean && editing && writable)} aria-label="Panel de la nota">
@@ -1064,6 +1087,29 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     clearTimeout(s.current.timer);
     go("/hoy");
   };
+  const convert = async () => {
+    const n = info?.note;
+    if (!n || n.type !== "capture") return;
+    await guard(async () => {
+      const done = await askCaptureConvert({ path, title: n.title, hash: info?.hash });
+      if (!done) return;
+      dropSessionRef.current = true;
+      forgetEditing(path);
+      say(`Convertida en ${done.kind === "task" ? "tarea" : "nota"}.`, false, done.undoId ? {
+        label: "Deshacer",
+        run: () => {
+          void (async () => {
+            try {
+              await undoCaptureConvert(done.undoId!);
+              say("Conversión deshecha: la captura volvió a la Bandeja.");
+              if (typeof location !== "undefined" && decodeRoute(location.hash) === `/nota/${done.path}`) navReplace(`/nota/${path}`);
+            } catch (e) { say(captureUndoError(e), true); }
+          })();
+        },
+      } : undefined);
+      navReplace(`/nota/${done.path}`);
+    });
+  };
 
   if (loadErr) return <div class="empty">No se pudo abrir la nota: {loadErr}</div>;
   const n = info?.note;
@@ -1081,6 +1127,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
           <div class="note-head-right">
             {writable && <div class={`save save-${state}`} title={msg}>{SAVE_LABEL[state]}</div>}
             {!writable && info && <span class="chip">Solo lectura</span>}
+            {n?.type === "capture" && <button type="button" class="primary convert-capture" onClick={() => void convert()}>Convertir</button>}
             {info && <NoteActions editing={editing && writable && !recovered} onEdit={toggleEditing} canEdit={writable && !recovered} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
             {n && writable && <RowMenu label="Opciones de la nota" items={[
               canRename && { label: "Renombrar o mover", icon: "edit", run: () => setRenaming(true) },

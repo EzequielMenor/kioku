@@ -800,7 +800,7 @@ export async function startServer(
           return send(res, 200, role === "mobile" ? { ...t, proposals: (await mobileProposals("pending", (await mobileScope()).exclude)).length } : t);
         }
         case "/api/focus": return send(res, 200, j.focusState());
-        case "/api/inbox": return send(res, 200, j.inbox().map((n) => ({ path: n.path, title: n.title, mtime: n.mtime, excerpt: n.body.trim().slice(0, 200) })));
+        case "/api/inbox": return send(res, 200, j.inbox().map((n) => ({ path: n.path, title: n.title, mtime: n.mtime, hash: n.hash, excerpt: n.body.trim().slice(0, 200) })));
         case "/api/search":
         case "/api/search/filtered": {
           const filtered = p === "/api/search/filtered";
@@ -1079,9 +1079,34 @@ export async function startServer(
             if (!title) title = undefined;
           }
           const opts: { title?: string } = title ? { title } : {};
+          // Hash opcional (web): avisa si la captura cambió o desapareció; iOS no lo manda y su contrato no cambia.
+          const expectedHash = body.hash === undefined || body.hash === null ? undefined : str(body.hash, "hash");
+          const op = req.headers["x-kioku-op"];
+          let id: string | undefined;
+          if (op !== undefined) {
+            try { id = validOp(Array.isArray(op) ? op[0] : op); } catch (e) { throw new HttpError(400, (e as Error).message); }
+          }
           if (role === "mobile" && isPrivate(j.planCaptureConversion(capture, kind, opts).to, mobileExclude)) throw new HttpError(403, "Esa carpeta es privada y no se toca desde el móvil");
-          const n = await j.convertCapture(capture, kind, opts);
-          return send(res, 200, { path: n.path });
+          const run = () => j.vault.exclusive(async () => {
+            if (expectedHash !== undefined) {
+              let cur;
+              try { cur = await j.vault.read(capture); }
+              catch (e) {
+                if (e instanceof VaultError && e.code === "not-found") throw new VaultError("not-found", "La captura ya no existe en la Bandeja");
+                throw e;
+              }
+              if (cur.hash !== expectedHash) throw new VaultError("conflict", "La captura cambió; vuelve a abrirla y revisa el título antes de convertirla");
+            }
+            const snap = await undo.capture([capture]);
+            const n = await j.convertCapture(capture, kind, opts);
+            const rec = await undo.commit(snap, {
+              sessionId: role === "mobile" ? "mobile-ui" : "ui",
+              tool: "capture.convert",
+              summary: kind === "task" ? "Convertir captura en tarea" : "Convertir captura en nota",
+            }, [n.path]);
+            return { path: n.path, undoId: rec.id };
+          });
+          return send(res, 200, id === undefined ? await run() : await ops.run(id, run));
         }
         case "/api/note/delete": return send(res, 200, { trashed: await j.deleteNote(userPath(body.path)) });
         case "/api/note/restore": {
