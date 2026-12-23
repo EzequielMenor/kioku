@@ -4,6 +4,7 @@ import { relationTarget } from "../core/index.ts";
 import { VaultError } from "../core/vault.ts";
 import { AREA_FOLDER } from "../core/areas.ts";
 import type { CalendarItem } from "../core/calendar.ts";
+import { splitCalendarPath } from "../core/calendar-store.ts";
 import type { CalendarInput } from "../core/calendar-store.ts";
 import { isPrivate } from "./mobile.ts";
 
@@ -66,7 +67,8 @@ export function calendarRange(j: Kioku, from: unknown, to: unknown) {
 
 /** Mover o terminar desde el móvil: lo que no es una actividad es indistinguible de una oculta (404). Las ocultas ya las corta `touchesPrivate`. */
 export function assertMobileItem(j: Kioku, path: string): void {
-  if (j.index.getNote(path)?.type !== "block") throw new VaultError("not-found", "No existe");
+  const { notePath } = splitCalendarPath(path);
+  if (j.index.getNote(notePath)?.type !== "block") throw new VaultError("not-found", "No existe");
 }
 
 /**

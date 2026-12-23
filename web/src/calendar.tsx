@@ -4,11 +4,15 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import "./calendar.css";
 import { DayGrid } from "./calendar-grid.tsx";
 import { lsGet, lsSet } from "./api.ts";
+import { getRole } from "./role.ts";
+import { finishOccurrence, moveOccurrence, removeOccurrence, type OccurrenceScope } from "./calendar-occurrence.ts";
+import type { TrashGuard, TrashSay } from "./trash.ts";
 import { useApi } from "./hooks.ts";
 import { localDate } from "../../src/core/dates.ts";
+import { describeRecurrence, parseRecurrence } from "../../src/core/calendar-recurrence.ts";
 import {
-  areaLabel, areaTextColor, countdown, dayTimeline, durationOf, filterAreas, formatDuration, freeMinutes, freeSummary,
-  nextUp, nowMarker, occupancy, progress, projectLabel, rangeLabel, rowTimes, shiftView, stateGlyph, stateLabel, stateOf,
+  allDayForDay, allDayRangeLabel, areaLabel, areaTextColor, countdown, dayTimeline, durationOf, filterAreas, formatDuration, freeMinutes, freeSummary,
+  isAllDay, nextUp, nowMarker, occupancy, progress, projectLabel, rangeLabel, rowTimes, shiftDays, shiftView, stateGlyph, stateLabel, stateOf,
   viewRange, viewTitle, weekdayName, weekDays, type WeekPrefs,
   type AreaLabel, type ProjectLabel, type Scope,
 } from "./calendar-model.ts";
@@ -99,6 +103,25 @@ const AreaBadge = ({ area }: { area: AreaLabel }) => <span class="cal-lname"><sp
 const Pill = ({ item }: { item: CalendarEntry }) => <span class={`cal-pill st-${item.state}`}><i aria-hidden="true">{stateGlyph(item.state)}</i> {stateLabel(item.state)}</span>;
 const KindTag = ({ item }: { item: CalendarEntry }) => <span class={`cal-kd ${item.kind}`}>{item.kind === "event" ? "◆ Evento" : "Bloque"}</span>;
 
+/** Franja de todo el día: por fechas, sin hora, separada de la rejilla horaria. */
+function AllDayStrip({ items, onOpen }: { items: CalendarEntry[]; onOpen(path: string): void }) {
+  if (!items.length) return null;
+  return (
+    <section class="cal-allday" aria-label="Todo el día">
+      <span class="cal-adlabel">Todo el día</span>
+      <div class="cal-adlist">
+        {items.map((i) => (
+          <button key={i.path} type="button" class={`cal-adchip st-${i.state} ${i.kind}`} aria-haspopup="dialog" onClick={() => onOpen(i.path)}
+            style={{ borderLeftColor: i.areaColor ?? "var(--line2)" }}>
+            <b>{i.kind === "event" ? "◆ " : ""}{i.title}</b>
+            {i.repeat && <small aria-label="Se repite">↻</small>}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /** Estado de la actividad en curso o sin terminar, solo como lectura. */
 function LiveStatus({ item, now }: { item: CalendarEntry; now: Date }) {
   const pct = progress(item, now);
@@ -117,7 +140,7 @@ function LiveStatus({ item, now }: { item: CalendarEntry; now: Date }) {
 
 // ───────────────────────────── Vista ─────────────────────────────
 
-export function CalendarView({ rev }: { rev: number; guard?: unknown; say?: unknown }) {
+export function CalendarView({ rev, guard, say }: { rev: number; guard?: TrashGuard; say?: TrashSay }) {
   const [scope, setScopeRaw] = useState<Scope>(() => (lsGet("calendar.scope") === "semana" ? "semana" : "dia"));
   const [day, setDay] = useState(() => localDate(new Date()));
   const [dayView, setDayViewRaw] = useState<"grid" | "list">(() => (lsGet("calendar.dayView") === "list" ? "list" : "grid"));
@@ -133,13 +156,15 @@ export function CalendarView({ rev }: { rev: number; guard?: unknown; say?: unkn
   const today = localDate(now);
   const days = scope === "dia" ? [day] : weekDays(day, week);
   const items = (data?.items ?? []).map((i) => ({ ...i, state: stateOf(i, now) }));
+  const allDayItems = items.filter(isAllDay);
+  const timedItems = items.filter((i) => !isAllDay(i));
   const tasks = data?.tasks ?? [];
   const areas: AreaRow[] = data?.areas ?? [];
-  const shown = filterAreas(items, areaFilter);
+  const shown = filterAreas(timedItems, areaFilter);
   const setScope = (s: Scope) => { setScopeRaw(s); lsSet("calendar.scope", s); };
   const openDay = (d: string) => { setDay(d); setScope("dia"); };
   const closeDetail = () => setDetailPath(null);
-  const upcoming = days.includes(today) ? nextUp(items, now) : null;
+  const upcoming = days.includes(today) ? nextUp(timedItems, now) : null;
   const detail = detailPath ? items.find((i) => i.path === detailPath) : undefined;
 
   return (
@@ -214,12 +239,12 @@ export function CalendarView({ rev }: { rev: number; guard?: unknown; say?: unkn
             <>
               <div class="cal-wstrip" role="group" aria-label="Resumen de la semana" style={{ "--cal-days": days.length }}>
                 {days.map((d) => {
-                  const marker = nowMarker(d, now), free = d < today ? "Pasado" : `${formatDuration(freeMinutes(items, d, now))} libres`;
+                  const marker = nowMarker(d, now), free = d < today ? "Pasado" : `${formatDuration(freeMinutes(timedItems, d, now))} libres`;
                   return (
                     <button key={d} class={`cal-wsd ${d === today ? "today" : ""}`} aria-label={`${dayName(d)}: ${free}. Ver solo este día`} onClick={() => openDay(d)}>
                       <span class="cal-wsn"><b>{dayName(d).slice(0, 3)} {dayNumber(d)}</b>{d === today && <small>Hoy</small>}</span>
                       <span class="cal-wbar" aria-hidden="true">
-                        {occupancy(items, d).map((s) => <i key={s.path} class={`cal-sg ${s.kind}`} style={{ left: `${s.left}%`, width: `${s.width}%`, color: s.color ?? "var(--muted)" }} />)}
+                        {occupancy(timedItems, d).map((s) => <i key={s.path} class={`cal-sg ${s.kind}`} style={{ left: `${s.left}%`, width: `${s.width}%`, color: s.color ?? "var(--muted)" }} />)}
                         {marker !== null && <i class="cal-wnow" style={{ left: `${marker}%` }} />}
                       </span>
                       <small class="cal-wsf">{free}</small>
@@ -230,20 +255,24 @@ export function CalendarView({ rev }: { rev: number; guard?: unknown; say?: unkn
               <p class="cal-legend">Cada barra es el día de 07:00 a 22:00 y lo lleno está ocupado. Pulsa un día para verlo solo.</p>
             </>
           )}
-          {scope === "dia" && <p class="cal-free">{freeSummary(items, day, now)}</p>}
+          {scope === "dia" && <p class="cal-free">{freeSummary(timedItems, day, now)}</p>}
+          {scope === "dia" && (
+            <AllDayStrip items={allDayForDay(allDayItems, day)} onOpen={(path) => setDetailPath(path)} />
+          )}
 
           {scope === "dia" && dayView === "grid" ? <DayGrid day={day} items={shown} now={now} today={today} onOpen={(path) => setDetailPath(path)} /> : <section class="cal-board" aria-label={scope === "dia" ? "Actividades del día en orden" : "Actividades de la semana en orden"}>
             {days.map((d) => {
-              const rows = dayTimeline(items, shown, d, now);
+              const rows = dayTimeline(timedItems, shown, d, now);
               return (
                 <div key={d}>
                   {scope === "semana" && (
                     <div class="cal-dayhead">
                       <b>{dayName(d)}</b>{d === today && <span class="cal-pill st-active">Hoy</span>}
-                      <span class="cal-dhs">{d < today ? "Día pasado" : `${formatDuration(freeMinutes(items, d, now))} libres`}</span>
+                      <span class="cal-dhs">{d < today ? "Día pasado" : `${formatDuration(freeMinutes(timedItems, d, now))} libres`}</span>
                       <button class="mini" onClick={() => openDay(d)}>Ver solo este día</button>
                     </div>
                   )}
+                  {scope === "semana" && <AllDayStrip items={allDayForDay(allDayItems, d)} onOpen={(path) => setDetailPath(path)} />}
                   <ul class="cal-list">
                     {!rows.some((r) => r.type === "item") && <li class="cal-empty">{areaFilter === null ? "Nada programado." : "Nada de esta área."}</li>}
                     {rows.map((r) => r.type === "gap" ? (
@@ -267,7 +296,7 @@ export function CalendarView({ rev }: { rev: number; guard?: unknown; say?: unkn
 
       {detail && (
         <Sheet title={detail.title} onClose={closeDetail}>
-          <Detail item={detail} tasks={tasks} now={now} onClose={closeDetail} />
+          <Detail item={detail} tasks={tasks} now={now} onClose={closeDetail} onChanged={() => reload()} guard={guard} say={say} />
         </Sheet>
       )}
     </div>
@@ -302,14 +331,45 @@ function ActivityRow({ item, day, continued, taskTitle, now, onOpen, children }:
 
 // ───────────────────────────── Contenido de la hoja ─────────────────────────────
 
-function Detail({ item, tasks, now, onClose }: { item: CalendarEntry; tasks: CalendarTask[]; now: Date; onClose(): void }) {
+function Detail({ item, tasks, now, onClose, onChanged, guard, say }: { item: CalendarEntry; tasks: CalendarTask[]; now: Date; onClose(): void; onChanged?(): void; guard?: TrashGuard; say?: TrashSay }) {
   const task = item.taskPath ? tasks.find((t) => t.path === item.taskPath) : undefined;
-  const cd = countdown(item, now);
+  const cd = item.all_day ? null : countdown(item, now);
+  const rec = item.repeat ? parseRecurrence(item.repeat) : null;
+  const [scope, setScope] = useState<OccurrenceScope>("occurrence");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const recurring = Boolean(item.repeat && item.occurrence && item.seriesPath);
+  const act = async (fn: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true); setErr(null);
+    try {
+      await fn();
+      onChanged?.();
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  const move = (n: number) => { const range = shiftDays(item, n); return act(() => moveOccurrence(item, scope, range.start, range.end)); };
+  const finish = () => act(() => finishOccurrence(item, "occurrence"));
+  const remove = () => act(async () => { await removeOccurrence(item, scope, { say, guard, onChanged }); });
   return (
     <>
       <div class="cal-sub"><KindTag item={item} /><Pill item={item} /><AreaBadge area={areaLabel(item)} /><Badge p={projectLabel(item)} /></div>
-      {(item.state === "active" || item.state === "unfinished") && <LiveStatus item={item} now={now} />}
-      <p class="cal-when-line">{dayName(item.start.slice(0, 10))} · {rangeLabel(item)} · {formatDuration(durationOf(item))}{cd ? ` · ${cd.big} ${cd.unit}` : ""}</p>
+      {!item.all_day && (item.state === "active" || item.state === "unfinished") && <LiveStatus item={item} now={now} />}
+      <p class="cal-when-line">
+        {item.all_day
+          ? `Todo el día · ${allDayRangeLabel(item)}`
+          : `${dayName(item.start.slice(0, 10))} · ${rangeLabel(item)} · ${formatDuration(durationOf(item))}`}
+        {cd ? ` · ${cd.big} ${cd.unit}` : ""}
+      </p>
+      {(item.repeat || item.repeatError || item.tz || (item.occurrence && item.seriesPath)) && (
+        <section class="cal-rel">
+          <span class="cal-eyebrow">Repetición y zona</span>
+          {item.repeat && <p class="cal-note">↻ Se repite{item.repeatError ? "" : rec?.ok ? `: ${describeRecurrence(rec.rule)}` : ""}.</p>}
+          {item.repeatError && <p class="cal-warn" role="status">△ {item.repeatError}</p>}
+          {item.tz && <p class="cal-note">Zona horaria: {item.tz} (la cita se fija en esa zona aunque cambie la del ordenador).</p>}
+          {item.occurrence && item.seriesPath && <p class="cal-note">Es una ocurrencia de la serie (original: {item.occurrence.replace("T", " ")}).</p>}
+        </section>
+      )}
       {item.projectPath && <p class="small"><a href={`#/proyecto/${enc(item.projectPath)}`}>Abrir proyecto</a></p>}
 
       {item.taskPath ? (
@@ -327,9 +387,29 @@ function Detail({ item, tasks, now, onClose }: { item: CalendarEntry; tasks: Cal
         </section>
       )}
 
+      {recurring && (
+        <section class="cal-sect cal-scope">
+          <span class="cal-eyebrow">Aplicar el cambio a</span>
+          <div class="seg" role="group" aria-label="Alcance del cambio">
+            <button type="button" class={scope === "occurrence" ? "on" : ""} aria-pressed={scope === "occurrence"} onClick={() => setScope("occurrence")}>Solo esta</button>
+            <button type="button" class={scope === "series" ? "on" : ""} aria-pressed={scope === "series"} onClick={() => setScope("series")}>Todas</button>
+          </div>
+          <div class="cal-acts">
+            <button type="button" disabled={busy} onClick={() => void move(-1)}>Un día antes</button>
+            <button type="button" disabled={busy} onClick={() => void move(1)}>Un día después</button>
+            {item.kind === "block" && scope === "occurrence" && <button type="button" disabled={busy} onClick={() => void finish()}>Terminar</button>}
+            {getRole() === "full" && <button type="button" class="danger" disabled={busy} onClick={() => void remove()}>Quitar</button>}
+          </div>
+          {err && <p class="cal-warn" role="alert">{err}</p>}
+        </section>
+      )}
       <section class="cal-sect">
         <span class="cal-fl">Consulta</span>
-        <p class="cal-note">Para crear, cambiar, mover o quitar actividades, pídeselo a Kio o usa «Captura rápida». Este calendario es de solo consulta.</p>
+        <p class="cal-note">
+          {recurring
+            ? "El resto del calendario es de consulta: estos botones solo cambian la ocurrencia elegida o toda su serie. Para crear o cambiar otras actividades, pídeselo a Kio o usa «Captura rápida»."
+            : "Para crear, cambiar, mover o quitar actividades, pídeselo a Kio o usa «Captura rápida». Este calendario es de solo consulta."}
+        </p>
       </section>
       <div class="cal-acts end"><button data-first onClick={onClose}>Cerrar</button></div>
     </>

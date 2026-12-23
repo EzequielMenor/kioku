@@ -19,6 +19,10 @@ Escritorio `0.14.0` (previsto).
 - **Buscar en la web del móvil:** las notas privadas ya no ocupan sitio en los resultados, y las sugerencias no muestran sus carpetas ni etiquetas.
 - **Convertir capturas en la web:** en la Bandeja o en la propia captura, también desde el móvil, elige «Convertir», ajusta el título y decide si será tarea o nota. Puedes deshacerlo; si ya cambiaste la nota creada, Kioku te avisa y no la borra. Necesita conexión.
 - **Deshacer lo que aplica Kio:** el mensaje ya no nombra un botón que en el iPhone y el iPad no existe.
+- **Citas que se repiten:** pídele a Kio «reunión cada martes a las 10» o «cumpleaños de Ana el 3 de mayo». Pueden repetirse por días, semanas, meses o años, con fecha de fin o número de veces. Cada serie es una sola nota en Obsidian.
+- **Todo el día y zona horaria:** las vacaciones o los cumpleaños salen en una franja propia en Calendario y Hoy. Una cita puede fijarse en la hora de otra ciudad para que no cambie al viajar.
+- **Cambiar una cita repetida:** en su ficha eliges «Solo esta» o «Todas» para moverla o quitarla, con opción de deshacer al quitar. Si mover toda la serie no puede hacerse con exactitud, Kioku avisa y no cambia nada.
+- **Captura rápida sin Kio:** una frase como «reunión cada martes» se guarda tal cual en la Bandeja, en lugar de crear una sola cita con el título cortado.
 - **Imágenes y PDF en las notas:** pégalos o arrástralos al editor. Se guardan en `Adjuntos/`, con enlaces compatibles con Obsidian, y se ven al leer la nota, también en la versión móvil web.
 - **Buscar dentro de imágenes y PDF:** con la app de Mac, su texto se lee en tu equipo y la búsqueda encuentra la nota que los enlaza, con el extracto marcado como «Adjunto». Los móviles no ven adjuntos de carpetas privadas.
 - **Adjuntos y papelera:** al borrar una nota, sus archivos de `Adjuntos/` van con ella solo si ninguna otra nota ni lienzo los nombra; al restaurarla, vuelven. Mover o renombrar la nota conserva los enlaces.

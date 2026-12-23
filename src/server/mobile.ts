@@ -129,7 +129,7 @@ type Obj = Record<string, unknown>;
 const isObj = (x: unknown): x is Obj => !!x && typeof x === "object" && !Array.isArray(x);
 
 /** Claves que nombran una nota en las respuestas (la tarea de un foco, el proyecto de una tarea…). */
-const NOTE_KEYS = ["path", "projectPath", "taskPath", "areaPath"];
+const NOTE_KEYS = ["path", "seriesPath", "projectPath", "taskPath", "areaPath"];
 const names = (o: Obj, exclude: string[]) => NOTE_KEYS.some((k) => typeof o[k] === "string" && isPrivate(o[k] as string, exclude));
 /** El objeto es de una nota privada, o lleva una (`{ task: {…privada…} }`, `{ project: {…} }`). */
 const touches = (o: Obj, exclude: string[]) => names(o, exclude) || Object.values(o).some((x) => isObj(x) && names(x, exclude));

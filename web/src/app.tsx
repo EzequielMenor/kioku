@@ -586,16 +586,18 @@ function TaskLine({ t, today, go, guard, onFocus, onEdit, onDelete, compact, sel
 /** Lo que hay hoy en el calendario, para ver el día de un vistazo sin abrir Calendario. Sin actividades no ocupa sitio, salvo con `quiet`, que lo dice. */
 function TodayAgenda({ date, rev, quiet }: { date: string; rev: number; quiet?: boolean }) {
   const { data } = useApi<CalendarResponse>(`/api/calendar?from=${date}&to=${date}`, rev);
-  const items = (data?.items ?? []).filter((i) => i.start.slice(0, 10) <= date && i.end.slice(0, 10) >= date).sort((a, b) => a.start.localeCompare(b.start));
+  const items = (data?.items ?? []).filter((i) => i.all_day
+    ? i.start.slice(0, 10) <= date && i.end.slice(0, 10) > date
+    : i.start.slice(0, 10) <= date && i.end.slice(0, 10) >= date).sort((a, b) => a.start.localeCompare(b.start));
   if (!items.length) return quiet && data ? <section><h2 class="sec">Agenda de hoy <a class="small" href="#/calendario">Abrir</a></h2><p class="side-empty">Día tranquilo: no hay nada en el calendario.</p></section> : null;
-  const when = (i: CalendarEntry) => (i.start.slice(0, 10) < date ? "desde ayer" : i.start.slice(11));
+  const when = (i: CalendarEntry) => (i.all_day ? "Todo el día" : i.start.slice(0, 10) < date ? "desde ayer" : i.start.slice(11));
   return (
     <section>
       <h2 class="sec">Agenda de hoy{quiet && <a class="small" href="#/calendario">Abrir</a>}</h2>
       <ul class="agenda">
         {items.map((i) => (
           <li key={i.path} class={`st-${i.state}`}>
-            <a href="#/calendario"><b>{when(i)}</b><span>{i.title}</span>{i.state === "active" && <em>en curso</em>}{i.state === "done" && <em>hecho</em>}</a>
+            <a href="#/calendario"><b>{when(i)}</b><span>{i.title}</span>{i.state === "active" && <em>en curso</em>}{i.state === "done" && <em>hecho</em>}{i.repeat && <em>se repite</em>}</a>
           </li>
         ))}
       </ul>

@@ -1,7 +1,9 @@
 // Herramientas que el asistente puede usar. El servidor (no el modelo) impone los niveles:
 //   read = libres · auto = reversibles con Deshacer · approval = solo como propuesta.
 import { randomUUID } from "node:crypto";
-import { parseBlock, type CalendarItem } from "../core/calendar.ts";
+import { parseBlock, parseBlockInfo, type CalendarItem } from "../core/calendar.ts";
+import { splitCalendarPath } from "../core/calendar-store.ts";
+import { originalOccurrenceEnd, parseRecurrence, serializeExceptions, type CalendarException } from "../core/calendar-recurrence.ts";
 import { PROP_TYPES, parseDatabase, type PropType, type View } from "../core/database.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
 import { DATABASE_TEMPLATES, FOLDERS, type DatabaseTemplate, type Kioku } from "../core/kioku.ts";
@@ -364,7 +366,16 @@ function externalContentReason(args: Record<string, unknown>): string | null {
 function calendarView(i: CalendarItem, exclude: string[]) {
   const hide = (p: string | null) => (p && isExcluded(p, exclude) ? null : p);
   const taskPath = hide(i.taskPath), projectPath = hide(i.projectPath);
-  return { path: i.path, title: i.title, kind: i.kind, start: i.start, end: i.end, state: i.state, hash: i.hash, taskPath, projectPath, projectTitle: projectPath ? i.projectTitle : null };
+  return {
+    path: i.path, title: i.title, kind: i.kind, start: i.start, end: i.end, state: i.state, hash: i.hash,
+    taskPath, projectPath, projectTitle: projectPath ? i.projectTitle : null,
+    ...(i.all_day ? { all_day: true } : {}),
+    ...(i.tz ? { tz: i.tz } : {}),
+    ...(i.repeat ? { repeat: i.repeat } : {}),
+    ...(i.repeatError ? { repeatError: i.repeatError } : {}),
+    ...(i.occurrence ? { occurrence: i.occurrence } : {}),
+    ...(i.seriesPath ? { seriesPath: hide(i.seriesPath) } : {}),
+  };
 }
 
 const CALENDAR_DEFS: Def[] = [
@@ -383,97 +394,236 @@ const CALENDAR_DEFS: Def[] = [
 
 /** Actividad existente y su versión actual; rechaza notas que no son de calendario y hashes ausentes o viejos. */
 async function calendarTarget(c: ToolCtx, a: Record<string, unknown>, verb: string) {
-  const path = existingNote(c, a.path);
+  if (typeof a.path !== "string" || !a.path) throw new AssistantError("invalid", "Falta «path»");
   const hash = typeof a.hash === "string" && a.hash ? a.hash : null;
   if (!hash) throw new AssistantError("invalid", "Falta el hash de la actividad");
+  const { notePath: noteRaw, occurrence: pathKey } = splitCalendarPath(a.path);
+  const path = existingNote(c, noteRaw);
   const note = c.j.index.getNote(path);
   if (!note || note.type !== "block" || note.fmError) throw new AssistantError("invalid", "No es una actividad de calendario válida");
-  let block;
-  try { block = parseBlock(note.fm); } catch (e) { throw new AssistantError("invalid", (e as Error).message); }
+  let parsed;
+  try { parsed = parseBlockInfo(note.fm); } catch (e) { throw new AssistantError("invalid", (e as Error).message); }
   const current = await hashOf(c, path);
   if (current !== hash || note.hash !== hash) throw new VaultError("conflict", `La actividad cambió: vuelve a consultar el calendario antes de ${verb}`);
-  return { path, hash, note, block };
+  const occurrence = typeof a.occurrence === "string" && a.occurrence ? a.occurrence : pathKey;
+  return { path, hash, note, block: parsed.data, info: parsed, occurrence: occurrence ?? null };
+}
+
+/** Ámbito pedido en una herramienta de calendario; en una serie exige «solo esta» o «toda la serie» nunca a ciegas. */
+function calendarScope(a: Record<string, unknown>, target: { info: { data: { repeat?: string } }; occurrence: string | null }): { scope?: "occurrence" | "series"; occurrence?: string | null } {
+  if (a.scope !== undefined && a.scope !== "occurrence" && a.scope !== "series") throw new AssistantError("invalid", "«scope» debe ser occurrence (solo esta) o series (todas)");
+  const scope = a.scope as "occurrence" | "series" | undefined;
+  if (!target.info.data.repeat) return scope ? { scope } : {};
+  const occurrence = typeof a.occurrence === "string" && a.occurrence ? a.occurrence : target.occurrence;
+  if (scope === "series") return { scope: "series", ...(occurrence ? { occurrence } : {}) };
+  if (scope === "occurrence" || occurrence) {
+    if (!occurrence) throw new AssistantError("invalid", "Indica «occurrence» (la ocurrencia de la serie) o usa la ruta única que devuelve list_events");
+    return { scope: "occurrence", occurrence };
+  }
+  throw new AssistantError("invalid", "Esta actividad se repite: indica scope «occurrence» (solo esta, con occurrence o la ruta única) o «series» (todas)");
+}
+
+function calendarExtrasArgs(a: Record<string, unknown>): { allDay?: boolean | null; timezone?: string | null; repeat?: string | null } {
+  const out: { allDay?: boolean | null; timezone?: string | null; repeat?: string | null } = {};
+  const rawAllDay = "all_day" in a ? a.all_day : "allDay" in a ? a.allDay : undefined;
+  if (rawAllDay !== undefined) {
+    if (rawAllDay !== null && typeof rawAllDay !== "boolean") throw new AssistantError("invalid", "«all_day» debe ser verdadero o falso");
+    out.allDay = rawAllDay as boolean | null;
+  }
+  const rawTz = "timezone" in a ? a.timezone : "tz" in a ? a.tz : undefined;
+  if (rawTz !== undefined) {
+    if (rawTz !== null && typeof rawTz !== "string") throw new AssistantError("invalid", "«timezone» debe ser texto (IANA, p. ej. Europe/Madrid)");
+    out.timezone = rawTz as string | null;
+  }
+  const rawRepeat = "repeat" in a ? a.repeat : "rrule" in a ? a.rrule : undefined;
+  if (rawRepeat !== undefined) {
+    if (rawRepeat !== null && typeof rawRepeat !== "string") throw new AssistantError("invalid", "«repeat» debe ser texto RRULE");
+    let repeat = rawRepeat as string | null;
+    if (repeat) {
+      const parsed = parseRecurrence(repeat.trim());
+      if (!parsed.ok) throw new AssistantError("invalid", `${parsed.error}. Usa FREQ=WEEKLY;BYDAY=TU o una regla en español de las tareas; no la inventes ni la aproximes.`);
+      repeat = parsed.canonical;
+    }
+    out.repeat = repeat;
+  }
+  return out;
+}
+
+/** Porción de una ocurrencia cambiada, para el plan de propuesta (sin escribir). */
+function occurrencePlan(target: { occurrence: string | null; block: { start: string; end: string; all_day?: boolean; kind: "block" | "event" }; note: { title: string }; info: { exceptions: CalendarException[]; preservedExceptions?: unknown[] } }, key: string | null, changes: { title?: string; kind?: "block" | "event"; start?: string; end?: string; allDay?: boolean | null; timezone?: string | null; repeat?: string | null }, opts: { action: "update" | "delete" | "finish"; doneAt?: string }): unknown[] {
+  if (!key) throw new AssistantError("invalid", "Falta la ocurrencia");
+  const data = target.block, allDay = !!data.all_day;
+  const preserved = target.info.preservedExceptions ?? [];
+  const current = target.info.exceptions.find((e) => e.occurrence === key);
+  if (opts.action === "delete") {
+    const list = [...target.info.exceptions.filter((e) => e.occurrence !== key), { ...(current ?? { occurrence: key }), cancelled: true }];
+    return serializeExceptions(list, preserved);
+  }
+  if (opts.action === "finish") {
+    const prev = current ?? { occurrence: key };
+    const list = [...target.info.exceptions.filter((e) => e.occurrence !== key), { ...prev, done_at: opts.doneAt ?? new Date().toISOString() }];
+    return serializeExceptions(list, preserved);
+  }
+  if (changes.allDay !== undefined || changes.timezone !== undefined || changes.repeat !== undefined) throw new AssistantError("invalid", "Todo el día, la zona y la repetición solo se cambian en toda la serie (scope series)");
+  const originalEnd = originalOccurrenceEnd(allDay, data.start, data.end, key);
+  const curStart = current?.start ?? key, curEnd = current?.end ?? originalEnd;
+  const start = changes.start ?? curStart, end = changes.end ?? curEnd;
+  const kind = changes.kind ?? current?.kind ?? data.kind;
+  const next: CalendarException = { occurrence: key, ...(current?.extra ? { extra: current.extra } : {}), ...(current?.done_at ? { done_at: current.done_at } : {}), ...(current?.cancelled ? { cancelled: true } : {}) };
+  if (start !== key || end !== originalEnd) { next.start = start; next.end = end; }
+  if (changes.title !== undefined) { if (changes.title.trim() && changes.title.trim() !== target.note.title) next.title = changes.title.trim(); }
+  else if (current?.title) next.title = current.title;
+  if (kind !== data.kind) next.kind = kind;
+  const list = [...target.info.exceptions.filter((e) => e.occurrence !== key), next];
+  return serializeExceptions(list, preserved);
 }
 
 const CALENDAR_WRITE_DEFS: Def[] = [
   writeDef(
-    { name: "create_event", description: "Crea un evento (kind: event) o bloque de trabajo (kind: block) en el calendario. «start» y «end» en hora local AAAA-MM-DDTHH:mm; el fin debe ser posterior al inicio. Si no hay hora de fin, propón una duración razonable (30–60 min) y dilo.", inputSchema: obj({ title: S, start: S, end: S, kind: S }, ["title", "start", "end"]) },
+    {
+      name: "create_event",
+      description: "Crea un evento (kind: event) o bloque de trabajo (kind: block) en el calendario. «start» y «end» en hora local AAAA-MM-DDTHH:mm; el fin debe ser posterior al inicio. Para todo el día (varios días inclusive, p. ej. vacaciones del 1 al 7 de agosto), all_day=true y start/end como fechas AAAA-MM-DD con fin exclusivo (el 8). Para una cita que se repite (reunión cada martes a las 10, cumpleaños el 3 de mayo) añade repeat con FREQ=WEEKLY;BYDAY=TU, FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=3, etc. (DAILY, WEEKLY con BYDAY, MONTHLY con BYMONTHDAY, YEARLY con BYMONTH/BYMONTHDAY, INTERVAL, COUNT o UNTIL). Si la cita tiene una zona propia porque se viaja (Madrid), añade timezone IANA (Europe/Madrid); sin zona es hora local flotante. Si no hay hora de fin, propón una duración razonable (30–60 min) y dilo. Si la regla no se entiende, pregunta: no la inventes.",
+      inputSchema: obj({ title: S, start: S, end: S, kind: S, all_day: { type: "boolean" }, timezone: S, repeat: S }, ["title", "start", "end"]),
+    },
     async (c, a) => {
       const title = argStr(a, "title"), start = argStr(a, "start"), end = argStr(a, "end");
       const kind = argOpt(a, "kind") ?? "event";
       if (kind !== "event" && kind !== "block") throw new AssistantError("invalid", "«kind» debe ser event o block");
-      try { parseBlock({ kind, start, end }); } catch (e) { throw new AssistantError("invalid", (e as Error).message); }
+      const extras = calendarExtrasArgs(a);
+      const fm: Record<string, unknown> = { kind, start, end, title: title.trim() };
+      if (extras.allDay === true) fm.all_day = true;
+      if (typeof extras.timezone === "string" && extras.timezone.trim()) fm.tz = extras.timezone.trim();
+      if (typeof extras.repeat === "string" && extras.repeat) fm.repeat = extras.repeat;
+      try { parseBlockInfo(fm); } catch (e) { throw new AssistantError("invalid", (e as Error).message); }
       const id = randomUUID();
-      const opts = { title: id, type: "block" as NoteType, folder: "Calendario", fm: { kind, start, end, title: title.trim() } };
+      const opts = { title: id, type: "block" as NoteType, folder: "Calendario", fm };
+      const extraText = `${extras.allDay === true ? " · todo el día" : ""}${extras.repeat ? ` · se repite (${extras.repeat})` : ""}${extras.timezone ? ` · ${extras.timezone}` : ""}`;
       return {
-        summary: `Crear ${kind === "event" ? "evento" : "bloque"} «${title.trim()}» (${start} – ${end})`, touches: [], creates: [`Calendario/${id}.md`],
+        summary: `Crear ${kind === "event" ? "evento" : "bloque"} «${title.trim()}» (${start} – ${end}${extraText})`, touches: [], creates: [`Calendario/${id}.md`],
         ops: async () => { const b = c.j.buildNote(opts); return [{ op: "create", path: b.rel, text: b.text }]; },
-        apply: async () => { const item = await c.j.calendar.create({ id, title, kind, start, end }); return { out: { path: item.path } }; },
+        apply: async () => {
+          const item = await c.j.calendar.create({
+            id, title, kind, start, end,
+            ...(extras.allDay !== undefined ? { allDay: extras.allDay } : {}),
+            ...(extras.timezone !== undefined ? { timezone: extras.timezone } : {}),
+            ...(extras.repeat !== undefined ? { repeat: extras.repeat } : {}),
+          });
+          return { out: { path: item.path } };
+        },
       };
     },
   ),
   writeDef(
     {
       name: "update_event",
-      description: "Mueve, renombra o cambia la duración de un evento o bloque existente. Usa path y hash tal como los devuelve list_events; title, start y end son opcionales, solo cambia lo indicado, sin cambiar el tipo (kind) ni completarlo. Conserva la duración al mover si no piden cambio. Horas locales AAAA-MM-DDTHH:mm.",
-      inputSchema: obj({ path: S, hash: S, title: S, start: S, end: S }, ["path", "hash"]),
+      description: "Mueve, renombra o cambia la duración de un evento o bloque existente. Usa path y hash tal como los devuelve list_events; title, start, end, all_day, timezone y repeat son opcionales, solo cambia lo indicado, sin cambiar el tipo (kind) ni completarlo. Conserva la duración al mover si no piden cambio. Horas locales AAAA-MM-DDTHH:mm (fechas AAAA-MM-DD si es de todo el día). Si la actividad se repite, indica scope: occurrence (solo esta, con occurrence o la ruta única de list_events) o series (todas); nunca cambies toda la serie sin que lo pida. Todo el día, la zona y la repetición solo se cambian en toda la serie.",
+      inputSchema: obj({ path: S, hash: S, title: S, start: S, end: S, all_day: { type: "boolean" }, timezone: S, repeat: S, scope: S, occurrence: S }, ["path", "hash"]),
     },
     async (c, a) => {
       if (a.kind !== undefined) throw new AssistantError("invalid", "update_event no cambia el tipo de la actividad");
       const hasTitle = a.title !== undefined, hasStart = a.start !== undefined, hasEnd = a.end !== undefined;
-      if (!hasTitle && !hasStart && !hasEnd) throw new AssistantError("invalid", "Indica title, start o end");
-      const { path, hash, note, block } = await calendarTarget(c, a, "modificarla");
+      const extras = calendarExtrasArgs(a);
+      if (!hasTitle && !hasStart && !hasEnd && extras.allDay === undefined && extras.timezone === undefined && extras.repeat === undefined) {
+        throw new AssistantError("invalid", "Indica title, start, end, all_day, timezone o repeat");
+      }
+      const target = await calendarTarget(c, a, "modificarla");
+      const { path, hash, note, block, occurrence } = target;
+      const opts = calendarScope(a, target);
+      const repetitive = Boolean(target.info.data.repeat);
+      const occurrenceMode = repetitive && opts.scope === "occurrence";
       // Se valida el cambio completo antes de escribir: un campo inválido no deja los demás a medias.
       const title = hasTitle ? argStr(a, "title").trim() : note.title;
-      const start = hasStart ? argStr(a, "start") : block.start;
-      const end = hasEnd ? argStr(a, "end") : block.end;
-      try { parseBlock({ ...block, start, end }); } catch (e) { throw new AssistantError("invalid", (e as Error).message); }
-      const changes: { title?: string; start?: string; end?: string } = {};
+      const nextStart = hasStart ? argStr(a, "start") : block.start;
+      const nextEnd = hasEnd ? argStr(a, "end") : block.end;
+      const nextAllDay = extras.allDay === undefined ? !!block.all_day : extras.allDay === true;
+      const nextFm: Record<string, unknown> = {
+        kind: block.kind, start: nextStart, end: nextEnd,
+        ...(nextAllDay ? { all_day: true } : {}),
+        ...(extras.timezone !== undefined ? (extras.timezone ? { tz: extras.timezone } : {}) : (block.tz ? { tz: block.tz } : {})),
+        ...(extras.repeat !== undefined ? (extras.repeat ? { repeat: extras.repeat } : {}) : (block.repeat ? { repeat: block.repeat } : {})),
+      };
+      try { parseBlockInfo(nextFm); } catch (e) { throw new AssistantError("invalid", (e as Error).message); }
+      const changes: { title?: string; start?: string; end?: string; allDay?: boolean | null; timezone?: string | null; repeat?: string | null } = {};
       if (title !== note.title) changes.title = title;
-      if (start !== block.start) changes.start = start;
-      if (end !== block.end) changes.end = end;
+      if (nextStart !== block.start) changes.start = nextStart;
+      if (nextEnd !== block.end) changes.end = nextEnd;
+      if (extras.allDay !== undefined) changes.allDay = extras.allDay;
+      if (extras.timezone !== undefined) changes.timezone = extras.timezone;
+      if (extras.repeat !== undefined) changes.repeat = extras.repeat;
       const label = block.kind === "event" ? "evento" : "bloque";
       const parts: string[] = [];
       if (changes.title) parts.push(`título «${title}»`);
-      if (start !== block.start || end !== block.end) parts.push(`horario ${start} – ${end}`);
+      if (nextStart !== block.start || nextEnd !== block.end) parts.push(`horario ${nextStart} – ${nextEnd}`);
+      if (changes.allDay !== undefined) parts.push(changes.allDay ? "todo el día" : "con hora");
+      if (changes.timezone !== undefined) parts.push(changes.timezone ? `zona ${changes.timezone}` : "sin zona");
+      if (changes.repeat !== undefined) parts.push(changes.repeat ? `repetición ${changes.repeat}` : "sin repetición");
+      if (occurrenceMode) parts.push(`solo la ocurrencia ${opts.occurrence}`);
+      else if (repetitive && opts.scope === "series") parts.push("toda la serie");
+      let opsProps: Record<string, unknown> = {};
+      if (occurrenceMode) {
+        try { opsProps = { exceptions: occurrencePlan(target, opts.occurrence ?? null, changes, { action: "update" }) }; }
+        catch (e) { throw new AssistantError("invalid", (e as Error).message); }
+      } else if (repetitive) {
+        if (changes.title !== undefined) opsProps.title = changes.title;
+        if (changes.start !== undefined) opsProps.start = changes.start;
+        if (changes.end !== undefined) opsProps.end = changes.end;
+        if (changes.allDay !== undefined) opsProps.all_day = changes.allDay === true ? true : null;
+        if (changes.timezone !== undefined) opsProps.tz = changes.timezone ?? null;
+        if (changes.repeat !== undefined) opsProps.repeat = changes.repeat ?? null;
+      } else {
+        opsProps = { ...changes };
+        if (changes.allDay !== undefined) { opsProps.all_day = changes.allDay === true ? true : null; delete opsProps.allDay; }
+        if (changes.timezone !== undefined) { opsProps.tz = changes.timezone ?? null; delete opsProps.timezone; }
+      }
       return {
         summary: `Cambiar ${label} «${note.title}»${parts.length ? `: ${parts.join(", ")}` : ""}`, touches: [path],
-        ops: async () => [{ op: "setProp", path, before: hash, props: changes }],
-        apply: async () => { const item = await c.j.calendar.update(path, changes, hash); return { out: calendarView(item, c.exclude) }; },
+        ops: async () => (Object.keys(opsProps).length ? [{ op: "setProp", path, before: hash, props: opsProps }] : []),
+        apply: async () => {
+          const item = await c.j.calendar.update(path, changes, hash, opts);
+          return { out: calendarView(item, c.exclude) };
+        },
       };
     },
   ),
   writeDef(
     {
       name: "complete_event",
-      description: "Marca como hecho un bloque de trabajo (kind: block) del calendario, con path y hash tal como los devuelve list_events. Un evento (kind: event) no se completa; los bloques sí, y su tarea no cambia.",
-      inputSchema: obj({ path: S, hash: S }, ["path", "hash"]),
+      description: "Marca como hecho un bloque de trabajo (kind: block) del calendario, con path y hash tal como los devuelve list_events. Un evento (kind: event) no se completa; los bloques sí, y su tarea no cambia. Si el bloque se repite, terminar vale solo para una ocurrencia: indica scope occurrence con occurrence o la ruta única.",
+      inputSchema: obj({ path: S, hash: S, scope: S, occurrence: S }, ["path", "hash"]),
     },
     async (c, a) => {
-      const { path, hash, note, block } = await calendarTarget(c, a, "completarla");
+      const target = await calendarTarget(c, a, "completarla");
+      const { path, hash, note, block } = target;
       if (block.kind !== "block") throw new AssistantError("invalid", "Un evento no se completa: solo los bloques de trabajo");
-      const already = Boolean(block.done_at);
+      const opts = calendarScope(a, target);
+      const occurrenceMode = Boolean(target.info.data.repeat) && opts.scope === "occurrence";
+      const already = Boolean(block.done_at) || (occurrenceMode && Boolean(target.info.exceptions.find((e) => e.occurrence === opts.occurrence)?.done_at));
       const doneAt = new Date().toISOString();
+      const exceptions = occurrenceMode ? occurrencePlan(target, opts.occurrence ?? null, {}, { action: "finish", doneAt }) : null;
       return {
         summary: already ? `El bloque «${note.title}» ya estaba hecho` : `Completar el bloque «${note.title}»`, touches: [path],
-        ops: async () => already ? [] : [{ op: "setProp", path, before: hash, props: { done_at: doneAt } }],
-        apply: async () => { const item = await c.j.calendar.finish(path, hash); return { out: calendarView(item, c.exclude) }; },
+        ops: async () => already ? [] : [occurrenceMode ? { op: "setProp", path, before: hash, props: { exceptions } } : { op: "setProp", path, before: hash, props: { done_at: doneAt } }],
+        apply: async () => { const item = await c.j.calendar.finish(path, hash, opts); return { out: calendarView(item, c.exclude) }; },
       };
     },
   ),
   writeDef(
     {
       name: "delete_event",
-      description: "Cancela (borra) un evento o bloque del calendario cuando el usuario lo pide («cancela la cita», «quita la reunión»): va a la papelera de Kioku y se puede deshacer. Usa path y hash tal como los devuelve list_events. No renombres el evento a «cancelado»: bórralo con esta herramienta.",
-      inputSchema: obj({ path: S, hash: S }, ["path", "hash"]),
+      description: "Cancela (borra) un evento o bloque del calendario cuando el usuario lo pide («cancela la cita», «quita la reunión»): va a la papelera de Kioku y se puede deshacer. Usa path y hash tal como los devuelve list_events. Si se repite, indica scope occurrence (solo esta, con occurrence o la ruta única: se cancela solo esa fecha) o series (todas, a la papelera). No renombres el evento a «cancelado»: bórralo con esta herramienta.",
+      inputSchema: obj({ path: S, hash: S, scope: S, occurrence: S }, ["path", "hash"]),
     },
     async (c, a) => {
-      const { path, hash, note, block } = await calendarTarget(c, a, "cancelarla");
+      const target = await calendarTarget(c, a, "cancelarla");
+      const { path, hash, note, block } = target;
+      const opts = calendarScope(a, target);
+      const occurrenceMode = Boolean(target.info.data.repeat) && opts.scope === "occurrence";
       const label = block.kind === "event" ? "el evento" : "el bloque";
+      const exceptions = occurrenceMode ? occurrencePlan(target, opts.occurrence ?? null, {}, { action: "delete" }) : null;
       return {
-        summary: `Cancelar ${label} «${note.title}» (${block.start})`, touches: [path],
-        ops: async () => [{ op: "trash", path, before: hash }],
-        apply: async () => { await c.j.calendar.remove(path, hash); return { out: { deleted: path, title: note.title } }; },
+        summary: `Cancelar ${label} «${note.title}» (${block.start})${occurrenceMode ? ` solo la ocurrencia ${opts.occurrence}` : ""}`, touches: [path],
+        ops: async () => [occurrenceMode ? { op: "setProp", path, before: hash, props: { exceptions } } : { op: "trash", path, before: hash }],
+        apply: async () => { await c.j.calendar.remove(path, hash, opts); return { out: occurrenceMode ? { cancelled: opts.occurrence, title: note.title } : { deleted: path, title: note.title } }; },
       };
     },
   ),

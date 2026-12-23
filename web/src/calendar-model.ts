@@ -31,6 +31,20 @@ export function addMinutes(minute: string, n: number): string {
 export const weekdayName = (day: string): string => WEEKDAYS[calendarDay(day).getDay()];
 const dayMonth = (day: string) => `${Number(day.slice(8))} de ${MONTHS[Number(day.slice(5, 7)) - 1]}`;
 
+/** Evento de todo el día: sus fechas viven sin hora en `start` (incluida) y `end` (exclusiva), expuestas a medianoche. */
+export const isAllDay = (item: Pick<CalendarEntry, "all_day">): boolean => item.all_day === true;
+
+/** Actividades de todo el día que cubren `day` (el fin es exclusivo). */
+export const allDayForDay = (items: CalendarEntry[], day: string): CalendarEntry[] =>
+  items.filter((i) => isAllDay(i) && dateOf(i.start) <= day && dateOf(i.end) > day);
+
+/** «1 de agosto» o «1 de agosto – 7 de agosto» a partir del fin exclusivo. */
+export function allDayRangeLabel(item: Pick<CalendarEntry, "start" | "end">): string {
+  const start = dateOf(item.start), last = addDays(dateOf(item.end), -1);
+  return start === last ? dayMonth(start) : `${dayMonth(start)} – ${dayMonth(last)}`;
+}
+export const allDayDays = (item: Pick<CalendarEntry, "start" | "end">): number => Math.max(1, diffDays(dateOf(item.start), dateOf(item.end)));
+
 export interface EditFields { title: string; kind: "block" | "event"; start: string; end: string }
 
 /** Solo lo que cambió respecto a la actividad (el título, recortado); `{}` si no hay nada que guardar. */
@@ -148,8 +162,9 @@ export const filterItems = (items: CalendarEntry[], key: string | null): Calenda
 
 // ───────────── Estado y cuenta regresiva ─────────────
 
-/** El estado se recalcula con el reloj de la vista: el que trae la API se queda viejo al pasar los minutos. */
-export const stateOf = (item: CalendarEntry, now: Date): CalendarState => calendarState(item, now);
+/** El estado se recalcula con el reloj de la vista: el que trae la API se queda viejo al pasar los minutos.
+ *  La API ya entrega `start`/`end` en la hora local del proceso: no se vuelve a aplicar `tz` (que es la zona de la cita). */
+export const stateOf = (item: CalendarEntry, now: Date): CalendarState => calendarState(item.tz ? { ...item, tz: undefined } : item, now);
 
 const LABELS: Record<CalendarState, string> = { done: "Hecho", active: "En curso", unfinished: "Sin terminar", past: "Ya pasó", pending: "Pendiente" };
 // El color nunca es el único indicador: cada estado lleva texto y un glifo distinto.

@@ -5,6 +5,7 @@ import { parseNote, setFrontmatter } from "../core/markdown.ts";
 import { hashText, VaultError } from "../core/vault.ts";
 import type { TaskStatus } from "../core/index.ts";
 import type { Kioku } from "../core/kioku.ts";
+import { splitCalendarPath } from "../core/calendar-store.ts";
 
 class OperationError extends Error {
   readonly status: number;
@@ -67,6 +68,10 @@ export class MobileOperations {
 
   private async execute(body: Record<string, unknown>, visible: (path: string) => boolean): Promise<Result> {
     const { opId, kind, path: rel, baseHash, text, status } = body;
+    // La ficha/agenda del iPhone puede mandar la ruta única de una ocurrencia: nunca debe borrar ni tocar la serie entera.
+    if (typeof rel === "string" && splitCalendarPath(rel).occurrence) {
+      throw new OperationError(400, "Las ocurrencias de una serie no se borran ni se editan desde el móvil: quítala desde el Mac o pídeselo a Kio");
+    }
     const kinds = kind === "edit" || kind === "task" || kind === "delete";
     const validFields =
       typeof opId === "string" && /^[0-9a-f-]{8,64}$/i.test(opId) && kinds &&

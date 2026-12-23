@@ -12,6 +12,7 @@
 .cal-alert, .cal-warn { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 8px 12px; margin: 10px 0; font-size: 13px; overflow-wrap: anywhere; }
 .cal-alert { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .cal-warn a { text-decoration: underline; }
+.cal-warn[role="status"] { margin: 6px 0; }
 .cal-free { margin: 12px 0; color: var(--fg2); }
 .cal-legend { margin: 8px 0 14px; color: var(--muted); font-size: 12.5px; }
 .cal-ticker { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 10px 0 14px; padding: 10px 16px; border: 1px solid var(--line); border-left: 1px solid var(--accent); border-radius: 6px; background: var(--surface); overflow-wrap: anywhere; }
@@ -64,6 +65,21 @@
 .cal-ev.st-active:focus-visible { outline-color: var(--accent-fg); }
 .cal-ev.draft { left: 2px; right: 2px; z-index: 3; border: 2px dashed var(--accent); background: var(--surface); }
 .cal-ev.draft input { width: 100%; height: 100%; min-width: 0; padding: 2px; }
+
+/* Franja de todo el día (D-29) */
+.cal-allday { display: flex; align-items: flex-start; gap: 10px; margin: 10px 0 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); min-width: 0; }
+.cal-adlabel { flex: none; padding-top: 3px; font-size: 12px; font-weight: 600; color: var(--fg2); white-space: nowrap; }
+.cal-adlist { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.cal-adchip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 9px; border: 1px solid var(--line2); border-left: 3px solid var(--line2); border-radius: 6px; background: var(--surface); color: var(--fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.cal-adchip:hover { background: var(--hover); }
+.cal-adchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.cal-adchip b { font-weight: 600; }
+.cal-adchip small { color: var(--muted); font-size: 11px; }
+.cal-adchip.event { border-style: solid; }
+.cal-adchip.st-active { box-shadow: inset 0 -2px 0 var(--accent); }
+.cal-adchip.st-done, .cal-adchip.st-past { color: var(--muted); }
+.cal-sheet .cal-rel { margin-top: 10px; }
+@media (max-width: 720px) { .cal-allday { flex-direction: column; gap: 4px; } .cal-adlist { width: 100%; } }
 
 /* Lista ordenada */
 .cal-board { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); overflow: hidden; }

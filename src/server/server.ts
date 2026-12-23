@@ -16,6 +16,7 @@ import { isLocalUrl } from "../core/llm.ts";
 import { VaultError } from "../core/vault.ts";
 import { KNOWLEDGE_TYPES, type Index, type NoteType, type TaskStatus } from "../core/index.ts";
 import { planNoteRename, RenamePlanError } from "../core/markdown.ts";
+import { splitCalendarPath } from "../core/calendar-store.ts";
 import type { CalendarInput } from "../core/calendar-store.ts";
 import type { AssistantEngine, EngineInfo } from "../assistant/engine.ts";
 import { ModelConfigError } from "../assistant/model-config.ts";
@@ -96,6 +97,51 @@ function userPath(p: unknown): string {
   if (typeof p !== "string" || !p.toLowerCase().endsWith(".md")) throw new HttpError(400, "Ruta de nota inválida");
   if (p.split("/").some((seg) => seg.startsWith(".") || seg === "..")) throw new HttpError(400, "Ruta no permitida");
   return p;
+}
+
+/** Ruta de una actividad o de una ocurrencia (`Calendario/x.md/<clave>.md` o la antigua `...#AAAA-MM-DD[THH:mm]`). */
+function calendarPath(p: unknown): string {
+  if (typeof p !== "string") throw new HttpError(400, "Ruta de nota inválida");
+  if (splitCalendarPath(p).occurrence) {
+    const note = splitCalendarPath(p).notePath;
+    if (note.split("/").some((seg) => seg.startsWith(".") || seg === "..")) throw new HttpError(400, "Ruta no permitida");
+    return p;
+  }
+  return userPath(p);
+}
+
+function calendarTargetOpts(body: Record<string, unknown>): { scope?: "occurrence" | "series"; occurrence?: string | null } {
+  let scope: "occurrence" | "series" | undefined;
+  if (body.scope !== undefined && body.scope !== null) {
+    if (body.scope !== "occurrence" && body.scope !== "series") throw new HttpError(400, "«scope» debe ser occurrence o series");
+    scope = body.scope;
+  }
+  let occurrence: string | null | undefined;
+  if (body.occurrence !== undefined && body.occurrence !== null) {
+    if (typeof body.occurrence !== "string" || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?$/.test(body.occurrence)) throw new HttpError(400, "«occurrence» debe ser una fecha u hora de la serie");
+    occurrence = body.occurrence;
+  }
+  return { ...(scope ? { scope } : {}), ...(occurrence !== undefined ? { occurrence } : {}) };
+}
+
+function calendarExtras(body: Record<string, unknown>, update: boolean): { allDay?: boolean | null; timezone?: string | null; tz?: string | null; repeat?: string | null } {
+  const out: { allDay?: boolean | null; timezone?: string | null; tz?: string | null; repeat?: string | null } = {};
+  const rawAllDay = "allDay" in body ? body.allDay : "all_day" in body ? body.all_day : undefined;
+  if (rawAllDay !== undefined) {
+    if (rawAllDay !== null && typeof rawAllDay !== "boolean") throw new HttpError(400, "«allDay» debe ser booleano");
+    out.allDay = rawAllDay as boolean | null;
+  } else if (!update) out.allDay = false;
+  const rawTz = "timezone" in body ? body.timezone : "tz" in body ? body.tz : undefined;
+  if (rawTz !== undefined) {
+    if (rawTz !== null && typeof rawTz !== "string") throw new HttpError(400, "«timezone» debe ser texto");
+    out.timezone = rawTz as string | null;
+  }
+  const rawRepeat = "repeat" in body ? body.repeat : "rrule" in body ? body.rrule : undefined;
+  if (rawRepeat !== undefined) {
+    if (rawRepeat !== null && typeof rawRepeat !== "string") throw new HttpError(400, "«repeat» debe ser texto");
+    out.repeat = rawRepeat as string | null;
+  }
+  return out;
 }
 
 function noteFilters(q: URLSearchParams): { folder?: string; tag?: string } {
@@ -1136,10 +1182,11 @@ export async function startServer(
           return send(res, 200, c);
         }
         case "/api/note": {
-          const rel = userPath(q.get("path"));
+          const requested = str(q.get("path"), "path");
+          const rel = j.index.getNote(requested) ? userPath(requested) : userPath(splitCalendarPath(requested).notePath);
           const r = await j.readNote(rel);
           return send(res, 200, {
-            path: rel, text: r.text, hash: r.hash,
+            path: requested, text: r.text, hash: r.hash,
             note: r.note && { title: r.note.title, type: r.note.type, tags: r.note.tags, fm: r.note.fm, fmError: r.note.fmError },
             backlinks: j.index.backlinks(rel), outgoing: j.index.outgoing(rel), unlinked: j.index.unlinkedMentions(rel),
             related: j.index.related(rel, 6),
@@ -1353,7 +1400,7 @@ export async function startServer(
           return send(res, 200, { ok: true, path: n.path, title: n.title, hash: n.hash, due: typeof n.fm.due === "string" ? n.fm.due : null, remind: typeof n.fm.remind === "string" ? n.fm.remind : null });
         }
         case "/api/calendar/link": {
-          const rel = userPath(body.path), hash = str(body.hash, "hash");
+          const rel = calendarPath(body.path), hash = str(body.hash, "hash");
           const fresh = body.task;
           if (("taskPath" in body) === (fresh !== undefined)) throw new HttpError(400, "Indica «taskPath» (o null para quitarla) o «task» con una tarea nueva");
           if (fresh === undefined) return send(res, 200, calendarDto(await j.calendar.linkTask(rel, body.taskPath === null ? null : userPath(body.taskPath), hash)));
@@ -1365,9 +1412,13 @@ export async function startServer(
           const optional = (v: unknown) => (v === undefined || v === null ? undefined : userPath(v));
           const kind = body.kind;
           if (kind !== "block" && kind !== "event") throw new HttpError(400, "Tipo de actividad inválido");
+          const extras = calendarExtras(body, false);
           const input: CalendarInput = {
             id: str(body.id, "id"), title: str(body.title, "title"), kind, start: str(body.start, "start"), end: str(body.end, "end"),
             taskPath: optional(body.taskPath), projectPath: optional(body.projectPath), areaPath: optional(body.areaPath),
+            ...(extras.allDay ? { allDay: extras.allDay } : {}),
+            ...(extras.timezone !== undefined ? { timezone: extras.timezone } : {}),
+            ...(extras.repeat !== undefined && extras.repeat !== null ? { repeat: extras.repeat } : {}),
           };
           const denied = role === "mobile" ? mobileCreateDenied(j, input, mobileConfig, mobileExclude) : null;
           if (denied === "private") throw new HttpError(403, "Esa carpeta es privada y no se toca desde el móvil");
@@ -1375,25 +1426,31 @@ export async function startServer(
           return send(res, 200, calendarDto(await j.calendar.create(input)));
         }
         case "/api/calendar/move": {
-          const rel = userPath(body.path);
+          const rel = calendarPath(body.path);
           if (role === "mobile") assertMobileItem(j, rel);
-          return send(res, 200, calendarDto(await j.calendar.move(rel, str(body.start, "start"), str(body.end, "end"), str(body.hash, "hash"))));
+          const opts = calendarTargetOpts(body);
+          return send(res, 200, calendarDto(await j.calendar.move(rel, str(body.start, "start"), str(body.end, "end"), str(body.hash, "hash"), opts)));
         }
         case "/api/calendar/update": {
           const opt = (v: unknown, name: string) => (v === undefined ? undefined : str(v, name));
           const kind = body.kind;
           if (kind !== undefined && kind !== "block" && kind !== "event") throw new HttpError(400, "Tipo de actividad inválido");
-          return send(res, 200, calendarDto(await j.calendar.update(userPath(body.path), { title: opt(body.title, "title"), kind, start: opt(body.start, "start"), end: opt(body.end, "end") }, str(body.hash, "hash"))));
+          const extras = calendarExtras(body, true);
+          const opts = calendarTargetOpts(body);
+          return send(res, 200, calendarDto(await j.calendar.update(calendarPath(body.path), {
+            title: opt(body.title, "title"), kind, start: opt(body.start, "start"), end: opt(body.end, "end"),
+            ...extras,
+          }, str(body.hash, "hash"), opts)));
         }
         case "/api/calendar/delete": {
-          await j.calendar.remove(userPath(body.path), str(body.hash, "hash"));
+          await j.calendar.remove(calendarPath(body.path), str(body.hash, "hash"), calendarTargetOpts(body));
           return send(res, 200, { ok: true });
         }
         case "/api/calendar/restore": return send(res, 200, calendarDto(await j.calendar.restore(userPath(body.path))));
         case "/api/calendar/finish": {
-          const rel = userPath(body.path);
+          const rel = calendarPath(body.path);
           if (role === "mobile") assertMobileItem(j, rel);
-          return send(res, 200, calendarDto(await j.calendar.finish(rel, str(body.hash, "hash"))));
+          return send(res, 200, calendarDto(await j.calendar.finish(rel, str(body.hash, "hash"), calendarTargetOpts(body))));
         }
         case "/api/calendar/areas/create": {
           const id = str(body.id, "id");
@@ -1403,7 +1460,7 @@ export async function startServer(
         case "/api/calendar/areas/update":
           return send(res, 200, await j.areas.update(userPath(body.path), body.title as string, body.color as string, str(body.hash, "hash")));
         case "/api/calendar/area": {
-          const rel = userPath(body.path);
+          const rel = calendarPath(body.path);
           if (role === "mobile") assertMobileItem(j, rel);
           const areaPath = body.areaPath === null ? null : userPath(body.areaPath);
           return send(res, 200, calendarDto(await j.calendar.setArea(rel, areaPath, str(body.hash, "hash"))));

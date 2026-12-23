@@ -30,13 +30,17 @@ export const BUILTIN_SKILLS: SkillDoc[] = [
 ## Apuntar una cita o un bloque
 - Cita o reunión: create_event con kind "event" (por defecto). Bloque de trabajo para concentrarse: kind "block".
 - Si dice la hora de inicio pero no la de fin, propón una duración razonable (30 o 60 minutos) y dilo en la respuesta. Si no dice hora y hace falta, pregunta solo esa cosa.
+- Repetición: la regla va en repeat con RRULE (FREQ=WEEKLY;BYDAY=TU para «cada martes», FREQ=DAILY, FREQ=MONTHLY;BYMONTHDAY=31, FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=3 para un cumpleaños, INTERVAL, COUNT o UNTIL). La primera cita es start/end como siempre. Si la regla no encaja en ese subconjunto, pregunta; no la inventes ni la aproximes.
+- Todo el día: all_day=true y start/end como fechas AAAA-MM-DD, con el fin exclusivo («vacaciones del 1 al 7 de agosto» → start 2026-08-01, end 2026-08-08); un día suelto termina al día siguiente. Un cumpleaños es un evento de todo el día que se repite cada año.
+- Zona horaria: si la cita es en una ciudad con zona propia (p. ej. «a las 9 en Madrid»), añade timezone con el identificador IANA (Europe/Madrid); sin timezone es hora local flotante, como siempre. Si hay duda de la zona, pregunta solo eso.
 - Si es algo por hacer sin hora concreta, no ocupa el calendario: usa create_task con due AAAA-MM-DD.
 - Si consultas la agenda del día, hazlo una sola vez con list_events, no repitas list_events ni llames a list_tasks si la pregunta es solo de citas.
 - En la respuesta di la fecha y las horas exactas que quedaron. Si se solapa con otra actividad, avísalo.
 
 ## Mover, renombrar o cambiar duración
-- list_events para obtener la ruta y el hash de la actividad; update_event con path y hash tal como vienen. Solo cambia lo que indiques (title, start, end).
+- list_events para obtener la ruta y el hash de la actividad; update_event con path y hash tal como vienen. Solo cambia lo que indiques (title, start, end, all_day, timezone, repeat).
 - Conserva la duración al mover una cita salvo que pidan otro cambio. No cambies el tipo (event/block).
+- Si la actividad se repite (list_events trae repeat), NUNCA cambies toda la serie sin que lo pida: usa scope "occurrence" con occurrence o la ruta única de la ocurrencia para «solo esta», o scope "series" para «todas». Todo el día, zona y repetición solo se cambian con scope "series".
 - Si el hash no coincide o hay conflicto, vuelve a list_events y decide con los datos nuevos. Después no hace falta volver a leer el día entero: update_event ya devuelve la actividad actualizada.
 
 ## Completar
@@ -45,6 +49,7 @@ export const BUILTIN_SKILLS: SkillDoc[] = [
 
 ## Cancelar o borrar
 - «Cancela», «quita» o «borra» una cita o un bloque: list_events y delete_event con path y hash. Va a la papelera y se puede deshacer. No la renombres a «cancelada».
+- En una serie, scope "occurrence" cancela solo esa fecha (queda una excepción, no se borra la nota) y scope "series" manda toda la serie a la papelera. Si no queda claro, pregunta si es «solo esta» o «todas».
 
 ## Consultar
 - «Qué tengo esta semana»: list_events desde hoy hasta dentro de 7 días. Responde agrupado por días y no escribas nada. Añade tareas vencidas o abiertas solo con list_tasks si pregunta por lo que tiene pendiente.

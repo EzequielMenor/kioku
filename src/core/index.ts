@@ -760,10 +760,14 @@ export class Index {
     return typeof row?.path === "string" ? row.path : null;
   }
 
-  /** Bloques válidos que se solapan con el rango (inicio exclusivo) y todos los inválidos, en orden de ruta. */
+  /** Bloques válidos que se solapan con el rango (inicio exclusivo), todos los inválidos y las series con repetición, en orden de ruta. */
   blockRange(fromStart: string, toNext: string): { path: string; valid: boolean }[] {
     const rows = this.db
-      .prepare("SELECT path, valid FROM blocks WHERE valid=0 OR (valid=1 AND start_at < ? AND end_at > ?) ORDER BY path")
+      .prepare(`SELECT b.path, b.valid FROM blocks b JOIN notes n ON n.path = b.path
+        WHERE b.valid=0 OR (b.valid=1 AND ((b.start_at < ? AND b.end_at > ?)
+          OR n.fm_json LIKE '%"repeat"%' OR n.fm_json LIKE '%"rrule"%'
+          OR n.fm_json LIKE '%"tz"%' OR n.fm_json LIKE '%"timezone"%'))
+        ORDER BY b.path`)
       .all(toNext, fromStart) as { path: string; valid: number }[];
     return rows.map((r) => ({ path: r.path, valid: !!r.valid }));
   }

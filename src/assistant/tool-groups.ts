@@ -23,7 +23,7 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   agenda: {
     label: "agenda (eventos, citas y bloques de tiempo)",
     tools: ["list_events", "create_event", "update_event", "complete_event", "delete_event"],
-    when: new RegExp(`\\b(citas?|agenda|reunion\\w*|eventos?|calendario|manana|hoy|semana|${DAYS}|a las \\d|de \\d+ a \\d+|cancel\\w*|mueve|reserv\\w*|bloque|cuando|cena|comida|quedada|horario)\\b`),
+    when: new RegExp(`\\b(citas?|agenda|reunion\\w*|eventos?|calendario|manana|hoy|semana|${DAYS}|a las \\d|de \\d+ a \\d+|del? \\d+ al? \\d+|todo el dia|cumpleanos|vacaciones|aniversario|festiv\\w*|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|cancel\\w*|mueve|reserv\\w*|bloque|cuando|cena|comida|quedada|horario)\\b`),
   },
   bases: {
     label: "bases de datos (filas, columnas, vistas, hábitos y progreso)",

@@ -1,6 +1,7 @@
 // Crear una actividad desde una línea de texto natural en español: «gym mañana 18-19». Lógica pura, sin DOM ni red.
 // Regla: lo que parece una fecha o una hora y no se entiende es un error; nunca se cambia por «hoy» en silencio.
 import { addDays, localDate, nextDayMonth, nextWeekday, validDate, WEEKDAY_NAMES } from "./dates.ts";
+import { extractRepeat } from "./repeat.ts";
 
 export type QuickAdd = { ok: true; title: string; start: string; end: string } | { ok: false; error: string };
 
@@ -88,6 +89,10 @@ function findTime(text: string): Found | "ambiguous" | null {
 /* ---------------- línea completa ---------------- */
 
 export function parseQuickAdd(input: string, now: Date): QuickAdd {
+  // Una repetición («reunión cada martes a las 10») no se convierte en un evento suelto con el título mutilado:
+  // sin Kio no se interpreta aquí; la captura se guarda literal.
+  const repetition = extractRepeat(input);
+  if (repetition.rule || repetition.unparsed) return { ok: false, error: "Las citas que se repiten necesitan Kio: la captura se guarda literal sin interpretarla" };
   // Se reconoce sobre el texto sin acentos y se recorta el original, para que el título quede tal como se escribió.
   let text = input.normalize("NFC");
   const today = localDate(now);
