@@ -33,7 +33,7 @@ test("task acknowledgements preserve server timestamp through queued and subsequ
     try {
       let id = 0;
       const q = new MutationQueue(new MemoryStore(), () => `aaaaaaaa-00${++id}`);
-      const task = materializeTask(TEXT, s.op.path, "done");
+      const task = await materializeTask(TEXT, s.op.path, "done");
       await q.add({ kind: "task", path: s.op.path, baseHash: s.op.baseHash, text: task, status: "done" });
       const latest = task.replace("Original", "Latest body");
       if (queuedBeforeAck) await q.add({ kind: "edit", path: s.op.path, baseHash: s.op.baseHash, text: latest });
@@ -42,7 +42,7 @@ test("task acknowledgements preserve server timestamp through queued and subsequ
       if (!queuedBeforeAck) {
         const ack = (await q.list())[0].result!;
         assert.equal(typeof ack.text, "string");
-        await q.add({ kind: "edit", path: s.op.path, baseHash: ack.hash, text: reconcileTaskAcknowledgement(latest, ack.text!, "done") });
+        await q.add({ kind: "edit", path: s.op.path, baseHash: ack.hash, text: await reconcileTaskAcknowledgement(latest, ack.text!, "done") });
         await q.flush(send);
       }
       const note = await s.j.vault.read(s.op.path);
@@ -59,7 +59,7 @@ test("captured edit added after task acknowledgement applies over HTTP without f
   try {
     let id = 0;
     const q = new MutationQueue(new MemoryStore(), () => `aaaaaaaa-00${++id}`);
-    const task = materializeTask(TEXT, s.op.path, "done");
+    const task = await materializeTask(TEXT, s.op.path, "done");
     await q.add({ kind: "task", path: s.op.path, baseHash: s.op.baseHash, text: task, status: "done" });
     const captured = { kind: "edit" as const, path: s.op.path, baseHash: s.op.baseHash, text: task.replace("Original", "Latest body") };
     const statuses: number[] = [];

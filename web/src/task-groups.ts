@@ -1,5 +1,5 @@
 // Cómo se reparten las tareas en la lista: por cuándo tocan, igual en el móvil y en el escritorio.
-import { normKey } from "../../src/core/markdown.ts";
+import { normKey } from "../../src/core/markdown-text.ts";
 import type { TaskRow } from "./types.ts";
 
 export interface TaskGroup { id: "doing" | "overdue" | "today" | "upcoming" | "undated"; title: string; tasks: TaskRow[]; /** El propio grupo ya dice la fecha: no hace falta repetirla en cada fila. */ compact: boolean }

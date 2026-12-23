@@ -5,20 +5,20 @@ import { MutationQueue } from "../web/src/offline/mutations.ts";
 import { materializeTask, reconcileTaskAcknowledgement, requireDurable, sendMobileOperation } from "../web/src/offline/mobile-editing.ts";
 import { SendError } from "../web/src/offline/queue.ts";
 
-test("task acknowledgement reconciles timestamp without replacing newer body or status", () => {
+test("task acknowledgement reconciles timestamp without replacing newer body or status", async () => {
   const old = "---\ntype: task\nstatus: done\n---\nold";
   const canonical = "---\ntype: task\nstatus: done\ndone_at: 2025-01-02T03:04:05.000Z\n---\nold";
   const typed = old.replace("old", "newest body");
-  assert.match(reconcileTaskAcknowledgement(typed, canonical, "done"), /done_at: 2025-01-02T03:04:05.000Z[\s\S]*newest body/);
-  const newer = materializeTask(typed, "a.md", "doing");
-  const reconciled = reconcileTaskAcknowledgement(newer, canonical, "done");
+  assert.match(await reconcileTaskAcknowledgement(typed, canonical, "done"), /done_at: 2025-01-02T03:04:05.000Z[\s\S]*newest body/);
+  const newer = await materializeTask(typed, "a.md", "doing");
+  const reconciled = await reconcileTaskAcknowledgement(newer, canonical, "done");
   assert.match(reconciled, /status: doing[\s\S]*newest body/);
   assert.doesNotMatch(reconciled, /done_at/);
 });
 
-test("task snapshots preserve body and enforce durable storage", () => {
-  assert.match(materializeTask("---\ntype: task\nstatus: todo\n---\nEdited body", "a.md", "done"), /status: done[\s\S]*Edited body/);
-  assert.throws(() => materializeTask("---\na: [\n---\nbody", "a.md", "done"), /YAML/);
+test("task snapshots preserve body and enforce durable storage", async () => {
+  assert.match(await materializeTask("---\ntype: task\nstatus: todo\n---\nEdited body", "a.md", "done"), /status: done[\s\S]*Edited body/);
+  await assert.rejects(async () => await materializeTask("---\na: [\n---\nbody", "a.md", "done"), /YAML/);
   assert.throws(() => requireDurable(false), /almacenamiento/);
   assert.doesNotThrow(() => requireDurable(true));
 });
@@ -81,4 +81,24 @@ test("late acknowledgement cannot erase a newer draft", async () => {
   assert.equal((await queue.overlay("a"))?.text, "second");
   await queue.flush(async b => { assert.equal(b.baseHash, "first hash"); return applied(b.path, "second hash"); });
   assert.equal(await queue.overlay("a"), undefined);
+});
+
+test("si falta el fragmento que lee el YAML, la edición encadenada sigue pendiente, entera, y sale al reintentar", async () => {
+  const store = new MemoryStore();
+  let id = 0, missing = true;
+  const status = async () => { if (missing) throw new SendError("falta el fragmento", true); return "todo"; };
+  const queue = new MutationQueue(store, () => String(++id), status);
+  await queue.add({ kind: "edit", path: "a", baseHash: "h", text: "uno" });
+  await queue.add({ kind: "edit", path: "a", baseHash: "h", text: "dos" });
+  const sent: string[] = [];
+  const send = async (b: { path: string; text?: string }) => { sent.push(b.text!); return { ...applied(b.path, `hash-${sent.length}`), text: b.text }; };
+  const first = await queue.flush(send);
+  assert.equal(first.stopped, true, "se para para reintentar, no se da por fallida");
+  assert.deepEqual(sent, ["uno"]);
+  assert.equal((await queue.list()).at(-1)?.state, "pending");
+  assert.equal((await queue.draft("a"))?.text, "dos");
+  missing = false;
+  await queue.flush(send);
+  assert.deepEqual(sent, ["uno", "dos"], "cada edición sale una vez");
+  assert.equal(await queue.draft("a"), undefined);
 });

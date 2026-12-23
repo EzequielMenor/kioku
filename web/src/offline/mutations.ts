@@ -1,6 +1,5 @@
 import { SendError } from "./queue.ts";
-import { reconcileTaskAcknowledgement } from "./mobile-editing.ts";
-import { parseNote } from "../../../src/core/markdown.ts";
+import { reconcileTaskAcknowledgement, taskStatusFromText } from "./mobile-editing.ts";
 import type { Draft, MutationBody, MutationResult, Store, StoredMutation } from "./store.ts";
 export type { Draft, MutationBody, MutationResult, StoredMutation, TaskStatus } from "./store.ts";
 export type MutationInput = MutationBody extends infer B ? B extends MutationBody ? Omit<B, "opId"> : never : never;
@@ -13,7 +12,10 @@ export class MutationQueue {
   private adding: Promise<void> = Promise.resolve();
   private store: Store;
   private newId: () => string;
-  constructor(store: Store, newId: () => string = () => crypto.randomUUID()) { this.store = store; this.newId = newId; }
+  private statusOf: (text: string, path: string) => Promise<unknown>;
+  constructor(store: Store, newId: () => string = () => crypto.randomUUID(), statusOf: (text: string, path: string) => Promise<unknown> = taskStatusFromText) {
+    this.store = store; this.newId = newId; this.statusOf = statusOf;
+  }
 
   add(input: MutationInput, opId = this.newId()): Promise<StoredMutation> {
     const work = this.adding.then(async () => {
@@ -64,8 +66,17 @@ export class MutationQueue {
         if (!op.attempted) {
           if (op.body.kind === "delete") op = { ...op, body: { ...op.body, baseHash: prior.result.hash } };
           else {
-            const status = prior.body.kind === "task" ? prior.body.status : prior.result.text && parseNote(prior.result.text, prior.body.path).frontmatter.status;
-            const text = status === "done" && prior.result.text ? reconcileTaskAcknowledgement(op.body.text, prior.result.text, "done") : op.body.text;
+            let text = op.body.text;
+            try {
+              const status = prior.body.kind === "task"
+                ? prior.body.status
+                : prior.result.text ? await this.statusOf(prior.result.text, prior.body.path) : undefined;
+              if (status === "done" && prior.result.text) text = await reconcileTaskAcknowledgement(op.body.text, prior.result.text, "done");
+            } catch (e) {
+              // Falta el fragmento que lee el YAML: la edición sigue pendiente y se reintenta, como sin red.
+              if (e instanceof SendError && e.retryable) return { sent, conflicts, failed, stopped: true };
+              throw e;
+            }
             op = { ...op, body: { ...op.body, text, baseHash: prior.result.hash } };
           }
         }

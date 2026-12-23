@@ -19,7 +19,7 @@ const furSeparate = {
   setup(b) { b.onResolve({ filter: /(^|\/)bot-fury\.ts$/ }, () => ({ path: "/bot-fury.js", external: true })); },
 };
 // `splitting` + ESM: las vistas de ruta se cargan en fragmentos con hash bajo demanda (app.js queda como núcleo).
-await build({
+const appBuild = await build({
   entryPoints: {
     app: path.join(root, "web/src/app.tsx"),
     quick: path.join(root, "web/src/quick.tsx"),
@@ -38,6 +38,7 @@ await build({
   jsxImportSource: "preact",
   legalComments: "none",
   plugins: [furSeparate],
+  metafile: true,
   logLevel: "info",
 });
 await build({
@@ -74,7 +75,24 @@ for (const file of coreJs) {
   const src = readFileSync(path.join(out, file), "utf8");
   for (const m of src.matchAll(staticImports)) coreJs.add(m[1]);
 }
-const precache = ["/", "/index.html", "/app.js", ...[...coreJs].filter((f) => f !== "app.js").sort().map((f) => `/${f}`), "/app.css", "/manifest.webmanifest", ...iconFiles];
+// El analizador YAML (módulo markdown.ts) se carga bajo demanda al marcar tareas o rebasar ediciones sin conexión:
+// queda fuera de la primera carga, pero su fragmento y lo que importe deben estar en el precache del primer arranque sin red.
+const outputByBase = new Map(Object.entries(appBuild.metafile.outputs).map(([f, o]) => [path.basename(f), o]));
+const offlineYaml = new Set();
+const addOfflineYaml = (base) => {
+  if (offlineYaml.has(base)) return;
+  const output = outputByBase.get(base);
+  if (!output) return;
+  offlineYaml.add(base);
+  for (const imp of output.imports) if (imp.kind === "import-statement") addOfflineYaml(path.basename(imp.path));
+};
+for (const [file, output] of Object.entries(appBuild.metafile.outputs)) {
+  if (!file.endsWith(".js")) continue;
+  // El import dinámico de markdown.ts se emite como entryPoint (a veces fachada sin inputs) y yaml cae en otro fragmento.
+  if (output.entryPoint === "src/core/markdown.ts" || Object.keys(output.inputs).some((i) => i.includes("node_modules/yaml/") || i.endsWith("src/core/markdown.ts"))) addOfflineYaml(path.basename(file));
+}
+const offlineYamlFiles = [...offlineYaml].filter((f) => f !== "app.js" && !coreJs.has(f)).sort().map((f) => `/${f}`);
+const precache = ["/", "/index.html", "/app.js", ...[...coreJs].filter((f) => f !== "app.js").sort().map((f) => `/${f}`), ...offlineYamlFiles, "/app.css", "/manifest.webmanifest", ...iconFiles];
 const buildFiles = listing("").filter((f) => f !== "sw.js");
 const buildId = createHash("sha256")
   .update(buildFiles.flatMap((f) => [f, readFileSync(path.join(out, f))]).join("\0"))

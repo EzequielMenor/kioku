@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 import path from "node:path";
 
 const web = path.join(import.meta.dirname, "..", "web");
@@ -90,7 +90,7 @@ test("el build separa las vistas en fragmentos con hash, sin precachear bot-fury
   assert.doesNotMatch(b, /const precache = \[[^\]]*bot-fury\.js/);
 });
 
-test("la primera carga (app.js y sus fragmentos estáticos) cabe en 350 KB y es lo único que precachea el service worker", { skip: !existsSync(path.join(web, "..", "dist", "web", "sw.js")) && "falta npm run build:web" }, () => {
+test("la primera carga (app.js y sus fragmentos estáticos) cabe en 350 KB, no incluye el analizador YAML y lo precachea para el móvil sin red", { skip: !existsSync(path.join(web, "..", "dist", "web", "sw.js")) && "falta npm run build:web" }, () => {
   const dist = path.join(web, "..", "dist", "web");
   const seen = new Set(["app.js"]);
   const imports = /(?:from\s*|import\s*)"\.\/([^"]+\.js)"/g;
@@ -100,11 +100,17 @@ test("la primera carga (app.js y sus fragmentos estáticos) cabe en 350 KB y es 
   }
   let bytes = 0;
   for (const file of seen) bytes += readFileSync(path.join(dist, file)).length;
-  assert.ok(bytes < 350 * 1024, `primera carga: ${(bytes / 1024).toFixed(1)} KB`);
+  assert.ok(bytes < 270 * 1024, `primera carga: ${(bytes / 1024).toFixed(1)} KB (tope 350 KB, criterio JARV-87 < 270 KB)`);
   assert.ok(!seen.has("bot-fury.js"), "bot-fury.js no está en la carga inicial de Hoy");
   const sw = readFileSync(path.join(dist, "sw.js"), "utf8");
   for (const file of seen) assert.ok(sw.includes(`/${file}`), `sw.js precachea /${file}`);
   assert.ok(!sw.includes("/bot-fury.js"), "bot-fury.js queda fuera del precache");
+  const yamlChunks = readdirSync(dist).filter((f) => f.endsWith(".js") && readFileSync(path.join(dist, f), "utf8").includes("parseDocument"));
+  assert.ok(yamlChunks.length > 0, "el analizador YAML va en su propio fragmento");
+  for (const file of yamlChunks) {
+    assert.ok(!seen.has(file), `/${file} no está en la primera carga`);
+    assert.ok(sw.includes(`/${file}`), `sw.js precachea /${file} para marcar tareas sin red`);
+  }
 });
 
 test("el build genera sw.js con el id del build y la lista de precarga", () => {

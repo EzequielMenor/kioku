@@ -11,7 +11,7 @@ import { makeOfflineReader } from "./reader.ts";
 import { syncReplica } from "./replica.ts";
 import { MemoryStore, type Draft, type QueuedCapture, type Store, type StoredMutation, type TaskStatus } from "./store.ts";
 import { MutationQueue, type MutationInput } from "./mutations.ts";
-import { materializeTask, requireDurable, sendMobileOperation } from "./mobile-editing.ts";
+import { loadMarkdown, materializeTask, requireDurable, sendMobileOperation } from "./mobile-editing.ts";
 import type { NoteInfo } from "../types.ts";
 
 export interface OfflineState { online: boolean; pending: number; failed: number; mutations: number; durable: boolean; lastSync: number | null; syncing: boolean }
@@ -120,7 +120,7 @@ export async function setTaskStatus(path: string, status: TaskStatus, snapshot?:
     const r = await ensure(); requireDurable(r.durable);
     const draft = await r.mutations.draft(path);
     const note = snapshot ?? draft ?? await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`).then(n => ({ text: n.text, baseHash: n.hash }));
-    await r.mutations.add({ kind: "task", path, text: materializeTask(note!.text, path, status), baseHash: note!.baseHash, status });
+    await r.mutations.add({ kind: "task", path, text: await materializeTask(note!.text, path, status), baseHash: note!.baseHash, status });
     await refresh(); void flushMutations();
   });
 }
@@ -254,6 +254,7 @@ export function startOffline(): void {
     addEventListener("offline", () => set({ online: false }));
     let timer = 0;
     onChange(() => { clearTimeout(timer); timer = window.setTimeout(() => void syncNow(), 2000); });
+    window.setTimeout(() => void loadMarkdown().catch(() => undefined), 3000); // después de la primera pantalla
     await cycle();
   });
 }
