@@ -415,6 +415,7 @@ test("vigilante: un fallo al indexar se avisa y se reintenta", async () => {
     j.index.syncPaths = (...a) => { if (broken) { broken = false; return Promise.reject(new Error("disco lleno")); } return syncPaths(...a); };
     j.watch({ catchUpMs: 60_000 });
     t.disk.write("Notas/Uno.md", "tras el fallo\n");
+    j.noticed("Notas/Uno.md"); // macOS puede perder el aviso de un vigilante recién abierto; aquí se prueba el reintento
     await until(has(j, "Notas/Uno.md", "tras el fallo\n"), "reintento");
     assert.equal(failed.length, 1);
   } finally { t.close(); }

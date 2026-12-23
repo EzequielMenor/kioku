@@ -53,7 +53,7 @@ test("móvil · Hoy muestra la agenda y las tareas solo se marcan como hechas", 
   try {
     await until(() => t.p.ev<boolean>(`!![...document.querySelectorAll(".agenda a")].find((a) => /Tutoría/.test(a.textContent))`), "agenda de hoy");
     await t.p.ev(`location.hash = "/tareas"`);
-    await until(() => t.p.ev<boolean>(`!!document.querySelector(".task .ttitle")`), "tareas");
+    await until(() => t.p.ev<boolean>(`document.querySelector("main h1")?.textContent === "Tareas" && !!document.querySelector(".task input[type=checkbox]")`), "tareas");
     assert.equal(await t.p.ev(`document.querySelectorAll(".task :is(input:not([type=checkbox]), select)").length`), 0);
     await t.p.ev(`document.querySelector(".task input[type=checkbox]").click()`);
     await until(() => t.p.ev<boolean>(`/Hecha: Llamar al fontanero/.test(document.querySelector(".toast")?.textContent ?? "")`), "aviso");

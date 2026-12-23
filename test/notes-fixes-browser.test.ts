@@ -1,7 +1,7 @@
 // Notas: rutas con espacios/acentos/%/#, nombrado automático, colisiones, Escape, borrado con Deshacer y enlaces [[...]] rotos.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Kioku } from "../src/core/kioku.ts";
@@ -230,6 +230,8 @@ test("navegador · móvil sin red: al salir de una nota nueva no se pierde el te
     assert.match(queued.draft ?? "", /Sin red 23/);
     assert.ok(queued.pending >= 1);
     await t.p.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-    await until(() => readFileSync(path.join(t.root, "Notas/Sin título.md"), "utf8").includes("Sin red 23"), "texto sincronizado al volver la red", 15_000);
+    // Al enviarse, la nota puede tomar ya el nombre de su título: el texto vale con cualquiera de los dos, pero en un solo archivo.
+    const notes = path.join(t.root, "Notas");
+    await until(() => readdirSync(notes).filter((f) => f.endsWith(".md") && readFileSync(path.join(notes, f), "utf8").includes("contenido que no se pierde")).length === 1, "texto sincronizado al volver la red", 15_000);
   } finally { await t.done(); }
 });
