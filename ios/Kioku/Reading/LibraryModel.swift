@@ -51,7 +51,7 @@ final class LibraryModel: ObservableObject {
     nonisolated static let noteLimit = 500
 
     enum Section: String, CaseIterable, Identifiable {
-        case recent = "Tus notas", inbox = "Bandeja", projects = "Proyectos", onIPhone = "En este iPhone"
+        case recent = "Tus notas", inbox = "Bandeja", projects = "Proyectos", onIPhone = "En este dispositivo"
         var id: String { rawValue }
 
         var symbol: String {
@@ -59,7 +59,7 @@ final class LibraryModel: ObservableObject {
             case .recent: "note.text"
             case .inbox: "tray"
             case .projects: "folder"
-            case .onIPhone: "iphone"
+            case .onIPhone: "ipad.and.iphone"
             }
         }
 

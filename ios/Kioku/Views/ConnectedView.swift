@@ -32,7 +32,7 @@ struct ConnectedView: View {
 
             Section {
                 LabeledContent("Mac", value: connection.origin.host)
-                LabeledContent("Este iPhone", value: connection.deviceName)
+                LabeledContent("Este dispositivo", value: connection.deviceName)
             } header: {
                 Text("Conexión")
             } footer: {
@@ -43,14 +43,14 @@ struct ConnectedView: View {
             capturePermissionSection
 
             Section {
-                Button("Desconectar este iPhone", role: .destructive) { confirmDisconnect = true }
-                    .accessibilityHint("Borra el acceso guardado en este iPhone")
+                Button("Desconectar este dispositivo", role: .destructive) { confirmDisconnect = true }
+                    .accessibilityHint("Borra el acceso guardado en este dispositivo")
             }
 
             Section {
                 Link("Política de privacidad", destination: PrivacyPolicy.url)
             } footer: {
-                Text("Kioku no usa analítica, publicidad ni rastreadores. El iPhone solo se conecta a tu Mac, que puede compartir contenido con el modelo externo que autorices.")
+                Text("Kioku no usa analítica, publicidad ni rastreadores. Este dispositivo solo se conecta a tu Mac, que puede compartir contenido con el modelo externo que autorices.")
             }
         }
         .navigationTitle("Ajustes")
@@ -68,7 +68,7 @@ struct ConnectedView: View {
                 }
             }
         }
-        .confirmationDialog(outbox.unsentCount > 0 ? "Hay cambios sin enviar" : "¿Desconectar este iPhone?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+        .confirmationDialog(outbox.unsentCount > 0 ? "Hay cambios sin enviar" : "¿Desconectar este dispositivo?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
             Button(outbox.unsentCount > 0 ? "Desconectar y perder \(plural(outbox.unsentCount, "cambio", "cambios"))" : "Desconectar", role: .destructive) { model.disconnect() }
             Button("Cancelar", role: .cancel) {}
         } message: {
@@ -80,7 +80,7 @@ struct ConnectedView: View {
             }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("Si hubo un conflicto, la copia que se guardó en el Mac se queda donde está; solo se olvida lo que tenías pendiente de esa nota en el iPhone.")
+            Text("Si hubo un conflicto, la copia que se guardó en el Mac se queda donde está; solo se olvida lo que tenías pendiente de esa nota en este dispositivo.")
         }
         .confirmationDialog("¿Permitir este modelo externo?", isPresented: $confirmCapturePermission, titleVisibility: .visible) {
             Button("Permitir siempre a este modelo") {
@@ -154,7 +154,7 @@ struct ConnectedView: View {
     }
 
     private var disconnectMessage: String {
-        let base = "Se borrará el acceso y las copias guardadas en este iPhone. Para que quede retirado del todo, entra también en el Mac, en Conexiones y sincronización, y elimina este dispositivo de la lista."
+        let base = "Se borrará el acceso y las copias guardadas en este dispositivo. Para que quede retirado del todo, entra también en el Mac, en Conexiones y sincronización, y elimina este dispositivo de la lista."
         guard outbox.unsentCount > 0 else { return base }
         return "Tienes \(plural(outbox.unsentCount, "cambio", "cambios")) sin enviar al Mac y se perderán. Espera a que se envíen, o desconecta igualmente. " + base
     }
@@ -199,14 +199,14 @@ struct ConnectedView: View {
         switch notice {
         case .recovered:
             VStack(alignment: .leading, spacing: 8) {
-                ProblemView(message: "Una copia guardada en este iPhone estaba dañada.",
+                ProblemView(message: "Una copia guardada en este dispositivo estaba dañada.",
                             advice: "Se ha apartado sin borrarla y Kioku sigue con una copia nueva. Si te falta algún cambio de antes, vuelve a hacerlo.")
                 Button("Entendido") { outbox.dismissStorageNotice() }.buttonStyle(.bordered)
             }
         case .unavailable:
             VStack(alignment: .leading, spacing: 8) {
                 ProblemView(message: "No se pueden leer los cambios guardados.",
-                            advice: "Desbloquea el iPhone y vuelve a abrir Kioku. No se ha borrado nada.")
+                            advice: "Desbloquea el dispositivo y vuelve a abrir Kioku. No se ha borrado nada.")
                 Button("Entendido") { outbox.dismissStorageNotice() }.buttonStyle(.bordered)
             }
         }
@@ -237,7 +237,7 @@ struct ConnectedView: View {
         case .connected:
             Label("Conectado a tu Mac", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
         case .unreachable(.storage):
-            Label("Falta borrar el acceso de este iPhone", systemImage: "lock.trianglebadge.exclamationmark").foregroundStyle(.orange)
+            Label("Falta borrar el acceso de este dispositivo", systemImage: "lock.trianglebadge.exclamationmark").foregroundStyle(.orange)
         case .unreachable:
             Label("Tu Mac no responde", systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
         }
@@ -302,7 +302,7 @@ private struct PendingChangeRow: View {
 
 /// Lo que enseña Ajustes en «Cambios pendientes»: solo lo que aún no está en el Mac y textos sin tecnicismos.
 enum PendingChangesCopy {
-    static let empty = "No hay cambios pendientes: todo lo que has hecho en este iPhone ya está en tu Mac."
+    static let empty = "No hay cambios pendientes: todo lo que has hecho en este dispositivo ya está en tu Mac."
     static let footer = "Estos cambios aún no han llegado al Mac. Se enviarán solos cuando vuelva la conexión; puedes pulsar «Enviar ahora» para intentarlo al momento."
 
     /// Los ya enviados no se listan; los conflictos y rechazos sí, porque hay que decidir qué hacer con ellos.

@@ -18,7 +18,7 @@ struct WelcomeView: View {
                         ProblemView(message: problem.message, advice: problem.advice)
                     }
                     VStack(alignment: .leading, spacing: 18) {
-                        step(1, "Activa Tailscale", "Instala Tailscale en el Mac y en este iPhone e inicia sesión con la misma cuenta en los dos.")
+                        step(1, "Activa Tailscale", "Instala Tailscale en el Mac y en este dispositivo e inicia sesión con la misma cuenta en los dos.")
                         step(2, "Prepara el código en el Mac", "En Kioku para Mac, abre Conexiones y sincronización → Añadir dispositivo. Aparecerá un código QR que dura 5 minutos.")
                         step(3, "Escanéalo aquí", "Pulsa «Escanear código QR» y apunta la cámara al QR del Mac.")
                     }
@@ -85,12 +85,12 @@ struct WelcomeView: View {
     private func noticeView(_ notice: ConnectionModel.Notice) -> some View {
         switch notice {
         case .accessRevoked:
-            ProblemView(message: "Se retiró el acceso de este iPhone.", advice: "Si no fuiste tú, revisa los dispositivos en el Mac. Para volver a conectarte, genera un código QR nuevo.")
+            ProblemView(message: "Se retiró el acceso de este dispositivo.", advice: "Si no fuiste tú, revisa los dispositivos en el Mac. Para volver a conectarte, genera un código QR nuevo.")
         case .disconnected:
-            Label("Este iPhone se ha desconectado y su acceso se ha borrado.", systemImage: "checkmark.circle.fill")
+            Label("Este dispositivo se ha desconectado y su acceso se ha borrado.", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
         case .storageUnavailable:
-            ProblemView(message: "No se ha podido leer el acceso guardado.", advice: "Desbloquea el iPhone y vuelve a abrir Kioku. Si sigue igual, añade el iPhone de nuevo.")
+            ProblemView(message: "No se ha podido leer el acceso guardado.", advice: "Desbloquea el dispositivo y vuelve a abrir Kioku. Si sigue igual, añade el dispositivo de nuevo.")
         }
     }
 
@@ -126,7 +126,7 @@ enum WelcomeCopy {
 
     static func discardedAdvice(_ count: Int) -> String {
         count == 1
-            ? "Estaba solo en este iPhone. Si era importante, vuelve a hacerlo desde el Mac o tras conectarte de nuevo."
-            : "Estaban solo en este iPhone. Si eran importantes, vuelve a hacerlos desde el Mac o tras conectarte de nuevo."
+            ? "Estaba solo en este dispositivo. Si era importante, vuelve a hacerlo desde el Mac o tras conectarte de nuevo."
+            : "Estaban solo en este dispositivo. Si eran importantes, vuelve a hacerlos desde el Mac o tras conectarte de nuevo."
     }
 }

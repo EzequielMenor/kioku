@@ -128,7 +128,7 @@ extension ChangeFailure {
     /// Mensaje para una operación rechazada cuando el servidor no dio ninguno.
     static func message(forStatus status: Int) -> String {
         switch status {
-        case 403: return "Esa nota no se puede cambiar desde el iPhone."
+        case 403: return "Esa nota no se puede cambiar desde este dispositivo."
         case 404: return "La nota ya no existe en el Mac."
         case 413: return "El cambio es demasiado grande."
         default: return "El Mac no ha aceptado este cambio (código \(status))."

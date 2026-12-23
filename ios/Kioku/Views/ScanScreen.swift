@@ -23,7 +23,7 @@ struct ScanScreen: View {
                         .accessibilityLabel("Cámara para escanear el código QR del Mac")
                     hint
                 case .unsupported:
-                    fallback(title: "Este iPhone no puede escanear códigos aquí",
+                    fallback(title: "Este dispositivo no puede escanear códigos aquí",
                              detail: "Vuelve atrás y usa «Pegar enlace»: copia el enlace en el Mac y pégalo en Kioku.",
                              systemImage: "camera.metering.unknown", showSettings: false)
                 case .denied:

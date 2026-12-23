@@ -82,12 +82,18 @@ struct EnrollmentLink: Equatable, CustomStringConvertible, CustomDebugStringConv
     }
 }
 
-/// Nombre con el que el Mac muestra este iPhone: 1–80 caracteres sin controles.
+/// Nombre con el que el Mac muestra este dispositivo: 1–80 caracteres sin controles.
 enum DeviceName {
     static func validated(_ raw: String) -> String? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.utf16.count <= 80 else { return nil }
         guard !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else { return nil }
+        return name
+    }
+
+    /// Nombre propuesto al vincular. `model` es «iPhone» o «iPad»; en el iPad, que iOS solo lo llame «iPad» no dice nada: se propone «Mi iPad».
+    static func suggested(systemName: String, model: String) -> String {
+        guard let name = validated(systemName), !(model == "iPad" && name == model) else { return "Mi \(model)" }
         return name
     }
 }

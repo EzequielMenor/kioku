@@ -11,6 +11,8 @@ final class OutboxModel: ObservableObject {
         /// «Deshacer» en los avisos de marcar una tarea.
         var actionTitle: String?
         var action: (@MainActor () -> Void)?
+        /// «Bandeja»: el aviso se ve en todas las ventanas y la abre aquella donde se pulse.
+        var opensInbox = false
 
         static func == (lhs: Toast, rhs: Toast) -> Bool { lhs.id == rhs.id }
     }
@@ -48,6 +50,8 @@ final class OutboxModel: ObservableObject {
     private var attempt = 0
     private var lastHandledRun = 0
     private var started = false
+    /// La cola ya se leyó al arrancar (con sus conflictos anteriores, que no se vuelven a anunciar).
+    private var restored = false
     private var stopped = false
     private var sendingCount = 0
     private var notified: Set<String> = []
@@ -78,13 +82,20 @@ final class OutboxModel: ObservableObject {
 
     // MARK: ciclo de vida
 
+    /// La llama cada ventana al abrirse. La cola se arranca una vez; una ventana posterior solo reintenta lo pendiente
+    /// (si hay un envío en marcha, la cola comparte la tanda: no sale dos veces).
     func start() async {
-        guard !started, !stopped else { return }
+        guard !stopped else { return }
+        guard !started else {
+            if restored { await flush() }
+            return
+        }
         started = true
         monitor.start { [weak self] online in
             Task { @MainActor in self?.networkChanged(online) }
         }
         await refresh(announce: false)
+        restored = true
         await flush()
     }
 
@@ -160,16 +171,16 @@ final class OutboxModel: ObservableObject {
 
     /// Guarda una captura en el iPhone y la manda en cuanto se pueda. `false` si no se pudo guardar.
     @discardableResult
-    func capture(_ text: String, quickID: String? = nil, openInbox: (@MainActor () -> Void)? = nil) async -> Bool {
+    func capture(_ text: String, quickID: String? = nil, offerInbox: Bool = false) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !stopped, !trimmed.isEmpty, trimmed.count <= Self.maxCaptureLength else { return false }
         do { try await queue.enqueueCapture(trimmed, quickID: quickID) } catch {
-            show("No se ha podido guardar la captura en este iPhone. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
+            show("No se ha podido guardar la captura en este dispositivo. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
             return false
         }
         await refresh(announce: false)
         show(isOnline ? "Captura guardada" : "Guardada sin conexión · se enviará sola", isProblem: false,
-             actionTitle: openInbox == nil ? nil : "Bandeja", action: openInbox)
+             actionTitle: offerInbox ? "Bandeja" : nil, opensInbox: offerInbox)
         Task { await flush() }
         return true
     }
@@ -240,7 +251,7 @@ final class OutboxModel: ObservableObject {
             case ChangeQueue.QueueError.unauthorized:
                 if !stopped { onUnauthorized() }
             default:
-                show("No se ha podido guardar el cambio en este iPhone. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
+                show("No se ha podido guardar el cambio en este dispositivo. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
             }
             return false
         }
@@ -267,7 +278,7 @@ final class OutboxModel: ObservableObject {
             case ChangeQueue.QueueError.noBase:
                 show("Sin conexión y sin copia de esta nota. Ábrela una vez con conexión para poder marcarla.", isProblem: true)
             case ChangeQueue.QueueError.unsupported:
-                show("Esta nota no se puede cambiar desde el iPhone. Hazlo en el Mac.", isProblem: true)
+                show("Esta nota no se puede cambiar desde este dispositivo. Hazlo en el Mac.", isProblem: true)
             case ChangeQueue.QueueError.alreadyInState:
                 // El Mac ya tenía la tarea como se pedía: se recarga la fila y no se encola ninguna copia.
                 rowRefresh += 1
@@ -278,7 +289,7 @@ final class OutboxModel: ObservableObject {
             case ChangeQueue.QueueError.unauthorized:
                 if !stopped { onUnauthorized() }
             default:
-                show("No se ha podido guardar el cambio en este iPhone. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
+                show("No se ha podido guardar el cambio en este dispositivo. Desbloquéalo e inténtalo de nuevo.", isProblem: true)
             }
             return false
         }
@@ -416,10 +427,11 @@ final class OutboxModel: ObservableObject {
         notified.formUnion(needAttention.map(\.opId))
     }
 
-    private func show(_ text: String, isProblem: Bool, actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {
+    private func show(_ text: String, isProblem: Bool, actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil,
+                      opensInbox: Bool = false) {
         toastTask?.cancel()
-        toast = Toast(text: text, isProblem: isProblem, actionTitle: actionTitle, action: action)
-        let seconds: TimeInterval = isProblem ? 5 : (action != nil ? 4.5 : 2.5)
+        toast = Toast(text: text, isProblem: isProblem, actionTitle: actionTitle, action: action, opensInbox: opensInbox)
+        let seconds: TimeInterval = isProblem ? 5 : (actionTitle != nil ? 4.5 : 2.5)
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }

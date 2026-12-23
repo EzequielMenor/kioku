@@ -328,7 +328,12 @@ final class KioModel: ObservableObject {
         requiresExternalConsent = false
     }
 
+    /// Kio es de todas las ventanas: cerrar la que pidió la consulta no la corta ni deja a las demás sin estado.
     func refresh() async {
+        await Task { await performRefresh() }.value
+    }
+
+    private func performRefresh() async {
         guard !busy else { return }
         refreshGeneration += 1
         let current = refreshGeneration

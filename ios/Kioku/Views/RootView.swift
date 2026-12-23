@@ -16,7 +16,7 @@ enum RootScreen: Equatable {
 
 struct RootView: View {
     @ObservedObject var model: ConnectionModel
-    let localData: LocalDataStore
+    let sessions: SessionRegistry
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -27,7 +27,8 @@ struct RootView: View {
             case .naming(let link):
                 NavigationStack { NameDeviceView(model: model, link: link) }
             case .connected(let connection):
-                MainTabView(model: model, connection: connection, localData: localData)
+                MainTabView(model: model, connection: connection,
+                            services: sessions.services(for: connection, model: model))
                     .id(connection.storageID)
             case .retiring:
                 RetiringView(model: model)
@@ -69,10 +70,10 @@ struct RetiringView: View {
                 .font(.system(size: 44))
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
-            Text("Falta terminar de desconectar este iPhone")
+            Text("Falta terminar de desconectar este dispositivo")
                 .font(.title3.weight(.semibold))
                 .multilineTextAlignment(.center)
-            Text("No se pudo borrar del todo lo guardado en este iPhone o el acceso. Mientras tanto Kioku no muestra nada guardado. Desbloquea el iPhone e inténtalo de nuevo.")
+            Text("No se pudo borrar del todo lo guardado en este dispositivo o el acceso. Mientras tanto Kioku no muestra nada guardado. Desbloquea el dispositivo e inténtalo de nuevo.")
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)

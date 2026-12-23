@@ -17,7 +17,7 @@ struct CreationClient {
             case .rejected(let text): text
             case .unavailable: "No se pudo conectar. El borrador sigue aquí; inténtalo de nuevo."
             case .outcomeUnknown: "No se pudo confirmar la creación. Comprueba si ya aparece en el Mac antes de volver a intentarlo."
-            case .unauthorized: "Se ha retirado el acceso de este iPhone."
+            case .unauthorized: "Se ha retirado el acceso de este dispositivo."
             }
         }
     }

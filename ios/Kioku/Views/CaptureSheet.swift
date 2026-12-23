@@ -60,7 +60,6 @@ final class CaptureModel: ObservableObject {
 
 struct CaptureSheet: View {
     @EnvironmentObject private var outbox: OutboxModel
-    @EnvironmentObject private var workspace: WorkspaceRouter
     @Environment(\.drafts) private var drafts
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = CaptureModel()
@@ -75,13 +74,13 @@ struct CaptureSheet: View {
                         Text("La captura admite hasta \(OutboxModel.maxCaptureLength) caracteres.")
                             .foregroundStyle(.red)
                     } else if model.saveFailed {
-                        Text("No se pudo guardar en el iPhone. Tu texto sigue aquí.")
+                        Text("No se pudo guardar en este dispositivo. Tu texto sigue aquí.")
                             .foregroundStyle(.red)
                     } else if model.needsReview {
                         Text("Esta captura pudo haberse enviado desde una versión anterior. Comprueba la Bandeja antes de guardarla otra vez.")
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("Se guarda en el iPhone. Kio la organiza cuando pueda; mientras tanto, la puedes ver en Bandeja.")
+                        Text("Se guarda en este dispositivo. Kio la organiza cuando pueda; mientras tanto, la puedes ver en Bandeja.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -129,7 +128,7 @@ struct CaptureSheet: View {
 
     private func save(confirmed: Bool = false) async {
         guard await model.save(confirmed: confirmed, enqueue: { text, opId in
-            await outbox.capture(text, quickID: opId, openInbox: workspace.openInbox)
+            await outbox.capture(text, quickID: opId, offerInbox: true)
         }) else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         dismiss()

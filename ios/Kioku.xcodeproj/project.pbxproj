@@ -6,6 +6,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AB1100000000000000000002 /* SessionRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1100000000000000000001 /* SessionRegistry.swift */; };
+		AB1100000000000000000004 /* SessionRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1100000000000000000003 /* SessionRegistryTests.swift */; };
 		A10000000000000000000001 /* KiokuApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* KiokuApp.swift */; };
 		A20000000000000000000021 /* EnrollmentLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000020 /* EnrollmentLink.swift */; };
 		A20000000000000000000023 /* KiokuError.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000022 /* KiokuError.swift */; };
@@ -100,6 +102,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		AB1100000000000000000001 /* SessionRegistry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRegistry.swift; sourceTree = "<group>"; };
+		AB1100000000000000000003 /* SessionRegistryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRegistryTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* KiokuApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KiokuApp.swift; sourceTree = "<group>"; };
 		A70000000000000000000001 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		A80000000000000000000001 /* NoteGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteGraph.swift; sourceTree = "<group>"; };
@@ -215,7 +219,7 @@
 		};
 		A2000000000000000000004D /* Connection */ = {
 			isa = PBXGroup;
-			children = (A20000000000000000000020 /* EnrollmentLink.swift */, A20000000000000000000022 /* KiokuError.swift */, A20000000000000000000024 /* KiokuClient.swift */, A20000000000000000000026 /* CredentialStore.swift */, A20000000000000000000028 /* ConnectionModel.swift */, A30000000000000000000101 /* KiokuEndpoint.swift */, A40000000000000000000011 /* KiokuChangeTransport.swift */, A50000000000000000000001 /* KioClient.swift */, A50000000000000000000003 /* CreationClient.swift */);
+			children = (A20000000000000000000020 /* EnrollmentLink.swift */, A20000000000000000000022 /* KiokuError.swift */, A20000000000000000000024 /* KiokuClient.swift */, A20000000000000000000026 /* CredentialStore.swift */, A20000000000000000000028 /* ConnectionModel.swift */, A30000000000000000000101 /* KiokuEndpoint.swift */, A40000000000000000000011 /* KiokuChangeTransport.swift */, A50000000000000000000001 /* KioClient.swift */, A50000000000000000000003 /* CreationClient.swift */, AB1100000000000000000001 /* SessionRegistry.swift */);
 			path = Connection;
 			sourceTree = "<group>";
 		};
@@ -227,7 +231,7 @@
 		};
 		A20000000000000000000047 /* KiokuTests */ = {
 			isa = PBXGroup;
-			children = (A20000000000000000000038 /* StubURLProtocol.swift */, A2000000000000000000003A /* EnrollmentLinkTests.swift */, A2000000000000000000003C /* KiokuClientTests.swift */, A2000000000000000000003E /* CredentialStoreTests.swift */, A20000000000000000000040 /* ConnectionModelTests.swift */, A3000000000000000000012B /* ReadEndpointTests.swift */, A3000000000000000000012D /* APIModelsTests.swift */, A3000000000000000000012F /* MarkdownTests.swift */, A30000000000000000000131 /* ReadModelsTests.swift */, A40000000000000000000017 /* ChangeQueueTests.swift */, A40000000000000000000019 /* TaskMaterializerTests.swift */, A4000000000000000000001B /* SecureFilesTests.swift */, A4000000000000000000001D /* ReplicaStoreTests.swift */, A4000000000000000000001F /* ChangeTransportTests.swift */, A40000000000000000000021 /* OutboxModelTests.swift */, A40000000000000000000023 /* LocalDataWipeTests.swift */, A50000000000000000000015 /* CollectionsTests.swift */, A50000000000000000000017 /* CreationTests.swift */, A50000000000000000000019 /* KioTests.swift */, A5000000000000000000001B /* LibraryTests.swift */, A5000000000000000000001D /* NoteEditorTests.swift */);
+			children = (A20000000000000000000038 /* StubURLProtocol.swift */, A2000000000000000000003A /* EnrollmentLinkTests.swift */, A2000000000000000000003C /* KiokuClientTests.swift */, A2000000000000000000003E /* CredentialStoreTests.swift */, A20000000000000000000040 /* ConnectionModelTests.swift */, A3000000000000000000012B /* ReadEndpointTests.swift */, A3000000000000000000012D /* APIModelsTests.swift */, A3000000000000000000012F /* MarkdownTests.swift */, A30000000000000000000131 /* ReadModelsTests.swift */, A40000000000000000000017 /* ChangeQueueTests.swift */, A40000000000000000000019 /* TaskMaterializerTests.swift */, A4000000000000000000001B /* SecureFilesTests.swift */, A4000000000000000000001D /* ReplicaStoreTests.swift */, A4000000000000000000001F /* ChangeTransportTests.swift */, A40000000000000000000021 /* OutboxModelTests.swift */, A40000000000000000000023 /* LocalDataWipeTests.swift */, A50000000000000000000015 /* CollectionsTests.swift */, A50000000000000000000017 /* CreationTests.swift */, A50000000000000000000019 /* KioTests.swift */, A5000000000000000000001B /* LibraryTests.swift */, A5000000000000000000001D /* NoteEditorTests.swift */, AB1100000000000000000003 /* SessionRegistryTests.swift */);
 			path = KiokuTests;
 			sourceTree = "<group>";
 		};
@@ -388,6 +392,7 @@
 				A40000000000000000000014 /* OfflineParts.swift in Sources */,
 				A50000000000000000000002 /* KioClient.swift in Sources */,
 				A50000000000000000000004 /* CreationClient.swift in Sources */,
+				AB1100000000000000000002 /* SessionRegistry.swift in Sources */,
 				A50000000000000000000006 /* CollectionsModel.swift in Sources */,
 				A50000000000000000000008 /* LibraryModel.swift in Sources */,
 				A5000000000000000000000A /* KioModel.swift in Sources */,
@@ -427,6 +432,7 @@
 				A5000000000000000000001C /* LibraryTests.swift in Sources */,
 				A5000000000000000000001E /* NoteEditorTests.swift in Sources */,
 				A40000000000000000000024 /* LocalDataWipeTests.swift in Sources */,
+				AB1100000000000000000004 /* SessionRegistryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -468,15 +474,16 @@
 			buildSettings = {
 				GENERATE_INFOPLIST_FILE = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Kioku usa la cámara solo para leer el código QR que muestra tu Mac al añadir este iPhone. No guarda fotos ni vídeo.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Kioku usa la cámara solo para leer el código QR que muestra tu Mac al añadir este dispositivo. No guarda fotos ni vídeo.";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.ezequielmenor.kioku.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -486,15 +493,16 @@
 			buildSettings = {
 				GENERATE_INFOPLIST_FILE = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Kioku usa la cámara solo para leer el código QR que muestra tu Mac al añadir este iPhone. No guarda fotos ni vídeo.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Kioku usa la cámara solo para leer el código QR que muestra tu Mac al añadir este dispositivo. No guarda fotos ni vídeo.";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.ezequielmenor.kioku.ios;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -508,7 +516,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Kioku.app/Kioku";
 			};
 			name = Debug;
@@ -523,7 +531,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Kioku.app/Kioku";
 			};
 			name = Release;

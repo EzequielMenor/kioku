@@ -4,7 +4,13 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
-Escritorio `0.13.0` (previsto). El iPhone no cambia.
+Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
+
+### iPhone y iPad
+
+- **Kioku llega al iPad:** es la misma app que en el iPhone y funciona en vertical y en horizontal. Puedes abrir varias ventanas, que comparten las copias guardadas, los borradores, los envíos pendientes y la conversación con Kio. Al desconectar, se cierran todas.
+
+### Escritorio
 
 - **Reuniones:** nueva pestaña en Notas para crear reuniones con fecha, hora y participantes, verlas separadas en próximas y pasadas, y filtrarlas por persona. Cada una es una nota de la carpeta `Meetings`.
 - **Decisiones:** nueva pestaña en Kio con lo que has decidido, tanto en tus proyectos como en general. Las que no son de un proyecto se guardan en `Kio/Decisiones.md`.

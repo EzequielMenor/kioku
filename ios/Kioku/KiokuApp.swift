@@ -3,13 +3,14 @@ import UIKit
 
 @main
 struct KiokuApp: App {
-    private let localData: LocalDataStore
     @StateObject private var model: ConnectionModel
+    /// Los servicios de la vinculación son uno solo para todas las ventanas.
+    @State private var sessions: SessionRegistry
 
     init() {
         // Réplica de lectura y cola de cambios viven en el almacén seguro; el modelo de conexión lo borra al desconectar.
         let localData = LocalDataStore.standard()
-        self.localData = localData
+        _sessions = State(initialValue: SessionRegistry(localData: localData))
         _model = StateObject(wrappedValue: ConnectionModel(
             store: KeychainCredentialStore(),
             client: KiokuClient(transport: URLSessionTransport()),
@@ -24,7 +25,7 @@ struct KiokuApp: App {
             if Self.isRunningTests {
                 Color.clear // las pruebas unitarias no deben tocar el llavero ni la red
             } else {
-                RootView(model: model, localData: localData)
+                RootView(model: model, sessions: sessions)
             }
         }
     }
@@ -38,7 +39,6 @@ struct KiokuApp: App {
     }
 
     private static func suggestedDeviceName() -> String {
-        let name = UIDevice.current.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return DeviceName.validated(name) ?? "Mi iPhone"
+        DeviceName.suggested(systemName: UIDevice.current.name, model: UIDevice.current.model)
     }
 }

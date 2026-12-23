@@ -135,7 +135,7 @@ struct KioView: View {
                 .overlay {
                     if model.conversations.isEmpty {
                         ContentUnavailableView("Sin conversaciones", systemImage: "bubble.left.and.bubble.right",
-                                               description: Text("Las que mantengas con Kio desde este iPhone se guardan en el Mac y aparecerán aquí."))
+                                               description: Text("Las que mantengas con Kio desde este dispositivo se guardan en el Mac y aparecerán aquí."))
                     }
                 }
                 .toolbar {

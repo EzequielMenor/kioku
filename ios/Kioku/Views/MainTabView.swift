@@ -45,18 +45,20 @@ final class WorkspaceRouter: ObservableObject {
     }
 }
 
+/// La vista conectada de una ventana. Los datos (cola, réplica, borradores y Kio) son de `SessionServices`, comunes a todas;
+/// aquí solo vive la navegación y lo que esta ventana está mirando.
 struct MainTabView: View {
     @ObservedObject var model: ConnectionModel
     let connection: StoredConnection
 
     private typealias Tab = WorkspaceRouter.Tab
     @StateObject private var workspace: WorkspaceRouter
-    @StateObject private var kio: KioModel
-    @StateObject private var kioLook: KioLookModel
+    @ObservedObject private var kio: KioModel
+    @ObservedObject private var kioLook: KioLookModel
     @StateObject private var library: LibraryModel
-    @StateObject private var drafts: DraftStore
-    @StateObject private var synced: SyncedReader
-    @StateObject private var outbox: OutboxModel
+    @ObservedObject private var drafts: DraftStore
+    @ObservedObject private var synced: SyncedReader
+    @ObservedObject private var outbox: OutboxModel
     @StateObject private var today: TodayModel
     @StateObject private var tasks: TasksModel
     @StateObject private var search: SearchModel
@@ -66,27 +68,18 @@ struct MainTabView: View {
     @StateObject private var basesNav = NoteNavigator()
     @Environment(\.scenePhase) private var scenePhase
 
-    init(model: ConnectionModel, connection: StoredConnection, localData: LocalDataStore) {
+    init(model: ConnectionModel, connection: StoredConnection, services: SessionServices) {
         self.model = model
         self.connection = connection
-        // Réplica de lectura y cola de cambios comparten el almacén seguro de esta vinculación (su propio directorio).
-        let files = localData.makeFiles(storageID: connection.storageID)
-        _drafts = StateObject(wrappedValue: DraftStore(files: files))
-        let replica = ReplicaStore(files: files)
-        let reader = SyncedReader(connection: model, replica: replica)
-        let assistant = KioModel(connection: model)
+        _drafts = ObservedObject(wrappedValue: services.drafts)
+        _synced = ObservedObject(wrappedValue: services.synced)
+        _outbox = ObservedObject(wrappedValue: services.outbox)
+        _kio = ObservedObject(wrappedValue: services.kio)
+        _kioLook = ObservedObject(wrappedValue: services.kioLook)
+        let reader = services.synced
+        let assistant = services.kio
         _workspace = StateObject(wrappedValue: WorkspaceRouter(kio: assistant))
-        _kio = StateObject(wrappedValue: assistant)
-        _kioLook = StateObject(wrappedValue: KioLookModel(connection: model, origin: connection.origin))
         _library = StateObject(wrappedValue: LibraryModel(reader: reader))
-        let session = model.sessionToken
-        let queue = ChangeQueue(files: files, transport: model.makeChangeTransport(for: connection), session: session,
-                                noteStore: { path, snapshot in await replica.storeBase(path: path, text: snapshot.text, hash: snapshot.hash) })
-        _synced = StateObject(wrappedValue: reader)
-        _outbox = StateObject(wrappedValue: OutboxModel(queue: queue, replica: replica,
-                                                       session: session,
-                                                       noteBase: { path in await replica.noteBase(path: path) },
-                                                       onUnauthorized: { [weak model] in model?.accessRevoked(for: connection) }))
         let cacheTaskNotes: @MainActor ([String]) async -> Void = { paths in await reader.cacheTaskNotes(paths: paths) }
         _today = StateObject(wrappedValue: TodayModel(reader: reader, cacheTaskNotes: cacheTaskNotes))
         _tasks = StateObject(wrappedValue: TasksModel(reader: reader, cacheTaskNotes: cacheTaskNotes))
@@ -119,10 +112,10 @@ struct MainTabView: View {
         }
         .overlay(alignment: .bottom) {
             if let toast = outbox.toast {
-                ToastView(toast: toast, action: toast.action == nil ? nil : { outbox.performToastAction() })
+                ToastView(toast: toast, action: toastAction(toast))
                     .padding(.bottom, 64)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onTapGesture { if toast.action == nil { outbox.dismissToast() } }
+                    .onTapGesture { if toastAction(toast) == nil { outbox.dismissToast() } }
             }
         }
         .animation(.default, value: outbox.toast)
@@ -166,13 +159,6 @@ struct MainTabView: View {
         // La comprobación de la conexión vive aquí, no en Ajustes: así un acceso retirado se detecta aunque no abras esa pestaña.
         .task { await model.checkConnection() }
         .task { await outbox.start() }
-        // Al retirar el acceso (desconexión o 401) lo primero es parar los envíos y cancelar lo que esté en vuelo.
-        .onAppear {
-            model.setSessionStop { [weak queueModel = outbox, weak assistant = kio] in
-                queueModel?.stop()
-                assistant?.stop()
-            }
-        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await model.checkConnection() }
@@ -215,6 +201,16 @@ struct MainTabView: View {
                 delay = min(delay * 1.5, 30)
             }
         }
+    }
+
+    private func toastAction(_ toast: OutboxModel.Toast) -> (() -> Void)? {
+        if toast.opensInbox {
+            return {
+                outbox.dismissToast()
+                workspace.openInbox()
+            }
+        }
+        return toast.action == nil ? nil : { outbox.performToastAction() }
     }
 
     private func reload() {

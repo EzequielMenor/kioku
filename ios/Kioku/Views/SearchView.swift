@@ -215,7 +215,7 @@ struct SearchView: View {
                 Section { readFailure(error) { Task { await reload() } } }
             }
             if section == .inbox, !outbox.pendingCaptures.isEmpty {
-                Section("Guardadas en el iPhone") {
+                Section("Guardadas en este dispositivo") {
                     ForEach(outbox.pendingCaptures) { capture in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(capture.text ?? capture.title)
@@ -289,8 +289,8 @@ struct SearchView: View {
             let copies = visibleCopies
             if copies.isEmpty, !library.isLoading {
                 emptyState(library.deviceNotes.allSatisfy { outbox.pendingDeletePaths.contains($0.path) }
-                               ? "Aún no hay copias en este iPhone" : "No hay copias que coincidan",
-                           systemImage: "iphone")
+                               ? "Aún no hay copias en este dispositivo" : "No hay copias que coincidan",
+                           systemImage: "ipad.and.iphone")
             } else {
                 ForEach(copies, id: \.path) { note in
                     ItemRow(item: ItemRef(path: note.path, title: localTitle(for: note),
@@ -302,7 +302,7 @@ struct SearchView: View {
         } header: {
             Text("Copias sin conexión")
         } footer: {
-            Text("Aquí aparecen las últimas notas que has abierto y que este iPhone pudo guardar.")
+            Text("Aquí aparecen las últimas notas que has abierto y que este dispositivo pudo guardar.")
         }
         .listRowBackground(Color.kiokuPage)
     }
@@ -340,7 +340,7 @@ struct SearchView: View {
         case .recent: library.noteFilter.isEmpty ? "Las notas que crees tú o con Kio aparecerán aquí." : "No hay notas con estos filtros."
         case .inbox: "La bandeja está vacía."
         case .projects: "No hay proyectos disponibles."
-        case .onIPhone: "Aún no hay copias en este iPhone."
+        case .onIPhone: "Aún no hay copias en este dispositivo."
         }
     }
 }

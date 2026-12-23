@@ -140,7 +140,7 @@ struct NoteEditor: View {
         } catch ChangeQueue.QueueError.refused(let reason) {
             errorMessage = "\(reason) Copia tu texto antes de cerrar el editor."
         } catch {
-            errorMessage = "Tu texto sigue aquí. Comprueba el almacenamiento del iPhone e inténtalo de nuevo."
+            errorMessage = "Tu texto sigue aquí. Comprueba el almacenamiento del dispositivo e inténtalo de nuevo."
         }
     }
 

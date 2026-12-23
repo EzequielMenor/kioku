@@ -349,7 +349,7 @@ actor ChangeQueue {
                     catch {
                         var failed = change
                         failed.state = .failed
-                        failed.failure = "Esa nota no se puede cambiar desde el iPhone."
+                        failed.failure = "Esa nota no se puede cambiar desde este dispositivo."
                         failed.updatedAt = now()
                         guard live else { return nil }
                         replace(failed)
@@ -436,7 +436,7 @@ actor ChangeQueue {
                             }
                             let text: String
                             do { text = try TaskMaterializer.materialize(fresh.text, status: desired) }
-                            catch { return handle(.rejected("Esa nota no se puede cambiar desde el iPhone."), for: change, report: &report) }
+                            catch { return handle(.rejected("Esa nota no se puede cambiar desde este dispositivo."), for: change, report: &report) }
                             conflictRecovery[path] = (conflictRecovery[path] ?? 0) + 1
                             let oldId = change.opId
                             var rebased = PendingChange(opId: newID(), kind: .task, createdAt: now(), path: path, title: change.title, status: desired,
@@ -531,7 +531,7 @@ actor ChangeQueue {
                 if change.kind == .task, let desired = change.status {
                     // La casilla enlazada parte de lo que el Mac guardó (no del cuerpo viejo del iPhone) y aplica su estado encima.
                     do { frozen.text = try TaskMaterializer.materialize(canonical, status: desired) }
-                    catch { throw ChangeFailure.rejected("Esa nota no se puede cambiar desde el iPhone.") }
+                    catch { throw ChangeFailure.rejected("Esa nota no se puede cambiar desde este dispositivo.") }
                 } else if let text = change.text {
                     frozen.text = TaskMaterializer.reconcile(text, acknowledgedBy: canonical, status: change.status ?? .done)
                 }

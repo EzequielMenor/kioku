@@ -255,8 +255,8 @@ final class ConnectionModelTests: XCTestCase {
     func testWelcomeCopyAgreesInSingularAndPlural() {
         XCTAssertEqual(WelcomeCopy.discardedChanges(1), "Se borró 1 cambio que no se había enviado al Mac.")
         XCTAssertEqual(WelcomeCopy.discardedChanges(3), "Se borraron 3 cambios que no se habían enviado al Mac.")
-        XCTAssertTrue(WelcomeCopy.discardedAdvice(1).hasPrefix("Estaba solo en este iPhone."))
-        XCTAssertTrue(WelcomeCopy.discardedAdvice(2).hasPrefix("Estaban solo en este iPhone."))
+        XCTAssertTrue(WelcomeCopy.discardedAdvice(1).hasPrefix("Estaba solo en este dispositivo."))
+        XCTAssertTrue(WelcomeCopy.discardedAdvice(2).hasPrefix("Estaban solo en este dispositivo."))
     }
 
     func testPendingChangesListOmitsAlreadySentAndKeepsConflicts() {

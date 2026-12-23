@@ -179,7 +179,7 @@ struct TodayView: View {
                 ForEach(captures) { capture in
                     VStack(alignment: .leading, spacing: 2) {
                         Label(capture.title, systemImage: "tray.and.arrow.up").lineLimit(2)
-                        Text(capture.state == .failed ? "No se pudo enviar · mira Ajustes" : "Guardada en el iPhone · se enviará sola")
+                        Text(capture.state == .failed ? "No se pudo enviar · mira Ajustes" : "Guardada en este dispositivo · se enviará sola")
                             .font(.footnote).foregroundStyle(capture.state == .failed ? Color.red : Color.secondary)
                     }
                     .accessibilityElement(children: .combine)

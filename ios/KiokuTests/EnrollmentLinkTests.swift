@@ -97,4 +97,13 @@ final class EnrollmentLinkTests: XCTestCase {
         let bad = Data(#""evil.example.com""#.utf8)
         XCTAssertThrowsError(try JSONDecoder().decode(ServerOrigin.self, from: bad))
     }
+
+    func testAnIPadWithoutItsOwnNameIsSuggestedAsMiIPad() {
+        XCTAssertEqual(DeviceName.suggested(systemName: "iPad", model: "iPad"), "Mi iPad")
+        XCTAssertEqual(DeviceName.suggested(systemName: "  ", model: "iPad"), "Mi iPad")
+        XCTAssertEqual(DeviceName.suggested(systemName: "iPad de Ana", model: "iPad"), "iPad de Ana")
+        // En el iPhone la sugerencia no cambia.
+        XCTAssertEqual(DeviceName.suggested(systemName: "iPhone", model: "iPhone"), "iPhone")
+        XCTAssertEqual(DeviceName.suggested(systemName: "", model: "iPhone"), "Mi iPhone")
+    }
 }

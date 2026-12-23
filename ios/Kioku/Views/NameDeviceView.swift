@@ -10,11 +10,11 @@ struct NameDeviceView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Image(systemName: "checkmark.seal.fill").font(.largeTitle).foregroundStyle(.green).accessibilityHidden(true)
                 Text("Código correcto").font(.title.bold())
-                Text("Vas a conectar este iPhone con el Mac **\(link.origin.host)**. Ponle un nombre para reconocerlo después en la lista de dispositivos del Mac.")
+                Text("Vas a conectar este dispositivo con el Mac **\(link.origin.host)**. Ponle un nombre para reconocerlo después en la lista de dispositivos del Mac.")
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Nombre de este iPhone").font(.headline)
-                    TextField("Nombre de este iPhone", text: $model.deviceName)
+                    Text("Nombre de este dispositivo").font(.headline)
+                    TextField("Nombre de este dispositivo", text: $model.deviceName)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
@@ -49,7 +49,7 @@ struct NameDeviceView: View {
                             }
                             .frame(maxWidth: .infinity)
                         } else {
-                            Label("Conectar este iPhone", systemImage: "link").frame(maxWidth: .infinity)
+                            Label("Conectar este dispositivo", systemImage: "link").frame(maxWidth: .infinity)
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -59,7 +59,7 @@ struct NameDeviceView: View {
             }
             .padding()
         }
-        .navigationTitle("Nombre del iPhone")
+        .navigationTitle("Nombre del dispositivo")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {

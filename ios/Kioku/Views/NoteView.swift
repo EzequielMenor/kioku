@@ -112,7 +112,7 @@ struct NoteView: View {
         .alert("No encuentro esa nota", isPresented: Binding(get: { missingTarget != nil }, set: { if !$0 { missingTarget = nil } })) {
             Button("Entendido", role: .cancel) {}
         } message: {
-            Text("«\(missingTarget ?? "")» no existe todavía en tu bóveda, o no está disponible en el iPhone.")
+            Text("«\(missingTarget ?? "")» no existe todavía en tu bóveda, o no está disponible en este dispositivo.")
         }
         .alert(resolveError?.message ?? "", isPresented: Binding(get: { resolveError != nil }, set: { if !$0 { resolveError = nil } })) {
             Button("Entendido", role: .cancel) {}
@@ -190,7 +190,7 @@ struct NoteView: View {
             } catch ChangeQueue.QueueError.refused(let reason) {
                 toggleError = reason
             } catch {
-                toggleError = "El cambio no se ha podido guardar en este iPhone. Inténtalo de nuevo."
+                toggleError = "El cambio no se ha podido guardar en este dispositivo. Inténtalo de nuevo."
             }
         }
     }

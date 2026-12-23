@@ -20,7 +20,7 @@ extension KiokuClient {
         request.setValue(opId, forHTTPHeaderField: Self.operationHeader)
         let (data, response) = try await performChange(request, token: token)
         if response.statusCode == 404 {
-            throw ChangeFailure.rejected("Actualiza Kioku en el Mac y luego pulsa «Reintentar». La captura está guardada en el iPhone.")
+            throw ChangeFailure.rejected("Actualiza Kioku en el Mac y luego pulsa «Reintentar». La captura está guardada en este dispositivo.")
         }
         guard response.statusCode == 200 else { throw Self.failure(status: response.statusCode, data: data) }
         struct Ack: Decodable { let ok: Bool }
@@ -61,7 +61,7 @@ extension KiokuClient {
         } catch let error as KiokuError {
             switch error {
             case .revoked: throw ChangeFailure.unauthorized
-            case .notFound: throw ChangeFailure.rejected("La nota ya no existe en el Mac, o es privada para el iPhone.")
+            case .notFound: throw ChangeFailure.rejected("La nota ya no existe en el Mac, o es privada para este dispositivo.")
             case .macOnly: throw ChangeFailure.rejected(ChangeFailure.message(forStatus: 403))
             case .invalidRequest: throw ChangeFailure.rejected("Este cambio no es válido.")
             default: throw ChangeFailure.retryLater

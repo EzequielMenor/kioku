@@ -1,6 +1,6 @@
-# Kioku para iPhone
+# Kioku para iPhone y iPad
 
-App nativa SwiftUI (iOS 17+). Instálala y actualízala desde **TestFlight** con tu invitación. El Mac ejecuta Kioku y guarda la bóveda; el iPhone se conecta por HTTPS a través de Tailscale con permisos de móvil. **Sin conexión** puedes capturar ideas, consultar y editar notas ya abiertas con copia local. Los cambios se envían cuando vuelve la conexión.
+App nativa SwiftUI (iOS 17+), la misma para iPhone e iPad; lo que aquí se dice del iPhone vale también para el iPad. Instálala y actualízala desde **TestFlight** con tu invitación. El Mac ejecuta Kioku y guarda la bóveda; el iPhone se conecta por HTTPS a través de Tailscale con permisos de móvil. **Sin conexión** puedes capturar ideas, consultar y editar notas ya abiertas con copia local. Los cambios se envían cuando vuelve la conexión.
 
 La versión y el número de build se leen de [`Version.xcconfig`](Version.xcconfig). Consulta la [guía de entregas](../docs/releases.md#iphone-testflight) para preparar otra build.
 
@@ -8,14 +8,14 @@ La versión y el número de build se leen de [`Version.xcconfig`](Version.xcconf
 
 1. Tailscale activo en el Mac y en el iPhone, con la misma cuenta.
 2. En el Mac: Conexiones y sincronización → Añadir dispositivo (aparece un QR que dura 5 minutos).
-3. En el iPhone: «Escanear código QR» (o «Pegar enlace»), poner nombre y «Conectar este iPhone».
+3. En el iPhone: «Escanear código QR» (o «Pegar enlace»), poner nombre y «Conectar este dispositivo».
 
 ## Qué se puede hacer
 
 Cada pestaña conserva su navegación:
 
-- **Hoy**: cuéntale algo a Kio en Captura rápida o retoma el siguiente paso de un proyecto. La rueda de ajustes muestra la conexión, los cambios pendientes y la opción de desconectar el iPhone.
-- **Notas**: abre en **Tus notas**, ordenadas por la última modificación. Con Kioku actualizado en el Mac, la lista y la búsqueda dejan fuera el diario de Kio, los documentos que exceden el límite de lectura y las filas de bases con carpeta propia. En **Explorar** están **Bandeja**, **Proyectos**, **Bases**, **En este iPhone** y **Grafo**. Las vistas de Bases se consultan al elegir una base. El buscador consulta el Mac tras 300 ms sin escribir; en **En este iPhone** filtra las copias disponibles por ruta, título o texto local.
+- **Hoy**: cuéntale algo a Kio en Captura rápida o retoma el siguiente paso de un proyecto. La rueda de ajustes muestra la conexión, los cambios pendientes y la opción de desconectar el dispositivo.
+- **Notas**: abre en **Tus notas**, ordenadas por la última modificación. Con Kioku actualizado en el Mac, la lista y la búsqueda dejan fuera el diario de Kio, los documentos que exceden el límite de lectura y las filas de bases con carpeta propia. En **Explorar** están **Bandeja**, **Proyectos**, **Bases**, **En este dispositivo** y **Grafo**. Las vistas de Bases se consultan al elegir una base. El buscador consulta el Mac tras 300 ms sin escribir; en **En este dispositivo** filtra las copias disponibles por ruta, título o texto local.
 - **Kio**: conversa, abre las fuentes de una respuesta y revisa o deshaz acciones móviles en Actividad. Cada conversación del iPhone se guarda en el Mac (con su rol y su huella de privacidad) y se puede volver a abrir desde **Conversaciones**; las del escritorio no aparecen en el iPhone. «Nueva conversación» empieza otro hilo.
 - **Tareas** (`GET /api/tasks`): agrupadas como en la web móvil (En curso, Vencidas, Hoy, Próximas, Sin fecha), con prioridad, vencimiento y filtro local. En el menú `…` puedes mostrar las completadas.
 - **Agenda**: elige un día para consultar eventos, bloques y tareas con vencimiento ese día.
@@ -47,6 +47,7 @@ El editor lleva al pie, pegada al teclado, una barra de atajos: título (cicla `
 
 ## Guardar y sincronizar
 
+- **Varias ventanas en el iPad.** Todas comparten los datos de la vinculación (`Connection/SessionRegistry.swift`): una sola réplica, un solo almacén de borradores, una sola cola de envío y un solo Kio, así que la conversación y el borrador de Kio son los mismos en todas. Cada ventana guarda solo su navegación y sus listas. Cerrar una ventana no corta las demás ni el envío en marcha; desconectar o recibir un 401 retira el acceso una vez y en todas. Dos ventanas editando **la misma nota** comparten su borrador: se conserva lo último que se escribió en cualquiera de las dos.
 - **Lectura sin conexión.** Cada lectura en vivo de Hoy, Tareas y las notas guarda la última respuesta (hasta 30 notas abiertas). Si el Mac no responde, se muestra esa copia con su hora. La búsqueda global, la resolución de enlaces sin destino conocido, Agenda y Bases requieren conexión.
 - **Captura rápida** (en Hoy y en Tareas) se abre como hoja. **Guardar** escribe primero en el iPhone y cierra la hoja. Puedes ver lo pendiente en **Notas → Explorar → Bandeja** también sin conexión. La cola usa `POST /api/mobile/quick-capture` con `x-kioku-op` para guardar el texto una sola vez en el Mac. Kio lo organiza después, si hay un modelo local o uno externo autorizado. Si el modelo no está disponible, falla o no tiene permiso, el texto permanece en Bandeja. Si el Mac es anterior a `0.9.0`, conserva la captura en el iPhone y pulsa **Reintentar** después de actualizarlo. Las capturas que ya estaban en la cola conservan su ruta de envío anterior.
 - **Nueva nota**, al pie de Notas, es la única alta manual. Solo necesita un título; el texto es opcional. También se editan a mano los recursos y el diario; tareas, proyectos y citas se consultan.
@@ -81,7 +82,7 @@ Estos casos dependen de que fallen a la vez varias escrituras del sistema de arc
 
 ## Estructura
 
-- `Kioku/Connection/`: `EnrollmentLink` (parser), `KiokuClient` (cliente y transporte), `KiokuEndpoint` (lecturas permitidas y validación), `CredentialStore` (Keychain y versión en memoria), `ConnectionModel` (estado y lectura autenticada), `KiokuError` (mensajes en español).
+- `Kioku/Connection/`: `EnrollmentLink` (parser), `KiokuClient` (cliente y transporte), `KiokuEndpoint` (lecturas permitidas y validación), `CredentialStore` (Keychain y versión en memoria), `ConnectionModel` (estado y lectura autenticada), `SessionRegistry` (servicios compartidos entre ventanas), `KiokuError` (mensajes en español).
 - `Kioku/Models/`: tipos `Decodable` de las respuestas (tolerantes a campos que falten o sobren), fechas y agrupación de tareas.
 - `Kioku/Markdown/`: analizador de Markdown (bloques y texto en línea), política de enlaces y conversión a `AttributedString`.
 - `Kioku/Reading/`: modelos de las pestañas, el lector de notas y las bases.
@@ -92,7 +93,7 @@ Estos casos dependen de que fallen a la vez varias escrituras del sistema de arc
 ## Probar en el simulador
 
 1. Abre `ios/Kioku.xcodeproj` en Xcode 15 o posterior.
-2. Selecciona el esquema **Kioku** y un simulador de iPhone con iOS 17 o posterior.
+2. Selecciona el esquema **Kioku** y un simulador de iPhone o iPad con iOS 17 o posterior.
 3. Pulsa **Run** (⌘R). El simulador no tiene cámara: usa «Pegar enlace».
 
 Desde la raíz del repositorio:
@@ -103,6 +104,8 @@ xcodebuild test -project ios/Kioku.xcodeproj -scheme Kioku \
   -destination 'platform=iOS Simulator,name=iPhone 17' \
   -derivedDataPath ios/.build CODE_SIGNING_ALLOWED=NO
 ```
+
+Repite las pruebas con un iPad como destino (por ejemplo `name=iPad Pro 11-inch (M5)`). Sin firma, la app no puede usar el llavero del simulador y la bienvenida avisa de que no pudo leer el acceso guardado.
 
 ## Validar en un iPhone
 
