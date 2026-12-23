@@ -192,7 +192,7 @@ export class Kioku {
   readonly areas: Areas;
   readonly calendar: Calendar;
   readonly memory: MemoryStore;
-  private now: () => Date;
+  readonly now: () => Date;
   private watcher: FSWatcher | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
   private sweepTimers: NodeJS.Timeout[] = [];

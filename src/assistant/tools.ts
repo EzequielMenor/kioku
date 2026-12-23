@@ -195,7 +195,7 @@ const READ_DEFS: Def[] = [
   {
     spec: { name: "recent_activity", level: "read", description: "Actividad reciente (capturas, ediciones, foco, decisiones) de los últimos N días.", inputSchema: obj({ days: { type: "number" } }) },
     async run(c, a) {
-      const since = new Date(Date.now() - argInt(a, "days", 7, 90) * 86_400_000).toISOString();
+      const since = new Date(c.j.now().getTime() - argInt(a, "days", 7, 90) * 86_400_000).toISOString();
       const events = c.j.index.events({ since, limit: c.s.role === "mobile" ? 400 : 200 }).filter((e) => !e.path || !isExcluded(e.path, c.exclude));
       if (c.s.role !== "mobile") return events;
       return events
