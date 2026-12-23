@@ -8,6 +8,7 @@ struct TaskFormSheet: View {
     @StateObject private var model: TaskFormModel
     private let onSaved: () -> Void
     @FocusState private var titleFocused: Bool
+    @State private var confirmReload = false
 
     init(mode: TaskFormModel.Mode, client: CreationClient, onSaved: @escaping () -> Void) {
         _model = StateObject(wrappedValue: TaskFormModel(mode: mode, client: client))
@@ -16,58 +17,69 @@ struct TaskFormSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                loadSection
-                Section("Título") {
-                    TextField("Título de la tarea", text: $model.title)
-                        .focused($titleFocused)
-                        .submitLabel(.done)
-                        .disabled(model.saving)
-                }
-                Section("Vencimiento") {
-                    Toggle("Con vencimiento", isOn: dueToggle)
-                        .disabled(model.saving || !model.loaded)
-                    if let due = model.due {
-                        DatePicker("Fecha", selection: dueBinding(due), displayedComponents: .date)
+            ScrollViewReader { proxy in
+                Form {
+                    loadSection
+                    Section("Título") {
+                        TextField("Título de la tarea", text: $model.title)
+                            .focused($titleFocused)
+                            .submitLabel(.done)
                             .disabled(model.saving)
                     }
-                }
-                Section("Prioridad") {
-                    Picker("Prioridad", selection: $model.priority) {
-                        Text("Sin prioridad").tag(Int?.none)
-                        Text("Alta").tag(Int?.some(1))
-                        Text("Media").tag(Int?.some(2))
-                        Text("Baja").tag(Int?.some(3))
+                    Section("Vencimiento") {
+                        Toggle("Con vencimiento", isOn: dueToggle)
+                            .disabled(model.saving || !model.loaded)
+                        if let due = model.due {
+                            DatePicker("Fecha", selection: dueBinding(due), displayedComponents: .date)
+                                .disabled(model.saving)
+                        }
                     }
-                    .disabled(model.saving || !model.loaded)
+                    Section("Prioridad") {
+                        Picker("Prioridad", selection: $model.priority) {
+                            Text("Sin prioridad").tag(Int?.none)
+                            Text("Alta").tag(Int?.some(1))
+                            Text("Media").tag(Int?.some(2))
+                            Text("Baja").tag(Int?.some(3))
+                        }
+                        .disabled(model.saving || !model.loaded)
+                    }
+                    projectSection
+                    statusSection
                 }
-                projectSection
-                statusSection
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color.kiokuPage)
-            .navigationTitle(model.navigationTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancelar") { dismiss() }
-                        .disabled(model.saving)
+                .scrollContentBackground(.hidden)
+                .background(Color.kiokuPage)
+                .navigationTitle(model.navigationTitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancelar") { dismiss() }
+                            .disabled(model.saving)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(model.saving ? "Guardando…" : "Guardar") { Task { await save(proxy: proxy) } }
+                            .fontWeight(.semibold)
+                            .disabled(!model.canSave)
+                    }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(model.saving ? "Guardando…" : "Guardar") { Task { await save() } }
-                        .fontWeight(.semibold)
-                        .disabled(!model.canSave)
+                .task {
+                    await model.load()
+                    guard !model.isEditing, !Task.isCancelled else { return }
+                    try? await Task.sleep(for: .milliseconds(150))
+                    titleFocused = true
                 }
+                .interactiveDismissDisabled(model.saving)
             }
-            .task {
-                await model.load()
-                guard !model.isEditing, !Task.isCancelled else { return }
-                try? await Task.sleep(for: .milliseconds(150))
-                titleFocused = true
-            }
-            .interactiveDismissDisabled(model.saving)
         }
         .privacyShield()
+        .alert("¿Recargar desde el Mac?", isPresented: $confirmReload) {
+            Button("Recargar y perder cambios", role: .destructive) {
+                confirmReload = false
+                Task { await model.load() }
+            }
+            Button("Cancelar", role: .cancel) { confirmReload = false }
+        } message: {
+            Text(model.reloadWarning ?? "Se perderán los cambios sin guardar y se verá la versión del Mac.")
+        }
     }
 
     @ViewBuilder
@@ -134,7 +146,7 @@ struct TaskFormSheet: View {
                         .font(.footnote)
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Recargar desde el Mac") { Task { await model.load() } }
+                    Button("Recargar desde el Mac") { requestReload() }
                         .font(.subheadline)
                         .disabled(model.isLoading)
                 } else if let error = model.saveError {
@@ -155,6 +167,7 @@ struct TaskFormSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .id("taskStatus")
         }
         .listRowBackground(Color.kiokuPage)
         .disabled(model.saving)
@@ -180,7 +193,15 @@ struct TaskFormSheet: View {
         )
     }
 
-    private func save() async {
+    private func requestReload() {
+        if model.hasUnsavedChanges {
+            confirmReload = true
+        } else {
+            Task { await model.load() }
+        }
+    }
+
+    private func save(proxy: ScrollViewProxy) async {
         guard model.canSave else { return }
         if await model.save() != nil {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -188,6 +209,19 @@ struct TaskFormSheet: View {
             dismiss()
         } else {
             UINotificationFeedbackGenerator().notificationOccurred(.error)
+            showFailure(proxy: proxy)
+        }
+    }
+
+    /// Al fallar, cierra el teclado, lleva hasta el aviso y lo anuncia para que no quede escondido.
+    private func showFailure(proxy: ScrollViewProxy) {
+        titleFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        DispatchQueue.main.async {
+            withAnimation { proxy.scrollTo("taskStatus", anchor: .bottom) }
+        }
+        if let message = model.saveError {
+            UIAccessibility.post(notification: .announcement, argument: message)
         }
     }
 }

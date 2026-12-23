@@ -415,6 +415,32 @@ final class KioTests: XCTestCase {
     }
 
     @MainActor
+    func testFinishedTurnWithoutActionsAdvancesRevisionOnceToRefreshToday() async {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let session = testSession { request in
+            let body: String
+            switch request.url?.path {
+            case "/api/assistant/status": body = #"{"ok":true}"#
+            case "/api/assistant/engine": body = #"{"model":"local","local":true}"#
+            case "/api/assistant/ask": body = #"{"answer":"Te propongo un cambio","reads":[],"actions":[]}"#
+            default: body = "[]"
+            }
+            return .response(status: 200, headers: [:], body: Data(body.utf8))
+        }
+        let kio = KioModel(connection: session, defaults: emptyDefaults())
+        await kio.refresh()
+        let before = kio.revision
+        kio.draft = "Pregunta"
+        await kio.send()
+        XCTAssertEqual(kio.revision, before + 1, "termina el turno aunque no haya acciones: Hoy debe recargar")
+        kio.draft = "Otra pregunta"
+        await kio.send()
+        XCTAssertEqual(kio.revision, before + 2)
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.url?.path == "/api/assistant/ask" }.count, 2)
+    }
+
+    @MainActor
     func testDetenerCancelsThisTurnAndShowsStoppedReplyWithUndo() async throws {
         StubURLProtocol.reset()
         defer { StubURLProtocol.reset() }

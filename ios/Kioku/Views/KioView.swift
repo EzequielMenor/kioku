@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 struct KioView: View {
     @ObservedObject var model: KioModel
@@ -14,6 +15,7 @@ struct KioView: View {
     @State private var showConversations = false
     /// Si estaba abajo, la vista sigue la respuesta; si sube a leer, deja de arrastrar y ofrece «Ir al final».
     @State private var follow = true
+    @State private var atBottom = true
     @State private var positioned = false
     @State private var legacyBottomY: CGFloat = 0
     @State private var viewportBottomY: CGFloat = 0
@@ -72,7 +74,7 @@ struct KioView: View {
                             positioned = false
                             DispatchQueue.main.async { proxy.scrollTo("kioBottom", anchor: .bottom) }
                         }
-                    if !follow && !model.messages.isEmpty {
+                    if !follow && !atBottom && !model.messages.isEmpty {
                         Button {
                             follow = true
                             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
@@ -182,7 +184,7 @@ struct KioView: View {
                     get: { activityUndo != nil }, set: { if !$0 { activityUndo = nil } }
                 )) {
                     Button("Deshacer", role: .destructive) {
-                        if let action = activityUndo { Task { await model.undo(action) } }
+                        if let action = activityUndo { performUndo(action) }
                         activityUndo = nil
                     }
                     Button("Cancelar", role: .cancel) { activityUndo = nil }
@@ -194,7 +196,7 @@ struct KioView: View {
             get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }
         )) {
             Button("Deshacer", role: .destructive) {
-                if let action = pendingUndo { Task { await model.undo(action) } }
+                if let action = pendingUndo { performUndo(action) }
                 pendingUndo = nil
             }
             Button("Cancelar", role: .cancel) { pendingUndo = nil }
@@ -204,8 +206,8 @@ struct KioView: View {
         )) {
             Button("Deshacer todo", role: .destructive) {
                 let job = pendingJob
-                Task { await model.undoJob(job) }
                 pendingJob = []
+                performUndoJob(job)
             }
             Button("Cancelar", role: .cancel) { pendingJob = [] }
         } message: {
@@ -263,6 +265,8 @@ struct KioView: View {
     /// Los cambios de tamaño (texto nuevo, respuesta final) llegan ya medidos: aquí sí se baja sin saltos a ciegas.
     private func handleMetrics(old: KioScrollMetrics, new: KioScrollMetrics, proxy: ScrollViewProxy) {
         guard new.contentHeight > 0, new.containerHeight > 0 else { return }
+        let atBottomNow = new.offsetY + new.containerHeight >= new.contentHeight - 60
+        atBottom = atBottomNow
         if !positioned {
             positioned = true
             if follow { DispatchQueue.main.async { proxy.scrollTo("kioBottom", anchor: .bottom) } }
@@ -274,8 +278,9 @@ struct KioView: View {
             DispatchQueue.main.async { proxy.scrollTo("kioBottom", anchor: .bottom) }
             return
         }
-        if abs(new.offsetY - old.offsetY) > 0.5 {
-            follow = new.offsetY + new.containerHeight >= new.contentHeight - 60
+        let shrank = new.contentHeight < old.contentHeight - 0.5
+        if abs(new.offsetY - old.offsetY) > 0.5 || shrank || resized {
+            follow = atBottomNow
         }
     }
 
@@ -283,9 +288,10 @@ struct KioView: View {
         let previous = legacyBottomY
         legacyBottomY = y
         guard viewportBottomY > 0, y > 0 else { return }
-        let atBottom = y <= viewportBottomY + 60
+        let nowAtBottom = y <= viewportBottomY + 60
+        atBottom = nowAtBottom
         if legacyDragging {
-            follow = atBottom
+            follow = nowAtBottom
         } else if follow && (previous == 0 || y > previous + 0.5) {
             DispatchQueue.main.async { proxy.scrollTo("kioBottom", anchor: .bottom) }
         }
@@ -449,6 +455,22 @@ struct KioView: View {
         .background(Color.kiokuPaper)
     }
 
+    private func performUndo(_ action: KioAction) {
+        Task {
+            if await model.undo(action) {
+                UIAccessibility.post(notification: .announcement, argument: "Deshecho")
+            }
+        }
+    }
+
+    private func performUndoJob(_ job: [KioAction]) {
+        Task {
+            if await model.undoJob(job) {
+                UIAccessibility.post(notification: .announcement, argument: "Deshecho")
+            }
+        }
+    }
+
     @ViewBuilder private func messageView(_ message: KioModel.Message) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(message.stopped ? "Kio · detenida" : (message.recoverableDraft != nil ? "Sin respuesta" : (message.fromAssistant ? "Kio" : "Tú")))
@@ -482,8 +504,13 @@ struct KioView: View {
                 }.buttonStyle(.plain)
             }
             let singles = model.singleUndos(in: message.actions)
+            let undone = model.undone(in: message.actions)
             ForEach(message.actions) { action in
-                if singles.contains(action.id) {
+                if undone.contains(action.id) {
+                    Label("Deshecho · \(action.summary)", systemImage: "arrow.uturn.backward")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else if singles.contains(action.id) {
                     Button("Deshacer · \(action.summary)") { pendingUndo = action }
                         .font(.footnote)
                 } else {

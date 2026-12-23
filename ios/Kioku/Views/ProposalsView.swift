@@ -61,9 +61,14 @@ struct ProposalsView: View {
                 }
             } else if model.proposals.isEmpty && model.error == nil && !model.isLoading {
                 Section {
-                    ContentUnavailableView("No hay propuestas pendientes", systemImage: "checkmark.circle",
-                                           description: Text("Cuando Kio te proponga un cambio, aparecerá aquí para que lo revises antes de aplicarlo."))
-                        .listRowBackground(Color.clear)
+                    ContentUnavailableView {
+                        Label("No hay propuestas pendientes", systemImage: "checkmark.circle")
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    } description: {
+                        Text("Cuando Kio te proponga un cambio, aparecerá aquí para que lo revises antes de aplicarlo.")
+                    }
+                    .listRowBackground(Color.clear)
                 }
             }
             ForEach(model.proposals) { proposal in

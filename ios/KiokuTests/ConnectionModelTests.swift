@@ -271,4 +271,23 @@ final class ConnectionModelTests: XCTestCase {
         XCTAssertFalse(PendingChangesCopy.empty.contains("Enviado"))
         XCTAssertFalse(PendingChangesCopy.footer.contains("Pendiente es"))
     }
+
+    func testConflictChangeOffersOnlyAValidCopyPathFromTheMac() {
+        let receipt = ChangeReceipt(path: "Notas/Ideas (conflicto móvil abc).md", hash: String(repeating: "c", count: 40), text: nil)
+        let conflict = PendingChange(opId: "conflicto", kind: .edit, createdAt: Date(), path: "Notas/Ideas.md", title: "Ideas",
+                                     status: nil, text: nil, baseHash: nil, predecessor: nil, attempted: true, state: .conflict,
+                                     receipt: receipt, failure: nil, updatedAt: Date())
+        XCTAssertEqual(conflict.conflictCopyPath, "Notas/Ideas (conflicto móvil abc).md")
+        XCTAssertEqual(conflict.stateText, "La nota cambió en el Mac; se guardó tu versión como copia de conflicto.")
+
+        let invalid = PendingChange(opId: "malo", kind: .edit, createdAt: Date(), path: "Notas/Ideas.md", title: "Ideas",
+                                    status: nil, text: nil, baseHash: nil, predecessor: nil, attempted: true, state: .conflict,
+                                    receipt: ChangeReceipt(path: "../fuera.md", hash: String(repeating: "c", count: 40), text: nil),
+                                    failure: nil, updatedAt: Date())
+        XCTAssertNil(invalid.conflictCopyPath)
+        let pending = PendingChange(opId: "pendiente", kind: .edit, createdAt: Date(), path: "Notas/Ideas.md", title: "Ideas",
+                                    status: nil, text: nil, baseHash: nil, predecessor: nil, attempted: false, state: .pending,
+                                    receipt: receipt, failure: nil, updatedAt: Date())
+        XCTAssertNil(pending.conflictCopyPath, "solo un conflicto tiene copia aparte")
+    }
 }

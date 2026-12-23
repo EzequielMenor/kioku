@@ -167,6 +167,7 @@ struct CaptureConvertSheet: View {
         }
         guard let newPath else { return }
         UINotificationFeedbackGenerator().notificationOccurred(.success)
+        outbox.showNotice("Captura convertida en \(kind.label.lowercased())")
         onConverted(newPath)
         dismiss()
     }

@@ -54,17 +54,27 @@ private struct LiveKioMark: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var webReady = false
+    @State private var gaveUp = false
 
     var body: some View {
         ZStack {
-            // El sello solo si aún no se sabe qué Kio es; si se sabe, nada hasta que el bueno esté pintado.
-            SealMark().opacity(looks.look == nil && !webReady ? 1 : 0)
+            // El sello solo si aún no se sabe qué Kio es; si se sabe, nada hasta que el bueno esté pintado (sin parpadeos).
+            // Si pasado un rato la página no ha cargado, el sello, para no dejar el hueco vacío.
+            SealMark().opacity(!webReady && (looks.look == nil || gaveUp) ? 1 : 0)
             if phase == .active, let look = looks.look, let url = looks.pageURL {
                 KioWebFace(url: url, look: look, state: state, animated: !reduceMotion && look.animation, interactive: interactive, ready: $webReady)
                     .opacity(webReady ? 1 : 0)
             }
         }
         .animation(.easeOut(duration: 0.25), value: webReady)
+        .animation(.easeOut(duration: 0.25), value: gaveUp)
+        .task(id: webReady) {
+            gaveUp = false
+            guard !webReady else { return }
+            // Más que el tope de 4 s con el que la página espera al Kio en 3D.
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { gaveUp = true }
+        }
         .accessibilityHidden(true)
         .onChange(of: phase) { _, now in if now != .active { webReady = false } }
         .onChange(of: looks.look) { _, _ in webReady = false }

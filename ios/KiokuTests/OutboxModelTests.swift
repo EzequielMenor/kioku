@@ -50,6 +50,14 @@ final class OutboxModelTests: XCTestCase {
         XCTAssertTrue(condition(), message)
     }
 
+    func testNoticeShowsBriefNonProblemToast() async {
+        let model = makeModel()
+        await model.start()
+        model.showNotice("Captura convertida en tarea")
+        XCTAssertEqual(model.toast?.text, "Captura convertida en tarea")
+        XCTAssertEqual(model.toast?.isProblem, false)
+    }
+
     func testCaptureIsQueuedConfirmedAndSentOnItsOwn() async {
         let model = makeModel()
         await model.start()

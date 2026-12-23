@@ -64,6 +64,7 @@ struct CaptureSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = CaptureModel()
     @State private var confirmOldDraft = false
+    @FocusState private var editing: Bool
 
     var body: some View {
         NavigationStack {
@@ -114,13 +115,19 @@ struct CaptureSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .task { model.restore(from: drafts) }
+        .task {
+            model.restore(from: drafts)
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            editing = true
+        }
     }
 
     private var editor: some View {
         TextField("Una idea, una tarea, una cita…", text: Binding(get: { model.text }, set: model.update), axis: .vertical)
             .lineLimit(4...9)
             .font(.body)
+            .focused($editing)
             .padding(12)
             .background(Color.kiokuInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
             .accessibilityLabel("Texto de la captura rápida")

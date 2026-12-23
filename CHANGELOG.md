@@ -29,8 +29,10 @@ Actualiza primero Kioku en el Mac a `0.13.0`.
 - **Propuestas de Kio:** desde Hoy puedes ver lo que Kio te propuso en este dispositivo, leer cada cambio completo y aplicarlo o descartarlo con confirmación. Si ya se resolvió en el Mac, te lo dice.
 - **Convertir capturas:** abre una captura de Bandeja y conviértela en tarea o nota, con el título que quieras. Necesita conexión y Kioku `0.13.0` en el Mac.
 - **Papelera:** en Ajustes ves lo borrado y puedes restaurarlo a su carpeta original. Si allí ya hay otra nota, no se toca ninguna. Necesita conexión y Kioku `0.13.0` en el Mac.
-- **Deshacer todo:** cuando Kio cambia varias notas en una respuesta, puedes deshacerlo de una vez desde el mismo dispositivo. Si alguna nota se modificó después, no se deshace nada. Necesita Kioku `0.13.0` en el Mac.
+- **Deshacer todo:** cuando Kio cambia varias notas en una respuesta, puedes deshacerlo de una vez desde el mismo dispositivo. Al terminar, el chat dice «Deshecho». Si alguna nota se modificó después, no se deshace nada. Necesita Kioku `0.13.0` en el Mac.
 - **Tareas:** crea una con el botón `+` y edita su título, vencimiento, prioridad y proyecto desde su ficha. Necesita conexión; si la tarea cambió en el Mac, te avisa y no la sobrescribe. También puedes marcarla como por hacer, en curso, hecha o descartada, incluso sin conexión.
+- **Conflictos más claros:** si una nota cambió en el Mac mientras la editabas, la propia nota te avisa y te deja abrir tu versión, que se guarda aparte. En una tarea, el aviso ya no queda tapado por el teclado, y recargarla te pide confirmación si vas a perder cambios.
+- **Detalles:** Captura rápida se abre lista para escribir, Hoy muestra las propuestas nuevas al terminar Kio y convertir una captura se confirma con un aviso.
 
 ## [0.13.0] — 2026-12-23
 

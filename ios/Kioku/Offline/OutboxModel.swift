@@ -436,6 +436,9 @@ final class OutboxModel: ObservableObject {
         }
     }
 
+    /// Aviso breve que no viene de la cola (por ejemplo, una captura convertida).
+    func showNotice(_ text: String) { show(text, isProblem: false) }
+
     /// Ejecuta la acción del aviso («Deshacer») y lo cierra.
     func performToastAction() {
         guard let action = toast?.action else { return }
@@ -449,6 +452,13 @@ final class OutboxModel: ObservableObject {
 // MARK: texto en lenguaje llano
 
 extension PendingChange {
+    /// Copia que guardó el Mac con tu versión cuando hubo conflicto, si la ruta es válida y no es la propia nota.
+    var conflictCopyPath: String? {
+        guard state == .conflict, let path = receipt?.path, path != self.path,
+              KiokuEndpoint.isValidNotePath(path) else { return nil }
+        return path
+    }
+
     var summary: String {
         switch kind {
         case .capture: return "Captura: «\(title)»"

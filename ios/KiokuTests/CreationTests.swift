@@ -458,6 +458,34 @@ final class TaskEditingTests: XCTestCase {
         XCTAssertTrue(model.canSave)
     }
 
+    func testReloadFromMacOnlyWarnsWhenThereAreUnsavedChanges() async {
+        let fake = FakeTaskActions()
+        fake.projects = .success([project])
+        fake.loaded = .success(TaskNoteSnapshot(path: "Tareas/Pintar.md", title: "Pintar", due: "2026-11-01", priority: 1,
+                                                projectRef: "[[Proyectos/Casa]]", hash: hashA))
+        let task = TaskItem(path: "Tareas/Pintar.md", title: "Pintar", status: .todo)
+        let model = TaskFormModel(mode: .edit(task), actions: fake.actions())
+        await model.load()
+        XCTAssertFalse(model.hasUnsavedChanges)
+        XCTAssertNil(model.reloadWarning)
+
+        model.title = "Otra"
+        model.priority = 3
+        XCTAssertTrue(model.hasUnsavedChanges)
+        XCTAssertEqual(model.unsavedFields, ["el título", "la prioridad"])
+        let warning = model.reloadWarning ?? ""
+        XCTAssertTrue(warning.contains("perderán"), warning)
+        XCTAssertTrue(warning.contains("título"), warning)
+        XCTAssertTrue(warning.contains("prioridad"), warning)
+
+        fake.loaded = .success(TaskNoteSnapshot(path: "Tareas/Pintar.md", title: "Cambiada en el Mac", due: nil, priority: nil,
+                                                projectRef: nil, hash: hashB))
+        await model.load()
+        XCTAssertEqual(model.title, "Cambiada en el Mac")
+        XCTAssertFalse(model.hasUnsavedChanges)
+        XCTAssertNil(model.reloadWarning)
+    }
+
     func testAmbiguousOutcomeRequiresExplicitConfirmationBeforeRetrying() async {
         let fake = FakeTaskActions()
         fake.projects = .success([])

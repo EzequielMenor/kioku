@@ -51,6 +51,7 @@ struct TrashView: View {
         } message: {
             Text(model.problem ?? "")
         }
+        .tint(.primary)
     }
 
     private func row(_ item: TrashItem) -> some View {

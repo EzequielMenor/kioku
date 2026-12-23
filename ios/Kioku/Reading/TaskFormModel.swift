@@ -83,6 +83,24 @@ final class TaskFormModel: ObservableObject {
 
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// Campos que se apartarían de lo cargado desde el Mac si se recarga ahora.
+    var unsavedFields: [String] {
+        guard let original else { return [] }
+        var fields: [String] = []
+        if title != original.title { fields.append("el título") }
+        if due != original.due { fields.append("la fecha de vencimiento") }
+        if priority != original.priority { fields.append("la prioridad") }
+        if projectPath != original.projectPath { fields.append("el proyecto") }
+        return fields
+    }
+
+    var hasUnsavedChanges: Bool { !unsavedFields.isEmpty }
+
+    var reloadWarning: String? {
+        guard hasUnsavedChanges else { return nil }
+        return "Se perderán los cambios sin guardar (\(unsavedFields.joined(separator: ", "))) y se verá la versión del Mac."
+    }
+
     var validationMessage: String? {
         let clean = trimmedTitle
         if clean.isEmpty { return "Escribe un título para la tarea." }

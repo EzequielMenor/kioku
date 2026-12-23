@@ -20,6 +20,10 @@ struct NoteView: View {
         outbox.changes.last { $0.path == model.route.path && $0.kind != .capture && $0.kind != .delete && $0.state == .pending }
     }
     private var isEditing: Bool { workspace[keyPath: editorSlot]?.path == model.route.path }
+    /// Copia aparte que guardó el Mac si la última edición de esta nota tuvo un conflicto.
+    private var conflict: PendingChange? {
+        outbox.changes.last { $0.path == model.route.path && $0.kind != .capture && $0.state == .conflict }
+    }
     private var hasPendingDelete: Bool {
         outbox.changes.contains { $0.path == model.route.path && $0.kind == .delete && $0.state == .pending }
     }
@@ -146,6 +150,23 @@ struct NoteView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let cachedAt = model.cachedAt { OfflineBanner(cachedAt: cachedAt) }
+                if let conflict {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(conflict.stateText, systemImage: conflict.stateSymbol)
+                            .font(.subheadline)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let copy = conflict.conflictCopyPath {
+                            Button("Ver mi versión guardada") { navigator.open(copy) }
+                                .font(.subheadline)
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityElement(children: .contain)
+                }
                 if pending != nil {
                     Label(pending?.kind == .task ? "Podrás editar cuando se sincronice el estado de la tarea." :
                           "Edición pendiente de envío. Kio solo puede consultar la versión del Mac.",

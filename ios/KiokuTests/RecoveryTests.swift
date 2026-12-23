@@ -202,17 +202,36 @@ final class RecoveryTests: XCTestCase {
             (502, "{}", "repetirlo no duplica"), (200, #"{"undone":[]}"#, "repetirlo no duplica"),
         ] {
             response = (status, body)
-            await model.undoJob(model.undoableJob(in: model.actions))
+            let undone = await model.undoJob(model.undoableJob(in: model.actions))
+            XCTAssertFalse(undone, "\(status): no se anunció «Deshecho»")
             XCTAssertTrue(model.error?.contains(expected) == true, "\(status): \(model.error ?? "")")
             XCTAssertTrue(model.actions.allSatisfy { $0.undone == nil })
         }
         XCTAssertEqual(model.revision, revision)
 
         response = (200, "{\"undone\":[\(action("a", job: job, allowed: false, undone: true)),\(action("b", job: job, allowed: false, undone: true))]}")
-        await model.undoJob(model.undoableJob(in: model.actions))
+        let shown = model.actions // el mensaje del chat guarda esta copia
+        XCTAssertEqual(model.undone(in: shown), [])
+        let succeeded = await model.undoJob(model.undoableJob(in: model.actions))
+        XCTAssertTrue(succeeded)
+        XCTAssertEqual(model.undone(in: shown), ["a", "b"], "el chat dice «Deshecho» aunque su copia sea la de antes")
         XCTAssertNil(model.error)
         XCTAssertTrue(model.actions.allSatisfy { $0.undone != nil })
         XCTAssertEqual(model.revision, revision + 1)
         XCTAssertEqual(posts("/api/assistant/undo-job").last, ["sessionId": job])
+    }
+
+    func testSingleUndoReportsSuccessOnlyWhenTheMacConfirmsIt() async {
+        let list = "[\(action("a", job: nil, allowed: false))]"
+        var response = (500, "{}")
+        let model = await kio(actions: list) { response }
+        let first = await model.undo(model.actions[0])
+        XCTAssertFalse(first)
+        XCTAssertNil(model.actions.first?.undone)
+
+        response = (200, action("a", job: nil, allowed: false, undone: true))
+        let second = await model.undo(model.actions[0])
+        XCTAssertTrue(second)
+        XCTAssertNotNil(model.actions.first?.undone)
     }
 }

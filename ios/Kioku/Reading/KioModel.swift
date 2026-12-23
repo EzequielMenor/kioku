@@ -448,7 +448,6 @@ final class KioModel: ObservableObject {
     private func register(_ done: [KioAction]) {
         guard !done.isEmpty else { return }
         actions = done + actions.filter { existing in !done.contains(where: { $0.id == existing.id }) }
-        revision += 1
     }
 
     /// La app se cerró con una respuesta a medias: se vuelve a esa conversación y se recoge.
@@ -524,6 +523,7 @@ final class KioModel: ObservableObject {
                         messages.append(Self.message(reply))
                     }
                     register(reply.actions)
+                    revision += 1
                     return
                 }
                 guard let running = stored.pending else { break }
@@ -552,6 +552,7 @@ final class KioModel: ObservableObject {
         pendingTurn = nil
         if Self.connectionIssue(failure) != nil, missing == 0 { showUnavailable(failure) }
         messages.append(Message(text: reason, fromAssistant: true, recoverableDraft: sent))
+        revision += 1
     }
 
     func send(consent: Consent? = nil) async {
@@ -634,6 +635,7 @@ final class KioModel: ObservableObject {
                 self.messages.append(Message(text: reply.answer, fromAssistant: true, blocks: Markdown.parse(reply.answer),
                                              sources: sources, actions: returnedActions))
                 self.register(returnedActions)
+                self.revision += 1
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
@@ -645,6 +647,7 @@ final class KioModel: ObservableObject {
                         self.showUnavailable(error)
                     }
                     self.messages.append(Message(text: Self.errorMessage(error), fromAssistant: true, recoverableDraft: sent))
+                    self.revision += 1
                 } else {
                     self.showUnavailable(error)
                 }
@@ -668,8 +671,9 @@ final class KioModel: ObservableObject {
         }
     }
 
-    func undo(_ action: KioAction) async {
-        guard actions.contains(action), action.undone == nil, !undoing.contains(action.id) else { return }
+    @discardableResult
+    func undo(_ action: KioAction) async -> Bool {
+        guard actions.contains(action), action.undone == nil, !undoing.contains(action.id) else { return false }
         undoing.insert(action.id)
         defer { undoing.remove(action.id) }
         do {
@@ -680,7 +684,11 @@ final class KioModel: ObservableObject {
             actions = actions.map { $0.id == updated.id ? updated : $0 }
             revision += 1
             error = nil
-        } catch { self.error = "No se pudo deshacer el cambio. Comprueba si la nota se ha modificado en el Mac." }
+            return true
+        } catch {
+            self.error = "No se pudo deshacer el cambio. Comprueba si la nota se ha modificado en el Mac."
+            return false
+        }
     }
 
     /// Los cambios pendientes de ese mensaje si se pueden deshacer de una vez, según el Mac: dos o más del mismo turno,
@@ -697,13 +705,19 @@ final class KioModel: ObservableObject {
         undoableJob(in: shown).count == 1 ? [] : Set(pending(in: shown).map(\.id))
     }
 
+    /// Los cambios de un mensaje que ya están deshechos. El mensaje guarda la copia de cuando llegó: manda lo último del Mac.
+    func undone(in shown: [KioAction]) -> Set<String> {
+        Set(shown.filter { action in (actions.first { $0.id == action.id } ?? action).undone != nil }.map(\.id))
+    }
+
     private func pending(in shown: [KioAction]) -> [KioAction] {
         shown.compactMap { action in actions.first { $0.id == action.id && $0.undone == nil } }
     }
 
-    func undoJob(_ job: [KioAction]) async {
+    @discardableResult
+    func undoJob(_ job: [KioAction]) async -> Bool {
         let ids = Set(job.map(\.id))
-        guard let session = job.first?.sessionId, undoing.isDisjoint(with: ids) else { return }
+        guard let session = job.first?.sessionId, undoing.isDisjoint(with: ids) else { return false }
         undoing.formUnion(ids)
         defer { undoing.subtract(ids) }
         do {
@@ -713,10 +727,16 @@ final class KioModel: ObservableObject {
             actions = actions.map { action in done.first { $0.id == action.id } ?? action }
             revision += 1
             error = nil
+            return true
         } catch is CancellationError {
+            return false
         } catch let failure as RecoveryFailure {
             error = failure.message
-        } catch { self.error = "No se pudo deshacer el turno." }
+            return false
+        } catch {
+            self.error = "No se pudo deshacer el turno."
+            return false
+        }
     }
 
     var shouldWarnAboutExternalData: Bool { available == true && engine?.knownLocal == false }
