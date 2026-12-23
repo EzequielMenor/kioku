@@ -6,7 +6,7 @@ import { parseLocal } from "./calendar.ts";
 export interface NotifyConfig { desktop: boolean; eventLeadMinutes: number; digestHour: number }
 export const DEFAULT_NOTIFY_CONFIG: NotifyConfig = { desktop: true, eventLeadMinutes: 10, digestHour: 9 };
 
-export interface NotifyEvent { path: string; title: string; kind: "block" | "event"; start: string; end: string; state: string; all_day?: boolean; occurrence?: string; seriesPath?: string }
+export interface NotifyEvent { path: string; title: string; kind: "block" | "event"; start: string; end: string; state: string; all_day?: boolean; occurrence?: string; seriesPath?: string; external?: boolean; calendarId?: string; externalNotify?: boolean }
 /** `remind`: hora local HH:MM del aviso, relativa a `due` (D-27). */
 export interface NotifyTask { path: string; title: string; due: string | null; status: string; remind?: string | null; /** id del frontmatter: identidad estable al renombrar/mover si es único. */ uid?: string | null }
 export type PostponeAction = "1h" | "tomorrow" | "next-week" | "someday";
@@ -112,6 +112,8 @@ export function dueNotifications(input: {
   const visible = input.visible ?? (() => true);
   const out: Notification[] = [];
   for (const e of input.events) {
+    // Los calendarios externos no avisan de serie (para no duplicar los de Google/iCloud); solo si su suscripción lo activa.
+    if (e.external && !e.externalNotify) continue;
     if (e.state === "done" || e.all_day || !visible(e.seriesPath ?? e.path)) continue;
     // Cada ocurrencia avisa una vez: identidad estable serie + ocurrencia original (aunque se haya movido con una excepción).
     const id = e.occurrence && e.seriesPath ? `event:${e.seriesPath}:${e.occurrence}` : `event:${e.path}:${e.start}`;

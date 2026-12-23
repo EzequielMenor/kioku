@@ -622,8 +622,8 @@ function TodayAgenda({ date, rev, quiet }: { date: string; rev: number; quiet?: 
       <h2 class="sec">Agenda de hoy{quiet && <a class="small" href="#/calendario">Abrir</a>}</h2>
       <ul class="agenda">
         {items.map((i) => (
-          <li key={i.path} class={`st-${i.state}`}>
-            <a href="#/calendario"><b>{when(i)}</b><span>{i.title}</span>{i.state === "active" && <em>en curso</em>}{i.state === "done" && <em>hecho</em>}{i.repeat && <em>se repite</em>}</a>
+          <li key={i.path} class={`st-${i.state}${i.external ? " external" : ""}`}>
+            <a href="#/calendario">{i.external && <i class="agenda-dot" aria-hidden="true" style={i.calendarColor ? { background: i.calendarColor } : undefined} />}<b>{when(i)}</b><span>{i.title}</span>{i.external && <em>externo{i.calendarName ? ` · ${i.calendarName}` : ""}</em>}{i.state === "active" && <em>en curso</em>}{i.state === "done" && <em>hecho</em>}{i.repeat && <em>se repite</em>}</a>
           </li>
         ))}
       </ul>

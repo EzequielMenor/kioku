@@ -87,6 +87,8 @@ export class Initiative {
     const exclude = await this.d.excluded();
     const day = localDate(now);
     for (const e of j.calendar.range(day, day).items) {
+      // Un calendario externo ya avisa por su cuenta y su texto no es de fiar: Kio no escribe por iniciativa propia sobre él.
+      if (e.external) continue;
       const until = parseLocal(e.start).getTime() - now.getTime();
       if (e.done_at || until < 15 * 60_000 || until > HOUR || isExcludedPath(e.path, exclude)) continue;
       const key = fingerprint(`${e.path}:${e.start}`);

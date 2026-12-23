@@ -35,6 +35,17 @@ export interface CalendarItem extends BlockData {
   occurrence?: string;
   /** Ruta de la nota de la serie (las ocurrencias de una serie llevan `path` único). */
   seriesPath?: string;
+  /** Calendario externo de solo lectura (ICS): no es una nota y no se puede editar desde Kioku. */
+  external?: true;
+  calendarId?: string;
+  calendarName?: string;
+  calendarColor?: string;
+  /** Descripción externa: texto no fiable, se pinta como texto y Kio la recibe como dato. */
+  description?: string;
+  /** TRANSP:TRANSPARENT: se muestra pero no ocupa hueco. */
+  transparent?: boolean;
+  /** Solo interno para los avisos: la suscripción tiene «Avisar» activado. */
+  externalNotify?: boolean;
 }
 export type CalendarState = "pending" | "active" | "unfinished" | "past" | "done";
 export interface Gap { start: string; end: string; minutes: number }

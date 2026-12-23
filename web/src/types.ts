@@ -14,7 +14,12 @@ export type CalendarEntry = Omit<CalendarItem, "task" | "project" | "area" | "ar
   { areaPath?: string | null; areaTitle?: string | null; areaColor?: string | null }; // la API siempre los envía (`null` = «Sin área»)
 export type CalendarTask = TaskRow & { estimate: number | null; hash: string };
 export interface CalendarProject { path: string; title: string }
-export interface CalendarResponse { items: CalendarEntry[]; tasks: CalendarTask[]; invalid: { path: string }[]; areas: AreaRow[]; now: string }
+export interface ExternalCalendarSummary {
+  id: string; name: string; domain: string; color: string; mobile: boolean; notify: boolean;
+  createdAt: string; lastChecked: string | null; lastSuccess: string | null;
+  status: "ok" | "error"; error?: string; errorCode?: "invalid" | "parse" | "failed";
+}
+export interface CalendarResponse { items: CalendarEntry[]; tasks: CalendarTask[]; invalid: { path: string }[]; areas: AreaRow[]; now: string; externalCalendars?: ExternalCalendarSummary[] }
 
 export interface NoteListItem { path: string; title: string; type: string; mtime: number; tags?: string[]; icon?: string; /** Primeras líneas en texto plano (no llega sin conexión). */ excerpt?: string }
 export interface NoteInfo {

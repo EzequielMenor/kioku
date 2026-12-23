@@ -1062,3 +1062,26 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .decision-meta button.link { padding: 0; }
 @media (max-width: 720px) { .decision { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; } }
 .decisions-page > p.muted a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
+/* Agenda de Hoy: calendario externo */
+.agenda-dot { display: inline-block; width: 8px; height: 8px; border-radius: 999px; margin-right: 6px; background: var(--muted); vertical-align: middle; }
+.agenda .external em { color: var(--accent); font-style: normal; }
+
+/* Ajustes → Calendario (calendarios externos ICS) */
+.cal-sub-list { display: flex; flex-direction: column; gap: 14px; }
+.cal-sub-item { border-top: 1px solid var(--line); padding-top: 12px; }
+.cal-sub-item:first-child { border-top: 0; padding-top: 0; }
+.cal-sub-head { display: flex; align-items: center; gap: 10px; }
+.cal-sub-swatch { width: 14px; height: 14px; border-radius: 999px; flex: none; border: 1px solid var(--line2); }
+.cal-sub-id { display: flex; flex-direction: column; min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.cal-sub-state { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line2); white-space: nowrap; }
+.cal-sub-state.ok { color: var(--fg2); }
+.cal-sub-state.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.cal-sub-error { color: var(--bad); font-size: 13px; margin: 8px 0 0; }
+.cal-sub-opts { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin: 10px 0 4px; font-size: 13px; }
+.cal-sub-opts label, .cal-sub-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.cal-sub-color input[type="color"] { width: 42px; height: 28px; padding: 0; border: 1px solid var(--line2); border-radius: 5px; background: none; }
+.cal-sub-form-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.cal-sub-form-row .field-lbl { flex: 1; min-width: 180px; }
+.cal-sub-check { margin-top: 10px; font-size: 13px; }
+.cal-sub-form .row { margin-top: 10px; }

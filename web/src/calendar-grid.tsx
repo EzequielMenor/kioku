@@ -38,11 +38,11 @@ export function DayGrid({ day, items, now, today, onOpen }: {
           const item = items.find((i) => i.path === p.path)!;
           const area = areaLabel(item);
           return (
-            <button key={p.path} type="button" class={`cal-ev st-${item.state} ${item.kind} ${p.continued ? "carried" : ""}`} aria-haspopup="dialog"
-              style={{ top: `${p.top * PX}px`, height: `${p.height * PX - 2}px`, left: `calc(${(p.col / p.cols) * 100}% + 2px)`, width: `calc(${100 / p.cols}% - 4px)`, borderLeftColor: area.color ?? "var(--line2)" }}
+            <button key={p.path} type="button" class={`cal-ev st-${item.state} ${item.kind} ${p.continued ? "carried" : ""}${item.external ? " external" : ""}`} aria-haspopup="dialog"
+              style={{ top: `${p.top * PX}px`, height: `${p.height * PX - 2}px`, left: `calc(${(p.col / p.cols) * 100}% + 2px)`, width: `calc(${100 / p.cols}% - 4px)`, borderLeftColor: (item.calendarColor ?? area.color) ?? "var(--line2)" }}
               onClick={() => onOpen(p.path)}>
-              <b>{item.kind === "event" ? "◆ " : ""}{item.title}</b>
-              <small>{gridCaption(item)}</small>
+              <b>{item.kind === "event" || item.external ? "◆ " : ""}{item.title}</b>
+              <small>{gridCaption(item)}{item.external ? ` · Externo${item.calendarName ? ` · ${item.calendarName}` : ""}` : ""}</small>
             </button>
           );
         })}

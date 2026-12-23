@@ -10,6 +10,7 @@ import { ConnectionsView } from "./connections.tsx";
 import { UpdateSection } from "./update-panel.tsx";
 import { TemplatesSettings } from "./templates-settings.tsx";
 import { SectionTabs } from "./section-tabs.tsx";
+import { lazyNamed } from "./lazy.tsx";
 import { useApi, encodeRoute } from "./hooks.ts";
 import { isAdmin } from "./role.ts";
 import { currentState, disablePush, enablePush, type PushState } from "./push.ts";
@@ -18,6 +19,8 @@ import { discardCapture, formatAgo, loadQueue, retryCapture, syncNow, loadMutati
 import type { QueuedCapture, StoredMutation } from "./offline/store.ts";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** Carga diferida del panel de calendarios externos: solo se pide su fragmento al abrir esa pestaña. */
+const CalendarSubscriptions = lazyNamed<object>(() => import("./calendar-subscriptions.tsx"), "CalendarSubscriptions");
 type EngineInfo = { engine: string; provider: string | null; model: string | null; origin: string | null; local: boolean };
 
 export interface SettingsViewProps {
@@ -50,6 +53,7 @@ export function SettingsView({ route, mobile, demo, theme, setTheme, onManageKio
     content: <ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView>,
   });
   if (!demo && !mobile && isAdmin()) tabs.push({ route: "/ajustes/plantillas", label: "Plantillas", content: <TemplatesSettings /> });
+  if (!demo && !mobile) tabs.push({ route: "/ajustes/calendario", label: "Calendario", content: <CalendarSubscriptions /> });
   if (!demo && !mobile && isAdmin()) tabs.push({ route: "/ajustes/actualizaciones", label: "Actualizaciones", content: <UpdateSection /> });
   if (!demo && mobile) tabs.push({ route: "/ajustes/avisos", label: "Avisos", content: <PushSetting /> });
   const active = tabs.find((tab) => tab.route === route) ?? tabs[0];

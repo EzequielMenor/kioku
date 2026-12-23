@@ -8,12 +8,26 @@ const WALL_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 
 export type Freq = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
 export type UntilType = "date" | "local" | "utc";
+export interface ByDaySpec {
+  /** 0 = domingo … 6 = sábado. */
+  day: number;
+  /** Posición dentro del mes/año (±1…±53); ausente = todos los de ese día. */
+  ord?: number;
+}
 export interface RRule {
   freq: Freq;
   interval: number;
   /** 0 = domingo … 6 = sábado. */
   byday?: number[];
+  /** Forma ampliada de ICS: BYDAY con ordinal (`2TU`, `-1FR`). */
+  bydaySpecs?: ByDaySpec[];
   bymonthday?: number[];
+  /** Días del año positivos (1…366) o negativos (-1 = último), solo ICS. */
+  byyearday?: number[];
+  /** Selección por posición dentro del periodo (1…n o negativa), solo ICS. */
+  bysetpos?: number[];
+  /** Primer día de la semana para WEEKLY (0 = domingo … 6 = sábado); ausente = lunes. */
+  wkst?: number;
   bymonth?: number[];
   count?: number;
   until?: string;
@@ -105,33 +119,18 @@ export function wallToInstant(wall: string, tz: string, opts: { ambiguous?: "fir
   }
   const p = wallComponents(wall);
   const target = Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi);
+  // Las diferencias de antes y después cubren cualquier cambio de hora: el instante real está entre −14 h y +12 h de `target`.
+  const offsets = [...new Set([offsetAt(target - 15 * 3600_000, tz), offsetAt(target + 15 * 3600_000, tz)])];
   let result: number;
-  const off0 = offsetAt(target, tz);
-  const first = target - off0;
-  const q = zoneParts(first, tz);
-  if (q.y === p.y && q.mo === p.mo && q.d === p.d && q.h === p.h && q.mi === p.mi) {
-    // Puede ser la hora repetida de otoño: si existe una ocurrencia anterior con la otra diferencia, se elige esa.
-    result = first;
-    const offPrev = offsetAt(first - 6 * 3600_000, tz);
-    if (offPrev !== off0) {
-      const other = target - offPrev;
-      const q2 = zoneParts(other, tz);
-      if (q2.y === p.y && q2.mo === p.mo && q2.d === p.d && q2.h === p.h && q2.mi === p.mi) {
-        result = opts.ambiguous === "last" ? Math.max(first, other) : Math.min(first, other);
-      }
-    }
-  } else {
-    const offsets = new Set<number>([off0]);
-    for (const probe of [target - 36 * 3600_000, target - 12 * 3600_000, target + 12 * 3600_000, target + 36 * 3600_000]) offsets.add(offsetAt(probe, tz));
-    let best: { ms: number; ahead: number } | null = null;
-    for (const off of offsets) {
-      const c = target - off;
-      const z = zoneParts(c, tz);
-      const localAsUtc = Date.UTC(z.y, z.mo - 1, z.d, z.h, z.mi);
-      const ahead = localAsUtc - target;
-      if (ahead > 0 && (!best || ahead < best.ahead)) best = { ms: c, ahead };
-    }
-    result = best ? best.ms : target - off0;
+  if (offsets.length === 1) result = target - offsets[0]!;
+  else {
+    const near = offsets.map((off) => {
+      const ms = target - off, z = zoneParts(ms, tz);
+      return { ms, ahead: Date.UTC(z.y, z.mo - 1, z.d, z.h, z.mi) - target };
+    });
+    const exact = near.filter((n) => n.ahead === 0).map((n) => n.ms);
+    if (exact.length) result = opts.ambiguous === "last" ? Math.max(...exact) : Math.min(...exact);
+    else result = near.filter((n) => n.ahead > 0).sort((a, b) => a.ahead - b.ahead)[0]?.ms ?? near[0]!.ms;
   }
   if (opts.ambiguous === undefined) {
     if (instantCache.size >= 20_000) instantCache.clear();
@@ -290,6 +289,85 @@ export function parseRecurrence(value: unknown): RuleParse {
   return { ok: true, rule, canonical: formatRule(rule) };
 }
 
+/** Analizador de RRULE para ICS: acepta el subconjunto ampliado (BYDAY con ordinal, BYSETPOS, BYMONTHDAY negativo, BYYEARDAY, WKST). */
+export function parseIcsRecurrence(value: unknown): RuleParse {
+  if (typeof value !== "string" || !value.trim()) return { ok: false, error: "La repetición está vacía" };
+  const raw = value.trim();
+  const body = raw.replace(/^RRULE:/i, "").trim();
+  if (!body) return { ok: false, error: "La repetición está vacía" };
+  const fields = new Map<string, string>();
+  for (const part of body.split(";")) {
+    if (!part.trim()) return { ok: false, error: "Repetición ICS inválida" };
+    const i = part.indexOf("=");
+    if (i <= 0 || i === part.length - 1) return { ok: false, error: "Repetición ICS inválida" };
+    const key = part.slice(0, i).trim().toUpperCase();
+    const val = part.slice(i + 1).trim();
+    if (fields.has(key)) return { ok: false, error: `Campo repetido en la repetición: ${key}` };
+    fields.set(key, val);
+  }
+  const allowed = new Set(["FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "BYSETPOS", "BYYEARDAY", "WKST"]);
+  for (const k of fields.keys()) if (!allowed.has(k)) return { ok: false, error: `Repetición no admitida (${k})` };
+  const freq = fields.get("FREQ")?.toUpperCase();
+  if (freq !== "DAILY" && freq !== "WEEKLY" && freq !== "MONTHLY" && freq !== "YEARLY") return { ok: false, error: `FREQ no admitido (${freq ?? "vacío"})` };
+  if (fields.has("COUNT") && fields.has("UNTIL")) return { ok: false, error: "La repetición no puede llevar COUNT y UNTIL a la vez" };
+  const rule: RRule = { freq, interval: 1 };
+  if (fields.has("INTERVAL")) {
+    const n = Number(fields.get("INTERVAL"));
+    if (!Number.isInteger(n) || n < 1 || n > 10_000) return { ok: false, error: "INTERVAL inválido" };
+    rule.interval = n;
+  }
+  if (fields.has("COUNT")) {
+    const n = Number(fields.get("COUNT"));
+    if (!Number.isInteger(n) || n < 1 || n > 1_000_000) return { ok: false, error: "COUNT inválido" };
+    rule.count = n;
+  }
+  if (fields.has("UNTIL")) {
+    const u = untilSpec(fields.get("UNTIL")!);
+    if (!u) return { ok: false, error: "UNTIL inválido" };
+    rule.until = u.until; rule.untilType = u.untilType;
+  }
+  if (fields.has("WKST")) {
+    const code = fields.get("WKST")!.toUpperCase();
+    if (!(code in DAY_CODE)) return { ok: false, error: "WKST inválido" };
+    rule.wkst = DAY_CODE[code];
+  }
+  if (fields.has("BYDAY")) {
+    const tokens = fields.get("BYDAY")!.toUpperCase().split(",").map((x) => x.trim());
+    if (!tokens.length) return { ok: false, error: "BYDAY inválido" };
+    const specs: ByDaySpec[] = [];
+    for (const token of tokens) {
+      const m = /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/.exec(token);
+      if (!m) return { ok: false, error: "BYDAY inválido" };
+      const ord = m[1] ? Number(m[1]) : undefined;
+      if (ord !== undefined && (ord === 0 || Math.abs(ord) > 53)) return { ok: false, error: "BYDAY inválido" };
+      specs.push({ day: DAY_CODE[m[2]], ...(ord !== undefined ? { ord } : {}) });
+    }
+    rule.byday = [...new Set(specs.map((s) => s.day))].sort((a, b) => a - b);
+    if (specs.some((s) => s.ord !== undefined)) rule.bydaySpecs = specs;
+  }
+  if (fields.has("BYMONTHDAY")) {
+    const ns = fields.get("BYMONTHDAY")!.split(",").map(Number);
+    if (!ns.length || ns.some((n) => !Number.isInteger(n) || n === 0 || n < -31 || n > 31)) return { ok: false, error: "BYMONTHDAY inválido" };
+    rule.bymonthday = [...new Set(ns)];
+  }
+  if (fields.has("BYMONTH")) {
+    const ns = fields.get("BYMONTH")!.split(",").map(Number);
+    if (!ns.length || ns.some((n) => !Number.isInteger(n) || n < 1 || n > 12)) return { ok: false, error: "BYMONTH inválido" };
+    rule.bymonth = [...new Set(ns)].sort((a, b) => a - b);
+  }
+  if (fields.has("BYSETPOS")) {
+    const ns = fields.get("BYSETPOS")!.split(",").map(Number);
+    if (!ns.length || ns.some((n) => !Number.isInteger(n) || n === 0 || Math.abs(n) > 366)) return { ok: false, error: "BYSETPOS inválido" };
+    rule.bysetpos = [...new Set(ns)];
+  }
+  if (fields.has("BYYEARDAY")) {
+    const ns = fields.get("BYYEARDAY")!.split(",").map(Number);
+    if (!ns.length || ns.some((n) => !Number.isInteger(n) || n === 0 || Math.abs(n) > 366)) return { ok: false, error: "BYYEARDAY inválido" };
+    rule.byyearday = [...new Set(ns)];
+  }
+  return { ok: true, rule, canonical: raw.replace(/^RRULE:/i, "") };
+}
+
 /** Rue de la regla en español legible a partir de una regla ya válida (reutiliza la redacción de las tareas). */
 export function describeRecurrence(rule: RRule): string {
   const n = rule.interval;
@@ -437,8 +515,237 @@ function policyDate(y: number, m: number, raw: number, policy: InvalidDatePolicy
   return validDate(y, m, raw);
 }
 
+/* ---------------- generación ampliada para ICS (D-32) ---------------- */
+
+function daysInYear(y: number): number {
+  return validDate(y, 2, 29) ? 366 : 365;
+}
+
+function dayOfYear(date: string): number {
+  const [y, m, d] = date.split("-").map(Number);
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86_400_000) + 1;
+}
+
+function matchesMonthDay(date: string, rule: RRule): boolean {
+  if (!rule.bymonthday?.length) return true;
+  const d = Number(date.slice(8, 10)), dim = daysInMonth(Number(date.slice(0, 4)), Number(date.slice(5, 7)));
+  return rule.bymonthday.some((raw) => (raw > 0 ? d === raw : d === dim + raw + 1));
+}
+
+function matchesYearDay(date: string, rule: RRule): boolean {
+  if (!rule.byyearday?.length) return true;
+  const yd = dayOfYear(date), diy = daysInYear(Number(date.slice(0, 4)));
+  return rule.byyearday.some((raw) => (raw > 0 ? yd === raw : yd === diy + raw + 1));
+}
+
+/** ¿La fecha cumple la parte de BYDAY? Con ordinal se cuenta en el mes o, en YEARLY sin BYMONTH, en el año. */
+function matchesByDay(date: string, rule: RRule, context: "week" | "month" | "year"): boolean {
+  const specs = rule.bydaySpecs;
+  if (specs?.length) {
+    const dow = weekdayOf(date);
+    for (const spec of specs) {
+      if (spec.day !== dow) continue;
+      if (spec.ord === undefined) return true;
+      if (context === "week") return true;
+      if (context === "month") {
+        const [y, m] = date.split("-").map(Number);
+        const d = Number(date.slice(8, 10)), dim = daysInMonth(y, m);
+        const ord = spec.ord > 0 ? Math.floor((d - 1) / 7) + 1 : -(Math.floor((dim - d) / 7) + 1);
+        if (ord === spec.ord) return true;
+      } else {
+        const y = Number(date.slice(0, 4));
+        const yd = dayOfYear(date), diy = daysInYear(y);
+        const ord = spec.ord > 0 ? Math.floor((yd - 1) / 7) + 1 : -(Math.floor((diy - yd) / 7) + 1);
+        if (ord === spec.ord) return true;
+      }
+    }
+    return false;
+  }
+  if (rule.byday?.length) return rule.byday.includes(weekdayOf(date));
+  return true;
+}
+
+function isRichRule(rule: RRule): boolean {
+  return !!(rule.bysetpos?.length || rule.byyearday?.length || rule.bydaySpecs?.some((s) => s.ord !== undefined)
+    || rule.bymonthday?.some((n) => n < 0) || rule.wkst !== undefined
+    || (rule.freq === "MONTHLY" && (rule.byday?.length || rule.bymonth?.length))
+    || (rule.freq === "YEARLY" && rule.byday?.length)
+    || (rule.freq === "DAILY" && (rule.byday?.length || rule.bymonthday?.length || rule.bymonth?.length || rule.byyearday?.length))
+    || (rule.freq === "WEEKLY" && (rule.bymonthday?.length || rule.bymonth?.length || rule.byyearday?.length)));
+}
+
+/** Generación general de RRULE (incluye las formas habituales de calendarios reales que el subconjunto de notas no admite). */
+function generateRichStarts(rule: RRule, startDate: string, time: string | null, lowerDate: string, upperDate: string, policy: InvalidDatePolicy = "skip"): StartHit[] {
+  const out: StartHit[] = [];
+  const keyOf = (date: string) => (time ? `${date}T${time}` : date);
+  const [sy, sm, sd] = startDate.split("-").map(Number);
+  const maxCount = rule.count ?? Number.POSITIVE_INFINITY;
+  const untilMs = rule.until && rule.untilType === "utc" ? Date.parse(rule.until) : Number.NaN;
+  const MAX_STARTS = 20_000;
+  const MAX_PERIODS = 200_000;
+  let used = 0, periods = 0, stopped = false;
+
+  const dateOk = (date: string): boolean => {
+    if (!date) return false;
+    const y = Number(date.slice(0, 4)), m = Number(date.slice(5, 7));
+    if (rule.bymonth && !rule.bymonth.includes(m)) return false;
+    if (!matchesMonthDay(date, rule)) return false;
+    if (!matchesYearDay(date, rule)) return false;
+    return true;
+  };
+
+  const emit = (candidates: string[], context: "week" | "month" | "year"): void => {
+    if (stopped) return;
+    let list = [...new Set(candidates)].filter(dateOk).sort();
+    if (rule.freq === "DAILY") list = list.filter((d) => matchesByDay(d, rule, "week"));
+    else {
+      // Un BYDAY con ordinal en MONTHLY/YEARLY no es un filtro independiente de BYMONTHDAY: es la expansión de ese día.
+      if (rule.bymonthday?.length || rule.byday?.length || rule.bydaySpecs?.length) list = list.filter((d) => matchesByDay(d, rule, context));
+    }
+    if (rule.bysetpos?.length) {
+      const chosen = new Set<number>();
+      for (const pos of rule.bysetpos) {
+        const index = pos > 0 ? pos - 1 : list.length + pos;
+        if (index >= 0 && index < list.length) chosen.add(index);
+      }
+      list = list.filter((_, index) => chosen.has(index));
+    }
+    // Después de BYSETPOS: la posición se cuenta sobre el periodo entero, también en el primero.
+    list = list.filter((d) => d >= startDate);
+    for (const date of list) {
+      if (stopped) break;
+      if (rule.until) {
+        if (rule.untilType === "date" && date > rule.until) { stopped = true; break; }
+        if (rule.untilType === "local" && keyOf(date) > rule.until) { stopped = true; break; }
+        if (rule.untilType === "utc" && !Number.isNaN(untilMs) && Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))) > untilMs + 36 * 3600_000) { stopped = true; break; }
+      }
+      if (used >= maxCount) { stopped = true; break; }
+      const index = used++;
+      if (date < lowerDate || date > upperDate) continue;
+      out.push({ date, occurrence: keyOf(date), index });
+      if (out.length >= MAX_STARTS) { stopped = true; break; }
+    }
+  };
+
+  /** Todas las fechas de un mes que cumplen BYMONTHDAY/BYDAY; si no hay filtros de día, se usa `fallbackDay` con la política. */
+  const monthCandidates = (y: number, m: number, context: "month" | "year"): string[] => {
+    const dim = daysInMonth(y, m);
+    if (!rule.bymonthday?.length && !rule.byday?.length && !rule.bydaySpecs?.length) {
+      const date = policyDate(y, m, sd, policy);
+      return date ? [date] : [];
+    }
+    const dates: string[] = [];
+    for (let d = 1; d <= dim; d++) {
+      const date = validDate(y, m, d)!;
+      // En YEARLY con BYDAY ordinal sin BYMONTH el ordinal es anual, no mensual: no se filtra aquí por mes.
+      const dayMatch = matchesByDay(date, { ...rule, bydaySpecs: rule.freq === "YEARLY" && context === "year" && !rule.bymonth?.length ? rule.bydaySpecs?.map((s) => ({ day: s.day })) : rule.bydaySpecs }, "month");
+      const mdMatch = matchesMonthDay(date, rule);
+      if (dayMatch && mdMatch) dates.push(date);
+    }
+    return dates;
+  };
+
+  if (rule.freq === "DAILY") {
+    const step = rule.interval;
+    let k = rule.count === undefined ? Math.max(0, Math.floor(diffDays(startDate, lowerDate) / step)) : 0;
+    for (;;) {
+      if (stopped || out.length >= MAX_STARTS || ++periods > MAX_PERIODS) break;
+      const date = addDays(startDate, k * step);
+      if (date > upperDate) break;
+      const candidates = dateOk(date) && matchesByDay(date, rule, "week") ? [date] : [];
+      // En DAILY no se usan ordinales; la fecha ya es única.
+      for (const d of candidates) {
+        if (rule.until) {
+          if (rule.untilType === "date" && d > rule.until) { stopped = true; break; }
+          if (rule.untilType === "local" && keyOf(d) > rule.until) { stopped = true; break; }
+          if (rule.untilType === "utc" && Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) > untilMs + 36 * 3600_000) { stopped = true; break; }
+        }
+        if (used >= maxCount) { stopped = true; break; }
+        const index = used++;
+        if (d < lowerDate || d > upperDate) continue;
+        out.push({ date: d, occurrence: keyOf(d), index });
+        if (out.length >= MAX_STARTS) { stopped = true; break; }
+      }
+      k++;
+      if (rule.count !== undefined && used >= maxCount) break;
+    }
+    return out;
+  }
+
+  if (rule.freq === "WEEKLY") {
+    const wkst = rule.wkst ?? 1;
+    const offsetOf = (dow: number) => (dow - wkst + 7) % 7;
+    const weekStart0 = addDays(startDate, -offsetOf(weekdayOf(startDate)));
+    const allowedDays = rule.byday?.length ? rule.byday : [weekdayOf(startDate)];
+    let k = rule.count === undefined ? Math.max(0, Math.floor(diffDays(weekStart0, lowerDate) / (7 * rule.interval))) : 0;
+    for (;;) {
+      if (stopped || out.length >= MAX_STARTS || ++periods > MAX_PERIODS) break;
+      const weekStart = addDays(weekStart0, k * 7 * rule.interval);
+      if (weekStart > upperDate) break;
+      const dates: string[] = [];
+      for (let i = 0; i < 7; i++) {
+        const date = addDays(weekStart, i);
+        const dow = weekdayOf(date);
+        if (!allowedDays.includes(dow)) continue;
+        if (!dateOk(date)) continue;
+        dates.push(date);
+      }
+      emit(dates, "week");
+      k++;
+      if (rule.count !== undefined && used >= maxCount) break;
+    }
+    return out;
+  }
+
+  if (rule.freq === "MONTHLY") {
+    const m0 = monthIndex(startDate);
+    let k = rule.count === undefined ? Math.max(0, Math.floor((monthIndex(lowerDate) - m0) / rule.interval)) : 0;
+    for (;;) {
+      if (stopped || out.length >= MAX_STARTS || ++periods > MAX_PERIODS) break;
+      const mi = m0 + k * rule.interval;
+      const y = Math.floor(mi / 12), m = (mi % 12) + 1;
+      if (`${String(y).padStart(4, "0")}-${pad(m)}-01` > `${upperDate.slice(0, 7)}-31`) break;
+      if (!rule.bymonth?.length || rule.bymonth.includes(m)) emit(monthCandidates(y, m, "month"), "month");
+      k++;
+      if (rule.count !== undefined && used >= maxCount) break;
+    }
+    return out;
+  }
+
+  // YEARLY
+  let k = rule.count === undefined ? Math.max(0, Math.floor((Number(lowerDate.slice(0, 4)) - sy) / rule.interval)) : 0;
+  for (;;) {
+    if (stopped || out.length >= MAX_STARTS || ++periods > MAX_PERIODS) break;
+    const y = sy + k * rule.interval;
+    if (y > Number(upperDate.slice(0, 4))) break;
+    const dates: string[] = [];
+    if (rule.byyearday?.length) {
+      const diy = daysInYear(y);
+      for (const raw of rule.byyearday) {
+        const yd = raw > 0 ? raw : diy + raw + 1;
+        if (yd < 1 || yd > diy) continue;
+        const date = addDays(`${String(y).padStart(4, "0")}-01-01`, yd - 1);
+        if (!rule.bymonth?.length || rule.bymonth.includes(Number(date.slice(5, 7)))) dates.push(date);
+      }
+    } else if (rule.bymonth?.length && !rule.bymonthday?.length && !rule.byday?.length && !rule.bydaySpecs?.length) {
+      for (const m of rule.bymonth) dates.push(...monthCandidates(y, m, "month"));
+    } else if (rule.bymonthday?.length || rule.byday?.length || rule.bydaySpecs?.length) {
+      const months = rule.bymonth ?? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+      for (const m of months) dates.push(...monthCandidates(y, m, rule.bymonth?.length ? "month" : "year"));
+    } else {
+      const date = policyDate(y, sm, sd, policy);
+      if (date) dates.push(date);
+    }
+    emit(dates, rule.bymonth?.length ? "month" : "year");
+    k++;
+    if (rule.count !== undefined && used >= maxCount) break;
+  }
+  return out;
+}
+
 /** Inicio de las ocurrencias generadas por la regla dentro del intervalo de fechas de inicio [lowerDate, upperDate]. */
 function generateStarts(rule: RRule, startDate: string, time: string | null, lowerDate: string, upperDate: string, policy: InvalidDatePolicy = "clamp"): StartHit[] {
+  if (isRichRule(rule)) return generateRichStarts(rule, startDate, time, lowerDate, upperDate, policy);
   const out: StartHit[] = [];
   const keyOf = (date: string) => (time ? `${date}T${time}` : date);
   const startParts = startDate.split("-").map(Number);

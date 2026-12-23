@@ -197,11 +197,12 @@ export function progress(item: CalendarEntry, now: Date): number {
 
 // ───────────── Huecos y ocupación ─────────────
 
-/** Huecos libres 07–22 con los intervalos unidos; hoy solo lo que queda desde ahora y un día pasado no ofrece ninguno. */
+/** Huecos libres 07–22 con los intervalos unidos; hoy solo lo que queda desde ahora y un día pasado no ofrece ninguno.
+ *  Los eventos externos TRANSP:TRANSPARENT se ven pero no ocupan hueco. */
 export function openGaps(items: CalendarEntry[], day: string, now: Date): Gap[] {
   const today = localDate(now);
   if (day < today) return [];
-  const gaps = freeGaps(items, day);
+  const gaps = freeGaps(items.filter((i) => !i.transparent), day);
   if (day > today) return gaps;
   const here = localMinute(now);
   return gaps.flatMap((g) => {
@@ -238,9 +239,9 @@ export function nextUp(items: CalendarEntry[], now: Date): { item: CalendarEntry
 export function occupancy(items: CalendarEntry[], day: string): { left: number; width: number; kind: "block" | "event"; path: string; color: string | null }[] {
   const from = `${day}T${DAY_START}`, to = `${day}T${DAY_END}`;
   return items.flatMap((i) => {
-    if (i.start >= to || i.end <= from) return [];
+    if (i.transparent || i.start >= to || i.end <= from) return [];
     const start = i.start < from ? from : i.start, end = i.end > to ? to : i.end;
-    return [{ left: round2((minutesBetween(from, start) / WINDOW_MINUTES) * 100), width: round2((minutesBetween(start, end) / WINDOW_MINUTES) * 100), kind: i.kind, path: i.path, color: i.areaColor ?? null }];
+    return [{ left: round2((minutesBetween(from, start) / WINDOW_MINUTES) * 100), width: round2((minutesBetween(start, end) / WINDOW_MINUTES) * 100), kind: i.kind, path: i.path, color: i.calendarColor ?? i.areaColor ?? null }];
   });
 }
 

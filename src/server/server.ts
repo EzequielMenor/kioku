@@ -30,6 +30,7 @@ import { AttachmentStore, MAX_ATTACHMENT_BYTES } from "../assistant/attachments.
 import { ATTACHMENTS_FOLDER, detectAttachmentType, MAX_NOTE_ATTACHMENT_BYTES } from "../core/attachment-links.ts";
 import { listAttachmentFiles, resolveExistingNoteAttachment, resolveNamedAttachment, safeAttachmentPath } from "../core/attachments.ts";
 import { WebAccess, urlsIn } from "../assistant/web.ts";
+import { ExternalCalendarError, ExternalCalendars } from "./external-calendars.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
 import { RoutineRunner, RoutineStore, ROUTINE_PRESETS, describeSchedule, routinePrompt, routineLinks, type Routine } from "../assistant/routines.ts";
 import { buildDigest, digestPrompt, validateDigestText } from "../assistant/digests.ts";
@@ -294,6 +295,10 @@ export async function startServer(
     push?: PushStore;
     /** Comprobación y descarga de actualizaciones desde la interfaz de escritorio. */
     updates?: UpdateManager;
+    /** Calendarios externos de solo lectura (ICS): almacén y descargas inyectables en pruebas. */
+    externalCalendars?: ExternalCalendars;
+    /** Home del usuario para derivar el almacén de suscripciones fuera de la bóveda (el daemon real lo pasa). */
+    userHome?: string;
     /** Duraciones de los estados transitorios del agente (las pruebas las acortan). */
     agentState?: AgentStateOptions;
     /** Kio ordena «Sin organizar» por su cuenta (el daemon real lo activa; las pruebas, solo cuando lo prueban). */
@@ -339,6 +344,15 @@ export async function startServer(
   const routines = new RoutineStore(j.vault);
   const journal = new KioJournal(j, undo);
   const web = opts.web ?? new WebAccess({ homeDir: j.vault.root, userHome: os.homedir() });
+  const externalCalendars = opts.externalCalendars
+    ?? (opts.userHome ? new ExternalCalendars({ userHome: opts.userHome, onChange: () => j.bus.emit("change", { kind: "calendar.external" }) }) : undefined);
+  if (externalCalendars) {
+    await externalCalendars.init().catch(() => undefined);
+    j.calendar.setExternalCalendars({
+      range: (from, to, now) => externalCalendars.range(from, to, now),
+      mobileVisible: (id) => externalCalendars.mobileVisibleSync(id),
+    });
+  }
   /** Direcciones que puede abrir una consulta: las ya vistas en su conversación y las que escribe ahora el usuario. */
   const openUrls = (sess: AssistantSession, conversation: string, urls: string[]) => { sess.urls = web.urlsFor(conversation); WebAccess.allow(sess.urls, urls); };
   const attachments = opts.attachments ?? new AttachmentStore(j.vault.root);
@@ -797,6 +811,27 @@ export async function startServer(
     const send = role === "mobile" ? (r: http.ServerResponse, status: number, b: unknown) => sendJson(r, status, mobileView(p, b, mobileExclude)) : sendJson;
     const skip = role === "mobile" ? (x: string) => isPrivate(x, mobileExclude) : undefined;
 
+    // Calendarios externos de solo lectura (ICS): gestionar suscripciones es solo del Mac (rol completo), nunca del móvil.
+    if (p === "/api/calendar/subscriptions" || p.startsWith("/api/calendar/subscriptions/")) {
+      if (role !== "full") throw new HttpError(403, "Los calendarios externos se gestionan solo desde el ordenador (rol completo)");
+      if (!externalCalendars) throw new HttpError(503, "Los calendarios externos no están disponibles en este servidor");
+      try {
+        if (p === "/api/calendar/subscriptions" && m === "GET") return sendJson(res, 200, await externalCalendars.list());
+        if (p === "/api/calendar/subscriptions/test" && m === "POST") return sendJson(res, 200, await externalCalendars.test(body.url));
+        if (p === "/api/calendar/subscriptions" && m === "POST") return sendJson(res, 200, await externalCalendars.add(body));
+        if (p === "/api/calendar/subscriptions/update" && m === "POST") return sendJson(res, 200, await externalCalendars.update(body));
+        if (p === "/api/calendar/subscriptions/remove" && m === "POST") { await externalCalendars.remove(body.id); return sendJson(res, 200, { ok: true }); }
+        if (p === "/api/calendar/subscriptions/refresh" && m === "POST") {
+          const result = await externalCalendars.refresh(body.id);
+          return sendJson(res, 200, Array.isArray(result) ? { subscriptions: result } : { subscription: result });
+        }
+        throw new HttpError(405, "Método no permitido");
+      } catch (e) {
+        if (e instanceof ExternalCalendarError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+    }
+
     const isLocalHost = (h: string | undefined) => h === `127.0.0.1:${boundPort}` || h === `localhost:${boundPort}`;
     if (p === "/api/connections/status" && m === "GET") {
       if (role !== "full") throw new HttpError(403, "Las conexiones se gestionan desde el ordenador");
@@ -1155,7 +1190,16 @@ export async function startServer(
           }
           return send(res, 200, { notes, pending, gone });
         }
-        case "/api/calendar": return send(res, 200, calendarRange(j, q.get("from"), q.get("to")));
+        case "/api/calendar": {
+          const r = calendarRange(j, q.get("from"), q.get("to"));
+          const items = role === "mobile" ? r.items.filter((i) => !i.external || j.calendar.externalMobileVisible(i.calendarId)) : r.items;
+          let externalSummaries: unknown[] = [];
+          if (externalCalendars) {
+            try { externalSummaries = (await externalCalendars.list()).filter((s) => role !== "mobile" || s.mobile); }
+            catch (e) { if (!(e instanceof ExternalCalendarError)) throw e; }
+          }
+          return send(res, 200, { ...r, items, ...(externalSummaries.length ? { externalCalendars: externalSummaries } : {}) });
+        }
         case "/api/calendar/areas": return send(res, 200, j.areas.list());
         case "/api/calendar/projects": return send(res, 200, j.calendar.projects());
         case "/api/databases": return send(res, 200, j.listDatabases({ skip }));
@@ -2061,6 +2105,7 @@ export async function startServer(
   port = boundPort;
   organizer?.start();
   mobileOrganizer?.start();
+  externalCalendars?.start();
   if (opts.routines) routineRunner?.start();
   if (opts.routines && opts.assistant) initiative.start();
   return {
@@ -2073,6 +2118,7 @@ export async function startServer(
       organizer?.stop();
       mobileOrganizer?.stop();
       routineRunner?.stop();
+      externalCalendars?.stop();
       initiative.stop();
       for (const s of mobileStreams) s.abort();
       for (const c of sseClients.keys()) c.end();

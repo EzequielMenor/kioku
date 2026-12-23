@@ -110,6 +110,7 @@ export function pushChannel(j: Kioku, store: PushStore, o: { fetch?: typeof fetc
     async prepare() { hidden = await o.exclude(); },
     enabled: () => store.list().length > 0,
     visible: (p) => !hidden.some((x) => isHidden(p, x)),
+    visibleExternal: (calendarId) => j.calendar.externalMobileVisible(calendarId),
     async send(n: Notification) {
       // Los avisos de tarea llevan sus rutas y acciones para que el móvil (una versión futura de iOS) pueda ofrecer «Posponer».
       const extra = n.kind === "reminder" ? { kind: "reminder", paths: n.paths, actions: n.actions ?? [] } : {};

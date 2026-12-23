@@ -12,6 +12,8 @@ export interface Channel {
   enabled(config: NotifyConfig): boolean;
   /** Qué rutas puede mencionar este canal (el push al móvil no ve las carpetas privadas). */
   visible(path: string): boolean;
+  /** Si el canal debe respetar «Mostrar en el móvil» de un calendario externo (el push sí). */
+  visibleExternal?(calendarId: string | undefined): boolean;
   send(n: Notification): Promise<void>;
 }
 
@@ -56,7 +58,8 @@ export class Notifier {
         const ledger = await this.readLedger(file, now);
         let changed = false;
         const tasks = allTasks.filter((t) => !t.projectPath || ch.visible(t.projectPath));
-        for (const n of dueNotifications({ now, events, tasks, fired: new Set(Object.keys(ledger)), config, visible: ch.visible })) {
+        const eventsForChannel = ch.visibleExternal ? events.filter((e) => !e.external || ch.visibleExternal!(e.calendarId)) : events;
+        for (const n of dueNotifications({ now, events: eventsForChannel, tasks, fired: new Set(Object.keys(ledger)), config, visible: ch.visible })) {
           try {
             await ch.send(n);
             for (const id of n.ids ?? [n.id]) ledger[id] = now.toISOString();

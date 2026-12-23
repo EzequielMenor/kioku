@@ -100,8 +100,14 @@ function Sheet({ title, onClose, children }: { title: string; onClose(): void; c
 
 const Badge = ({ p }: { p: ProjectLabel }) => <span class="cal-lname"><span class="cal-lb" aria-hidden="true">{p.code}</span>{p.name}</span>;
 const AreaBadge = ({ area }: { area: AreaLabel }) => <span class="cal-lname"><span class="cal-lb" aria-hidden="true" style={area.color ? { backgroundColor: area.color, color: areaTextColor(area.color) } : undefined}>{area.code}</span>{area.name}</span>;
+const CalendarBadge = ({ item }: { item: CalendarEntry }) => <span class="cal-lname cal-extbadge"><span class="cal-lb" aria-hidden="true" style={item.calendarColor ? { backgroundColor: item.calendarColor, color: areaTextColor(item.calendarColor) } : undefined}>◆</span>{item.calendarName ?? "Externo"}</span>;
 const Pill = ({ item }: { item: CalendarEntry }) => <span class={`cal-pill st-${item.state}`}><i aria-hidden="true">{stateGlyph(item.state)}</i> {stateLabel(item.state)}</span>;
-const KindTag = ({ item }: { item: CalendarEntry }) => <span class={`cal-kd ${item.kind}`}>{item.kind === "event" ? "◆ Evento" : "Bloque"}</span>;
+const KindTag = ({ item }: { item: CalendarEntry }) => <span class={`cal-kd ${item.kind}${item.external ? " ext" : ""}`}>{item.external ? "◆ Externo" : item.kind === "event" ? "◆ Evento" : "Bloque"}</span>;
+const updatedLabel = (iso: string | null | undefined): string => {
+  if (!iso) return "nunca";
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? d.toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : iso;
+};
 
 /** Franja de todo el día: por fechas, sin hora, separada de la rejilla horaria. */
 function AllDayStrip({ items, onOpen }: { items: CalendarEntry[]; onOpen(path: string): void }) {
@@ -111,9 +117,10 @@ function AllDayStrip({ items, onOpen }: { items: CalendarEntry[]; onOpen(path: s
       <span class="cal-adlabel">Todo el día</span>
       <div class="cal-adlist">
         {items.map((i) => (
-          <button key={i.path} type="button" class={`cal-adchip st-${i.state} ${i.kind}`} aria-haspopup="dialog" onClick={() => onOpen(i.path)}
-            style={{ borderLeftColor: i.areaColor ?? "var(--line2)" }}>
-            <b>{i.kind === "event" ? "◆ " : ""}{i.title}</b>
+          <button key={i.path} type="button" class={`cal-adchip st-${i.state} ${i.kind}${i.external ? " external" : ""}`} aria-haspopup="dialog" onClick={() => onOpen(i.path)}
+            style={{ borderLeftColor: (i.calendarColor ?? i.areaColor) ?? "var(--line2)" }}>
+            <b>{i.kind === "event" || i.external ? "◆ " : ""}{i.title}</b>
+            {i.external && <small class="cal-exttag">Externo{i.calendarName ? ` · ${i.calendarName}` : ""}</small>}
             {i.repeat && <small aria-label="Se repite">↻</small>}
           </button>
         ))}
@@ -215,6 +222,16 @@ export function CalendarView({ rev, guard, say }: { rev: number; guard?: TrashGu
           {data.invalid.map((n, i) => <span key={n.path}>{i > 0 && ", "}<a href={`#/nota/${enc(n.path)}`}>{n.path}</a></span>)}. Revisa su fecha, fin o tipo.
         </p>
       )}
+      {data?.externalCalendars?.filter((c) => c.status === "error").map((c) => (
+        <p key={c.id} class="cal-warn cal-extwarn" role="status">
+          △ No se pudo actualizar «{c.name}»: {c.error ?? "el calendario no responde"}. {c.lastSuccess ? `Se muestran los últimos eventos descargados (${updatedLabel(c.lastSuccess)}).` : "Aún no hay una copia descargada."}
+        </p>
+      ))}
+      {data?.externalCalendars && data.externalCalendars.length > 0 && (
+        <p class="cal-note cal-extwhen">
+          Calendarios externos: {data.externalCalendars.map((c) => `${c.name} (${c.status === "ok" ? `actualizado ${updatedLabel(c.lastSuccess)}` : `falló; última copia ${updatedLabel(c.lastSuccess)}`})`).join(" · ")}
+        </p>
+      )}
       {!data && !error && <div class="empty muted">Cargando…</div>}
 
       {data && (
@@ -310,14 +327,14 @@ function ActivityRow({ item, day, continued, taskTitle, now, onOpen, children }:
 }) {
   const cd = countdown(item, now), area = areaLabel(item), times = rowTimes(item, day);
   return (
-    <li class={`cal-item st-${item.state} ${item.kind} ${continued ? "carried" : ""}`} style={{ borderLeft: `1px solid ${area.color ?? "var(--line2)"}` }}>
+    <li class={`cal-item st-${item.state} ${item.kind} ${continued ? "carried" : ""}${item.external ? " external" : ""}`} style={{ borderLeft: `1px solid ${(item.calendarColor ?? area.color) ?? "var(--line2)"}` }}>
       <button type="button" class="cal-main" aria-haspopup="dialog" onClick={onOpen}>
         <span class="cal-time"><b class={continued ? "word" : ""}>{times.big}</b><small>{times.small}</small></span>
         <span class="cal-act">
           <span class="cal-at">{item.title}</span>
-          <span class="cal-sub"><KindTag item={item} /><span class="cal-mdur">{formatDuration(durationOf(item))}</span>{item.taskPath && <span class="cal-tk">→ {taskTitle ?? "con tarea"}</span>}</span>
+          <span class="cal-sub"><KindTag item={item} /><span class="cal-mdur">{formatDuration(durationOf(item))}</span>{item.transparent && <span class="cal-exttag">No ocupa hueco</span>}{item.taskPath && <span class="cal-tk">→ {taskTitle ?? "con tarea"}</span>}</span>
         </span>
-        <span class="cal-proj"><AreaBadge area={area} /></span>
+        <span class="cal-proj">{item.external ? <CalendarBadge item={item} /> : <AreaBadge area={area} />}</span>
         <span class="cal-dur">{formatDuration(durationOf(item))}</span>
         <span class="cal-when">
           {cd && <><span class="cal-big">{cd.big}</span><span class="cal-unit">{cd.unit}</span></>}
@@ -351,6 +368,28 @@ function Detail({ item, tasks, now, onClose, onChanged, guard, say }: { item: Ca
   const move = (n: number) => { const range = shiftDays(item, n); return act(() => moveOccurrence(item, scope, range.start, range.end)); };
   const finish = () => act(() => finishOccurrence(item, "occurrence"));
   const remove = () => act(async () => { await removeOccurrence(item, scope, { say, guard, onChanged }); });
+  if (item.external) {
+    return (
+      <>
+        <div class="cal-sub"><KindTag item={item} /><Pill item={item} /><CalendarBadge item={item} /></div>
+        {!item.all_day && (item.state === "active" || item.state === "unfinished") && <LiveStatus item={item} now={now} />}
+        <p class="cal-when-line">
+          {item.all_day ? `Todo el día · ${allDayRangeLabel(item)}` : `${dayName(item.start.slice(0, 10))} · ${rangeLabel(item)} · ${formatDuration(durationOf(item))}`}
+          {cd ? ` · ${cd.big} ${cd.unit}` : ""}
+        </p>
+        <section class="cal-rel">
+          <span class="cal-eyebrow">Calendario externo</span>
+          <p class="cal-note">Solo lectura: este evento viene de «{item.calendarName ?? "un calendario externo"}» y no se puede mover, quitar, terminar ni enlazar a una tarea desde Kioku. Los cambios se hacen en el servicio de origen (Google, iCloud u Outlook).</p>
+          {item.transparent && <p class="cal-note">No ocupa hueco: está marcado como transparente en el calendario original.</p>}
+          {item.repeat && <p class="cal-note">↻ Se repite según la regla de su calendario.</p>}
+          {item.repeatError && <p class="cal-warn" role="status">△ {item.repeatError}</p>}
+          {item.description && <p class="cal-extdesc">{item.description}</p>}
+          <p class="muted small">Contenido externo no fiable: se muestra como texto, sin enlaces activos.</p>
+        </section>
+        <div class="cal-acts end"><button data-first onClick={onClose}>Cerrar</button></div>
+      </>
+    );
+  }
   return (
     <>
       <div class="cal-sub"><KindTag item={item} /><Pill item={item} /><AreaBadge area={areaLabel(item)} /><Badge p={projectLabel(item)} /></div>

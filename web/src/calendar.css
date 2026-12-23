@@ -245,3 +245,13 @@ a.cal-ttl:hover { color: var(--accent); }
   .cal .cal-tools .seg button { flex: 1 1 auto; padding-inline: 6px; }
 }
 @media (max-width: 720px) { .cal .cal-weekopts { display: none; } } /* ajustes de semana (fin de semana, primer día): cosa de escritorio; en el móvil se queda lunes a domingo */
+
+/* Calendario externo (solo lectura, ICS) */
+.cal-kd.ext { color: var(--accent); }
+.cal-exttag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line2); border-radius: 999px; font-size: 11px; color: var(--muted); white-space: nowrap; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.cal-extbadge .cal-lb { font-size: 10px; }
+.cal-extdesc { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; color: var(--fg2); margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 6px; background: var(--surface); }
+.cal-ev.external small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-extwarn { margin-top: 2px; }
+.cal-extwhen { margin-top: 4px; }
+.cal-item.external .cal-evt, .cal-item.external .cal-at { font-weight: 600; }

@@ -41,6 +41,12 @@ export interface OccurrenceOptions {
   occurrence?: string | null;
 }
 
+/** Calendarios externos de solo lectura (ICS): se consultan al vuelo y no son notas de la bóveda. */
+export interface ExternalCalendarSource {
+  range(from: string, to: string, now: Date): CalendarItem[];
+  mobileVisible(calendarId: string): boolean;
+}
+
 type Target = {
   notePath: string;
   occurrenceKey: string | null;
@@ -106,6 +112,13 @@ export class Calendar {
   }
   private host: Kioku;
   private now: () => Date;
+  private external?: ExternalCalendarSource;
+
+  setExternalCalendars(source: ExternalCalendarSource | undefined): void { this.external = source; }
+  externalMobileVisible(calendarId: string | undefined): boolean {
+    if (!calendarId) return true;
+    return this.external?.mobileVisible(calendarId) ?? true;
+  }
 
   private relation(value: unknown): string | null {
     const target = relationTarget(value);
@@ -229,6 +242,10 @@ export class Calendar {
       const note = this.host.index.getNote(t.path);
       return { ...t, estimate: taskEstimate(note?.fm.estimate), hash: note?.hash ?? "" };
     });
+    if (this.external) {
+      const now = this.now();
+      for (const item of this.external.range(from, to, now)) items.push(item);
+    }
     return { items: items.sort((a, b) => a.start.localeCompare(b.start) || a.path.localeCompare(b.path)), tasks, invalid, now: this.now().toISOString() };
   }
 
