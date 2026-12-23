@@ -18,6 +18,7 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 - **Decisiones:** nueva pestaña en Kio con lo que has decidido, tanto en tus proyectos como en general. Las que no son de un proyecto se guardan en `Kio/Decisiones.md`.
 - **Kio en la web del móvil:** ya no ofrece adjuntar archivos ni usar rutinas, que solo funcionan en el ordenador. Si pegas un archivo, te dice que lo pases desde allí.
 - **Carpetas privadas:** convertir una captura desde el móvil ya no puede dejarla dentro de una carpeta que tengas marcada como privada.
+- **Kio recuerda cómo quieres que te responda:** si dices «a partir de ahora, dame primero la respuesta corta», lo aplica también en los chats nuevos. Puedes corregirlo o pedirle que lo olvide. «Hazlo más corto» solo cambia esa respuesta. Es privado: solo llega a tus otros dispositivos si pides compartirlo.
 
 ## [0.12.1] — 2026-12-22
 
