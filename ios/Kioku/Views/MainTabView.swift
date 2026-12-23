@@ -189,9 +189,13 @@ struct MainTabView: View {
         // Cuando el Mac confirma un cambio, o vuelve la red tras enseñar una copia, se recarga lo que se ve.
         .onChange(of: outbox.appliedCount) { _, _ in reload() }
         .onChange(of: kio.revision) { _, _ in reload() }
-        // «Hoy» se recarga aquí, y no en su vista, para que esté al día aunque se esté mirando otra sección.
+        // «Hoy» y «Tareas» se recargan aquí, y no en sus vistas, para que estén al día aunque se mire otra sección.
         .onChange(of: workspace.refreshSignal) { _, _ in
             if today.output != nil || today.error != nil { Task { await today.load() } }
+            Task {
+                if tasks.open != nil || tasks.error != nil { await tasks.load() }
+                outbox.rowsRepainted()
+            }
         }
         .onChange(of: outbox.rowRefresh) { _, _ in reload() }
         .onChange(of: outbox.isOnline) { _, online in
@@ -277,10 +281,6 @@ struct MainTabView: View {
         workspace.refreshSignal += 1
         if workspace.selection == .notes, workspace.notesNav.path.isEmpty {
             Task { await library.refresh(workspace.librarySection) }
-        }
-        Task {
-            if tasks.open != nil || tasks.error != nil { await tasks.load() }
-            outbox.rowsRepainted()
         }
     }
 

@@ -785,6 +785,32 @@ final class ChangeQueueTests: XCTestCase {
         XCTAssertEqual(changes.map(\.state), [.applied])
     }
 
+    // MARK: estados en curso y descartada
+
+    func testTaskStatesDoingAndDroppedAreMaterializedInTheQueue() async throws {
+        let queue = makeQueue()
+        transport.fetchHandler = { _ in throw ChangeFailure.retryLater }
+        let doing = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .doing,
+                                                base: NoteBase(text: Fixture.doneNote, hash: Fixture.hashB))
+        XCTAssertEqual(doing.status, .doing)
+        XCTAssertEqual(doing.text, "---\ntype: task\nstatus: doing\ntitle: Pagar\n---\nCuerpo de la nota\n")
+        XCTAssertFalse(doing.text?.contains("done_at") ?? true)
+
+        let dropped = try await queue.enqueueTask(path: Fixture.path, title: "Pagar", status: .dropped, base: Fixture.baseA)
+        XCTAssertEqual(dropped.status, .dropped)
+        XCTAssertEqual(dropped.predecessor, doing.opId)
+        XCTAssertTrue(dropped.text?.contains("status: dropped") == true)
+        XCTAssertFalse(dropped.text?.contains("done_at") ?? true)
+
+        transport.fetchHandler = { _ in NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA) }
+        transport.sendHandler = { body in .applied(ChangeReceipt(path: body.path, hash: Fixture.hashB, text: Fixture.todoNote)) }
+        let report = await queue.flush()
+        XCTAssertEqual(report.applied, 2)
+        XCTAssertEqual(transport.operations.map(\.status), ["doing", "dropped"])
+        XCTAssertEqual(transport.operations[0].status, "doing")
+        XCTAssertTrue(transport.operations[1].text.contains("status: dropped"))
+    }
+
     // MARK: borrado en la cola
 
     func testDeleteIsQueuedOfflineWithBaseHashAndCanBeRetried() async throws {

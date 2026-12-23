@@ -268,7 +268,22 @@ final class OutboxModelTests: XCTestCase {
         XCTAssertNil(model.statusOverrides(now: Date().addingTimeInterval(120))[Fixture.path])
     }
 
+    func testSetTaskToDoingOfflineUsesTheSameQueueAndExplainsItWillBeSent() async {
+        transport.fetchHandler = { _ in throw ChangeFailure.retryLater }
+        let model = makeModel()
+        await model.start()
+        let ok = await model.setTask(path: Fixture.path, title: "Pagar", to: .doing)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(model.statusOverrides()[Fixture.path], .doing)
+        XCTAssertEqual(model.pendingTaskPaths, [Fixture.path])
+        XCTAssertEqual(model.toast?.text, "En curso sin conexión · se enviará al volver")
+        await eventually { !model.isSending }
+        XCTAssertEqual(model.changes.first?.status, .doing)
+        XCTAssertEqual(model.changes.first?.state, .pending)
+    }
+
     func testPlainLanguageSummaries() {
+        XCTAssertEqual(TaskState.allCases.map(\.label), ["Por hacer", "En curso", "Hecha", "Descartada"])
         let base = PendingChange(opId: "x", kind: .task, createdAt: Date(), path: "A.md", title: "Pagar", status: .done, text: nil, baseHash: nil,
                                  predecessor: nil, attempted: false, state: .pending, receipt: nil, failure: nil, updatedAt: Date())
         XCTAssertEqual(base.summary, "Marcar como hecha: «Pagar»")

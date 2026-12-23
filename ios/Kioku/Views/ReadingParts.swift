@@ -175,9 +175,11 @@ struct ItemSheet: View {
     @EnvironmentObject private var navigator: NoteNavigator
     @EnvironmentObject private var workspace: WorkspaceRouter
     @EnvironmentObject private var outbox: OutboxModel
+    @Environment(\.captureConverter) private var creator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var confirmTrash = false
+    @State private var editingTask: TaskItem?
 
     /// La tarea con el estado que ya pidió el usuario, aunque el cambio aún no haya llegado al Mac.
     private var shownTask: TaskItem? {
@@ -201,6 +203,15 @@ struct ItemSheet: View {
                 Button("Cancelar", role: .cancel) {}
             } message: {
                 Text("Va a la papelera de Kioku; podrás restaurarla en Ajustes → Papelera.")
+            }
+            .sheet(item: $editingTask) { task in
+                if let creator {
+                    TaskFormSheet(mode: .edit(task), client: creator) {
+                        editingTask = nil
+                        workspace.refreshSignal += 1
+                        dismiss()
+                    }
+                }
             }
         }
         .privacyShield()
@@ -226,7 +237,17 @@ struct ItemSheet: View {
     private var regularContent: some View {
         List {
             Section { header }
+            if item.kind == .task, let task = shownTask {
+                Section("Estado") {
+                    ForEach(TaskState.allCases, id: \.self) { state in
+                        stateButton(state, task: task)
+                    }
+                }
+            }
             Section("Opciones") {
+                if item.kind == .task, item.task != nil, creator != nil {
+                    Button { editingTask = item.task } label: { Label("Editar tarea", systemImage: "pencil") }
+                }
                 Button { openNote() } label: { Label("Abrir nota", systemImage: "doc.text") }
                 Button { askKio() } label: { Label("Preguntar a Kio", systemImage: "sparkles") }
                 Button(role: .destructive) { confirmTrash = true } label: {
@@ -241,6 +262,32 @@ struct ItemSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 header
                 Divider()
+                if item.kind == .task, let task = shownTask {
+                    HStack(spacing: 8) {
+                        Menu {
+                            ForEach(TaskState.allCases, id: \.self) { state in
+                                Button {
+                                    changeState(state, task: task)
+                                } label: {
+                                    if isCurrent(state, task: task) {
+                                        Label(state.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(state.label)
+                                    }
+                                }
+                                .disabled(isCurrent(state, task: task))
+                            }
+                        } label: {
+                            Label("Estado: \(TaskState(task.status)?.label ?? "—")", systemImage: "flag")
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityLabel("Cambiar estado de \(task.title)")
+                        if item.task != nil, creator != nil {
+                            compactOption("Editar tarea", systemImage: "pencil") { editingTask = item.task }
+                        }
+                    }
+                }
                 HStack(alignment: .top, spacing: 8) {
                     compactOption("Abrir nota", systemImage: "doc.text") { openNote() }
                     compactOption("Preguntar a Kio", systemImage: "sparkles") { askKio() }
@@ -249,6 +296,37 @@ struct ItemSheet: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+        }
+    }
+
+    private func isCurrent(_ state: TaskState, task: TaskItem) -> Bool {
+        TaskState(task.status)?.rawValue == state.rawValue
+    }
+
+    private func stateButton(_ state: TaskState, task: TaskItem) -> some View {
+        let current = isCurrent(state, task: task)
+        return Button {
+            changeState(state, task: task)
+        } label: {
+            HStack {
+                Text(state.label)
+                Spacer()
+                if current {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Color.kiokuInk)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .disabled(current)
+        .accessibilityLabel(current ? "\(state.label), estado actual" : "Cambiar a \(state.label.lowercased())")
+    }
+
+    /// Cierra la ficha al cambiar el estado para que el aviso de la cola quede visible en la lista.
+    private func changeState(_ state: TaskState, task: TaskItem) {
+        Task {
+            _ = await outbox.setTask(path: task.path, title: task.title, to: state)
+            dismiss()
         }
     }
 

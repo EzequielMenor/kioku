@@ -4,7 +4,9 @@ struct TasksView: View {
     @ObservedObject var model: TasksModel
     @EnvironmentObject private var outbox: OutboxModel
     @EnvironmentObject private var workspace: WorkspaceRouter
+    @Environment(\.captureConverter) private var creator
     @State private var searchPresented = false
+    @State private var creatingTask = false
 
     private var hasSearch: Bool {
         !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -27,11 +29,26 @@ struct TasksView: View {
         .searchable(text: $model.filter, isPresented: $searchPresented, prompt: "Filtrar tareas")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                if creator != nil {
+                    Button { creatingTask = true } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Nueva tarea")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink("Proyectos", value: NoteNavigator.Destination.projects)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Opciones de tareas", systemImage: "ellipsis.circle") {
                     Toggle("Mostrar completadas", isOn: $model.showCompleted)
+                }
+            }
+        }
+        .sheet(isPresented: $creatingTask) {
+            if let creator {
+                TaskFormSheet(mode: .create, client: creator) {
+                    workspace.refreshSignal += 1
                 }
             }
         }
@@ -104,7 +121,12 @@ struct TasksView: View {
             ContentUnavailableView {
                 Label("Sin tareas", systemImage: "checklist")
             } description: {
-                Text(model.showCompleted ? "No hay tareas pendientes ni completadas." : "Cuéntale a Kio en «Captura rápida» lo que tienes pendiente.")
+                Text(model.showCompleted ? "No hay tareas pendientes ni completadas." : "Cuéntale a Kio en «Captura rápida» lo que tienes pendiente o crea una tarea aquí.")
+            } actions: {
+                if creator != nil {
+                    Button("Nueva tarea") { creatingTask = true }
+                        .buttonStyle(.borderedProminent)
+                }
             }
             .listRowBackground(Color.clear)
         }

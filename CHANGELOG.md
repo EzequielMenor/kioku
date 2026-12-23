@@ -14,6 +14,7 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 - **Convertir capturas:** abre una captura de Bandeja y conviértela en tarea o nota, con el título que quieras. Necesita conexión y Kioku `0.13.0` en el Mac.
 - **Papelera:** en Ajustes ves lo borrado y puedes restaurarlo a su carpeta original. Si allí ya hay otra nota, no se toca ninguna. Necesita conexión y Kioku `0.13.0` en el Mac.
 - **Deshacer todo:** cuando Kio cambia varias notas en una respuesta, puedes deshacerlo de una vez desde el mismo dispositivo. Si alguna nota se modificó después, no se deshace nada. Necesita Kioku `0.13.0` en el Mac.
+- **Tareas:** crea una con el botón `+` y edita su título, vencimiento, prioridad y proyecto desde su ficha. Necesita conexión; si la tarea cambió en el Mac, te avisa y no la sobrescribe. También puedes marcarla como por hacer, en curso, hecha o descartada, incluso sin conexión.
 
 ### Escritorio
 

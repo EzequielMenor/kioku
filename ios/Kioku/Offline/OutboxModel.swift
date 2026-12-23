@@ -313,12 +313,7 @@ final class OutboxModel: ObservableObject {
     }
 
     private static func taskLabel(_ status: TaskState) -> String {
-        switch status {
-        case .done: return "Hecha"
-        case .todo: return "Por hacer"
-        case .doing: return "En curso"
-        case .dropped: return "Descartada"
-        }
+        status.label
     }
 
     // MARK: envío

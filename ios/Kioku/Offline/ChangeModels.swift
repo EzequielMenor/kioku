@@ -1,7 +1,7 @@
 import Foundation
 
 /// Estados que admite una tarea al enviarla (los mismos que valida el servidor).
-enum TaskState: String, Codable, Equatable, Sendable {
+enum TaskState: String, Codable, Equatable, Sendable, CaseIterable {
     case todo, doing, done, dropped
 
     init?(_ status: TaskStatus) {
@@ -20,6 +20,15 @@ enum TaskState: String, Codable, Equatable, Sendable {
         case .doing: return .doing
         case .done: return .done
         case .dropped: return .dropped
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .todo: return "Por hacer"
+        case .doing: return "En curso"
+        case .done: return "Hecha"
+        case .dropped: return "Descartada"
         }
     }
 }
