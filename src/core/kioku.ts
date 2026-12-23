@@ -21,6 +21,8 @@ import { hashText, sanitizeFileName, Vault, VaultError } from "./vault.ts";
 import { DECISIONS_NOTE, DECISIONS_NOTE_TEXT, DECISIONS_SECTION, decisionText } from "./decisions.ts";
 import { MEETING_BODY, MEETINGS_FOLDER, meetingFrontmatter, type MeetingInput } from "./meetings.ts";
 import { BIBLE_BOOKS } from "./bible.ts";
+import { firstDue, formatRepeat, parseRepeat, REPEAT_HELP } from "./repeat.ts";
+import { TaskSeries, type RepeatOutcome } from "./task-series.ts";
 
 export const FOLDERS: Record<NoteType, string> = {
   capture: "Bandeja", task: "Tareas", project: "Proyectos", note: "Notas", journal: "Diario", resource: "Recursos", database: "Bases", block: "Calendario", area: "Areas",
@@ -180,7 +182,11 @@ function compareSuggestions(a: Suggestion, b: Suggestion): number {
 export const DATABASE_TEMPLATES = ["vacía", "tareas", "proyectos", "libros", "hábitos", "biblia"] as const;
 export type DatabaseTemplate = typeof DATABASE_TEMPLATES[number];
 
-export interface CaptureConversion { title?: string; tags?: string[]; due?: string | null }
+export interface CaptureConversion { title?: string; tags?: string[]; due?: string | null; repeat?: string | null }
+
+/** Una tarea guardada y, si se repite, lo que ha pasado con su serie. */
+export type SavedTask = NoteRow & { repeat?: RepeatOutcome };
+const withRepeat = (note: NoteRow, repeat: RepeatOutcome | undefined): SavedTask => (repeat ? { ...note, repeat } : note);
 
 export class Kioku {
   readonly vault: Vault;
@@ -191,6 +197,7 @@ export class Kioku {
   readonly providers: AIProvider[];
   readonly areas: Areas;
   readonly calendar: Calendar;
+  readonly series: TaskSeries;
   readonly memory: MemoryStore;
   readonly now: () => Date;
   private watcher: FSWatcher | null = null;
@@ -212,6 +219,7 @@ export class Kioku {
     this.providers = opts.providers ?? [new RulesProvider()];
     this.areas = new Areas(this);
     this.calendar = new Calendar(this, this.now);
+    this.series = new TaskSeries(this);
     this.memory = new MemoryStore(path.join(this.vault.root, ".kioku", "memory.db"), { now: this.now });
   }
 
@@ -345,10 +353,14 @@ export class Kioku {
   }
 
   /** Guarda desde el editor. Falla con VaultError("conflict") si el archivo cambió fuera. */
-  async saveNote(rel: string, text: string, baseHash: string): Promise<{ hash: string; note: NoteRow }> {
-    const { hash, note } = await this.vault.exclusive(async () => {
-      const { hash } = await this.vault.write(rel, text, baseHash);
-      return { hash, note: await this.reindexPath(rel) };
+  async saveNote(rel: string, text: string, baseHash: string): Promise<{ hash: string; note: NoteRow; repeat?: RepeatOutcome }> {
+    const { result: { hash, note }, repeat } = await this.vault.exclusive(async () => {
+      // Con un hash viejo no se toca ninguna serie: la escritura falla por conflicto.
+      const cur = await this.vault.read(rel).catch((e) => { if (e instanceof VaultError && e.code === "not-found") return null; throw e; });
+      return this.series.write(rel, cur?.hash === baseHash ? cur.text : null, text, async (final) => {
+        const { hash } = await this.vault.write(rel, final, baseHash);
+        return { hash, note: await this.reindexPath(rel) };
+      });
     });
     const last = this.lastEditLogged.get(rel) ?? 0;
     if (Date.now() - last > 5 * 60_000) {
@@ -356,7 +368,7 @@ export class Kioku {
       await this.log.record("note.edit", rel, { project: this.projectOf(note) });
     }
     this.changed("note", rel);
-    return { hash, note };
+    return { hash, note, ...(repeat ? { repeat } : {}) };
   }
 
   /** Ruta y texto que tendría una nota nueva, sin escribirla (lo usan createNote y las propuestas del asistente). */
@@ -398,20 +410,21 @@ export class Kioku {
   }
 
   /** Cambia propiedades del frontmatter conservando todo lo demás. */
-  async setProps(rel: string, props: Record<string, unknown>): Promise<NoteRow> {
+  async setProps(rel: string, props: Record<string, unknown>): Promise<SavedTask> {
     return this.rewrite(rel, (text) => setFrontmatter(text, props));
   }
 
   /** Cambia una nota a partir de su texto del disco, en un solo turno: dos cambios a la vez se suman en vez de pisarse. */
-  private async rewrite(rel: string, fn: (text: string) => string): Promise<NoteRow> {
-    const note = await this.vault.exclusive(async () => {
+  private async rewrite(rel: string, fn: (text: string) => string): Promise<SavedTask> {
+    const { result, repeat } = await this.vault.exclusive(async () => {
       const cur = await this.vault.read(rel);
-      const next = fn(cur.text);
-      if (next !== cur.text) await this.vault.write(rel, next, cur.hash);
-      return this.reindexPath(rel);
+      return this.series.write(rel, cur.text, fn(cur.text), async (next) => {
+        if (next !== cur.text) await this.vault.write(rel, next, cur.hash);
+        return this.reindexPath(rel);
+      });
     });
     this.changed("note", rel);
-    return note;
+    return withRepeat(result, repeat);
   }
 
   /**
@@ -442,6 +455,14 @@ export class Kioku {
       if (kind !== "task") throw new VaultError("invalid", "Solo las tareas llevan fecha");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(opts.due) || Number.isNaN(Date.parse(opts.due))) throw new VaultError("invalid", "La fecha debe ser AAAA-MM-DD");
       props.due = opts.due;
+    }
+    if (opts.repeat) {
+      if (kind !== "task") throw new VaultError("invalid", "Solo las tareas se repiten");
+      const rule = parseRepeat(opts.repeat);
+      if (!rule) throw new VaultError("invalid", `No entiendo la repetición «${opts.repeat}». ${REPEAT_HELP}`);
+      props.repeat = formatRepeat(rule);
+      const due = props.due ?? firstDue(rule, this.today_());
+      if (due) props.due = due;
     }
     const tags = (opts.tags ?? []).map((t) => t.trim().replace(/^#+/, "")).filter(Boolean).slice(0, 10);
     if (tags.length) {
@@ -1068,11 +1089,15 @@ export class Kioku {
       if (!explicitProject && p.projectQuery && !proj) warnings.push(`No encontré el proyecto «${p.projectQuery}»`);
       const fm: Record<string, unknown> = { status: "todo" };
       if (proj) fm.project = `[[${proj.path.replace(/\.md$/i, "")}]]`;
-      if (p.due) fm.due = p.due;
+      const rule = p.repeat ? parseRepeat(p.repeat) : null;
+      const due = p.due ?? (rule ? firstDue(rule, today) : null);
+      if (due) fm.due = due;
+      if (rule) fm.repeat = formatRepeat(rule);
+      if (p.badRepeat) warnings.push(`No entendí la repetición «${p.badRepeat}»: la tarea se guardó sin repetir`);
       if (p.priority) fm.priority = p.priority;
       const note = await this.createNote({ title: p.title, type: "task", fm, parked: parkedId });
       await this.log.record("capture", note.path, { kind: "task", project: proj?.path ?? null });
-      return { kind: "task", path: note.path, message: `Tarea creada${p.due ? ` para ${p.due}` : ""}`, parked: !!parkedId, warnings };
+      return { kind: "task", path: note.path, message: `Tarea creada${due ? ` para ${due}` : ""}${rule ? ` (se repite ${formatRepeat(rule)})` : ""}`, parked: !!parkedId, warnings };
     }
 
     const type: NoteType = p.kind === "note" ? "note" : "capture";
@@ -1093,7 +1118,7 @@ export class Kioku {
     return { status, done_at: status === "done" ? this.now().toISOString() : null };
   }
 
-  async setTaskStatus(rel: string, status: TaskStatus): Promise<NoteRow> {
+  async setTaskStatus(rel: string, status: TaskStatus): Promise<SavedTask> {
     const note = await this.setProps(rel, this.taskStatusProps(status));
     await this.log.record("task.status", rel, { status, project: this.projectOf(note) });
     return note;
@@ -1115,7 +1140,7 @@ export class Kioku {
    * Edita una tarea en el sitio: solo cambia lo indicado (`null` quita fecha, estimación o proyecto) y conserva el resto del Markdown.
    * Un valor igual al actual no escribe nada; con un `hash` viejo falla sin cambiar el fichero.
    */
-  async updateTask(rel: string, changes: Partial<TaskInput>, hash: string): Promise<NoteRow> {
+  async updateTask(rel: string, changes: Partial<TaskInput>, hash: string): Promise<SavedTask> {
     const note = this.index.getNote(rel);
     if (!note || note.type !== "task" || note.fmError) throw new VaultError("invalid", "No es una tarea válida");
     const props = this.taskProps(changes);
@@ -1135,7 +1160,8 @@ export class Kioku {
     if (!Object.keys(props).length) return note;
     let text: string;
     try { text = setFrontmatter(cur.text, props); } catch (e) { throw new VaultError("invalid", (e as Error).message); }
-    return (await this.saveNote(rel, text, hash)).note;
+    const saved = await this.saveNote(rel, text, hash);
+    return withRepeat(saved.note, saved.repeat);
   }
 
   /** Propiedades validadas de fecha, estimación y proyecto (solo las presentes); el título lo trata cada operación. */
@@ -1601,13 +1627,15 @@ export class Kioku {
         await this.vault.write(op.path, op.text, null);
         await this.reindexPath(op.path);
         break;
-      case "update":
-        await this.vault.write(op.path, op.text);
+      case "update": {
+        const cur = await this.vault.read(op.path).catch(() => null);
+        await this.series.write(op.path, cur?.text ?? null, op.text, (text) => this.vault.write(op.path, text));
         await this.reindexPath(op.path);
         break;
+      }
       case "setProp": {
         const cur = await this.vault.read(op.path);
-        await this.vault.write(op.path, setFrontmatter(cur.text, op.props));
+        await this.series.write(op.path, cur.text, setFrontmatter(cur.text, op.props), (text) => this.vault.write(op.path, text));
         await this.reindexPath(op.path);
         break;
       }

@@ -15,7 +15,7 @@ export function UndoJobButton({ actions, say, onDone }: { actions: UndoRecord[];
     setBusy(true);
     try {
       const r = await api<{ undone: UndoRecord[] }>("POST", "/api/assistant/undo-job", { sessionId });
-      say(`Deshechos ${r.undone.length} cambios.`);
+      say([`Deshechos ${r.undone.length} cambios.`, ...r.undone.flatMap((u) => u.warnings ?? [])].join(" "));
       await onDone?.();
     } catch (e) { say((e as Error).message, true); }
     finally { setBusy(false); }

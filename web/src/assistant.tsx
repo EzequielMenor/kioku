@@ -8,6 +8,7 @@ import type { Proposal, UndoRecord } from "./types.ts";
 import { activityOrigin, askErrorText, createChat, type Msg } from "./assistant-chat.ts";
 import { isAdmin, isMobile } from "./role.ts";
 import { useOffline } from "./offline/runtime.ts";
+import { undoneText } from "./series.ts";
 import { AssistantProposals } from "./assistant-proposals.tsx";
 import { UndoJobButton } from "./kio-job.tsx";
 import { changesSummary } from "./kio-trace.ts";
@@ -230,7 +231,7 @@ function ActionRow({ a, say }: { a: UndoRecord; say: Say }) {
   const [busy, setBusy] = useState(false);
   const undo = async () => {
     setBusy(true);
-    try { await api("POST", "/api/assistant/undo", { id: a.id }); setUndone(true); say("Deshecho."); }
+    try { const r = await api("POST", "/api/assistant/undo", { id: a.id }); setUndone(true); say(undoneText(r)); }
     catch (e) { say((e as Error).message, true); }
     finally { setBusy(false); }
   };
@@ -271,7 +272,7 @@ function ActivityUndo({ a, say, onDone }: { a: UndoRecord; say: Say; onDone(): v
   return (
     <button class="mini" disabled={busy} onClick={async () => {
       setBusy(true);
-      try { await api("POST", "/api/assistant/undo", { id: a.id }); say("Deshecho."); onDone(); }
+      try { const r = await api("POST", "/api/assistant/undo", { id: a.id }); say(undoneText(r)); onDone(); }
       catch (e) { say((e as Error).message, true); }
       finally { setBusy(false); }
     }}>Deshacer</button>

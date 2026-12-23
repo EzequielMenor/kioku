@@ -443,8 +443,8 @@ export async function startServer(
     if (!await mobileJobAllowed(j, undo, records, owner, (await mobileScope()).exclude)) throw new HttpError(404, "No existe");
     if (sessions.get(sessionId)) throw new HttpError(409, "Kio sigue con esa respuesta. Espera a que termine para deshacerla.");
     // Repetirlo tras perder la respuesta no vuelve a tocar nada: se contesta lo mismo.
-    if (records.some((r) => !r.undone)) await undo.undoSession(sessionId);
-    return (await job()).map((r) => mobileAction(r, [])!);
+    const warnings = records.some((r) => !r.undone) ? (await undo.undoSession(sessionId)).flatMap((r) => r.warnings ?? []) : [];
+    return (await job()).map((r, i) => ({ ...mobileAction(r, [])!, ...(i === 0 && warnings.length ? { warnings } : {}) }));
   });
   /** Propuestas pendientes (o del estado pedido) que el móvil puede ver ahora mismo. */
   const mobileProposals = async (status: "pending" | "applied" | "rejected" | "failed", ex: string[]) =>
@@ -1111,8 +1111,8 @@ export async function startServer(
           const kind = j.index.getNote(rel)?.type;
           if (kind === "block") throw new HttpError(400, "Una actividad de calendario no es una tarea");
           if (kind === "area") throw new HttpError(400, "Un área no es una tarea");
-          await j.setTaskStatus(rel, st);
-          return send(res, 200, { ok: true });
+          const { repeat } = await j.setTaskStatus(rel, st);
+          return send(res, 200, { ok: true, ...(repeat ? { repeat } : {}) });
         }
         // Formulario de tareas (en línea, también desde el móvil): lo privado lo para `touchesPrivate`; la ruta de la tarea nueva se comprueba aquí.
         case "/api/task/create": {
@@ -1127,7 +1127,7 @@ export async function startServer(
           const fm = j.index.getNote(rel)?.fm;
           if (role === "mobile" && fm && [fm.project, fm.area].some((r) => hiddenRelation(r, (t) => j.index.resolve(t), mobileExclude))) throw new HttpError(403, "Esa carpeta es privada y no se toca desde el móvil");
           const n = await j.updateTask(rel, taskFields(body, true), str(body.hash, "hash"));
-          return send(res, 200, { path: n.path, title: n.title, hash: n.hash });
+          return send(res, 200, { path: n.path, title: n.title, hash: n.hash, ...(n.repeat ? { repeat: n.repeat } : {}) });
         }
         case "/api/calendar/link": {
           const rel = userPath(body.path), hash = str(body.hash, "hash");

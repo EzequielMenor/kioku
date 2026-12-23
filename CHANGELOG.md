@@ -4,6 +4,13 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
+Escritorio `0.14.0` (previsto).
+
+### Escritorio
+
+- **Tareas que se repiten:** escribe «t Regar las plantas cada lunes» en la captura o pídeselo a Kio («cada mes», «cada lunes y jueves», «3 días después de hacerla»). Al marcarla como hecha en Kioku, se crea la siguiente con su fecha, también si la marcaste en el iPhone sin conexión, y nunca salen dos. Si la desmarcas o deshaces, la siguiente va a la papelera, salvo que ya la hayas cambiado. Marcarla desde Obsidian todavía no crea la siguiente.
+- **Subtareas:** las casillas de una tarea, también las anidadas, se cuentan en la lista y en la ficha («2/5»).
+
 ## [iOS 0.4.0 (3)] — 2026-12-23
 
 Actualiza primero Kioku en el Mac a `0.13.0`.

@@ -10,6 +10,7 @@ import type { NoteType, TaskStatus } from "../core/index.ts";
 import { appendToSection, normKey, parseNote, setFrontmatter, splitFrontmatter } from "../core/markdown.ts";
 import { mergeOps, pendingTexts, type Op, type Proposal } from "../core/proposals.ts";
 import { VaultError, sanitizeFileName } from "../core/vault.ts";
+import { firstDue, formatRepeat, parseRepeat, REPEAT_HELP } from "../core/repeat.ts";
 import { AssistantError, MAX_BATCH, checkAssistantPath, filterProps, hideExcluded, isExcludedPath } from "./policy.ts";
 import { proposalOrigin, type AssistantRole, type AssistantSession } from "./session.ts";
 import type { UndoStore } from "./undo.ts";
@@ -494,10 +495,23 @@ function taskPriority(v: unknown): number {
 }
 const PRIORITY_SCHEMA = { type: "string", enum: ["alta", "media", "baja"], description: "alta, media o baja" };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const REPEAT_SCHEMA = { type: "string", description: `Cada cuánto se repite, con las palabras de la persona. ${REPEAT_HELP} Si pide otra cosa, pregúntale: no la inventes ni la aproximes.` };
+
+/** La regla en su forma canónica; una que no se entiende no se guarda. */
+function repeatRule(v: unknown) {
+  const rule = parseRepeat(v);
+  if (!rule) throw new AssistantError("invalid", `No entiendo la repetición «${String(v)}». ${REPEAT_HELP} Pregunta a la persona cuál quiere; no la inventes.`);
+  return { rule, text: formatRepeat(rule) };
+}
+
+/** En una tarea, `repeat` solo admite reglas entendidas (en otras notas es una propiedad cualquiera). */
+function checkTaskRepeat(c: ToolCtx, path: string, props: Record<string, unknown>): void {
+  if (c.j.index.getNote(path)?.type === "task" && props.repeat !== undefined && props.repeat !== null) props.repeat = repeatRule(props.repeat).text;
+}
 
 const WRITE_DEFS: Def[] = [
   writeDef(
-    { name: "create_task", description: "Crea una tarea (opcionalmente en un proyecto, con fecha AAAA-MM-DD y prioridad alta, media o baja).", inputSchema: obj({ title: S, project: S, due: S, priority: PRIORITY_SCHEMA }, ["title"]) },
+    { name: "create_task", description: "Crea una tarea (opcionalmente en un proyecto, con fecha AAAA-MM-DD y prioridad alta, media o baja). Si es algo que la persona hace una y otra vez («cada lunes…»), es una sola tarea con repeat (la siguiente sale al completarla), no una rutina ni varias tareas. Sus subtareas son casillas «- [ ] …» en la nota (append_to_note).", inputSchema: obj({ title: S, project: S, due: S, priority: PRIORITY_SCHEMA, repeat: REPEAT_SCHEMA }, ["title"]) },
     async (c, a) => {
       const title = argStr(a, "title");
       const fm: Record<string, unknown> = { status: "todo" };
@@ -506,6 +520,12 @@ const WRITE_DEFS: Def[] = [
       const due = argOpt(a, "due");
       if (due) { if (!DATE_RE.test(due)) throw new AssistantError("invalid", "«due» debe ser AAAA-MM-DD"); fm.due = due; }
       if (a.priority !== undefined) fm.priority = taskPriority(a.priority);
+      if (argOpt(a, "repeat")) {
+        const { rule, text } = repeatRule(a.repeat);
+        fm.repeat = text;
+        const first = due ?? firstDue(rule, c.j.today_());
+        if (first) fm.due = first;
+      }
       const opts = { title, type: "task" as NoteType, fm };
       const { rel } = c.j.buildNote(opts);
       return {
@@ -620,11 +640,13 @@ const WRITE_DEFS: Def[] = [
       const path = existingNote(c, a.path);
       const status = argStr(a, "status");
       if (!TASK_STATUSES.includes(status)) throw new AssistantError("invalid", `«status» debe ser uno de: ${TASK_STATUSES.join(", ")}`);
-      if (c.j.index.getNote(path)?.type !== "task") throw new AssistantError("invalid", `«${path}» no es una tarea`);
+      const note = c.j.index.getNote(path);
+      if (note?.type !== "task") throw new AssistantError("invalid", `«${path}» no es una tarea`);
+      const again = status === "done" && note.fm.status !== "done" && parseRepeat(note.fm.repeat) ? " y crear la siguiente repetición" : "";
       return {
-        summary: `Marcar «${path}» como ${status}`, touches: [path],
+        summary: `Marcar «${path}» como ${status}${again}`, touches: [path],
         ops: async () => [{ op: "setProp", path, before: await hashOf(c, path), props: c.j.taskStatusProps(status as TaskStatus) }],
-        apply: async () => { await c.j.setTaskStatus(path, status as TaskStatus); return { out: { path, status } }; },
+        apply: async () => { const { repeat } = await c.j.setTaskStatus(path, status as TaskStatus); return { out: { path, status, ...(repeat ? { repeat } : {}) } }; },
       };
     },
   ),
@@ -635,10 +657,11 @@ const WRITE_DEFS: Def[] = [
       const props = filterProps(a.props, { database: c.j.index.getNote(path)?.type === "database" });
       if (!Object.keys(props).length) throw new AssistantError("props", "«props» está vacío");
       if (c.j.index.getNote(path)?.type === "task" && props.priority !== undefined && props.priority !== null) props.priority = taskPriority(props.priority);
+      checkTaskRepeat(c, path, props);
       return {
         summary: `Cambiar propiedades de «${path}» (${Object.keys(props).join(", ")})`, touches: [path],
         ops: async () => [{ op: "setProp", path, before: await hashOf(c, path), props }],
-        apply: async () => { await c.j.setProps(path, props); return { out: { path, props } }; },
+        apply: async () => { const { repeat } = await c.j.setProps(path, props); return { out: { path, props, ...(repeat ? { repeat } : {}) } }; },
       };
     },
   ),
@@ -646,7 +669,7 @@ const WRITE_DEFS: Def[] = [
     {
       name: "convert_capture",
       description: "Convierte una captura de «Sin organizar» (Bandeja) en tarea (task) o nota (note) y la mueve a su carpeta. Pon un title corto y claro (será el nombre de la nota), tags útiles, si es una tarea con día due (AAAA-MM-DD) y, si pertenece a un proyecto, project (ruta o título). El texto del usuario se conserva tal cual.",
-      inputSchema: obj({ path: S, kind: S, title: S, tags: { type: "array", items: S }, due: S, project: S }, ["path", "kind"]),
+      inputSchema: obj({ path: S, kind: S, title: S, tags: { type: "array", items: S }, due: S, project: S, repeat: REPEAT_SCHEMA }, ["path", "kind"]),
     },
     async (c, a) => {
       const path = existingNote(c, a.path);
@@ -657,6 +680,7 @@ const WRITE_DEFS: Def[] = [
         title: typeof a.title === "string" ? a.title.slice(0, 120) : undefined,
         tags: Array.isArray(a.tags) ? a.tags.filter((t): t is string => typeof t === "string").map((t) => t.slice(0, 60)) : undefined,
         due: typeof a.due === "string" ? a.due : undefined,
+        repeat: argOpt(a, "repeat") ? repeatRule(a.repeat).text : undefined,
       };
       const proj = argOpt(a, "project");
       const projectLink = proj ? { project: `[[${c.j.index.getNote(projectPath(c, proj))!.title}]]` } : null;
@@ -881,13 +905,18 @@ const BULK_DEFS: Def[] = [
         const path = existingNote(c, ch.path);
         const props = filterProps(ch.props, { database: c.j.index.getNote(path)?.type === "database" });
         if (!Object.keys(props).length) throw new AssistantError("props", `«props» de ${path} está vacío`);
+        checkTaskRepeat(c, path, props);
         return { path, props };
       });
       const paths = [...new Set(changes.map((x) => x.path))];
       return {
         summary: `Cambiar propiedades de ${paths.length} notas`, touches: paths,
         ops: async () => Promise.all(changes.map(async (x) => ({ op: "setProp" as const, path: x.path, before: await hashOf(c, x.path), props: x.props }))),
-        apply: async () => { for (const x of changes) await c.j.setProps(x.path, x.props); return { out: { updated: paths.length } }; },
+        apply: async () => {
+          const series: unknown[] = [];
+          for (const x of changes) { const { repeat } = await c.j.setProps(x.path, x.props); if (repeat) series.push({ path: x.path, ...repeat }); }
+          return { out: { updated: paths.length, ...(series.length ? { repeat: series } : {}) } };
+        },
       };
     },
   ),

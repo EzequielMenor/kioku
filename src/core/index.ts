@@ -5,6 +5,7 @@ import path from "node:path";
 import { hashText, VaultError, type Vault } from "./vault.ts";
 import { normKey, parseNote, plainMarkdown, type Frontmatter } from "./markdown.ts";
 import { parseBlock } from "./calendar.ts";
+import { checklistProgress } from "./repeat.ts";
 
 const SCHEMA_VERSION = 3;
 
@@ -40,6 +41,10 @@ export interface TaskRow {
   doneAt: string | null;
   mtime: number;
   focus: string | null;
+  /** Regla de repetición (D-25); solo si la tiene. */
+  repeat?: string;
+  /** Casillas de la nota, anidadas incluidas; solo si tiene alguna. */
+  steps?: { done: number; total: number };
 }
 
 export interface SearchHit {
@@ -172,6 +177,11 @@ function asString(x: unknown): string | null {
   if (x instanceof Date) return x.toISOString().slice(0, 10);
   const s = String(x).trim();
   return s ? s : null;
+}
+
+function taskExtras(r: Record<string, unknown>): Pick<TaskRow, "repeat" | "steps"> {
+  const steps = typeof r.checklist === "string" ? checklistProgress(r.checklist) : null;
+  return { ...(typeof r.repeat_rule === "string" && r.repeat_rule ? { repeat: r.repeat_rule } : {}), ...(steps ? { steps } : {}) };
 }
 
 /** "[[Proyecto X]]" | "Proyecto X" → "Proyecto X" */
@@ -622,7 +632,9 @@ export class Index {
     if (opts.projectPath) { where.push("t.project_path = ?"); args.push(opts.projectPath); }
     const rows = this.db
       .prepare(
-        `SELECT t.*, n.title, n.mtime, p.title AS project_title FROM tasks t JOIN notes n ON n.path=t.path
+        `SELECT t.*, n.title, n.mtime, p.title AS project_title,
+         CASE WHEN instr(n.fm_json, '"repeat":') THEN json_extract(n.fm_json, '$.repeat') END AS repeat_rule,
+         CASE WHEN instr(n.body, '[') THEN n.body END AS checklist FROM tasks t JOIN notes n ON n.path=t.path
          LEFT JOIN notes p ON p.path=t.project_path ${where.length ? "WHERE " + where.join(" AND ") : ""}
          ORDER BY n.mtime DESC`,
       )
@@ -632,7 +644,13 @@ export class Index {
       projectPath: (r.project_path as string) ?? null, projectTitle: (r.project_title as string) ?? null,
       due: (r.due as string) ?? null, priority: (r.priority as number) ?? null, doneAt: (r.done_at as string) ?? null,
       mtime: r.mtime as number, focus: (r.focus as string) ?? null,
+      ...taskExtras(r),
     }));
+  }
+
+  /** Todas las notas que declaran ese `id`. */
+  pathsByUid(uid: string): string[] {
+    return (this.db.prepare("SELECT path FROM notes WHERE uid=? ORDER BY path").all(uid) as { path: string }[]).map((r) => r.path);
   }
 
   backlinks(rel: string): Backlink[] {

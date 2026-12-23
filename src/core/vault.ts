@@ -62,7 +62,7 @@ export class Vault {
   }
 
   private turns: Promise<unknown> = Promise.resolve();
-  private readonly turn = new AsyncLocalStorage<{ open: boolean; created: Set<string> } | undefined>();
+  private readonly turn = new AsyncLocalStorage<{ open: boolean; created: Set<string>; sides: Map<string, string | null> } | undefined>();
 
   /**
    * Turno de escritura de la bóveda: lo que se lee, decide y escribe dentro de `fn` no se mezcla con otra escritura de Kioku.
@@ -72,7 +72,7 @@ export class Vault {
   exclusive<T>(fn: () => Promise<T>): Promise<T> {
     if (this.turn.getStore()?.open) return fn();
     const run = async (): Promise<T> => {
-      const held = { open: true, created: new Set<string>() };
+      const held = { open: true, created: new Set<string>(), sides: new Map<string, string | null>() };
       // Lo que se lance dentro y siga vivo después hereda el contexto: al cerrarlo, vuelve a pedir turno como los demás.
       try { return await this.turn.run(held, fn); } finally { held.open = false; }
     };
@@ -94,6 +94,16 @@ export class Vault {
   /** Rutas que no existían y se han ocupado en el turno actual (aunque la operación haya fallado a medias). */
   createdThisTurn(): string[] {
     return [...(this.turn.getStore()?.created ?? [])];
+  }
+
+  /** Nota que Kioku crea o retira por su cuenta dentro de un turno (series de tareas), con su texto anterior: Deshacer la incluye. */
+  noteSideEffect(rel: string, before: string | null): void {
+    const sides = this.turn.getStore()?.sides;
+    if (sides && !sides.has(rel)) sides.set(rel, before);
+  }
+
+  sideEffectsThisTurn(): ReadonlyMap<string, string | null> {
+    return this.turn.getStore()?.sides ?? new Map();
   }
 
   /** Ejecuta `fn` sin el turno actual (avisos a terceros: si escriben, que esperen su turno). */

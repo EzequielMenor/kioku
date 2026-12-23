@@ -4,6 +4,7 @@
 //   d Usar SQLite            → decisión (proyecto en foco o @proyecto)
 //   n Título                 → nota
 import { parseWhen } from "./dates.ts";
+import { extractRepeat, formatRepeat } from "./repeat.ts";
 
 export type CaptureKind = "capture" | "task" | "decision" | "note";
 
@@ -17,6 +18,10 @@ export interface ParsedCapture {
   projectQuery: string | null;
   /** Fragmentos con sintaxis de fecha que no se entendieron (se avisan, no se pierden). */
   unparsed: string[];
+  /** Regla de repetición escrita en una tarea («cada lunes»), ya en su forma canónica. */
+  repeat?: string;
+  /** Lo que parecía una repetición y no se entiende: se avisa y se conserva en el título. */
+  badRepeat?: string;
 }
 
 const PREFIXES: [RegExp, CaptureKind][] = [
@@ -50,6 +55,7 @@ export function parseCapture(input: string, today: string, natural = false): Par
   let priority: 1 | 2 | 3 | null = null;
   let projectQuery: string | null = null;
   const unparsed: string[] = [];
+  let repeat: string | null = null, badRepeat: string | null = null;
 
   // Metadatos estructurados solo tienen sentido en tarea/decisión; en captura/nota se conserva el texto tal cual.
   if (kind === "task" || kind === "decision") {
@@ -69,6 +75,9 @@ export function parseCapture(input: string, today: string, natural = false): Par
         priority = Number(n) as 1 | 2 | 3;
         return " ";
       });
+      const found = extractRepeat(text);
+      if (found.rule) { repeat = formatRepeat(found.rule); text = found.rest || text; }
+      badRepeat = found.unparsed;
     }
     text = text.replace(/\s+/g, " ").trim();
   }
@@ -77,5 +86,5 @@ export function parseCapture(input: string, today: string, natural = false): Par
   // Una idea o nota larga lleva su texto entero en el cuerpo: basta un título corto. Una tarea solo tiene el título, así que
   // se guarda completo (el nombre del fichero se recorta al escribirlo).
   const short = (kind === "capture" || kind === "note") && firstLine.length > 80;
-  return { kind, title: short ? firstLine.slice(0, 77).trimEnd() + "…" : firstLine, text, due, priority, projectQuery, unparsed };
+  return { kind, title: short ? firstLine.slice(0, 77).trimEnd() + "…" : firstLine, text, due, priority, projectQuery, unparsed, ...(repeat ? { repeat } : {}), ...(badRepeat ? { badRepeat } : {}) };
 }

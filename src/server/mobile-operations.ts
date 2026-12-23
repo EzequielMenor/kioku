@@ -26,6 +26,15 @@ function conflictPath(rel: string, opId: string, counter = 1): string {
   return `${dir === "." ? "" : `${dir}/`}${stem}${suffix}`;
 }
 
+/** ¿La tarea del disco se repite y lo que llega solo difiere en lo que pone el propio servidor? */
+function sameRepeatingTask(current: string, desired: string, rel: string): boolean {
+  const a = parseNote(current, rel), b = parseNote(desired, rel);
+  if (a.frontmatterError || !a.frontmatter.repeat || a.body !== b.body) return false;
+  const own = (fm: Record<string, unknown>) => JSON.stringify(Object.entries(fm)
+    .filter(([k]) => k !== "done_at" && k !== "repeat_next" && !(k === "id" && !b.frontmatter.id)).sort(([x], [y]) => x.localeCompare(y)));
+  return own(a.frontmatter) === own(b.frontmatter);
+}
+
 /** Separate from capture receipts: a prepared write survives a lost response or restart. */
 export class MobileOperations {
   private writes: Promise<void> = Promise.resolve();
@@ -108,23 +117,39 @@ export class MobileOperations {
       return receipt.result;
     }
 
+    // Leer, decidir y escribir en un solo turno: el Mac no puede completar la misma tarea entre medias.
+    const pending = receipt;
+    return this.j.vault.exclusive(() => this.apply(pending, { opId: opId as string, kind: kind as string, rel, baseHash: baseHash as string, text: text as string, status: status as TaskStatus, fingerprint, file }, visible));
+  }
+
+  private async apply(
+    receipt: Receipt | null,
+    op: { opId: string; kind: string; rel: string; baseHash: string; text: string; status: TaskStatus; fingerprint: string; file: string },
+    visible: (path: string) => boolean,
+  ): Promise<Result> {
+    const { opId, kind, rel, baseHash, text, status, fingerprint, file } = op;
     if (!receipt) {
       const current = await this.j.vault.read(rel);
-      let desired = text as string;
+      let desired = text;
       if (kind === "task") {
         const parsed = parseNote(desired, rel);
         if (parsed.frontmatterError || parsed.frontmatter.type !== "task") throw new OperationError(400, "La nota no es una tarea válida");
-        desired = setFrontmatter(desired, this.j.taskStatusProps(status as TaskStatus));
+        desired = setFrontmatter(desired, this.j.taskStatusProps(status));
       }
-      const conflict = current.hash !== baseHash;
-      const target = conflict ? conflictPath(rel, opId as string) : rel;
+      // El Mac ya dejó así una tarea que se repite y el iPhone no aporta nada más: hecho, sin copia de conflicto (sería otra tarea).
+      const already = kind === "task" && current.hash !== baseHash && sameRepeatingTask(current.text, desired, rel);
+      const conflict = !already && current.hash !== baseHash;
+      if (already) desired = current.text;
+      // Lo que añade la serie va ya en el recibo: la app recibe el texto y el hash que quedan en disco.
+      else if (!conflict) desired = await this.j.series.preview(rel, current.text, desired);
+      const target = conflict ? conflictPath(rel, opId) : rel;
       let resolvedTarget = target;
       if (conflict) {
         let n = 2;
-        while (await this.occupied(resolvedTarget)) resolvedTarget = conflictPath(rel, opId as string, n++);
+        while (await this.occupied(resolvedTarget)) resolvedTarget = conflictPath(rel, opId, n++);
       }
       if (!visible(resolvedTarget)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
-      receipt = { fingerprint, target: resolvedTarget, text: desired, baseHash: baseHash as string, result: { outcome: conflict ? "conflict" : "applied", path: resolvedTarget, hash: hashText(desired) }, complete: false };
+      receipt = { fingerprint, target: resolvedTarget, text: desired, baseHash: already ? current.hash : baseHash, result: { outcome: conflict ? "conflict" : "applied", path: resolvedTarget, hash: hashText(desired) }, complete: false };
       await this.j.vault.writeInternal(file, JSON.stringify(receipt));
     }
     if (receipt.result.outcome === "applied") {
@@ -135,7 +160,7 @@ export class MobileOperations {
       } catch (e) {
         if (!(e instanceof VaultError && e.code === "conflict")) throw e;
         await this.j.vault.read(rel); // Si se eliminó, no se recrea ni se convierte en conflicto.
-        const target = conflictPath(rel, opId as string);
+        const target = conflictPath(rel, opId);
         if (!visible(target)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
         receipt.target = target;
         receipt.result = { outcome: "conflict", path: target, hash: receipt.result.hash };
@@ -144,9 +169,9 @@ export class MobileOperations {
     }
     if (receipt.result.outcome === "conflict") {
       for (let n = 2; ; n++) {
-        try { await this.j.vault.writeExclusive(receipt.target, receipt.text, opId as string); break; }
+        try { await this.j.vault.writeExclusive(receipt.target, receipt.text, opId); break; }
         catch (e) { if (!(e instanceof VaultError && e.code === "exists")) throw e; }
-        const target = conflictPath(rel, opId as string, n);
+        const target = conflictPath(rel, opId, n);
         if (!visible(target)) throw new OperationError(403, "Esa carpeta es privada y no se toca desde el móvil");
         receipt.target = target;
         receipt.result.path = target;

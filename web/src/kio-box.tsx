@@ -3,6 +3,7 @@ import { api } from "./api.ts";
 import { useApi } from "./hooks.ts";
 import { recentKioActions } from "./kio-route.ts";
 import type { UndoRecord } from "./types.ts";
+import { undoneText } from "./series.ts";
 
 type Say = (text: string, error?: boolean) => void;
 
@@ -14,7 +15,7 @@ function UndoLine({ a, say, onDone }: { a: UndoRecord; say: Say; onDone(): void 
       <span>{a.summary}</span>
       <button class="mini" disabled={undone || busy} onClick={async () => {
         setBusy(true);
-        try { await api("POST", "/api/assistant/undo", { id: a.id }); setUndone(true); say("Deshecho."); onDone(); }
+        try { const r = await api("POST", "/api/assistant/undo", { id: a.id }); setUndone(true); say(undoneText(r)); onDone(); }
         catch (e) { say((e as Error).message, true); }
         finally { setBusy(false); }
       }}>{undone ? "Deshecho" : "Deshacer"}</button>

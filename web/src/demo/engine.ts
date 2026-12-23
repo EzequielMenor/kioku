@@ -498,6 +498,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       if (!explicitProject && parsed.projectQuery && !proj) warnings.push(`No encontré el proyecto «${parsed.projectQuery}»`);
       const fm: Record<string, unknown> = { status: "todo" };
       if (proj) fm.project = `[[${proj.path.replace(/\.md$/i, "")}]]`;
+      if (parsed.repeat) fm.repeat = parsed.repeat;
       if (parsed.due) fm.due = parsed.due;
       if (parsed.priority) fm.priority = parsed.priority;
       const created = createDemoNote(st, { title: parsed.title, type: "task", fm });

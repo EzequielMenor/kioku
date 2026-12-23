@@ -18,6 +18,7 @@ import { extractKey } from "./pairing.ts";
 import { SEAL_PATH } from "./seal.ts";
 import { MOBILE_HIDDEN, getRole, isAdmin, isMobile, setRole } from "./role.ts";
 import { formatAgo, startOffline, useOffline, wipeOffline, setTaskStatus } from "./offline/runtime.ts";
+import { repeatOf } from "./series.ts";
 import { TYPE_LABEL } from "./type-label.ts";
 import { KioRecent } from "./kio-box.tsx";
 import { KioNudge } from "./kio-nudge.tsx";
@@ -27,7 +28,7 @@ import { UNTITLED, extractFolders, isKioJournal, isKnowledgeNote, listKnowledgeN
 import { trashNote } from "./trash.ts";
 import { priorityLabel } from "./priority.ts";
 import { OpView } from "./proposal-ops.tsx";
-import { TaskBoard, TaskTable, taskStatusLabel } from "./task-views.tsx";
+import { SeriesChips, TaskBoard, TaskTable, taskStatusLabel } from "./task-views.tsx";
 import { groupOpenTasks, filterTasks } from "./task-groups.ts";
 import { ItemPanel } from "./item-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
@@ -525,18 +526,26 @@ function reopenStatus(path: string): TaskStatus {
 }
 
 /** Marca la tarea como hecha y ofrece deshacerlo: al completarla sale de la lista y, sin aviso, no queda claro si se guardó. */
+/** Cambia el estado y, si la serie tiene algo que avisar (p. ej. una siguiente que ya habías cambiado), lo dice. */
+async function changeStatus(path: string, status: TaskStatus): Promise<void> {
+  const warning = repeatOf(await setTaskStatus(path, status))?.warning;
+  if (warning) toastApi?.({ text: warning });
+}
+
 async function completeTask(t: { path: string; title: string; status: TaskStatus }, guard: Guard) {
   const before = t.status;
-  const ok = await guard(async () => { await setTaskStatus(t.path, "done"); return true; });
-  if (ok) {
+  const done = await guard(async () => ({ repeat: repeatOf(await setTaskStatus(t.path, "done")) }));
+  if (done) {
     rememberBeforeDone(t.path, before);
-    toastApi?.({ text: `Hecha: ${t.title.length > 40 ? t.title.slice(0, 40) + "…" : t.title}`, action: { label: "Deshacer", run: () => { forgetBeforeDone(t.path); void guard(() => setTaskStatus(t.path, before)); } } });
+    const { next, warning } = done.repeat ?? {};
+    const series = next ? `. La siguiente: ${next.due}` : warning ? `. ${warning}` : "";
+    toastApi?.({ text: `Hecha: ${t.title.length > 40 ? t.title.slice(0, 40) + "…" : t.title}${series}`, action: { label: "Deshacer", run: () => { forgetBeforeDone(t.path); void guard(() => changeStatus(t.path, before)); } } });
   }
 }
 
 function toggleTask(t: { path: string; title: string; status: TaskStatus }, done: boolean, guard: Guard) {
   if (done) return completeTask(t, guard);
-  return guard(() => setTaskStatus(t.path, reopenStatus(t.path)));
+  return guard(() => changeStatus(t.path, reopenStatus(t.path)));
 }
 
 /** Lo que una fila deja hacer sin abrirla, además de lo propio de cada lista. */
@@ -558,6 +567,7 @@ function TaskLine({ t, today, go, guard, onFocus, onEdit, onDelete, compact, sel
       <a class="ttitle" href={`#/nota/${enc(t.path)}`} onClick={onEdit && ((e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onEdit(t.path); } })}>{t.title}</a>
       <span class="tmeta">
         {t.priority && (!isMobile() || t.priority === 1) && <span class={`chip prio prio-${t.priority}`}>{priorityLabel(t.priority)}</span>}
+        <SeriesChips t={t} />
         {(t.status === "doing" || t.status === "dropped") && <span class="chip">{taskStatusLabel(t.status)}</span>}
         {t.due && !(compact && !overdue) && <span class={`chip ${overdue ? "bad" : ""}`}>{relDate(t.due, today)}</span>}
         {t.projectPath && <a class="chip link" href={`#/proyecto/${enc(t.projectPath)}`}>{t.projectTitle}</a>}

@@ -12,6 +12,15 @@ export const STATUS: { id: TaskStatus; label: string }[] = [
   { id: "todo", label: "Pendiente" }, { id: "doing", label: "En curso" }, { id: "done", label: "Hecha" }, { id: "dropped", label: "Descartada" },
 ];
 export const taskStatusLabel = (status: TaskStatus): string => STATUS.find((s) => s.id === status)?.label ?? status;
+/** Avance de las subtareas y regla de repetición, si las tiene. */
+export function SeriesChips({ t }: { t: TaskRow }) {
+  return (
+    <>
+      {t.steps && <span class="chip" title="Subtareas hechas">{t.steps.done}/{t.steps.total}<span class="sr-only"> subtareas hechas</span></span>}
+      {t.repeat && <span class="chip" title="Al completarla se crea la siguiente">↻ {t.repeat}</span>}
+    </>
+  );
+}
 /** Clic normal en un título: abre la ficha de consulta; con modificadores (nueva pestaña) sigue siendo el enlace a la nota. */
 const editClick = (onEdit: Props["onEdit"], path: string) => (e: MouseEvent) => {
   if (!onEdit || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -63,7 +72,7 @@ export function TaskTable({ tasks, today, fmt, onEdit, onDelete, selected }: Pro
             const closed = t.status === "done" || t.status === "dropped";
             return (
               <tr key={t.path} class={`${closed ? "is-done" : ""} ${selected === t.path ? "is-open" : ""}`}>
-                <td><a href={`#/nota/${enc(t.path)}`} onClick={editClick(onEdit, t.path)}>{t.title}</a></td>
+                <td><a href={`#/nota/${enc(t.path)}`} onClick={editClick(onEdit, t.path)}>{t.title}</a> <SeriesChips t={t} /></td>
                 <td>{t.projectPath ? <a class="chip link" href={`#/proyecto/${enc(t.projectPath)}`}>{t.projectTitle}</a> : <span class="muted">—</span>}</td>
                 <td><span class="chip">{taskStatusLabel(t.status)}</span></td>
                 <td class={!closed && t.due && today && t.due < today ? "bad-text" : ""}>{t.due ? fmt(t.due, today) : <span class="muted">—</span>}</td>
@@ -99,6 +108,7 @@ export function TaskBoard({ tasks, today, fmt, onEdit, onDelete, selected }: Pro
                   {onDelete && <RowMenu label={`Opciones de «${t.title}»`} items={rowItems(t, onDelete)} />}
                   <div class="meta">
                     {t.priority && <span class="chip">{priorityLabel(t.priority)}</span>}
+                    <SeriesChips t={t} />
                     {t.due && <span class={`chip ${overdue ? "bad" : ""}`}>{fmt(t.due, today)}</span>}
                     {t.projectPath && <a class="chip link" href={`#/proyecto/${enc(t.projectPath)}`}>{t.projectTitle}</a>}
                   </div>

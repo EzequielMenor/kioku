@@ -12,6 +12,7 @@ import { UndoJobButton } from "./kio-job.tsx";
 import { changesSummary } from "./kio-trace.ts";
 import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
 import type { CompanionMode, MessageView, Proposal, UndoRecord } from "./types.ts";
+import { undoneText } from "./series.ts";
 import { DEFAULT_KIO_APPEARANCE, DEFAULT_KIO_SIZE, kioSizePx, type KioAppearance } from "../../src/assistant/kio-appearance.ts";
 import "./companion.css";
 
@@ -373,7 +374,7 @@ function PanelAction({ a, say }: { a: UndoRecord; say: Say }) {
   const [working, setWorking] = useState(false);
   const undo = async () => {
     setWorking(true);
-    try { await api("POST", "/api/assistant/undo", { id: a.id }); say("Deshecho."); await companion.reload(); }
+    try { const r = await api("POST", "/api/assistant/undo", { id: a.id }); say(undoneText(r)); await companion.reload(); }
     catch (e) { say((e as Error).message, true); }
     finally { setWorking(false); }
   };

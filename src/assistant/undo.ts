@@ -3,6 +3,8 @@
 // Solo se deshace si NADA del grupo cambió desde la acción (si no, avisa y no pisa nada).
 import type { Kioku } from "../core/kioku.ts";
 import { ulid } from "../core/ids.ts";
+import { KEPT } from "../core/task-series.ts";
+import { parseNote } from "../core/markdown.ts";
 import { hashText, VaultError } from "../core/vault.ts";
 import { MemoryError, memoryStateHash, normMemory, type MemoryRecord, type MemorySection } from "./memory.ts";
 
@@ -22,10 +24,21 @@ export interface UndoRecord {
   sessionId: string;
   tool: string;
   summary: string;
-  files: { path: string; beforeText: string | null; afterHash: string | null }[];
+  files: UndoFile[];
   memories?: MemoryUndoEntry[];
   /** Fecha en que se deshizo (si ya se hizo). */
   undone?: string;
+  /** Solo en la respuesta de deshacer: lo que no se ha tocado porque lo habías cambiado. */
+  warnings?: string[];
+}
+
+export interface UndoFile {
+  path: string;
+  beforeText: string | null;
+  afterHash: string | null;
+  /** Repetición que Kioku creó o retiró por su cuenta (D-25): si la cambiaste, se deja y se avisa en vez de bloquear. */
+  repeat?: true;
+  uid?: string;
 }
 
 export interface Snapshot {
@@ -70,13 +83,17 @@ export class UndoStore {
     extraMemories: string[] = [],
   ): Promise<UndoRecord> {
     return this.j.vault.exclusive(async () => {
+      const sides = this.j.vault.sideEffectsThisTurn();
       const before = new Map(snap.before);
+      for (const [p, text] of sides) if (!before.has(p)) before.set(p, text);
       for (const p of extra) if (!before.has(p)) before.set(p, null);
       const files: UndoRecord["files"] = [];
       for (const [path, beforeText] of before) {
         const afterHash = this.j.vault.existsExact(path) ? (await this.j.vault.read(path)).hash : null;
         const unchanged = beforeText === null ? afterHash === null : afterHash === hashText(beforeText);
-        if (!unchanged) files.push({ path, beforeText, afterHash });
+        const gone = sides.get(path);
+        const uid = sides.has(path) ? this.j.index.getNote(path)?.uid ?? (gone ? parseNote(gone, path).frontmatter.id as string | undefined : undefined) : undefined;
+        if (!unchanged) files.push({ path, beforeText, afterHash, ...(sides.has(path) ? { repeat: true as const, ...(uid ? { uid } : {}) } : {}) });
       }
 
       const beforeMems = new Map(snap.beforeMemories);
@@ -121,12 +138,14 @@ export class UndoStore {
 
       const latestFiles = new Map<string, string | null>();
       const finalFiles = new Map<string, string | null>();
+      const series = new Map<string, UndoFile>();
       const latestMems = new Map<string, string | null>();
       const finalMems = new Map<string, MemoryUndoSnapshot | null>();
       for (const r of recs) {
         for (const f of r.files) {
           if (!latestFiles.has(f.path)) latestFiles.set(f.path, f.afterHash);
           finalFiles.set(f.path, f.beforeText);
+          if (f.repeat) series.set(f.path, f);
         }
         for (const m of r.memories ?? []) {
           if (!latestMems.has(m.id)) latestMems.set(m.id, m.afterHash);
@@ -136,6 +155,15 @@ export class UndoStore {
 
       if (latestMems.size && !this.j.memory.isAvailable()) {
         throw new VaultError("conflict", this.j.memory.unavailableReason ?? "La memoria de Kio no está disponible ahora mismo");
+      }
+
+      const warnings: string[] = [];
+      for (const [p, f] of series) {
+        const kept = await this.changedByYou({ ...f, beforeText: finalFiles.get(p) ?? null, afterHash: latestFiles.get(p) ?? null });
+        if (kept === null) continue;
+        latestFiles.delete(p);
+        finalFiles.delete(p);
+        if (kept) warnings.push(kept);
       }
 
       for (const [p, afterHash] of latestFiles) {
@@ -156,6 +184,7 @@ export class UndoStore {
       const memExpected = [...latestMems.entries()].map(([id, afterHash]) => ({ id, afterHash }));
 
       await this.applyAtomic(fileSnapshots, memRestores, memExpected);
+      for (const [p, f] of series) if (f.uid && finalFiles.has(p)) await this.j.series.reverted(f.uid, p, finalFiles.get(p)!);
 
       const nowIso = new Date().toISOString();
       for (const r of recs) {
@@ -169,8 +198,21 @@ export class UndoStore {
           ...(r.memories?.length ? { memories: r.memories.map((m) => m.id) } : {}),
         });
       }
+      if (warnings.length) recs[0].warnings = warnings;
       return recs;
     });
+  }
+
+  /**
+   * Una repetición que ya no está como la dejó la acción: null = sigue igual y se revierte; texto = aviso de que se conserva;
+   * "" = la quitaste tú y no hay nada que hacer.
+   */
+  private async changedByYou(f: UndoFile): Promise<string | null> {
+    const exists = this.j.vault.existsExact(f.path);
+    const now = exists ? (await this.j.vault.read(f.path)).hash : null;
+    const linked = f.beforeText === null && exists && this.j.index.backlinks(f.path).length > 0;
+    if (now === f.afterHash && !linked) return null;
+    return exists || (f.uid && this.j.index.pathsByUid(f.uid).length) ? KEPT : "";
   }
 
   private assertFinalMemoryState(finalMems: Map<string, MemoryUndoSnapshot | null>): void {
@@ -239,7 +281,13 @@ export class UndoStore {
       const rec = JSON.parse(text) as UndoRecord;
       if (rec.undone) throw new VaultError("invalid", "Esa acción ya está deshecha");
 
+      const files: UndoFile[] = [], warnings: string[] = [];
       for (const f of rec.files) {
+        const kept = f.repeat ? await this.changedByYou(f) : null;
+        if (kept === null) files.push(f);
+        else if (kept) warnings.push(kept);
+      }
+      for (const f of files) {
         const now = this.j.vault.existsExact(f.path) ? (await this.j.vault.read(f.path)).hash : null;
         if (now !== f.afterHash) throw new VaultError("conflict", `«${f.path}» cambió después de la acción: no se deshace para no pisar tus cambios`);
       }
@@ -257,10 +305,11 @@ export class UndoStore {
       this.assertFinalMemoryState(new Map(mems.map((m) => [m.id, m.before])));
 
       await this.applyAtomic(
-        rec.files.map((f) => ({ path: f.path, text: f.beforeText })),
+        files.map((f) => ({ path: f.path, text: f.beforeText })),
         mems.map((m) => ({ id: m.id, before: m.before })),
         mems.map((m) => ({ id: m.id, afterHash: m.afterHash })),
       );
+      for (const f of files) if (f.repeat && f.uid) await this.j.series.reverted(f.uid, f.path, f.beforeText);
 
       rec.undone = new Date().toISOString();
       await this.j.vault.writeInternal(`undo/${rec.id}.json`, JSON.stringify(rec, null, 2) + "\n");
@@ -271,7 +320,7 @@ export class UndoStore {
         files: rec.files.map((f) => f.path),
         ...(mems.length ? { memories: mems.map((m) => m.id) } : {}),
       });
-      return rec;
+      return warnings.length ? { ...rec, warnings } : rec;
     });
   }
 }

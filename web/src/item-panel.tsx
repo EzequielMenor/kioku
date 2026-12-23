@@ -1,6 +1,7 @@
 // Ficha de un elemento en el escritorio: solo consulta. Dice qué es, muestra sus datos y permite abrir la nota,
 // iniciar foco o preguntar a Kio. Los cambios se piden a Kio en lenguaje natural.
 import { useEffect, useRef } from "preact/hooks";
+import { checklistProgress } from "../../src/core/repeat.ts";
 import { ChatText } from "./chat-text.tsx";
 import { splitNote } from "./note-text.ts";
 import { useApi } from "./hooks.ts";
@@ -36,6 +37,7 @@ export function ItemPanel({ path, rev, go, onClose, onFocus }: {
   const fm = note?.fm ?? {};
   const status = String(fm.status ?? "todo") as TaskStatus;
   const preview = info ? previewText(splitNote(info.text).body, title) : "";
+  const steps = info && isTask ? checklistProgress(splitNote(info.text).body) : null;
   return (
     <aside ref={box} class="item-panel" aria-label={title ? `Ficha de «${title}»` : "Ficha"} tabIndex={-1}>
       <header class="ip-head">
@@ -53,6 +55,8 @@ export function ItemPanel({ path, rev, go, onClose, onFocus }: {
               {fm.priority != null && <><dt>Prioridad</dt><dd>{priorityLabel(Number(fm.priority))}</dd></>}
               {fm.due != null && <><dt>Vence</dt><dd>{String(fm.due)}</dd></>}
               {fm.project != null && <><dt>Proyecto</dt><dd>{String(fm.project)}</dd></>}
+              {fm.repeat != null && <><dt>Se repite</dt><dd>{String(fm.repeat)}</dd></>}
+              {steps && <><dt>Subtareas</dt><dd>{steps.done} de {steps.total} hechas</dd></>}
             </dl>
           )}
           {preview && <div class="ip-preview"><ChatText text={preview} markdown /></div>}
