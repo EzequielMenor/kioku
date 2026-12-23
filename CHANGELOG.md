@@ -4,9 +4,9 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
-iOS `0.4.0` (previsto). Actualiza primero Kioku en el Mac a `0.13.0`.
+## [iOS 0.4.0 (3)] — 2026-12-23
 
-### iPhone y iPad
+Actualiza primero Kioku en el Mac a `0.13.0`.
 
 - **Kioku llega al iPad:** es la misma app que en el iPhone y funciona en vertical y en horizontal. Puedes abrir varias ventanas, que comparten las copias guardadas, los borradores, los envíos pendientes y la conversación con Kio. Al desconectar, se cierran todas.
 - **Barra lateral en el iPad:** con la app a pantalla completa, las secciones están a un lado, junto a la captura rápida, la nota nueva, los ajustes y el estado de los envíos. En ventanas estrechas siguen las pestañas. Al girar o cambiar el tamaño no pierdes la nota abierta ni lo que estás escribiendo. En los iPhone grandes, la barra aparece en horizontal.
