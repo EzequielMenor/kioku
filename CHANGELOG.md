@@ -4,7 +4,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
-Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
+iOS `0.4.0` (previsto). Actualiza primero Kioku en el Mac a `0.13.0`.
 
 ### iPhone y iPad
 
@@ -17,7 +17,7 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 - **Deshacer todo:** cuando Kio cambia varias notas en una respuesta, puedes deshacerlo de una vez desde el mismo dispositivo. Si alguna nota se modificó después, no se deshace nada. Necesita Kioku `0.13.0` en el Mac.
 - **Tareas:** crea una con el botón `+` y edita su título, vencimiento, prioridad y proyecto desde su ficha. Necesita conexión; si la tarea cambió en el Mac, te avisa y no la sobrescribe. También puedes marcarla como por hacer, en curso, hecha o descartada, incluso sin conexión.
 
-### Escritorio
+## [0.13.0] — 2026-12-23
 
 - **Reuniones:** nueva pestaña en Notas para crear reuniones con fecha, hora y participantes, verlas separadas en próximas y pasadas, y filtrarlas por persona. Cada una es una nota de la carpeta `Meetings`.
 - **Decisiones:** nueva pestaña en Kio con lo que has decidido, tanto en tus proyectos como en general. Las que no son de un proyecto se guardan en `Kio/Decisiones.md`.
