@@ -1238,6 +1238,23 @@ export async function startServer(
             unlinked: isTemplate ? [] : j.index.unlinkedMentions(rel), related: isTemplate ? [] : j.index.related(rel, 6),
           });
         }
+        case "/api/note/history": {
+          const rel = userPath(q.get("path"));
+          const items = await j.historyList(rel, role === "mobile" ? { mobile: true, exclude: mobileExclude } : {});
+          return send(res, 200, { items });
+        }
+        case "/api/note/history/version": {
+          const rel = userPath(q.get("path"));
+          const id = Number(q.get("id"));
+          if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(400, "Versión inválida");
+          const found = await j.historyRead(rel, id, role === "mobile" ? { mobile: true, exclude: mobileExclude } : {});
+          if (!found) throw new HttpError(404, "La versión no existe");
+          return send(res, 200, found);
+        }
+        case "/api/history/settings": {
+          if (role !== "full") throw new HttpError(403, "El historial se gestiona en el ordenador principal");
+          return send(res, 200, await j.historySettings());
+        }
         case "/api/proposals": {
           const status = (q.get("status") as "pending") ?? "pending";
           const list = role === "mobile" ? await mobileProposals(status, (await mobileScope()).exclude) : await j.proposals.list(status);
@@ -1419,6 +1436,41 @@ export async function startServer(
         case "/api/note": {
           const r = await j.saveNote(userPath(body.path), str(body.text, "text"), str(body.hash, "hash"));
           return send(res, 200, { hash: r.hash });
+        }
+        case "/api/note/history/restore": {
+          const rel = userPath(body.path);
+          const id = Number(body.versionId ?? body.id);
+          if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(400, "Versión inválida");
+          const baseHash = str(body.hash, "hash");
+          const restored = await j.restoreHistoryVersion(rel, id, baseHash, role === "mobile" ? { mobile: true, exclude: mobileExclude } : {});
+          return send(res, 200, {
+            ok: true, path: rel, hash: restored.hash, previousVersionId: restored.previousVersionId,
+            title: restored.note.title,
+          });
+        }
+        case "/api/trash/delete": {
+          if (role !== "full") throw new HttpError(403, "Borrar definitivamente se hace en el ordenador principal");
+          await j.purgeTrash(str(body.id, "id"));
+          return send(res, 200, { ok: true });
+        }
+        case "/api/trash/empty": {
+          if (role !== "full") throw new HttpError(403, "Vaciar la papelera se hace en el ordenador principal");
+          if (!Array.isArray(body.ids) || !body.ids.every((id) => typeof id === "string")) throw new HttpError(400, "Falta «ids» con las entradas mostradas");
+          const ids = body.ids.map((id) => str(id, "ids"));
+          const removed = await j.emptyTrash(ids);
+          return send(res, 200, { ok: true, removed });
+        }
+        case "/api/history/settings": {
+          if (role !== "full") throw new HttpError(403, "El historial se gestiona en el ordenador principal");
+          if (body.limitBytes === undefined) throw new HttpError(400, "Falta «limitBytes»");
+          const limitBytes = Number(body.limitBytes);
+          if (!Number.isFinite(limitBytes) || limitBytes < 1000) throw new HttpError(400, "El límite debe ser un número positivo de bytes");
+          try { return send(res, 200, await j.setHistoryLimit(limitBytes)); }
+          catch (e) { throw new HttpError(400, (e as Error).message); }
+        }
+        case "/api/history/clear": {
+          if (role !== "full") throw new HttpError(403, "El historial se gestiona en el ordenador principal");
+          return send(res, 200, await j.clearHistory());
         }
         case "/api/note/rename": {
           const rel = userPath(body.path);

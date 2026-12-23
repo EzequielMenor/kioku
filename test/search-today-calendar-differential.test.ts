@@ -330,7 +330,7 @@ test("migración: una base v2 existente gana el título normalizado y el índice
     const cols = (ix.db.prepare("PRAGMA table_info(notes)").all() as { name: string }[]).map((c) => c.name);
     assert.ok(cols.includes("title_key"), "la columna title_key se añade a la base existente");
     const ver = ix.db.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as { value: string };
-    assert.equal(ver.value, "3");
+    assert.equal(ver.value, "4");
     const hit = ix.search("reunion")[0];
     assert.equal(hit?.path, "Notas/Reunión.md");
     assert.equal(hit?.kind, "title");

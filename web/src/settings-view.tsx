@@ -9,6 +9,7 @@ import { CompanionModeButton } from "./companion.tsx";
 import { ConnectionsView } from "./connections.tsx";
 import { UpdateSection } from "./update-panel.tsx";
 import { TemplatesSettings } from "./templates-settings.tsx";
+import { HistorySettingsPanel } from "./history-panel.tsx";
 import { SectionTabs } from "./section-tabs.tsx";
 import { lazyNamed } from "./lazy.tsx";
 import { useApi, encodeRoute } from "./hooks.ts";
@@ -55,6 +56,7 @@ export function SettingsView({ route, mobile, demo, theme, setTheme, onManageKio
   if (!demo && !mobile && isAdmin()) tabs.push({ route: "/ajustes/plantillas", label: "Plantillas", content: <TemplatesSettings /> });
   if (!demo && !mobile) tabs.push({ route: "/ajustes/calendario", label: "Calendario", content: <CalendarSubscriptions /> });
   if (!demo && !mobile && isAdmin()) tabs.push({ route: "/ajustes/actualizaciones", label: "Actualizaciones", content: <UpdateSection /> });
+  if (!demo && !mobile) tabs.push({ route: "/ajustes/historial", label: "Historial", content: <HistorySettingsPanel /> });
   if (!demo && mobile) tabs.push({ route: "/ajustes/avisos", label: "Avisos", content: <PushSetting /> });
   const active = tabs.find((tab) => tab.route === route) ?? tabs[0];
   return (

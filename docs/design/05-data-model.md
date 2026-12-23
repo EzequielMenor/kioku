@@ -15,7 +15,8 @@
     ├── config.json            preferencias (puerto, proveedor IA, …)
     ├── log/YYYY-MM.jsonl      actividad (append-only, texto plano)
     ├── proposals/<id>.json    propuestas de IA pendientes/resueltas
-    ├── trash/                 borrados recuperables
+    ├── trash/                 borrados recuperables (vaciar o borrar definitivamente es explícito, solo con lo mostrado y borra también su historial)
+    ├── history/               historial de versiones por nota (D-31): history.db + blobs/ comprimidos; prescindible
     └── index.db               ÍNDICE DERIVADO (SQLite) — desechable
 ```
 
@@ -86,7 +87,8 @@ Sintaxis Obsidian-compatible: `[[Destino]]`, `[[Destino|texto]]`, `[[Destino#Enc
 
 ## Índice SQLite (derivado)
 ```sql
-notes(rid PK, path UNIQUE, uid, type, title, mtime, size, hash, body, fm_json, fm_error, tags_json)
+notes(rid PK, path UNIQUE, uid, type, title, mtime, size, hash, body, fm_json, fm_error, tags_json, title_key, raw)
+-- `raw` (esquema 4) es el texto exacto del .md para que el historial pueda reconstruir el antes de un cambio externo; sync lo rellena al migrar
 links(src, dst_raw, dst_key, dst_path NULL, anchor, alias, embed)   -- dst_path NULL = sin resolver
 names(key, path, rank)                                             -- título / alias / nombre de fichero → nota
 tags(path, tag)

@@ -11,7 +11,7 @@ import { parseSearchQuery, type ParsedSearchQuery, type SearchFilter } from "./s
 import { extractAttachmentLinks, mightHaveAttachmentLinks, resolveRelativeNotePath, resolveRootNotePath, resolveWikiAttachment, wikiTargetMatches } from "./attachment-links.ts";
 import { attachmentKindByExtension, listAttachmentFilesSync, resolveExistingNoteAttachment, safeRegularFileSync } from "./attachments.ts";
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 export type NoteType = "note" | "task" | "project" | "journal" | "resource" | "capture" | "database" | "block" | "area";
 const NOTE_TYPES = new Set<string>(["note", "task", "project", "journal", "resource", "capture", "database", "block", "area"]);
@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS notes(
   rid INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, uid TEXT, type TEXT NOT NULL, title TEXT NOT NULL,
   mtime REAL NOT NULL, size INTEGER NOT NULL, hash TEXT NOT NULL, body TEXT NOT NULL,
   fm_json TEXT NOT NULL, fm_error INTEGER NOT NULL DEFAULT 0, tags_json TEXT NOT NULL DEFAULT '[]',
-  title_key TEXT NOT NULL DEFAULT ''
+  title_key TEXT NOT NULL DEFAULT '', raw TEXT
 );
 CREATE INDEX IF NOT EXISTS notes_type ON notes(type);
 CREATE INDEX IF NOT EXISTS notes_uid ON notes(uid);
@@ -144,6 +144,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS attachment_fts USING fts5(
 `;
 
 export interface SyncResult { added: number; updated: number; removed: number }
+
+/** Cambio de contenido detectado al sincronizar el índice (para el historial; nunca incluye cambios de mtime sin contenido). */
+export interface IndexChange {
+  kind: "added" | "updated" | "removed";
+  path: string;
+  before: string | null;
+  after: string | null;
+  /** Fecha del archivo antes del cambio (mtime guardado en la fila del índice); null si es un alta. */
+  beforeMtimeMs: number | null;
+}
 
 const v = <T>(x: T | undefined): T | null => (x === undefined ? null : x);
 
@@ -270,9 +280,10 @@ export class Index {
     });
     const row = this.safeGet("SELECT value FROM meta WHERE key='schema_version'");
     const version = row ? Number(row.value) : null;
-    if (version !== null && version !== SCHEMA_VERSION && version !== 2) this.reset();
+    if (version !== null && version !== SCHEMA_VERSION && version !== 2 && version !== 3) this.reset();
     this.db.exec(DDL);
     if (version === 2) this.migrateFromV2();
+    else if (version === 3) this.migrateFromV3();
     else this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
     try {
       // Si la base es anterior a los adjuntos (main v3), rellena las referencias básicas ya; sync(vault) completará desde disco.
@@ -330,12 +341,13 @@ export class Index {
     this.attachmentLinksReady = true;
   }
 
-  /** De la versión 2 a la 3: añade el título normalizado y el índice de bloques sin reconstruir la base. */
+  /** De la versión 2 a la actual: añade title_key, raw y el índice de bloques sin reconstruir la base. */
   private migrateFromV2(): void {
     const cols = this.db.prepare("PRAGMA table_info(notes)").all() as { name: string }[];
     this.db.exec("BEGIN");
     try {
       if (!cols.some((c) => c.name === "title_key")) this.db.exec("ALTER TABLE notes ADD COLUMN title_key TEXT NOT NULL DEFAULT ''");
+      if (!cols.some((c) => c.name === "raw")) this.db.exec("ALTER TABLE notes ADD COLUMN raw TEXT");
       const rows = this.db.prepare("SELECT path,type,title,fm_json,fm_error FROM notes").all() as { path: string; type: string; title: string; fm_json: string; fm_error: number }[];
       const setTitleKey = this.db.prepare("UPDATE notes SET title_key=? WHERE path=?");
       this.db.exec("DELETE FROM blocks"); // puede traer filas viejas si se volvió a una versión que no conoce esta tabla
@@ -350,6 +362,20 @@ export class Index {
         if (range) insBlock.run(r.path, range.start, range.end, 1);
         else insBlock.run(r.path, null, null, 0);
       }
+      this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  /** De la versión 3 a la 4: añade `raw` (texto exacto para el historial) sin reconstruir; sync(vault) lo rellena desde disco. */
+  private migrateFromV3(): void {
+    const cols = this.db.prepare("PRAGMA table_info(notes)").all() as { name: string }[];
+    this.db.exec("BEGIN");
+    try {
+      if (!cols.some((c) => c.name === "raw")) this.db.exec("ALTER TABLE notes ADD COLUMN raw TEXT");
       this.db.prepare("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version', ?)").run(String(SCHEMA_VERSION));
       this.db.exec("COMMIT");
     } catch (e) {
@@ -415,16 +441,16 @@ export class Index {
 
     const row = this.db
       .prepare(
-        `INSERT INTO notes(path,uid,type,title,mtime,size,hash,body,fm_json,fm_error,tags_json,title_key)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO notes(path,uid,type,title,mtime,size,hash,body,fm_json,fm_error,tags_json,title_key,raw)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(path) DO UPDATE SET uid=excluded.uid,type=excluded.type,title=excluded.title,mtime=excluded.mtime,
            size=excluded.size,hash=excluded.hash,body=excluded.body,fm_json=excluded.fm_json,fm_error=excluded.fm_error,
-           tags_json=excluded.tags_json,title_key=excluded.title_key
+           tags_json=excluded.tags_json,title_key=excluded.title_key,raw=excluded.raw
          RETURNING rid`,
       )
       .get(
         rel, uid, type, parsed.title, stat.mtimeMs, stat.size, hash, parsed.body,
-        JSON.stringify(fm), parsed.frontmatterError ? 1 : 0, JSON.stringify(parsed.tags), normKey(parsed.title),
+        JSON.stringify(fm), parsed.frontmatterError ? 1 : 0, JSON.stringify(parsed.tags), normKey(parsed.title), text,
       ) as { rid: number };
 
     this.db.prepare("DELETE FROM blocks WHERE path=?").run(rel);
@@ -636,22 +662,22 @@ export class Index {
    * Repaso completo: compara toda la bóveda (mtime+size) y vuelve a resolver todo. Es la red de seguridad del incremental.
    * `periodic` (los repasos del vigilante): si nada cambió, no toca la base — resolver todo bloquea y reescribe cada enlace.
    */
-  async sync(vault: Vault, opts: { periodic?: boolean } = {}): Promise<SyncResult> {
+  async sync(vault: Vault, opts: { periodic?: boolean; onChanges?: (changes: IndexChange[]) => void } = {}): Promise<SyncResult> {
     this.vaultRoot = vault.root;
     const hadNotes = this.count() > 0;
     const files = (await vault.listMarkdown()).filter((f) => !this.hiddenPath(f.path));
-    const rows = this.db.prepare("SELECT path,mtime,size FROM notes").all() as { path: string; mtime: number; size: number }[];
+    const rows = this.db.prepare("SELECT path,mtime,size,raw IS NULL AS noraw FROM notes").all() as { path: string; mtime: number; size: number; noraw: number }[];
     const known = new Map(rows.map((r) => [r.path, r]));
     const candidates = new Map<string, boolean>();
     for (const f of files) {
       const k = known.get(f.path);
-      if (!k || k.mtime !== f.mtimeMs || k.size !== f.size) candidates.set(f.path, false);
+      if (!k || k.mtime !== f.mtimeMs || k.size !== f.size || k.noraw) candidates.set(f.path, false);
       known.delete(f.path);
     }
     // Lo que no salió en la lista se comprueba otra vez: pudo escribirse mientras se listaba.
     for (const gone of known.keys()) candidates.set(gone, true);
     if (opts.periodic && !candidates.size && this.attachmentLinksReady) return { added: 0, updated: 0, removed: 0 };
-    const result = await this.apply(vault, candidates, true);
+    const result = await this.apply(vault, candidates, true, opts.onChanges);
     await this.ensureAttachmentLinks(vault, hadNotes);
     return result;
   }
@@ -667,10 +693,10 @@ export class Index {
    * Pone al día solo esas rutas (notas o carpetas, existan o no): lo que avisa el vigilante del disco.
    * Una nota nombrada se relee siempre y solo se analiza si cambió su contenido; una carpeta, solo lo que cambió dentro.
    */
-  async syncPaths(vault: Vault, rels: readonly string[]): Promise<SyncResult> {
+  async syncPaths(vault: Vault, rels: readonly string[], opts: { onChanges?: (changes: IndexChange[]) => void } = {}): Promise<SyncResult> {
     this.vaultRoot = vault.root;
     const candidates = new Map<string, boolean>();
-    const under = this.db.prepare("SELECT path,mtime,size FROM notes WHERE path = ? OR (path >= ? AND path < ?)");
+    const under = this.db.prepare("SELECT path,mtime,size,raw IS NULL AS noraw FROM notes WHERE path = ? OR (path >= ? AND path < ?)");
     const queue = [...new Set(rels)];
     const seen = new Set<string>();
     const listings: Parameters<Vault["locate"]>[1] = new Map();
@@ -681,7 +707,7 @@ export class Index {
         const found = await vault.locate(rel, listings);
         if (found.kind === "file") { candidates.set(rel, true); continue; }
         // «0» es el carácter que sigue a «/»: el rango son las notas de dentro de la carpeta.
-        const indexed = new Map((under.all(rel, `${rel}/`, `${rel}0`) as { path: string; mtime: number; size: number }[]).map((r) => [r.path, r]));
+        const indexed = new Map((under.all(rel, `${rel}/`, `${rel}0`) as { path: string; mtime: number; size: number; noraw: number }[]).map((r) => [r.path, r]));
         if (found.kind === "none") {
           for (const p of indexed.keys()) candidates.set(p, true);
           if (found.actual) queue.push(found.actual);
@@ -689,7 +715,7 @@ export class Index {
         }
         for (const f of (await vault.listMarkdown(rel)).filter((x) => !this.hiddenPath(x.path))) {
           const k = indexed.get(f.path);
-          if (!k || k.mtime !== f.mtimeMs || k.size !== f.size) candidates.set(f.path, true);
+          if (!k || k.mtime !== f.mtimeMs || k.size !== f.size || k.noraw) candidates.set(f.path, true);
           indexed.delete(f.path);
         }
         for (const p of indexed.keys()) candidates.set(p, true); // ya no salen en la carpeta
@@ -699,7 +725,7 @@ export class Index {
     }
     if (!candidates.size && this.attachmentLinksReady) return { added: 0, updated: 0, removed: 0 };
     const hadNotes = this.count() > 0;
-    const result = candidates.size ? await this.apply(vault, candidates, false) : { added: 0, updated: 0, removed: 0 };
+    const result = candidates.size ? await this.apply(vault, candidates, false, opts.onChanges) : { added: 0, updated: 0, removed: 0 };
     await this.ensureAttachmentLinks(vault, hadNotes);
     return result;
   }
@@ -708,7 +734,7 @@ export class Index {
    * Lee y aplica los candidatos con el turno de escritura: una lectura anterior a un guardado no puede llegar tarde.
    * `true` = comprobar antes en disco si sigue siendo una nota con ese nombre.
    */
-  private apply(vault: Vault, candidates: Map<string, boolean>, full: boolean): Promise<SyncResult> {
+  private apply(vault: Vault, candidates: Map<string, boolean>, full: boolean, onChanges?: (changes: IndexChange[]) => void): Promise<SyncResult> {
     return vault.exclusive(async () => {
       const loaded: { path: string; text: string; mtimeMs: number; size: number }[] = [];
       const gone: string[] = [];
@@ -725,22 +751,36 @@ export class Index {
         }
       }
       const result = { added: 0, updated: 0, removed: 0 };
+      const changes: IndexChange[] = [];
       this.tx(() => {
-        const current = this.db.prepare("SELECT hash,mtime,size FROM notes WHERE path=?");
-        const touch = this.db.prepare("UPDATE notes SET mtime=?, size=? WHERE path=?");
-        for (const p of gone) if (current.get(p)) { this.removeNote(p); result.removed++; }
+        const current = this.db.prepare("SELECT hash,mtime,size,raw FROM notes WHERE path=?");
+        const touch = this.db.prepare("UPDATE notes SET mtime=?, size=?, raw=? WHERE path=?");
+        for (const p of gone) {
+          const row = current.get(p) as { hash: string; mtime: number; size: number; raw: string | null } | undefined;
+          if (row) {
+            const rawBefore = typeof row.raw === "string" && hashText(row.raw) === row.hash ? row.raw : null;
+            changes.push({ kind: "removed", path: p, before: rawBefore, after: null, beforeMtimeMs: row.mtime });
+            this.removeNote(p);
+            result.removed++;
+          }
+        }
         for (const l of loaded) {
-          const row = current.get(l.path) as { hash: string; mtime: number; size: number } | undefined;
+          const row = current.get(l.path) as { hash: string; mtime: number; size: number; raw: string | null } | undefined;
           if (!row || row.hash !== hashText(l.text)) {
+            const rawBefore = row && typeof row.raw === "string" && hashText(row.raw) === row.hash ? row.raw : null;
+            changes.push({ kind: row ? "updated" : "added", path: l.path, before: rawBefore, after: l.text, beforeMtimeMs: row?.mtime ?? null });
             this.upsertNote(l.path, l.text, l);
             if (row) result.updated++; else result.added++;
-          } else if (row.mtime !== l.mtimeMs || row.size !== l.size) {
-            touch.run(l.mtimeMs, l.size, l.path);
+          } else if (row.mtime !== l.mtimeMs || row.size !== l.size || row.raw !== l.text) {
+            touch.run(l.mtimeMs, l.size, l.text, l.path);
             result.updated++;
           }
         }
         if (full) this.resolveAll();
       });
+      if (changes.length && onChanges) {
+        try { onChanges(changes); } catch { /* el historial no rompe el índice */ }
+      }
       return result;
     });
   }

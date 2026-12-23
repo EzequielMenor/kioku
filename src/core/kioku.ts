@@ -18,6 +18,7 @@ import { Calendar } from "./calendar-store.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, renameFrontmatterKey, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter, type RenameOpts } from "./markdown.ts";
 import { ProposalStore, type Op, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { hashText, sanitizeFileName, Vault, VaultError } from "./vault.ts";
+import { HistoryStore, type HistoryReadOptions, type HistorySettings, type HistoryVersion } from "./history.ts";
 import { rewriteAttachmentRelativePaths, isKiokuAttachmentPath, isAttachmentExtension, mightHaveAttachmentLinks, extractAttachmentLinks, resolveRelativeNotePath, resolveRootNotePath, wikiTargetMatches, decodeMarkdownDestination, type AttachmentKind } from "./attachment-links.ts";
 import { attachmentsMentionedIn, linkedAttachments, listAttachmentFilesSync, listCanvasFiles, resolveExistingNoteAttachment, safeRegularFileSync, saveAttachment } from "./attachments.ts";
 import { AttachmentIndexer } from "./attachment-indexer.ts";
@@ -240,6 +241,7 @@ export class Kioku {
   readonly series: TaskSeries;
   readonly memory: MemoryStore;
   readonly attachmentIndexer: AttachmentIndexer;
+  readonly history: HistoryStore;
   readonly now: () => Date;
   private watcher: FSWatcher | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
@@ -255,6 +257,8 @@ export class Kioku {
   private constructor(opts: KiokuOptions) {
     this.now = opts.now ?? (() => new Date());
     this.vault = new Vault(opts.root);
+    this.history = new HistoryStore(this.vault, { now: this.now });
+    this.vault.setHistory(this.history);
     this.index = new Index(path.join(this.vault.root, ".kioku", "index.db"), { root: this.vault.root });
     this.attachmentIndexer = new AttachmentIndexer(this.vault, this.index, opts.extractAttachment);
     this.log = new ActivityLog(this.vault, this.index, this.now);
@@ -270,11 +274,14 @@ export class Kioku {
     const j = new Kioku(opts);
     await j.vault.writeInternal("README.txt",
       "Carpeta interna de Kioku. index.db es un índice DERIVADO: se puede borrar y se reconstruye.\n" +
-      "memory.db = memoria persistente de Kio (no derivada), log/ = actividad (texto plano), proposals/ = propuestas de IA, trash/ = borrados recuperables.\n");
+      "memory.db = memoria persistente de Kio (no derivada), log/ = actividad (texto plano), proposals/ = propuestas de IA, trash/ = borrados recuperables.\n" +
+      "history/ = historial de versiones por nota (prescindible; no contiene la única copia de nada).\n");
     j.memory.importLegacy(j.vault.root);
     await j.log.reload();
     await j.readTemplatesConfig();
-    await j.index.sync(j.vault);
+    // Al abrir no se siembran todas las notas (serían 10 000 versiones de golpe): solo un cambio que el índice anterior
+    // ya conocía puede recuperar ese texto anterior como una versión nueva del vigilante.
+    await j.index.sync(j.vault, { onChanges: (changes) => j.history.onExternal(changes.filter((c) => c.kind !== "added")) });
     // La revisión de adjuntos (huellas, caché, extracción) va en segundo plano: no retrasa el arranque.
     j.queueAttachmentRefresh();
     return j;
@@ -282,6 +289,7 @@ export class Kioku {
 
   close(): void {
     this.unwatch();
+    this.history.close();
     this.attachmentIndexer.close();
     this.index.close();
     this.memory.close();
@@ -345,11 +353,11 @@ export class Kioku {
       if (!this.watcher) return;
       // Primero las rutas avisadas: el repaso solo mira fecha y tamaño, el aviso obliga a mirar el contenido.
       if (paths.length) {
-        this.synced(await this.index.syncPaths(this.vault, paths));
+        this.synced(await this.index.syncPaths(this.vault, paths, { onChanges: (changes) => this.history.onExternal(changes) }));
         this.refreshAfterExternal(paths);
       }
       if (sweep) {
-        this.synced(await this.index.sync(this.vault, { periodic: true }));
+        this.synced(await this.index.sync(this.vault, { periodic: true, onChanges: (changes) => this.history.onExternal(changes) }));
         this.queueAttachmentRefresh();
       }
       this.syncFailed = false;
@@ -884,6 +892,88 @@ export class Kioku {
       this.queueAttachmentRefresh([rel]);
       return note;
     });
+  }
+
+  /* ---------------- historial de versiones (D-31) ---------------- */
+
+  /** Versiones de la nota, de la más reciente a la más antigua. Espera a que termine lo que el historial tenga en cola. */
+  async historyList(rel: string, opts: HistoryReadOptions = {}): Promise<HistoryVersion[]> {
+    await this.history.idle();
+    return this.history.list(rel, opts);
+  }
+
+  async historyRead(rel: string, id: number, opts: HistoryReadOptions = {}): Promise<{ version: HistoryVersion; text: string } | null> {
+    return this.history.readVersion(rel, id, opts);
+  }
+
+  /**
+   * Restaurar = escritura normal con el hash actual (conflict si cambió fuera). Guarda el estado actual como versión
+   * (para «Deshacer»), no crea notas, no pasa por series de tareas (sin repeticiones ni avisos de más) y conserva el id.
+   */
+  async restoreHistoryVersion(
+    rel: string,
+    versionId: number,
+    baseHash: string,
+    opts: HistoryReadOptions = {},
+  ): Promise<{ hash: string; note: NoteRow; previousVersionId: number | null }> {
+    if (typeof baseHash !== "string" || !baseHash) throw new VaultError("invalid", "Falta el hash de la nota");
+    const found = await this.history.restoreText(rel, versionId, opts);
+    if (!found) throw new VaultError("not-found", "La versión no existe");
+    const result = await this.vault.exclusive(async () => {
+      const cur = await this.vault.read(rel);
+      if (cur.hash !== baseHash) throw new VaultError("conflict", "La nota cambió fuera de Kioku: recárgala antes de restaurar");
+      // El id actual de la nota nunca se pierde ni se duplica: se mantiene aunque la versión restaurada no lo tuviera.
+      const currentId = (() => {
+        const id = parseNote(cur.text, rel).frontmatter.id;
+        return typeof id === "string" && id ? id : null;
+      })();
+      let restoredText = found.text;
+      const oldId = parseNote(found.text, rel).frontmatter.id;
+      const oldIdText = typeof oldId === "string" && oldId ? oldId : null;
+      if (currentId !== oldIdText) restoredText = setFrontmatter(found.text, { id: currentId });
+      if (cur.text === restoredText) {
+        const note = await this.reindexPath(rel);
+        return { hash: cur.hash, note, oldHash: null as string | null };
+      }
+      await this.vault.write(rel, restoredText, cur.hash, { historyKind: "restore" });
+      const note = await this.reindexPath(rel);
+      this.changed("note", rel);
+      this.queueAttachmentRefresh([rel]);
+      return { hash: hashText(restoredText), note, oldHash: cur.hash };
+    });
+    await this.history.idle();
+    const previousVersionId = result.oldHash ? this.history.versionIdByHash(rel, result.oldHash) : null;
+    return { hash: result.hash, note: result.note, previousVersionId };
+  }
+
+  async historySettings(): Promise<HistorySettings> {
+    return this.history.settings();
+  }
+
+  async setHistoryLimit(bytes: number): Promise<HistorySettings> {
+    return this.history.setLimit(bytes);
+  }
+
+  async clearHistory(): Promise<HistorySettings> {
+    return this.history.clear();
+  }
+
+  /** Espera a la cola interna del historial (pruebas y cierre ordenado). */
+  async waitForHistory(): Promise<void> {
+    await this.history.idle();
+  }
+
+  /** Borrado definitivo de una entrada de la papelera: también borra su historial. */
+  async purgeTrash(entry: string): Promise<void> {
+    await this.vault.purgeFromTrash(entry);
+    await this.history.idle();
+  }
+
+  /** Vacía la papelera solo con las entradas que la persona vio (borrado definitivo): borra también su historial. */
+  async emptyTrash(ids: string[]): Promise<number> {
+    const n = await this.vault.emptyTrash(ids);
+    await this.history.idle();
+    return n;
   }
 
   /** Papelera para la interfaz: entradas recuperables con su título y tipo deducidos del Markdown guardado. */

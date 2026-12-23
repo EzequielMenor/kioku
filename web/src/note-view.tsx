@@ -11,6 +11,7 @@ import { priorityLabel } from "./priority.ts";
 import { taskStatusLabel } from "./task-views.tsx";
 import { lazyNamed } from "./lazy.tsx";
 import type { PostponeActionsProps } from "./postpone.tsx";
+import type { HistoryPanelProps } from "./history-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
 import { isMobile } from "./role.ts";
 
@@ -28,6 +29,7 @@ import { askCaptureConvert, askConfirm } from "./dialogs.tsx";
 import { captureUndoError, undoCaptureConvert } from "./capture-convert.ts";
 
 const PostponeActions = lazyNamed<PostponeActionsProps>(() => import("./postpone.tsx"), "PostponeActions", true);
+const HistoryPanel = lazyNamed<HistoryPanelProps>(() => import("./history-panel.tsx"), "HistoryPanel");
 
 type SaveState = "saved" | "dirty" | "saving" | "conflict" | "error" | "missing";
 
@@ -324,7 +326,7 @@ function NoteActions({ editing, onEdit, panelOpen, onPanel, panelId, canEdit, cl
 function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorHandle | null>(null);
-  const flush = useRef<(() => void) | null>(null);
+  const flush = useRef<(() => Promise<boolean>) | null>(null);
   const toggleReadingRef = useRef<((line: number, checked: boolean) => void) | null>(null);
   const hashRef = useRef("");
   const latestRef = useRef("");
@@ -340,6 +342,9 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const dropSessionRef = useRef(false);
   const [clean, setClean] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySnap, setHistorySnap] = useState<{ text: string; hash: string } | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const panelId = useId();
   const [label, setLabel] = useState("Cargando…");
   const [message, setMessage] = useState("");
@@ -550,7 +555,45 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     try { setInfo(await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)); } catch { /* la vista se actualizará con el siguiente aviso */ }
   };
   const canRename = writable && !!n && n.type !== "block" && n.type !== "area";
-  const mobileIcon = typeof n?.fm.icon === "string" && n.fm.icon ? n.fm.icon : "";
+  const mobileIcon = typeof n?.fm?.icon === "string" && n.fm.icon ? n.fm.icon : "";
+  /** Antes de abrir el historial se guarda lo pendiente; si falla o hay conflicto, no se permite restaurar y se dice por qué. */
+  const openHistory = async () => {
+    if (historyOpen || historyBusy) return;
+    setHistoryBusy(true);
+    try {
+      if (writable) {
+        const saved = await flush.current?.();
+        if (saved === false) {
+          const msg = "No se puede abrir el historial: no se pudo guardar la nota.";
+          setMessage(msg);
+          setLabel("Error al guardar");
+          say(msg, true);
+          return;
+        }
+        const ops = await flushEditsFor(path);
+        const active = ops.filter((o) => o.state !== "applied");
+        if (active.length) {
+          const conflict = active.some((o) => o.state === "conflict");
+          const failed = active.find((o) => o.state === "failed");
+          const reason = conflict
+            ? "la nota cambió fuera de Kioku; recárgala y resuélvelo antes de restaurar"
+            : failed?.error || (typeof navigator !== "undefined" && navigator.onLine === false ? "sin conexión; guarda la nota cuando vuelva la red" : "la nota sigue pendiente de guardar");
+          const msg = `No se puede abrir el historial: ${reason}.`;
+          setMessage(msg);
+          setLabel(conflict ? "Conflicto" : failed ? "Error al sincronizar" : "Pendiente de sincronizar");
+          say(msg, true);
+          return;
+        }
+      }
+      const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
+      setHistorySnap({ text: fresh.text, hash: fresh.hash });
+      setHistoryOpen(true);
+    } catch (e) {
+      const msg = `No se pudo abrir el historial: ${e instanceof Error ? e.message : String(e)}`;
+      setMessage(msg);
+      say(msg, true);
+    } finally { setHistoryBusy(false); }
+  };
   const back = () => navBack(go, backFallback(n?.type));
   const trashMobile = async () => {
     if (deleting || !n || !writable) return;
@@ -641,9 +684,25 @@ function MobileNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
     {info && <NoteActions editing={editing && writable && !recovered} onEdit={toggleEditing} canEdit={writable && !recovered} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
     </header>
     <aside id={panelId} class="note-side" hidden={!panelOpen || (clean && editing && writable)} aria-label="Panel de la nota">
+      {info && <section><h3>Historial</h3><button type="button" class="link" aria-busy={historyBusy || undefined} onClick={() => void openHistory()}>Ver historial</button></section>}
       {n && <KioNoteActions path={path} go={go} beforeAsk={async () => { flush.current?.(); }} />}
       <LinkList title="Enlaces entrantes" empty="Nadie enlaza aquí todavía." items={info?.backlinks ?? []} go={go} />
     </aside>
+    {historyOpen && historySnap && <HistoryPanel
+      path={path}
+      currentText={historySnap.text}
+      currentHash={historySnap.hash}
+      say={say}
+      onClose={() => { setHistoryOpen(false); setHistorySnap(null); }}
+      onRestored={() => {
+        void api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`).then((fresh) => {
+          const parts = splitNote(fresh.text);
+          setInfo(fresh); setReading(parts.body);
+          syncRef.current?.(fresh.hash, parts.fm, fresh.text);
+          if (editorRef.current && editorRef.current.getBody() !== parts.body) editorRef.current.setBody(parts.body);
+        }, () => undefined);
+      }}
+    />}
     {renaming && n && writable && <RenameModal path={path} title={n.title} type={n.type} onClose={() => setRenaming(false)} onSubmit={handleMobileRename} />}
     {message && <div class="banner warn" role="alert">{message}</div>}
     {uploadStatus && <div class={`banner upload-status ${uploadStatus.error ? "warn" : ""}`} role={uploadStatus.error ? "alert" : "status"}>{uploadStatus.text}</div>}
@@ -746,6 +805,10 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const dropSessionRef = useRef(false);
   const [clean, setClean] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySnap, setHistorySnap] = useState<{ text: string; hash: string } | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const saveErrorRef = useRef("");
   const panelId = useId();
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [recovered, setRecovered] = useState(false);
@@ -800,6 +863,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
         if (force) hash = (await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`)).hash;
         const r = await api<{ hash: string }>("PUT", "/api/note", { path, text: c.fm + body, hash });
         if (missingRef.current) return;
+        saveErrorRef.current = "";
         c.hash = r.hash;
         const savedText = c.fm + body;
         if (readMissingDraft(path) === savedText) { clearMissingDraft(path); setPendingDraft(null); setShowDraft(false); }
@@ -808,8 +872,15 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
         if (c.dirty) c.timer = window.setTimeout(() => void save(), 800);
       } catch (e) {
         if (missingRef.current) return;
-        if (e instanceof ApiError && e.code === "conflict") mark("conflict", "El archivo cambió fuera de Kioku.");
-        else mark("error", (e as Error).message);
+        if (e instanceof ApiError && e.code === "conflict") {
+          const m = "El archivo cambió fuera de Kioku.";
+          saveErrorRef.current = m;
+          mark("conflict", m);
+        } else {
+          const m = (e as Error).message || "No se pudo guardar la nota.";
+          saveErrorRef.current = m;
+          mark("error", m);
+        }
       } finally {
         c.saving = false;
         c.savePromise = null;
@@ -1145,6 +1216,33 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   };
   const aliases = Array.isArray(fm.aliases) ? fm.aliases.map(String) : [];
   const canRename = writable && !!n && n.type !== "block" && n.type !== "area";
+  /** Antes de abrir el historial se guarda lo pendiente; si falla o hay conflicto, no se permite restaurar y se dice por qué. */
+  const openHistory = async () => {
+    if (historyOpen || historyBusy) return;
+    setHistoryBusy(true);
+    try {
+      if (s.current.savePromise) await s.current.savePromise;
+      if (writable && s.current.dirty) {
+        saveErrorRef.current = "";
+        for (let attempt = 0; attempt < 4 && s.current.dirty && !saveErrorRef.current; attempt++) await save();
+        if (missingRef.current) {
+          say("No se puede abrir el historial: la nota ya no existe en el disco.", true);
+          return;
+        }
+        if (s.current.dirty) {
+          const reason = saveErrorRef.current || (state === "conflict" ? "el archivo cambió fuera de Kioku." : "no se pudo guardar la nota.");
+          const msg = `No se puede abrir el historial: ${reason}`;
+          say(msg, true);
+          return;
+        }
+      }
+      const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
+      setHistorySnap({ text: fresh.text, hash: fresh.hash });
+      setHistoryOpen(true);
+    } catch (e) {
+      say(`No se pudo abrir el historial: ${e instanceof Error ? e.message : String(e)}`, true);
+    } finally { setHistoryBusy(false); }
+  };
   return (
     <div class={`note-layout ${clean && editing && writable ? "clean" : ""}`}>
       <div class="note-main">
@@ -1158,10 +1256,11 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
             {!writable && info && <span class="chip">Solo lectura</span>}
             {n?.type === "capture" && <button type="button" class="primary convert-capture" onClick={() => void convert()}>Convertir</button>}
             {info && <NoteActions editing={editing && writable && !recovered} onEdit={toggleEditing} canEdit={writable && !recovered} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
-            {n && writable && <RowMenu label="Opciones de la nota" items={[
+            {n && (writable || !embedded) && <RowMenu label="Opciones de la nota" items={[
+              { label: "Historial", icon: "history", run: () => void openHistory() },
               canRename && { label: "Renombrar o mover", icon: "edit", run: () => setRenaming(true) },
               { label: "Ver en el grafo", icon: "graph", run: () => go(`/grafo/${path}`) },
-              !embedded && { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trash() },
+              writable && !embedded && { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trash() },
             ]} />}
           </div>
         </header>
@@ -1239,6 +1338,10 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
             {n.type === "project" && !embedded && <button class="link" onClick={() => go(`/proyecto/${path}`)}>Abrir panel del proyecto →</button>}
           </section>
         )}
+        <section>
+          <h3>Historial</h3>
+          {info && <button type="button" class="link" aria-busy={historyBusy || undefined} onClick={() => void openHistory()}>Ver historial</button>}
+        </section>
         <KioNoteActions path={path} go={go} beforeAsk={async () => { if (writable && s.current.dirty) await save(); }} />
         <LinkList title="Enlaces entrantes" empty="Nadie enlaza aquí todavía." items={info?.backlinks ?? []} go={go} />
         <section>
@@ -1259,6 +1362,24 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
           <LinkList title="Relacionadas sin enlazar" empty="" items={info!.related!.map((r) => ({ path: r.path, title: r.title, context: `En común: ${r.shared.slice(0, 4).join(", ")}` }))} go={go} />
         )}
       </aside>
+      {historyOpen && historySnap && <HistoryPanel
+        path={path}
+        currentText={historySnap.text}
+        currentHash={historySnap.hash}
+        say={say}
+        onClose={() => { setHistoryOpen(false); setHistorySnap(null); }}
+        onRestored={() => {
+          void api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`).then((fresh) => {
+            const parts = splitNote(fresh.text);
+            setInfo(fresh); setReading(parts.body);
+            const c = s.current;
+            if (!c.dirty) {
+              c.hash = fresh.hash; c.fm = parts.fm;
+              if (c.editor && c.editor.getBody() !== parts.body) c.editor.setBody(parts.body);
+            }
+          }, () => undefined);
+        }}
+      />}
     </div>
   );
 }

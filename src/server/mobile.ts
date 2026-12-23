@@ -15,7 +15,7 @@ export type Role = "full" | "mobile";
 
 /** Lo único que el móvil puede escribir: capturar, tareas (estado y formulario en línea), notas, borrar/restaurar desde la papelera y el asistente (preguntar y deshacer una acción o un turno propio). Escritorio y mantenimiento quedan fuera. */
 const WRITES = new Set([
-  "POST /api/capture", "POST /api/mobile/quick-capture", "POST /api/capture/convert", "POST /api/note/create", "POST /api/meeting/create", "PUT /api/note", "POST /api/note/props", "POST /api/note/rename",
+  "POST /api/capture", "POST /api/mobile/quick-capture", "POST /api/capture/convert", "POST /api/note/create", "POST /api/meeting/create", "PUT /api/note", "POST /api/note/history/restore", "POST /api/note/props", "POST /api/note/rename",
   "POST /api/note/restore", "POST /api/attachment",
   "POST /api/task/status", "POST /api/task/create", "POST /api/task/update", "POST /api/task/postpone", "POST /api/journal", "POST /api/note/open", "POST /api/mobile/operation",
   "POST /api/database/query", // lectura que viaja por POST

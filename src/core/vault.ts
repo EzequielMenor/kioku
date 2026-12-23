@@ -48,6 +48,16 @@ export interface ReadResult {
   mtimeMs: number;
 }
 
+/** Ganchos del historial (D-31): el único enganche está aquí, en la puerta de escritura. Nunca pueden romper una escritura. */
+export interface VaultHistoryHook {
+  onWrite?(rel: string, before: string | null, after: string, kind?: string, beforeMtimeMs?: number | null): void;
+  onMove?(from: string, to: string): void;
+  onTrash?(rel: string, entry: string): void;
+  onRestore?(rel: string, entry: string): void;
+  onPurge?(entries: string[]): void;
+  onEmptyTrash?(entries: string[]): void;
+}
+
 export const INTERNAL_DIR = ".kioku";
 
 export function hashText(text: string): string {
@@ -63,6 +73,18 @@ export class Vault {
 
   private turns: Promise<unknown> = Promise.resolve();
   private readonly turn = new AsyncLocalStorage<{ open: boolean; created: Set<string>; sides: Map<string, string | null> } | undefined>();
+  private historyHook: VaultHistoryHook | null = null;
+
+  /** Conecta el historial (después de construir el vault). */
+  setHistory(hook: VaultHistoryHook | null): void {
+    this.historyHook = hook;
+  }
+
+  private notifyHistory(fn: (h: VaultHistoryHook) => void): void {
+    const h = this.historyHook;
+    if (!h) return;
+    try { fn(h); } catch { /* el historial nunca hace fallar una escritura */ }
+  }
 
   /**
    * Turno de escritura de la bóveda: lo que se lee, decide y escribe dentro de `fn` no se mezcla con otra escritura de Kioku.
@@ -187,14 +209,19 @@ export class Vault {
    * Escritura atómica (tmp + rename).
    * expectHash: hash que el llamante leyó. `null` = el archivo NO debe existir. `undefined` = sin comprobación.
    */
-  async write(rel: string, text: string, expectHash?: string | null): Promise<{ hash: string }> {
+  async write(rel: string, text: string, expectHash?: string | null, opts: { historyKind?: string } = {}): Promise<{ hash: string }> {
     return this.exclusive(async () => {
       this.assertUserPath(rel);
       const full = this.abs(rel);
+      let before: string | null = null;
+      let beforeMtimeMs: number | null = null;
       if (expectHash !== undefined) {
         let current: string | null = null;
         try {
-          current = hashText(await fs.readFile(full, "utf8"));
+          const [raw, st] = await Promise.all([fs.readFile(full, "utf8"), fs.stat(full)]);
+          current = hashText(raw);
+          before = raw;
+          beforeMtimeMs = st.mtimeMs;
         } catch (e) {
           if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
         }
@@ -202,10 +229,19 @@ export class Vault {
         if (expectHash !== null && current !== expectHash) {
           throw new VaultError("conflict", `El archivo cambió fuera de Kioku: ${rel}`);
         }
+      } else if (this.historyHook) {
+        // Sin comprobación de hash, el historial necesita el texto anterior y su fecha real: si no se puede leer, se guarda sin versión previa.
+        try {
+          const [raw, st] = await Promise.all([fs.readFile(full, "utf8"), fs.stat(full)]);
+          before = raw;
+          beforeMtimeMs = st.mtimeMs;
+        } catch { before = null; beforeMtimeMs = null; }
       }
       const isNew = !this.exists(rel);
       await this.writeRaw(full, text);
       if (isNew) this.turn.getStore()?.created.add(rel);
+      const old = isNew ? null : before;
+      this.notifyHistory((h) => h.onWrite?.(rel, old, text, opts.historyKind, isNew ? null : beforeMtimeMs));
       return { hash: hashText(text) };
     });
   }
@@ -234,7 +270,8 @@ export class Vault {
       if (!staged.isFile() || staged.isSymbolicLink() || hashText(await fs.readFile(stage, "utf8")) !== hashText(text)) {
         throw new VaultError("invalid", "Copia preparada inválida");
       }
-      try { await fs.link(stage, full); this.turn.getStore()?.created.add(rel); }
+      let created = false;
+      try { await fs.link(stage, full); this.turn.getStore()?.created.add(rel); created = true; }
       catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
         const existing = await fs.lstat(full);
@@ -242,6 +279,7 @@ export class Vault {
           throw new VaultError("exists", `Ya existe: ${rel}`);
         }
       }
+      if (created) this.notifyHistory((h) => h.onWrite?.(rel, null, text));
       return { hash: hashText(text) };
     });
   }
@@ -382,7 +420,7 @@ export class Vault {
     await fs.rm(this.abs(`${INTERNAL_DIR}/${rel}`), { force: true });
   }
 
-  /** Mueve a .kioku/trash/ (nunca borra de verdad). Devuelve la ruta en la papelera. */
+  /** Mueve a .kioku/trash/ (el borrado definitivo es aparte: `purgeFromTrash`). Devuelve la ruta en la papelera. */
   async trash(rel: string, extra?: Record<string, unknown>): Promise<string> {
     return this.exclusive(async () => {
       this.assertUserPath(rel);
@@ -393,6 +431,7 @@ export class Vault {
       await fs.rename(src, this.abs(dest));
       // Metadatos junto a la entrada: la ruta original puede contener «__» y la heurística de nombres sería ambigua.
       await fs.writeFile(this.abs(`${dest}.json`), JSON.stringify({ path: rel, at: stamp, ...(extra ?? {}) }), { encoding: "utf8", mode: 0o600 }).catch(() => undefined);
+      this.notifyHistory((h) => h.onTrash?.(rel, path.posix.basename(dest)));
       return dest;
     });
   }
@@ -491,6 +530,7 @@ export class Vault {
       await fs.rename(path.join(dir, last), this.abs(rel));
       await fs.rm(path.join(dir, `${last}.json`), { force: true }).catch(() => undefined);
       this.turn.getStore()?.created.add(rel);
+      this.notifyHistory((h) => h.onRestore?.(rel, last));
       return { path: rel, ...(meta?.attachments?.length ? { attachments: meta.attachments } : {}) };
     });
   }
@@ -503,7 +543,93 @@ export class Vault {
       await fs.mkdir(path.dirname(this.abs(to)), { recursive: true });
       await fs.rename(this.abs(from), this.abs(to));
       this.turn.getStore()?.created.add(to);
+      this.notifyHistory((h) => h.onMove?.(from, to));
     });
+  }
+
+  private assertTrashEntry(name: string): void {
+    if (!name || name.includes("/") || name.includes("\\") || name.includes("..") || name.startsWith(".")) {
+      throw new VaultError("invalid", "Entrada de papelera inválida");
+    }
+  }
+
+  /**
+   * Borra entradas concretas de la papelera. Nunca toca adjuntos que otra entrada que sigue en la papelera tenga apuntados.
+   * `strict`: si la única entrada pedida ya no existe, responde `not-found` (borrado individual desde la interfaz).
+   */
+  private async removeTrashEntries(entries: string[], strict: boolean): Promise<{ removed: number; purged: string[] }> {
+    const dir = this.abs(`${INTERNAL_DIR}/trash`);
+    let present: string[];
+    try { present = await fs.readdir(dir); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") present = []; else throw e; }
+    const presentSet = new Set(present);
+    const selected = [...new Set(entries)];
+    for (const name of selected) this.assertTrashEntry(name);
+    if (strict && selected.length === 1 && !presentSet.has(selected[0]!)) throw new VaultError("not-found", "No existe en la papelera");
+    const chosen = selected.filter((name) => presentSet.has(name));
+    const chosenSet = new Set(chosen);
+    const notesInTrash = await this.listTrash();
+    const keptAttachments = new Set<string>();
+    const keptTexts: string[] = [];
+    for (const e of notesInTrash) {
+      if (chosenSet.has(e.trashName)) continue;
+      const meta = await this.readTrashMeta(e.trashName);
+      for (const dep of meta?.attachments ?? []) if (dep?.trash) keptAttachments.add(dep.trash);
+      const raw = await this.readInternal(`trash/${e.trashName}`).catch(() => null);
+      if (raw !== null) keptTexts.push(raw.normalize("NFC").toLowerCase());
+    }
+    const deps = new Map<string, string>();
+    let removed = 0;
+    for (const name of chosen) {
+      const meta = await this.readTrashMeta(name);
+      for (const dep of meta?.attachments ?? []) if (dep?.trash) deps.set(dep.trash, dep.path);
+      try {
+        await fs.unlink(path.join(dir, name));
+        removed++;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw e;
+      }
+      await fs.rm(path.join(dir, `${name}.json`), { force: true }).catch(() => undefined);
+    }
+    for (const [dep, depPath] of deps) {
+      if (keptAttachments.has(dep)) continue;
+      if (!dep || dep.includes("/") || dep.includes("\\") || dep.includes("..") || dep.startsWith(".")) continue;
+      // Si otra nota que sigue en la papelera menciona el adjunto en su texto, no se borra aunque no lo tenga en sus metadatos.
+      const base = path.posix.basename(depPath).normalize("NFC").toLowerCase();
+      const fullPath = depPath.normalize("NFC").toLowerCase();
+      if (keptTexts.some((t) => t.includes(base) || t.includes(fullPath))) continue;
+      await fs.unlink(path.join(dir, dep)).catch(() => undefined);
+      await fs.rm(path.join(dir, `${dep}.json`), { force: true }).catch(() => undefined);
+    }
+    return { removed, purged: chosen };
+  }
+
+  /** Borrado definitivo de una entrada de la papelera (también sus adjuntos huérfanos y, por gancho, su historial). */
+  async purgeFromTrash(trashName: string): Promise<void> {
+    return this.exclusive(async () => {
+      this.assertTrashEntry(trashName);
+      if (!trashName.toLowerCase().endsWith(".md")) throw new VaultError("invalid", "Entrada de papelera inválida");
+      const { purged } = await this.removeTrashEntries([trashName], true);
+      this.notifyHistory((h) => h.onPurge?.(purged));
+    });
+  }
+
+  /** Borrado definitivo de las entradas indicadas (las que la persona vio); las entradas nuevas que llegaron después se conservan. */
+  async purgeTrashEntries(entries: string[]): Promise<number> {
+    return this.exclusive(async () => {
+      for (const name of entries) {
+        this.assertTrashEntry(name);
+        if (!name.toLowerCase().endsWith(".md")) throw new VaultError("invalid", "Entrada de papelera inválida");
+      }
+      const { removed, purged } = await this.removeTrashEntries(entries, false);
+      this.notifyHistory((h) => h.onPurge?.(purged));
+      return removed;
+    });
+  }
+
+  /** Vacía la papelera solo con los ids mostrados (nunca borra lo que entró después de abrir la lista). */
+  async emptyTrash(ids: string[]): Promise<number> {
+    return this.purgeTrashEntries(ids);
   }
 
   /** Devuelve `rel` si está libre; si no, añade -2, -3… antes de la extensión. */
