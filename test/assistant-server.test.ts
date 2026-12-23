@@ -243,6 +243,31 @@ test("asistente API: /api/assistant/memories lista, busca, actualiza, marca como
   } finally { await s.done(); }
 });
 
+test("asistente API: tools/list filtra por rol — el móvil no ve rutinas ni adjuntos y conserva internet y memoria compartida", async () => {
+  const s = await setup();
+  try {
+    const desktop = s.srv.sessions.open("full");
+    const mobile = s.srv.sessions.open("mobile", "scope");
+    const list = async (token: string) => {
+      const r = await s.call("GET", "/api/assistant/tools/list", undefined, s.withToken(token));
+      assert.equal(r.status, 200);
+      return r.json as { name: string; description?: string }[];
+    };
+    const deskSpecs = await list(desktop.token);
+    const mobileSpecs = await list(mobile.token);
+    const deskNames = new Set(deskSpecs.map((t) => t.name));
+    const mobileNames = new Set(mobileSpecs.map((t) => t.name));
+    for (const name of ["list_routines", "create_routine", "update_routine", "delete_routine", "read_attachment"]) {
+      assert.ok(deskNames.has(name), `el escritorio ve ${name}`);
+      assert.ok(!mobileNames.has(name), `el móvil no ve ${name}`);
+    }
+    for (const name of ["search", "today", "web_search", "read_web_page", "recall", "remember", "forget"]) {
+      assert.ok(mobileNames.has(name), `el móvil conserva ${name}`);
+    }
+    for (const name of ["recall", "remember", "forget"]) assert.match(mobileSpecs.find((t) => t.name === name)!.description ?? "", /compartid/i);
+  } finally { await s.done(); }
+});
+
 test("asistente API: assistant.json roto → ask 503 y tools/call 503, sin ejecutar el motor", async () => {
   let asked = 0;
   const s = await setup(async () => { asked++; return "no debería llegar"; });

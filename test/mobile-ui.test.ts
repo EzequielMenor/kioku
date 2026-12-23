@@ -72,6 +72,7 @@ test("móvil: la barra inferior es Hoy · Notas · Kio (centro) · Tareas · Má
 // ───────── Asistente y propuestas en el móvil: la vista de siempre, solo en línea y sin atajos peligrosos ─────────
 
 const assistantSrc = readFileSync(path.join(import.meta.dirname, "..", "web", "src", "assistant.tsx"), "utf8");
+const kioPartsSrc = readFileSync(path.join(import.meta.dirname, "..", "web", "src", "kio-parts.tsx"), "utf8");
 
 test("móvil: asistente y propuestas entran en «Más» y en «Hoy»; la bandeja y el triaje con IA siguen siendo del portátil", () => {
   assert.doesNotMatch(app, /t\.proposals > 0 && !mobile/, "«Hoy» avisa de propuestas también en el móvil");
@@ -93,6 +94,13 @@ test("móvil: el asistente es solo en línea (no pregunta sin red), sin memoria 
   assert.match(assistantSrc, /{!isMobile\(\) && <a class="pill" href="#\/asistente\/memoria">/, "la memoria no es accesible desde el móvil");
   assert.match(appCss, /@media \(max-width: 720px\) {\s*\.assistant-page[^}]*}[\s\S]*\.composer { bottom: calc\(54px \+ var\(--nav-pad\)\); }/);
   assert.match(appCss, /\.composer textarea { font-size: 16px; }/, "iOS no amplía al enfocar");
+});
+
+test("móvil: el compositor de Kio no dibuja adjuntar; pegar o soltar un archivo explica que se pasa desde el ordenador", () => {
+  assert.match(kioPartsSrc, /import \{[^}]*isMobile[^}]*\} from "\.\/role\.ts"/, "comprueba el rol de la interfaz");
+  assert.match(kioPartsSrc, /if \(isMobile\(\)\)\s*\{\s*say\("Los archivos solo se pasan a Kio desde el ordenador", true\);\s*return;/, "attachFiles explica el límite en el móvil");
+  assert.match(kioPartsSrc, /const attach = !isMobile\(\);/, "el compositor decide adjuntar según el rol");
+  assert.match(kioPartsSrc, /\{attach && <>\s*<button type="button" class="kio-icon"/, "el botón y el selector de archivo solo se pintan si se puede adjuntar");
 });
 
 test("móvil: ni la caché del service worker ni la réplica sin conexión guardan o sirven el asistente y las propuestas", async () => {

@@ -9,7 +9,7 @@ import type { CompanionState } from "./companion-store.ts";
 import { askConfirm } from "./dialogs.tsx";
 import { contextFill, contextLabel, contextTip, durationText, sourcesOf, tokensText, traceSummary } from "./kio-trace.ts";
 import type { MessageView } from "./types.ts";
-import { isAdmin } from "./role.ts";
+import { isAdmin, isMobile } from "./role.ts";
 
 type Say = (text: string, error?: boolean) => void;
 
@@ -106,6 +106,7 @@ function ModelPicker({ onClose, say }: { onClose(): void; say: Say }) {
 const MAX_BYTES = 20_000_000;
 /** Pasa archivos a Kio (botón, pegar o arrastrar). */
 export function attachFiles(files: Iterable<File>, say: Say): void {
+  if (isMobile()) { say("Los archivos solo se pasan a Kio desde el ordenador", true); return; }
   for (const f of files) {
     if (f.size > MAX_BYTES) { say(`«${f.name}» es demasiado grande (máximo 20 MB)`, true); continue; }
     void companion.attach(f, f.name || "Imagen pegada").catch((e) => say(`«${f.name || "Imagen pegada"}»: ${(e as Error).message}`, true));
@@ -122,6 +123,7 @@ export function KioComposer({ s, enabled, say, onSend, value, onValue, focusKey 
   const [picking, setPicking] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const attach = !isMobile();
   const busy = s.agent.busy || s.sending;
   const reading = s.pending.some((f) => !f.ref);
   const can = enabled && !busy && !reading && (!!value.trim() || s.pending.length > 0);
@@ -144,8 +146,10 @@ export function KioComposer({ s, enabled, say, onSend, value, onValue, focusKey 
         onPaste={(e) => { const files = [...(e.clipboardData?.files ?? [])]; if (files.length) { e.preventDefault(); attachFiles(files, say); } }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
       <div class="kio-tools">
-        <button type="button" class="kio-icon" disabled={!enabled} title="Pasar un archivo: texto, PDF o imagen (también puedes pegarlo o arrastrarlo)" aria-label="Adjuntar un archivo" onClick={() => file.current?.click()}>＋</button>
-        <input ref={file} type="file" multiple hidden onChange={(e) => { attachFiles(e.currentTarget.files ?? [], say); e.currentTarget.value = ""; }} />
+        {attach && <>
+          <button type="button" class="kio-icon" disabled={!enabled} title="Pasar un archivo: texto, PDF o imagen (también puedes pegarlo o arrastrarlo)" aria-label="Adjuntar un archivo" onClick={() => file.current?.click()}>＋</button>
+          <input ref={file} type="file" multiple hidden onChange={(e) => { attachFiles(e.currentTarget.files ?? [], say); e.currentTarget.value = ""; }} />
+        </>}
         <button type="button" class="kio-model" disabled={!isAdmin()} aria-expanded={picking} title={!s.engine ? undefined : s.engine.local ? "El modelo corre en tus equipos: tus notas no salen de ellos" : "Modelo remoto: el texto de las notas que lea se envía a su proveedor"} onClick={() => setPicking(!picking)}>
           {s.engine && !s.engine.local && <span aria-label="remoto">☁</span>}<span>{model ? model.split("/").pop() : "Elegir modelo"}</span> ▾
         </button>

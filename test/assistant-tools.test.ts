@@ -4,6 +4,8 @@ import { Kioku } from "../src/core/kioku.ts";
 import { AssistantTools } from "../src/assistant/tools.ts";
 import { SessionRegistry } from "../src/assistant/session.ts";
 import { UndoStore } from "../src/assistant/undo.ts";
+import { RoutineStore } from "../src/assistant/routines.ts";
+import { AttachmentStore } from "../src/assistant/attachments.ts";
 import { tmpVault } from "./helpers.ts";
 
 async function setup(exclude: string[] = []) {
@@ -89,6 +91,26 @@ test("herramientas: tool desconocida → isError y specs trae niveles", async ()
     assert.ok(tools.specs().every((t) => ["read", "auto", "approval"].includes(t.level)));
     j.close();
   } finally { cleanup(); }
+});
+
+test("herramientas: el catálogo del móvil oculta rutinas y adjuntos; el escritorio los conserva y los guards siguen rechazándolos en el móvil", async () => {
+  const { root, cleanup } = tmpVault();
+  const j = await Kioku.open({ root });
+  try {
+    const tools = new AssistantTools(j, new UndoStore(j), {
+      routines: new RoutineStore(j.vault), attachments: new AttachmentStore(root),
+    });
+    const full = new Set(tools.specs("full").map((t) => t.name));
+    const mobile = new Set(tools.specs("mobile").map((t) => t.name));
+    for (const name of ["list_routines", "create_routine", "update_routine", "delete_routine", "read_attachment"]) {
+      assert.ok(full.has(name), `el escritorio conserva ${name}`);
+      assert.ok(!mobile.has(name), `el móvil no ve ${name}`);
+    }
+    for (const name of ["search", "read_note", "recall", "remember", "forget"]) assert.ok(mobile.has(name), `el móvil conserva ${name}`);
+    const sess = new SessionRegistry().open("mobile");
+    assert.equal((await tools.call(sess, "create_routine", { title: "M", prompt: "x", schedule: { every: "hours", hours: 1 } }, [])).isError, true);
+    assert.equal((await tools.call(sess, "read_attachment", { id: "no-existe" }, [])).isError, true);
+  } finally { j.close(); cleanup(); }
 });
 
 test("herramientas: cada llamada emite assistant.tool y queda como ai.action", async () => {

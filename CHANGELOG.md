@@ -8,6 +8,7 @@ Escritorio `0.13.0` (previsto). El iPhone no cambia.
 
 - **Reuniones:** nueva pestaña en Notas para crear reuniones con fecha, hora y participantes, verlas separadas en próximas y pasadas, y filtrarlas por persona. Cada una es una nota de la carpeta `Meetings`.
 - **Decisiones:** nueva pestaña en Kio con lo que has decidido, tanto en tus proyectos como en general. Las que no son de un proyecto se guardan en `Kio/Decisiones.md`.
+- **Kio en la web del móvil:** ya no ofrece adjuntar archivos ni usar rutinas, que solo funcionan en el ordenador. Si pegas un archivo, te dice que lo pases desde allí.
 
 ## [0.12.1] — 2026-12-22
 

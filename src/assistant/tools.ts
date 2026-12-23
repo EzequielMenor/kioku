@@ -1330,6 +1330,11 @@ function attachmentDefs(store: AttachmentStore | undefined): Def[] {
   }];
 }
 
+/** Herramientas que solo existen en el escritorio: rutinas (su guard exige rol `full`) y adjuntos (el móvil no los recibe). */
+export const DESKTOP_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "list_routines", "create_routine", "update_routine", "delete_routine", "read_attachment",
+]);
+
 /** Herramientas de internet: el catálogo las oculta si el usuario las apaga; el servidor revalida el permiso al ejecutar. */
 export const WEB_TOOLS: ReadonlySet<string> = new Set(["web_search", "read_web_page"]);
 
@@ -1406,9 +1411,9 @@ export class AssistantTools {
   }
 
   specs(role: AssistantRole = "full"): ToolSpec[] {
-    const specs = [...this.defs.values()].map((d) => d.spec);
+    const specs = [...this.defs.values()].map((d) => d.spec).filter((spec) => role !== "mobile" || !DESKTOP_ONLY_TOOLS.has(spec.name));
     if (role !== "mobile") return specs;
-    // El móvil solo ve las operaciones de preferencias compartidas; el alcance se impone igualmente en callNow/memoria.
+    // El móvil solo ve las herramientas que puede usar: sin rutinas ni adjuntos, y con la memoria limitada a preferencias compartidas.
     return specs.map((spec) => {
       if (spec.name === "recall") return { ...spec, description: "Busca solo tus preferencias compartidas (las que compartes entre el Mac y este dispositivo). No devuelve recuerdos privados del escritorio. query: palabras clave; section opcional; limit máximo 20." };
       if (spec.name === "remember") return { ...spec, description: `Guarda o corrige una preferencia compartida con tus dispositivos (nunca un recuerdo privado). Solo si el usuario lo pide explícitamente en su mensaje. text (frase corta), section (${MEMORY_SECTIONS.map((s) => `«${s}»`).join(", ")}), essential y replaces (texto o id previo que corrige) son opcionales. Confirma solo si la herramienta lo guardó de verdad.` };
