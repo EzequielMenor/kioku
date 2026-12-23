@@ -22,6 +22,14 @@ final class NoteNavigator: ObservableObject {
         guard path.last != destination else { return }
         path.append(destination)
     }
+
+    /// Sustituye la nota abierta por otra (p. ej. al convertir una captura, que cambia de ruta).
+    func replaceTop(with notePath: String) {
+        guard KiokuEndpoint.isValidNotePath(notePath) else { return }
+        let destination = Destination.note(NoteRoute(path: notePath))
+        if path.isEmpty { path = [destination] }
+        else { path[path.count - 1] = destination }
+    }
 }
 
 struct NoteProperty: Equatable {
@@ -41,6 +49,8 @@ struct NoteContent: Equatable {
     let outgoing: [NoteData.Outgoing]
     /// Notas, recursos y diario se escriben a mano; tareas, proyectos y lo demás se consulta y lo cambia Kio.
     let writable: Bool
+    /// Captura de Bandeja: se puede convertir en tarea o nota desde su ficha.
+    let isCapture: Bool
 
     init(_ data: NoteData) {
         path = data.path
@@ -57,6 +67,7 @@ struct NoteContent: Equatable {
         backlinks = data.backlinks
         outgoing = data.outgoing
         writable = data.info?.type.map { ["note", "resource", "journal"].contains($0) } ?? true
+        isCapture = data.info?.type == "capture"
     }
 
     var projectObjective: [MarkdownBlock] {

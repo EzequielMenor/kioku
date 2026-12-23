@@ -56,6 +56,7 @@ struct SearchView: View {
             .privacyShield()
         }
         .onChange(of: workspace.searchText, initial: true) { _, _ in updateSearch() }
+        .onChange(of: workspace.refreshSignal) { _, _ in Task { await reload() } }
         .onChange(of: library.noteFilter) { _, _ in updateSearch() }
         .onChange(of: section) { _, _ in updateSearch() }
         .onChange(of: library.isOffline) { _, offline in

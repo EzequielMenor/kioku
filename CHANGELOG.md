@@ -9,12 +9,15 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 ### iPhone y iPad
 
 - **Kioku llega al iPad:** es la misma app que en el iPhone y funciona en vertical y en horizontal. Puedes abrir varias ventanas, que comparten las copias guardadas, los borradores, los envíos pendientes y la conversación con Kio. Al desconectar, se cierran todas.
+- **Propuestas de Kio:** desde Hoy puedes ver lo que Kio te propuso en este dispositivo, leer cada cambio completo y aplicarlo o descartarlo con confirmación. Si ya se resolvió en el Mac, te lo dice.
+- **Convertir capturas:** abre una captura de Bandeja y conviértela en tarea o nota, con el título que quieras. Necesita conexión y Kioku `0.13.0` en el Mac.
 
 ### Escritorio
 
 - **Reuniones:** nueva pestaña en Notas para crear reuniones con fecha, hora y participantes, verlas separadas en próximas y pasadas, y filtrarlas por persona. Cada una es una nota de la carpeta `Meetings`.
 - **Decisiones:** nueva pestaña en Kio con lo que has decidido, tanto en tus proyectos como en general. Las que no son de un proyecto se guardan en `Kio/Decisiones.md`.
 - **Kio en la web del móvil:** ya no ofrece adjuntar archivos ni usar rutinas, que solo funcionan en el ordenador. Si pegas un archivo, te dice que lo pases desde allí.
+- **Carpetas privadas:** convertir una captura desde el móvil ya no puede dejarla dentro de una carpeta que tengas marcada como privada.
 
 ## [0.12.1] — 2026-12-22
 

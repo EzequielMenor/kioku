@@ -14,11 +14,13 @@ struct NoteView: View {
     @EnvironmentObject private var outbox: OutboxModel
     @EnvironmentObject private var workspace: WorkspaceRouter
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.captureConverter) private var captureConverter
     @State private var missingTarget: String?
     @State private var resolveError: KiokuError?
     @State private var toggleError: String?
     @State private var editSession: NoteEditSession?
     @State private var confirmTrash = false
+    @State private var convertCapture = false
     @Environment(\.dismiss) private var dismiss
     private var pending: PendingChange? {
         outbox.changes.last { $0.path == model.route.path && $0.kind != .capture && $0.kind != .delete && $0.state == .pending }
@@ -48,6 +50,10 @@ struct NoteView: View {
                 Button("Preguntar a Kio", systemImage: "sparkles") {
                     workspace.ask(about: model.route.path)
                 }
+                if model.output?.isCapture == true, captureConverter != nil {
+                    Button("Convertir", systemImage: "tray.and.arrow.up") { convertCapture = true }
+                        .disabled(hasPendingDelete)
+                }
                 if model.output?.writable == true {
                     Button("Editar", systemImage: "pencil") { beginEditing() }
                         .disabled(!ChangeQueue.isHash(model.output?.hash ?? "") || pending?.kind == .task || hasPendingDelete)
@@ -71,6 +77,15 @@ struct NoteView: View {
                                                         baseHash: baseHash, expectedPendingID: session.pendingID)
                        },
                        dismiss: { editSession = nil })
+        }
+        .sheet(isPresented: $convertCapture) {
+            if let converter = captureConverter, let note = model.output {
+                CaptureConvertSheet(path: model.route.path, currentTitle: note.title, converter: converter) { newPath in
+                    workspace.refreshSignal += 1
+                    navigator.replaceTop(with: newPath)
+                }
+                .privacyShield()
+            }
         }
         .onChange(of: outbox.appliedCount) { _, _ in
             if model.output != nil { Task { await model.load() } }

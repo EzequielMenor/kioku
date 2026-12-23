@@ -4,6 +4,7 @@ import Foundation
 struct CreationClient {
     static let maxTitleLength = 300
     static let maxBodyLength = 10_000
+    static let maxCaptureTitleLength = 120
     enum Failure: Error, Equatable {
         case invalid
         case rejected(String)
@@ -41,11 +42,22 @@ struct CreationClient {
         return try await create(path: "/api/note/create", payload: ["title": title, "type": "note", "body": body])
     }
 
+    /// `POST /api/capture/convert`: convierte la captura en tarea o nota con el título indicado.
+    /// Online y sin cola: si falla, la captura sigue en Bandeja.
+    func convertCapture(path: String, kind: CaptureConvertKind, title: String) async throws -> String {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard KiokuEndpoint.isValidNotePath(path), valid(clean, max: Self.maxCaptureTitleLength) else { throw Failure.invalid }
+        return try await create(path: "/api/capture/convert", payload: ["path": path, "kind": kind.rawValue, "title": clean],
+                                rejected: "El Mac no ha aceptado la conversión.",
+                                missing: "No se pudo convertir: la captura ya no está disponible o Kioku necesita actualizarse en el Mac.")
+    }
+
     private func valid(_ text: String, max: Int) -> Bool {
         !text.isEmpty && text.count <= max && !KiokuEndpoint.hasControlCharacters(text)
     }
 
-    private func create(path: String, payload: [String: String]) async throws -> String {
+    private func create(path: String, payload: [String: String], rejected: String = "El Mac no ha aceptado la creación.",
+                        missing: String? = nil) async throws -> String {
         let url = connection.origin.url(path: path)
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes]) else {
             throw Failure.invalid
@@ -79,8 +91,9 @@ struct CreationClient {
         }
         guard responseData.count <= KiokuEndpoint.maxResponseBytes else { throw Failure.outcomeUnknown }
         guard response.statusCode == 200 else {
+            if response.statusCode == 404, let missing { throw Failure.rejected(missing) }
             if (400..<500).contains(response.statusCode) {
-                throw Failure.rejected(Self.serverMessage(responseData) ?? "El Mac no ha aceptado la creación.")
+                throw Failure.rejected(Self.serverMessage(responseData) ?? rejected)
             }
             throw Failure.outcomeUnknown
         }

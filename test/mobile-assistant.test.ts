@@ -632,6 +632,62 @@ test("móvil: las propuestas del escritorio y las que tocan algo privado no se v
   } finally { await s.done(); }
 });
 
+test("móvil: resolver otra vez una propuesta dice que ya está resuelta y una inexistente responde 404 (contrato de la app nativa)", async () => {
+  const s = await setup({ script: async (_i, tool) => { await tool("propose", { title: "Descartar", rationale: "x", ops: [{ op: "trash", path: "Notas/Publica.md" }] }); return "ok"; } });
+  try {
+    await ask(s);
+    const [pr] = (await s.call("GET", "/api/proposals?status=pending")).json as { id: string }[];
+    assert.equal((await s.call("POST", `/api/proposals/${pr.id}/reject`, {})).status, 200);
+    for (const what of ["apply", "reject"]) {
+      const again = await s.call("POST", `/api/proposals/${pr.id}/${what}`, {});
+      assert.equal(again.status, 400);
+      assert.match(again.json.error, /^La propuesta ya está /);
+    }
+    assert.equal((await s.call("POST", `/api/proposals/${"0".repeat(26)}/apply`, {})).status, 404);
+    assert.ok(s.j.vault.exists("Notas/Publica.md"));
+  } finally { await s.done(); }
+});
+
+test("móvil: convertir una captura no escribe en una carpeta privada", async () => {
+  const s = await setup({ mobileExclude: ["Privado/", "Tareas/"] });
+  try {
+    const { path: capture } = await s.j.capture("Llamar a Marta", { natural: true });
+    const denied = await s.call("POST", "/api/capture/convert", { path: capture, kind: "task" });
+    assert.equal(denied.status, 403, denied.text);
+    assert.doesNotMatch(denied.text, /Tareas/);
+    assert.ok(s.j.vault.exists(capture), "la captura sigue en la Bandeja");
+    const note = await s.call("POST", "/api/capture/convert", { path: capture, kind: "note" });
+    assert.equal(note.status, 200);
+    assert.ok(s.j.vault.exists(note.json.path));
+  } finally { await s.done(); }
+});
+
+test("móvil: convertir una captura acepta un título para nombrar la tarea o nota", async () => {
+  const s = await setup({ mobileExclude: ["Privado/"] });
+  try {
+    const { path: capture } = await s.j.capture("Llamar a Marta", { natural: true });
+    const renamed = await s.call("POST", "/api/capture/convert", { path: capture, kind: "task", title: "Llamar a Marta del dentista" });
+    assert.equal(renamed.status, 200, renamed.text);
+    assert.equal(renamed.json.path, "Tareas/Llamar a Marta del dentista.md");
+    assert.ok(s.j.vault.exists("Tareas/Llamar a Marta del dentista.md"));
+    assert.ok(!s.j.vault.exists(capture), "la captura se movió, no se duplicó");
+    const text = await s.j.vault.read("Tareas/Llamar a Marta del dentista.md");
+    assert.match(text.text, /type: task/);
+  } finally { await s.done(); }
+});
+
+test("móvil: convertir una captura valida el título opcional", async () => {
+  const s = await setup({ mobileExclude: ["Privado/"] });
+  try {
+    const { path: capture } = await s.j.capture("Pensar en voz alta", { natural: true });
+    const tooLong = await s.call("POST", "/api/capture/convert", { path: capture, kind: "note", title: "x".repeat(121) });
+    assert.equal(tooLong.status, 400);
+    const control = await s.call("POST", "/api/capture/convert", { path: capture, kind: "note", title: "mal\ntítulo" });
+    assert.equal(control.status, 400);
+    assert.ok(s.j.vault.exists(capture), "la captura sigue en la Bandeja");
+  } finally { await s.done(); }
+});
+
 test("móvil: el contador de propuestas de «Hoy» solo cuenta las visibles para el móvil", async () => {
   const s = await setup({ script: async (_i, tool) => { await tool("propose", { title: "Mía", rationale: "x", ops: [{ op: "trash", path: "Notas/Publica.md" }] }); return "ok"; } });
   try {

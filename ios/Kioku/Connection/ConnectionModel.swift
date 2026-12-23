@@ -297,6 +297,22 @@ final class ConnectionModel: ObservableObject {
         _ = try await assistantRequest(path: "/api/assistant/capture-consent", body: body, timeout: 15)
     }
 
+    /// Aplicar o descartar una propuesta visible para el móvil. Un 401 retira el acceso como cualquier otra petición.
+    func resolveProposal(_ id: String, action: ProposalAction) async throws -> Proposal {
+        guard case .connected(let connection) = phase else { throw CancellationError() }
+        do {
+            let proposal = try await client.resolveProposal(id: id, action: action, connection: connection, token: sessionToken)
+            guard phase == .connected(connection) else { throw CancellationError() }
+            return proposal
+        } catch ProposalActionFailure.unauthorized {
+            if phase == .connected(connection) { forget(after: .accessRevoked) }
+            throw KiokuError.revoked
+        } catch let error as KiokuError where error == .revoked {
+            if phase == .connected(connection) { forget(after: .accessRevoked) }
+            throw error
+        }
+    }
+
     func assistantRequest(path: String, body: Data, timeout: TimeInterval) async throws -> Data {
         guard case .connected(let connection) = phase else { throw CancellationError() }
         do {

@@ -1050,7 +1050,18 @@ export async function startServer(
         case "/api/capture/convert": {
           const kind = body.kind;
           if (kind !== "task" && kind !== "note") throw new HttpError(400, "Tipo inválido");
-          const n = await j.convertCapture(userPath(body.path), kind);
+          const capture = userPath(body.path);
+          let title: string | undefined;
+          if (body.title !== undefined && body.title !== null) {
+            if (typeof body.title !== "string") throw new HttpError(400, "Falta «title»");
+            title = body.title.trim();
+            if (title.length > 120) throw new HttpError(400, "El título admite hasta 120 caracteres");
+            if (/[\u0000-\u001f\u007f]/.test(title)) throw new HttpError(400, "El título no puede llevar caracteres de control");
+            if (!title) title = undefined;
+          }
+          const opts: { title?: string } = title ? { title } : {};
+          if (role === "mobile" && isPrivate(j.planCaptureConversion(capture, kind, opts).to, mobileExclude)) throw new HttpError(403, "Esa carpeta es privada y no se toca desde el móvil");
+          const n = await j.convertCapture(capture, kind, opts);
           return send(res, 200, { path: n.path });
         }
         case "/api/note/delete": return send(res, 200, { trashed: await j.deleteNote(userPath(body.path)) });

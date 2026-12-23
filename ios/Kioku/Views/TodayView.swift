@@ -201,7 +201,9 @@ struct TodayView: View {
                     }
                 }
                 if today.proposals > 0 {
-                    Label(plural(today.proposals, "propuesta por revisar en el Mac", "propuestas por revisar en el Mac"), systemImage: "sparkles")
+                    Button { workspace.panel = .proposals } label: {
+                        Label(plural(today.proposals, "propuesta por revisar", "propuestas por revisar"), systemImage: "sparkles")
+                    }
                 }
             }
         }

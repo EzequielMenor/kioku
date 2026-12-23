@@ -5,7 +5,7 @@ import SwiftUI
 final class WorkspaceRouter: ObservableObject {
     enum Tab: Hashable { case today, notes, kio, tasks, agenda }
     enum Panel: String, Identifiable {
-        case settings, databases
+        case settings, databases, proposals
         var id: String { rawValue }
     }
     /// Captura rápida natural (todo lo que hace Kio) o alta manual de una nota real.
@@ -147,6 +147,11 @@ struct MainTabView: View {
                         DatabasesView(reader: synced)
                             .toolbar { Button("Listo") { workspace.panel = nil } }
                     }
+                case .proposals:
+                    NavigationStack {
+                        ProposalsView(model: model)
+                            .toolbar { Button("Listo") { workspace.panel = nil } }
+                    }
                 }
             }
             .privacyShield()
@@ -155,6 +160,7 @@ struct MainTabView: View {
         .environmentObject(workspace)
         .environment(\.kioLook, kioLook)
         .environment(\.drafts, drafts)
+        .environment(\.captureConverter, Optional(model.makeCreator(for: connection)))
         .task { await kioLook.refresh() }
         // La comprobación de la conexión vive aquí, no en Ajustes: así un acceso retirado se detecta aunque no abras esa pestaña.
         .task { await model.checkConnection() }
@@ -175,6 +181,10 @@ struct MainTabView: View {
         // Cuando el Mac confirma un cambio, o vuelve la red tras enseñar una copia, se recarga lo que se ve.
         .onChange(of: outbox.appliedCount) { _, _ in reload() }
         .onChange(of: kio.revision) { _, _ in reload() }
+        // «Hoy» se recarga aquí, y no en su vista, para que esté al día aunque se esté mirando otra sección.
+        .onChange(of: workspace.refreshSignal) { _, _ in
+            if today.output != nil || today.error != nil { Task { await today.load() } }
+        }
         .onChange(of: outbox.rowRefresh) { _, _ in reload() }
         .onChange(of: outbox.isOnline) { _, online in
             if online {
@@ -219,7 +229,6 @@ struct MainTabView: View {
             Task { await library.refresh(workspace.librarySection) }
         }
         Task {
-            if today.output != nil || today.error != nil { await today.load() }
             if tasks.open != nil || tasks.error != nil { await tasks.load() }
             outbox.rowsRepainted()
         }
@@ -241,7 +250,7 @@ private struct NoteStack<Root: View>: View {
             root
                 .navigationDestination(for: NoteNavigator.Destination.self) { destination in
                     switch destination {
-                    case .note(let route): NoteView(route: route, reader: reader)
+                    case .note(let route): NoteView(route: route, reader: reader).id(route.path)
                     case .graph: NoteGraphView(reader: reader)
                     case .projects: TaskProjectsView(reader: reader)
                     case .project(let path, let title): ProjectTasksView(path: path, title: title, reader: reader, tasks: tasks)
