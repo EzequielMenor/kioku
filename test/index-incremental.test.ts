@@ -349,7 +349,8 @@ test("vigilante: avisos continuos no aplazan el índice sin fin", async () => {
     let found = false;
     for (let i = 0; i < 80 && !found; i++) {
       j.noticed(`Notas/otra ${i}.tmp`);
-      if (i === 0) t.disk.write("Notas/Uno.md", "cambiada\n");
+      // El aviso se da a mano: aquí se mide la espera de Kioku, no lo que tarda macOS en avisar.
+      if (i === 0) { t.disk.write("Notas/Uno.md", "cambiada\n"); j.noticed("Notas/Uno.md"); }
       await sleep(50);
       found = has(j, "Notas/Uno.md", "cambiada\n")();
     }
