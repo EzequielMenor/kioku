@@ -18,7 +18,8 @@
     "dev": "node src/cli/main.ts daemon",
     "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p .",
-    "eval:kio": "node scripts/eval-kio.mjs"
+    "eval:kio": "node scripts/eval-kio.mjs",
+    "bench": "node scripts/bench.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",

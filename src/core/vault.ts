@@ -2,7 +2,7 @@
 // Garantías: nunca se sale de la raíz, escritura atómica, detección de conflictos, borrado = papelera.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
-import { promises as fs, readdirSync, statSync } from "node:fs";
+import { promises as fs, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
 import path from "node:path";
 
 export class VaultError extends Error {
@@ -33,6 +33,13 @@ export interface FileInfo {
   path: string; // relativa, con "/"
   mtimeMs: number;
   size: number;
+}
+
+/** Qué hay en una ruta, visto como lo ve `listMarkdown`. */
+export interface Located {
+  kind: "file" | "dir" | "none";
+  /** Con qué nombre está de verdad cuando el disco no distingue mayúsculas o acentos y la ruta pedida es solo una variante. */
+  actual?: string;
 }
 
 export interface ReadResult {
@@ -353,8 +360,42 @@ export class Vault {
     throw new VaultError("exists", `Sin nombre libre para ${rel}`);
   }
 
-  /** Lista todos los .md del usuario (ignora directorios ocultos como .obsidian y .kioku). */
-  async listMarkdown(): Promise<FileInfo[]> {
+  /**
+   * Nota (`file`), carpeta (`dir`) o nada bajo `rel` con ese nombre exacto; ocultos y enlaces simbólicos cuentan como nada.
+   * `listings` reutiliza las carpetas ya leídas al localizar muchas rutas seguidas.
+   */
+  async locate(rel: string, listings = new Map<string, Promise<Map<string, Dirent>>>()): Promise<Located> {
+    const parts = rel.split("/");
+    if (parts.some((p) => p === "" || p.startsWith("."))) return { kind: "none" };
+    const absent = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
+    let stat: Stats;
+    try { stat = await fs.lstat(this.abs(rel)); }
+    catch (e) { if (absent(e)) return { kind: "none" }; throw e; }
+    if (!stat.isDirectory() && !(stat.isFile() && rel.toLowerCase().endsWith(".md"))) return { kind: "none" };
+    let dir = this.root;
+    for (const [i, part] of parts.entries()) {
+      let listing = listings.get(dir);
+      if (!listing) {
+        listing = fs.readdir(dir, { withFileTypes: true }).then((all) => new Map(all.map((e) => [e.name, e])));
+        listings.set(dir, listing);
+      }
+      let entries: Map<string, Dirent>;
+      try { entries = await listing; }
+      catch (e) { if (absent(e)) return { kind: "none" }; throw e; }
+      const entry = entries.get(part);
+      if (!entry) {
+        const fold = (s: string) => s.normalize("NFC").toLowerCase();
+        const variant = [...entries.keys()].find((n) => fold(n) === fold(part));
+        return variant ? { kind: "none", actual: [...parts.slice(0, i), variant, ...parts.slice(i + 1)].join("/") } : { kind: "none" };
+      }
+      if (i < parts.length - 1 ? !entry.isDirectory() : !(entry.isDirectory() || entry.isFile())) return { kind: "none" };
+      dir = path.join(dir, part);
+    }
+    return { kind: stat.isDirectory() ? "dir" : "file" };
+  }
+
+  /** Lista todos los .md del usuario bajo `sub` (ignora directorios ocultos como .obsidian y .kioku). */
+  async listMarkdown(sub = ""): Promise<FileInfo[]> {
     const out: FileInfo[] = [];
     const walk = async (dir: string): Promise<void> => {
       let entries;
@@ -368,12 +409,14 @@ export class Vault {
         const full = path.join(dir, e.name);
         if (e.isDirectory()) await walk(full);
         else if (e.isFile() && e.name.toLowerCase().endsWith(".md")) {
-          const st = await fs.stat(full);
+          let st;
+          try { st = await fs.stat(full); }
+          catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") continue; throw err; } // desapareció mientras se listaba
           out.push({ path: this.rel(full), mtimeMs: st.mtimeMs, size: st.size });
         }
       }
     };
-    await walk(this.root);
+    await walk(sub ? this.abs(sub) : this.root);
     return out.sort((a, b) => a.path.localeCompare(b.path));
   }
 }

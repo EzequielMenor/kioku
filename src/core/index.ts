@@ -2,7 +2,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { hashText, type Vault } from "./vault.ts";
+import { hashText, VaultError, type Vault } from "./vault.ts";
 import { normKey, parseNote, plainMarkdown, type Frontmatter } from "./markdown.ts";
 
 const SCHEMA_VERSION = 2;
@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS tasks(
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, path TEXT, data TEXT NOT NULL DEFAULT '{}'
 );
+CREATE INDEX IF NOT EXISTS tasks_project_key ON tasks(project_key);
 CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
 CREATE INDEX IF NOT EXISTS events_path ON events(path);
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
@@ -108,7 +109,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
 );
 `;
 
+export interface SyncResult { added: number; updated: number; removed: number }
+
 const v = <T>(x: T | undefined): T | null => (x === undefined ? null : x);
+
+/** A qué nota apunta `links.dst_key` / `tasks.project_key`. */
+const LINK_TARGET = "(SELECT path FROM names WHERE names.key = links.dst_key ORDER BY rank, length(path), path LIMIT 1)";
+const PROJECT_TARGET = `(SELECT names.path FROM names JOIN notes ON notes.path = names.path AND notes.type = 'project'
+  WHERE names.key = tasks.project_key ORDER BY names.rank, length(names.path), names.path LIMIT 1)`;
 
 /** Palabras vacías del español (y de pregunta) que no sirven para buscar: «¿qué medicamento…?» busca «medicamento». */
 const STOPWORDS = new Set(("a al algo algún alguna algunas algunos ante como cómo con cual cuál cuales cuáles cuando cuándo cuanto cuánto cuanta cuánta " +
@@ -161,6 +169,13 @@ export function relationTarget(x: unknown): string | null {
 export class Index {
   readonly db: DatabaseSync;
   private titleCache: { path: string; title: string; key: string; type: NoteType }[] | null = null;
+  /** Nombres que han cambiado de dueño y notas reescritas: solo sus enlaces y tareas se vuelven a resolver. */
+  private dirtyKeys = new Set<string>();
+  private dirtySrc = new Set<string>();
+  /** Lo que no se ha podido indexar. Nunca se calla. */
+  onError: (path: string, error: unknown) => void = (rel, e) => {
+    console.error(`Kioku: no se pudo indexar «${rel}»: ${e instanceof Error ? e.message : String(e)}`);
+  };
 
   constructor(dbPath: string) {
     if (dbPath !== ":memory:") mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -196,12 +211,15 @@ export class Index {
     }
     this.db.exec(DDL);
     this.titleCache = null;
+    this.dirtyKeys.clear();
+    this.dirtySrc.clear();
   }
 
   tx<T>(fn: () => T): T {
     this.db.exec("BEGIN");
     try {
       const r = fn();
+      this.resolveDirty();
       this.db.exec("COMMIT");
       return r;
     } catch (e) {
@@ -219,6 +237,7 @@ export class Index {
     const type = (NOTE_TYPES.has(rawType) ? rawType : "note") as NoteType;
     const hash = hashText(text);
     const uid = typeof fm.id === "string" ? fm.id : null;
+    const before = this.identity(rel);
 
     const row = this.db
       .prepare(
@@ -258,6 +277,9 @@ export class Index {
     const aliases = Array.isArray(fm.aliases) ? fm.aliases : typeof fm.aliases === "string" ? [fm.aliases] : [];
     for (const a of aliases) if (typeof a === "string" && a.trim()) insName.run(normKey(a), rel, 2);
     insName.run(normKey(parsed.title), rel, 3);
+    this.dirtySrc.add(rel);
+    const after = this.identity(rel);
+    if (after.signature !== before.signature) for (const k of [...before.keys, ...after.keys]) this.dirtyKeys.add(k);
 
     this.db.prepare("DELETE FROM tasks WHERE path=?").run(rel);
     if (type === "task") {
@@ -279,7 +301,16 @@ export class Index {
     };
   }
 
+  /** Con qué nombres y tipo se puede enlazar una nota. */
+  private identity(rel: string): { keys: string[]; signature: string } {
+    const names = this.db.prepare("SELECT key, rank FROM names WHERE path=? ORDER BY key, rank").all(rel) as { key: string; rank: number }[];
+    const type = (this.db.prepare("SELECT type FROM notes WHERE path=?").get(rel) as { type: string } | undefined)?.type;
+    return { keys: names.map((n) => n.key), signature: JSON.stringify([type, names]) };
+  }
+
   removeNote(rel: string): void {
+    for (const k of this.identity(rel).keys) this.dirtyKeys.add(k);
+    this.dirtySrc.delete(rel);
     const r = this.db.prepare("SELECT rid FROM notes WHERE path=?").get(rel) as { rid: number } | undefined;
     if (r) this.db.prepare("DELETE FROM notes_fts WHERE rowid=?").run(r.rid);
     for (const t of ["notes", "tasks", "tags", "names"]) this.db.prepare(`DELETE FROM ${t} WHERE path=?`).run(rel);
@@ -288,49 +319,126 @@ export class Index {
     this.titleCache = null;
   }
 
-  /** Resuelve enlaces y relaciones contra la tabla de nombres. Idempotente. */
+  /** Resuelve todos los enlaces y relaciones contra la tabla de nombres. Idempotente. */
   resolveAll(): void {
     this.db.exec(`
-      UPDATE links SET dst_path = (
-        SELECT path FROM names WHERE names.key = links.dst_key ORDER BY rank, length(path), path LIMIT 1
-      ) WHERE dst_key <> '';
+      UPDATE links SET dst_path = ${LINK_TARGET} WHERE dst_key <> '';
       UPDATE links SET dst_path = src WHERE dst_key = '';
-      UPDATE tasks SET project_path = (
-        SELECT names.path FROM names JOIN notes ON notes.path = names.path AND notes.type = 'project'
-        WHERE names.key = tasks.project_key ORDER BY names.rank, length(names.path), names.path LIMIT 1
-      ) WHERE project_key IS NOT NULL;
+      UPDATE tasks SET project_path = ${PROJECT_TARGET} WHERE project_key IS NOT NULL;
     `);
+    this.dirtyKeys.clear();
+    this.dirtySrc.clear();
   }
 
-  /** Sincroniza el índice con el disco. Solo reparsea lo que cambió (mtime+size). */
-  async sync(vault: Vault): Promise<{ added: number; updated: number; removed: number }> {
+  /** Como `resolveAll`, pero solo lo que puede haber cambiado desde la última vez. Lo llama `tx` antes de confirmar. */
+  private resolveDirty(): void {
+    if (!this.dirtyKeys.size && !this.dirtySrc.size) return;
+    const keys = JSON.stringify([...this.dirtyKeys]), src = JSON.stringify([...this.dirtySrc]);
+    const run = (sql: string, list: string) => this.db.prepare(sql).run(list);
+    run(`UPDATE links SET dst_path = ${LINK_TARGET} WHERE dst_key <> '' AND dst_key IN (SELECT value FROM json_each(?))`, keys);
+    run(`UPDATE links SET dst_path = ${LINK_TARGET} WHERE dst_key <> '' AND src IN (SELECT value FROM json_each(?))`, src);
+    run(`UPDATE links SET dst_path = src WHERE dst_key = '' AND src IN (SELECT value FROM json_each(?))`, src);
+    run(`UPDATE tasks SET project_path = ${PROJECT_TARGET} WHERE project_key IN (SELECT value FROM json_each(?))`, keys);
+    run(`UPDATE tasks SET project_path = ${PROJECT_TARGET} WHERE project_key IS NOT NULL AND path IN (SELECT value FROM json_each(?))`, src);
+    this.dirtyKeys.clear();
+    this.dirtySrc.clear();
+  }
+
+  /**
+   * Repaso completo: compara toda la bóveda (mtime+size) y vuelve a resolver todo. Es la red de seguridad del incremental.
+   * `periodic` (los repasos del vigilante): si nada cambió, no toca la base — resolver todo bloquea y reescribe cada enlace.
+   */
+  async sync(vault: Vault, opts: { periodic?: boolean } = {}): Promise<SyncResult> {
     const files = await vault.listMarkdown();
-    const known = new Map<string, { mtime: number; size: number }>();
-    for (const r of this.db.prepare("SELECT path,mtime,size FROM notes").all() as { path: string; mtime: number; size: number }[]) {
-      known.set(r.path, r);
-    }
-    let added = 0, updated = 0, removed = 0;
-    const toIndex: string[] = [];
+    const rows = this.db.prepare("SELECT path,mtime,size FROM notes").all() as { path: string; mtime: number; size: number }[];
+    const known = new Map(rows.map((r) => [r.path, r]));
+    const candidates = new Map<string, boolean>();
     for (const f of files) {
       const k = known.get(f.path);
-      if (!k) { toIndex.push(f.path); added++; }
-      else if (k.mtime !== f.mtimeMs || k.size !== f.size) { toIndex.push(f.path); updated++; }
+      if (!k || k.mtime !== f.mtimeMs || k.size !== f.size) candidates.set(f.path, false);
       known.delete(f.path);
     }
-    const loaded: { path: string; text: string; mtimeMs: number; size: number }[] = [];
-    for (const p of toIndex) {
+    // Lo que no salió en la lista se comprueba otra vez: pudo escribirse mientras se listaba.
+    for (const gone of known.keys()) candidates.set(gone, true);
+    if (opts.periodic && !candidates.size) return { added: 0, updated: 0, removed: 0 };
+    return this.apply(vault, candidates, true);
+  }
+
+  /**
+   * Pone al día solo esas rutas (notas o carpetas, existan o no): lo que avisa el vigilante del disco.
+   * Una nota nombrada se relee siempre y solo se analiza si cambió su contenido; una carpeta, solo lo que cambió dentro.
+   */
+  async syncPaths(vault: Vault, rels: readonly string[]): Promise<SyncResult> {
+    const candidates = new Map<string, boolean>();
+    const under = this.db.prepare("SELECT path,mtime,size FROM notes WHERE path = ? OR (path >= ? AND path < ?)");
+    const queue = [...new Set(rels)];
+    const seen = new Set<string>();
+    const listings: Parameters<Vault["locate"]>[1] = new Map();
+    for (let rel = queue.pop(); rel !== undefined; rel = queue.pop()) {
+      if (seen.has(rel)) continue;
+      seen.add(rel);
       try {
-        const r = await vault.read(p);
-        loaded.push({ path: p, text: r.text, mtimeMs: r.mtimeMs, size: Buffer.byteLength(r.text) });
-      } catch { /* desapareció entre listado y lectura: lo recogerá el siguiente sync */ }
+        const found = await vault.locate(rel, listings);
+        if (found.kind === "file") { candidates.set(rel, true); continue; }
+        // «0» es el carácter que sigue a «/»: el rango son las notas de dentro de la carpeta.
+        const indexed = new Map((under.all(rel, `${rel}/`, `${rel}0`) as { path: string; mtime: number; size: number }[]).map((r) => [r.path, r]));
+        if (found.kind === "none") {
+          for (const p of indexed.keys()) candidates.set(p, true);
+          if (found.actual) queue.push(found.actual);
+          continue;
+        }
+        for (const f of await vault.listMarkdown(rel)) {
+          const k = indexed.get(f.path);
+          if (!k || k.mtime !== f.mtimeMs || k.size !== f.size) candidates.set(f.path, true);
+          indexed.delete(f.path);
+        }
+        for (const p of indexed.keys()) candidates.set(p, true); // ya no salen en la carpeta
+      } catch (e) {
+        this.onError(rel, e);
+      }
     }
-    this.tx(() => {
-      for (const l of loaded) this.upsertNote(l.path, l.text, l);
-      // Solo se quita lo que de verdad ya no está: una nota escrita mientras se listaba el disco no sale en `files`.
-      for (const gone of known.keys()) { if (vault.exists(gone)) continue; this.removeNote(gone); removed++; }
-      this.resolveAll();
+    if (!candidates.size) return { added: 0, updated: 0, removed: 0 };
+    return this.apply(vault, candidates, false);
+  }
+
+  /**
+   * Lee y aplica los candidatos con el turno de escritura: una lectura anterior a un guardado no puede llegar tarde.
+   * `true` = comprobar antes en disco si sigue siendo una nota con ese nombre.
+   */
+  private apply(vault: Vault, candidates: Map<string, boolean>, full: boolean): Promise<SyncResult> {
+    return vault.exclusive(async () => {
+      const loaded: { path: string; text: string; mtimeMs: number; size: number }[] = [];
+      const gone: string[] = [];
+      const listings: Parameters<Vault["locate"]>[1] = new Map();
+      for (const [p, verify] of candidates) {
+        try {
+          if (verify && (await vault.locate(p, listings)).kind !== "file") { gone.push(p); continue; }
+          const r = await vault.read(p);
+          loaded.push({ path: p, text: r.text, mtimeMs: r.mtimeMs, size: Buffer.byteLength(r.text) });
+        } catch (e) {
+          if (e instanceof VaultError && e.code === "not-found") gone.push(p);
+          else this.onError(p, e); // se queda lo que había; el repaso completo lo vuelve a intentar
+        }
+      }
+      const result = { added: 0, updated: 0, removed: 0 };
+      this.tx(() => {
+        const current = this.db.prepare("SELECT hash,mtime,size FROM notes WHERE path=?");
+        const touch = this.db.prepare("UPDATE notes SET mtime=?, size=? WHERE path=?");
+        for (const p of gone) if (current.get(p)) { this.removeNote(p); result.removed++; }
+        for (const l of loaded) {
+          const row = current.get(l.path) as { hash: string; mtime: number; size: number } | undefined;
+          if (!row || row.hash !== hashText(l.text)) {
+            this.upsertNote(l.path, l.text, l);
+            if (row) result.updated++; else result.added++;
+          } else if (row.mtime !== l.mtimeMs || row.size !== l.size) {
+            touch.run(l.mtimeMs, l.size, l.path);
+            result.updated++;
+          }
+        }
+        if (full) this.resolveAll();
+      });
+      return result;
     });
-    return { added, updated, removed };
   }
 
   /* ---------- eventos ---------- */

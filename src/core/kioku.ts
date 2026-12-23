@@ -11,7 +11,7 @@ import { parseCapture, type ParsedCapture } from "./capture.ts";
 import { addDays, diffDays, localDate, localTime } from "./dates.ts";
 import { availableColumns, matchesSource, parseDatabase, queryRows, type Column, type DatabaseDef, type DbSource, type PropType, type QueryResult, type View } from "./database.ts";
 import { applyDatabaseMetaText, applyRowEditToText, planSchemaOp, SchemaError, type RowEdit, type SchemaOp, type SchemaPlan } from "./database-schema.ts";
-import { fuzzyScore, Index, relationTarget, type NoteRow, type NoteType, type TaskRow, type TaskStatus } from "./index.ts";
+import { fuzzyScore, Index, relationTarget, type NoteRow, type NoteType, type SyncResult, type TaskRow, type TaskStatus } from "./index.ts";
 import { ulid } from "./ids.ts";
 import { Areas } from "./areas.ts";
 import { Calendar } from "./calendar-store.ts";
@@ -39,6 +39,14 @@ export interface TaskInput {
 }
 
 const MAX_TASK_MINUTES = 24 * 60;
+
+/** Los avisos del disco se agrupan: se espera a que paren, pero nunca más de `MAX_WAIT_MS`. */
+const DEBOUNCE_MS = 150;
+const MAX_WAIT_MS = 1000;
+/** Red de seguridad del vigilante: repaso completo al poco de empezar a vigilar y cada cierto tiempo. */
+const CATCH_UP_MS = 1000;
+// En Linux el vigilante recursivo lo emula Node y puede perder avisos tras renombrar: se repasa más a menudo.
+const SWEEP_MS = process.platform === "linux" ? 30_000 : 5 * 60_000;
 
 function taskTitle(value: unknown): string {
   const title = typeof value === "string" ? value.trim() : "";
@@ -187,6 +195,12 @@ export class Kioku {
   private now: () => Date;
   private watcher: FSWatcher | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
+  private sweepTimers: NodeJS.Timeout[] = [];
+  private pendingPaths = new Set<string>();
+  private pendingSweep = false;
+  private pendingSince = 0;
+  private syncFailed = false;
+  private syncing: Promise<void> = Promise.resolve();
   private lastEditLogged = new Map<string, number>();
 
   private constructor(opts: KiokuOptions) {
@@ -224,25 +238,73 @@ export class Kioku {
 
   /* ---------------- sincronización con disco ---------------- */
 
-  watch(): void {
+  watch(opts: { catchUpMs?: number; sweepMs?: number } = {}): void {
     if (this.watcher) return;
-    this.watcher = fsWatch(this.vault.root, { recursive: true }, (_ev, filename) => {
-      if (!filename) return;
-      const f = filename.toString();
-      if (f.split(path.sep).some((seg) => seg.startsWith(".")) || !f.toLowerCase().endsWith(".md")) return;
-      if (this.syncTimer) clearTimeout(this.syncTimer);
-      this.syncTimer = setTimeout(() => {
-        this.index.sync(this.vault).then((r) => {
-          if (r.added || r.updated || r.removed) this.bus.emit("change", { kind: "external", ...r });
-        }).catch(() => {});
-      }, 150);
-    });
+    this.watcher = fsWatch(this.vault.root, { recursive: true }, (_ev, filename) => this.noticed(filename?.toString() ?? null));
+    this.watcher.on("error", (e) => this.index.onError(this.vault.root, e)); // queda el repaso periódico
+    // Lo que cambiase entre abrir y vigilar no tendrá aviso.
+    this.sweepTimers = [
+      setTimeout(() => this.noticed(null), opts.catchUpMs ?? CATCH_UP_MS),
+      setInterval(() => this.noticed(null), opts.sweepMs ?? SWEEP_MS),
+    ];
+    for (const t of this.sweepTimers) t.unref();
   }
 
   unwatch(): void {
     this.watcher?.close();
     this.watcher = null;
     if (this.syncTimer) clearTimeout(this.syncTimer);
+    for (const t of this.sweepTimers) clearTimeout(t);
+    this.syncTimer = null;
+    this.sweepTimers = [];
+    this.pendingPaths.clear();
+    this.pendingSweep = false;
+  }
+
+  /** Aviso de que algo cambió en el disco, relativo a la raíz. `null` = no se sabe qué: repaso completo. */
+  noticed(filename: string | null): void {
+    if (!this.watcher) return;
+    if (!filename) this.pendingSweep = true;
+    else {
+      const parts = filename.split(path.sep);
+      // `.kioku`, `.obsidian`…: no son notas. Cualquier otra ruta puede ser una nota o una carpeta entera.
+      if (parts.some((seg) => seg.startsWith("."))) return;
+      this.pendingPaths.add(parts.join("/"));
+    }
+    this.schedule(DEBOUNCE_MS);
+  }
+
+  private schedule(delay: number): void {
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    else this.pendingSince = Date.now();
+    this.syncTimer = setTimeout(() => this.flush(), Math.max(0, Math.min(delay, this.pendingSince + MAX_WAIT_MS - Date.now())));
+  }
+
+  private flush(): void {
+    this.syncTimer = null;
+    const paths = [...this.pendingPaths], sweep = this.pendingSweep;
+    this.pendingPaths.clear();
+    this.pendingSweep = false;
+    // En serie: dos tandas a la vez leerían el índice mientras la otra lo cambia.
+    this.syncing = this.syncing.then(async () => {
+      if (!this.watcher) return;
+      // Primero las rutas avisadas: el repaso solo mira fecha y tamaño, el aviso obliga a mirar el contenido.
+      if (paths.length) this.synced(await this.index.syncPaths(this.vault, paths));
+      if (sweep) this.synced(await this.index.sync(this.vault, { periodic: true }));
+      this.syncFailed = false;
+    }).catch((e) => {
+      if (!this.watcher) return; // se cerró a mitad
+      this.index.onError(paths.join(", ") || this.vault.root, e);
+      for (const p of paths) this.pendingPaths.add(p);
+      this.pendingSweep ||= sweep;
+      // Un reintento enseguida; si sigue fallando, con el próximo aviso o repaso (sin insistir cada segundo).
+      if (!this.syncFailed && !this.syncTimer) this.schedule(MAX_WAIT_MS);
+      this.syncFailed = true;
+    });
+  }
+
+  private synced(r: SyncResult): void {
+    if (r.added || r.updated || r.removed) this.bus.emit("change", { kind: "external", ...r });
   }
 
   async reindex(): Promise<{ notes: number; events: number }> {
@@ -257,11 +319,7 @@ export class Kioku {
     // Con turno: una lectura anterior no puede llegar tarde y dejar en el índice un texto ya sustituido.
     return this.vault.exclusive(async () => {
       const r = await this.vault.read(rel);
-      return this.index.tx(() => {
-        const n = this.index.upsertNote(rel, r.text, { mtimeMs: r.mtimeMs, size: Buffer.byteLength(r.text) });
-        this.index.resolveAll();
-        return n;
-      });
+      return this.index.tx(() => this.index.upsertNote(rel, r.text, { mtimeMs: r.mtimeMs, size: Buffer.byteLength(r.text) }));
     });
   }
 
@@ -418,7 +476,6 @@ export class Kioku {
           await this.reindexPath(f.path);
         }
       }
-      this.index.tx(() => { this.index.resolveAll(); });
       for (const f of files) this.changed(f.text === null ? "delete" : "note", f.path);
     });
   }
@@ -426,7 +483,7 @@ export class Kioku {
   async deleteNote(rel: string): Promise<string> {
     return this.vault.exclusive(async () => {
       const dest = await this.vault.trash(rel);
-      this.index.tx(() => { this.index.removeNote(rel); this.index.resolveAll(); });
+      this.index.tx(() => { this.index.removeNote(rel); });
       this.changed("delete", rel);
       return dest;
     });
@@ -437,7 +494,6 @@ export class Kioku {
     return this.vault.exclusive(async () => {
       await this.vault.restoreFromTrash(rel);
       const note = await this.reindexPath(rel);
-      this.index.tx(() => { this.index.resolveAll(); });
       this.changed("note", rel);
       return note;
     });
@@ -534,7 +590,6 @@ export class Kioku {
         if (destRel !== rel) this.index.removeNote(rel);
         this.index.upsertNote(destRel, after.text, { mtimeMs: after.mtimeMs, size: Buffer.byteLength(after.text) });
         for (const u of updatedRefs) this.index.upsertNote(u.path, u.text, { mtimeMs: u.mtimeMs, size: Buffer.byteLength(u.text) });
-        this.index.resolveAll();
       });
       this.changed("note", destRel);
       return { path: destRel, title: parsed.frontmatterError ? parsed.title : nextTitle, hash: after.hash, moved: destRel !== rel };

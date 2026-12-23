@@ -1,0 +1,581 @@
+{
+ "code": "d0efef5 + JARV-22 sin confirmar",
+ "alternated": "5 parejas base/JARV-22, el orden se invierte en cada una",
+ "runs": [
+  {
+   "date": "2026-12-23T08:37:18.410Z",
+   "node": "v24.11.1",
+   "cpu": "Apple M4",
+   "load": 41.3,
+   "seed": 20,
+   "vault": {
+    "notes": 10000,
+    "links": 17315,
+    "events": 5000,
+    "project": 200,
+    "task": 3000,
+    "block": 600,
+    "journal": 365,
+    "capture": 100,
+    "database": 3,
+    "resource": 1000,
+    "note": 4732
+   },
+   "measures": [
+    {
+     "name": "indexado completo (índice vacío)",
+     "runs": 3,
+     "median": 2651.7,
+     "p95": 2659.9,
+     "max": 2659.9
+    },
+    {
+     "name": "arranque en frío (índice ya construido)",
+     "runs": 7,
+     "median": 360.3,
+     "p95": 378.1,
+     "max": 378.1
+    },
+    {
+     "name": "búsqueda /api/search",
+     "runs": 35,
+     "median": 7.9,
+     "p95": 35.9,
+     "max": 39.4
+    },
+    {
+     "name": "/api/today",
+     "runs": 10,
+     "median": 569.3,
+     "p95": 580.6,
+     "max": 580.6
+    },
+    {
+     "name": "/api/graph",
+     "runs": 10,
+     "median": 45.6,
+     "p95": 58.6,
+     "max": 58.6
+    },
+    {
+     "name": "guardado PUT /api/note",
+     "runs": 10,
+     "median": 8.1,
+     "p95": 15.7,
+     "max": 15.7
+    },
+    {
+     "name": "indexado incremental: 1 nota cambiada fuera",
+     "runs": 5,
+     "median": 168.4,
+     "p95": 173.8,
+     "max": 173.8
+    },
+    {
+     "name": "indexado incremental: ráfaga de 100 notas",
+     "runs": 3,
+     "median": 298.1,
+     "p95": 306.2,
+     "max": 306.2
+    },
+    {
+     "name": "repaso periódico sin cambios",
+     "runs": 5,
+     "median": 117.5,
+     "p95": 125.5,
+     "max": 125.5
+    }
+   ],
+   "thresholds": [
+    {
+     "name": "arranque en frío del daemon (mediana)",
+     "value": 360.3,
+     "limit": 500,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "búsqueda (p95)",
+     "value": 35.9,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "guardado de una nota (mediana)",
+     "value": 8.1,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "reindexaciones por guardado (nota + repasos completos)",
+     "value": 1,
+     "limit": 1,
+     "unit": "",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "date": "2026-12-23T08:40:28.889Z",
+   "node": "v24.11.1",
+   "cpu": "Apple M4",
+   "load": 23.5,
+   "seed": 20,
+   "vault": {
+    "notes": 10000,
+    "links": 17315,
+    "events": 5000,
+    "project": 200,
+    "task": 3000,
+    "block": 600,
+    "journal": 365,
+    "capture": 100,
+    "database": 3,
+    "resource": 1000,
+    "note": 4732
+   },
+   "measures": [
+    {
+     "name": "indexado completo (índice vacío)",
+     "runs": 3,
+     "median": 2700.7,
+     "p95": 3069,
+     "max": 3069
+    },
+    {
+     "name": "arranque en frío (índice ya construido)",
+     "runs": 7,
+     "median": 352.2,
+     "p95": 373.9,
+     "max": 373.9
+    },
+    {
+     "name": "búsqueda /api/search",
+     "runs": 35,
+     "median": 7.9,
+     "p95": 35.3,
+     "max": 38.4
+    },
+    {
+     "name": "/api/today",
+     "runs": 10,
+     "median": 576.8,
+     "p95": 598.8,
+     "max": 598.8
+    },
+    {
+     "name": "/api/graph",
+     "runs": 10,
+     "median": 46.5,
+     "p95": 70.4,
+     "max": 70.4
+    },
+    {
+     "name": "guardado PUT /api/note",
+     "runs": 10,
+     "median": 9,
+     "p95": 9.9,
+     "max": 9.9
+    },
+    {
+     "name": "indexado incremental: 1 nota cambiada fuera",
+     "runs": 5,
+     "median": 169.4,
+     "p95": 169.9,
+     "max": 169.9
+    },
+    {
+     "name": "indexado incremental: ráfaga de 100 notas",
+     "runs": 3,
+     "median": 305.8,
+     "p95": 415.8,
+     "max": 415.8
+    },
+    {
+     "name": "repaso periódico sin cambios",
+     "runs": 5,
+     "median": 130.1,
+     "p95": 133,
+     "max": 133
+    }
+   ],
+   "thresholds": [
+    {
+     "name": "arranque en frío del daemon (mediana)",
+     "value": 352.2,
+     "limit": 500,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "búsqueda (p95)",
+     "value": 35.3,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "guardado de una nota (mediana)",
+     "value": 9,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "reindexaciones por guardado (nota + repasos completos)",
+     "value": 1,
+     "limit": 1,
+     "unit": "",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "date": "2026-12-23T08:45:11.867Z",
+   "node": "v24.11.1",
+   "cpu": "Apple M4",
+   "load": 16.1,
+   "seed": 20,
+   "vault": {
+    "notes": 10000,
+    "links": 17315,
+    "events": 5000,
+    "project": 200,
+    "task": 3000,
+    "block": 600,
+    "journal": 365,
+    "capture": 100,
+    "database": 3,
+    "resource": 1000,
+    "note": 4732
+   },
+   "measures": [
+    {
+     "name": "indexado completo (índice vacío)",
+     "runs": 3,
+     "median": 2652.1,
+     "p95": 2939.4,
+     "max": 2939.4
+    },
+    {
+     "name": "arranque en frío (índice ya construido)",
+     "runs": 7,
+     "median": 373.3,
+     "p95": 406.7,
+     "max": 406.7
+    },
+    {
+     "name": "búsqueda /api/search",
+     "runs": 35,
+     "median": 7.7,
+     "p95": 36.7,
+     "max": 37.2
+    },
+    {
+     "name": "/api/today",
+     "runs": 10,
+     "median": 568.6,
+     "p95": 598.1,
+     "max": 598.1
+    },
+    {
+     "name": "/api/graph",
+     "runs": 10,
+     "median": 46.9,
+     "p95": 58.6,
+     "max": 58.6
+    },
+    {
+     "name": "guardado PUT /api/note",
+     "runs": 10,
+     "median": 8,
+     "p95": 9.2,
+     "max": 9.2
+    },
+    {
+     "name": "indexado incremental: 1 nota cambiada fuera",
+     "runs": 5,
+     "median": 162.4,
+     "p95": 169.3,
+     "max": 169.3
+    },
+    {
+     "name": "indexado incremental: ráfaga de 100 notas",
+     "runs": 3,
+     "median": 307,
+     "p95": 312.6,
+     "max": 312.6
+    },
+    {
+     "name": "repaso periódico sin cambios",
+     "runs": 5,
+     "median": 122.6,
+     "p95": 137.5,
+     "max": 137.5
+    }
+   ],
+   "thresholds": [
+    {
+     "name": "arranque en frío del daemon (mediana)",
+     "value": 373.3,
+     "limit": 500,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "búsqueda (p95)",
+     "value": 36.7,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "guardado de una nota (mediana)",
+     "value": 8,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "reindexaciones por guardado (nota + repasos completos)",
+     "value": 1,
+     "limit": 1,
+     "unit": "",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "date": "2026-12-23T08:46:37.966Z",
+   "node": "v24.11.1",
+   "cpu": "Apple M4",
+   "load": 9.8,
+   "seed": 20,
+   "vault": {
+    "notes": 10000,
+    "links": 17315,
+    "events": 5000,
+    "project": 200,
+    "task": 3000,
+    "block": 600,
+    "journal": 365,
+    "capture": 100,
+    "database": 3,
+    "resource": 1000,
+    "note": 4732
+   },
+   "measures": [
+    {
+     "name": "indexado completo (índice vacío)",
+     "runs": 3,
+     "median": 2648.4,
+     "p95": 2725.5,
+     "max": 2725.5
+    },
+    {
+     "name": "arranque en frío (índice ya construido)",
+     "runs": 7,
+     "median": 361,
+     "p95": 438.5,
+     "max": 438.5
+    },
+    {
+     "name": "búsqueda /api/search",
+     "runs": 35,
+     "median": 9.3,
+     "p95": 39.4,
+     "max": 45.3
+    },
+    {
+     "name": "/api/today",
+     "runs": 10,
+     "median": 581.8,
+     "p95": 829.9,
+     "max": 829.9
+    },
+    {
+     "name": "/api/graph",
+     "runs": 10,
+     "median": 47,
+     "p95": 61.9,
+     "max": 61.9
+    },
+    {
+     "name": "guardado PUT /api/note",
+     "runs": 10,
+     "median": 9.3,
+     "p95": 11.7,
+     "max": 11.7
+    },
+    {
+     "name": "indexado incremental: 1 nota cambiada fuera",
+     "runs": 5,
+     "median": 167.2,
+     "p95": 167.4,
+     "max": 167.4
+    },
+    {
+     "name": "indexado incremental: ráfaga de 100 notas",
+     "runs": 3,
+     "median": 299.1,
+     "p95": 305,
+     "max": 305
+    },
+    {
+     "name": "repaso periódico sin cambios",
+     "runs": 5,
+     "median": 122.8,
+     "p95": 128.4,
+     "max": 128.4
+    }
+   ],
+   "thresholds": [
+    {
+     "name": "arranque en frío del daemon (mediana)",
+     "value": 361,
+     "limit": 500,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "búsqueda (p95)",
+     "value": 39.4,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "guardado de una nota (mediana)",
+     "value": 9.3,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "reindexaciones por guardado (nota + repasos completos)",
+     "value": 1,
+     "limit": 1,
+     "unit": "",
+     "ok": true
+    }
+   ]
+  },
+  {
+   "date": "2026-12-23T08:54:18.875Z",
+   "node": "v24.11.1",
+   "cpu": "Apple M4",
+   "load": 3.1,
+   "seed": 20,
+   "vault": {
+    "notes": 10000,
+    "links": 17315,
+    "events": 5000,
+    "project": 200,
+    "task": 3000,
+    "block": 600,
+    "journal": 365,
+    "capture": 100,
+    "database": 3,
+    "resource": 1000,
+    "note": 4732
+   },
+   "measures": [
+    {
+     "name": "indexado completo (índice vacío)",
+     "runs": 3,
+     "median": 2500.2,
+     "p95": 2614.5,
+     "max": 2614.5
+    },
+    {
+     "name": "arranque en frío (índice ya construido)",
+     "runs": 7,
+     "median": 347.9,
+     "p95": 486.6,
+     "max": 486.6
+    },
+    {
+     "name": "búsqueda /api/search",
+     "runs": 35,
+     "median": 7.1,
+     "p95": 40.5,
+     "max": 48.1
+    },
+    {
+     "name": "/api/today",
+     "runs": 10,
+     "median": 551.3,
+     "p95": 581.5,
+     "max": 581.5
+    },
+    {
+     "name": "/api/graph",
+     "runs": 10,
+     "median": 46.4,
+     "p95": 48.9,
+     "max": 48.9
+    },
+    {
+     "name": "guardado PUT /api/note",
+     "runs": 10,
+     "median": 11,
+     "p95": 15.8,
+     "max": 15.8
+    },
+    {
+     "name": "indexado incremental: 1 nota cambiada fuera",
+     "runs": 5,
+     "median": 167.6,
+     "p95": 168.8,
+     "max": 168.8
+    },
+    {
+     "name": "indexado incremental: ráfaga de 100 notas",
+     "runs": 3,
+     "median": 306.7,
+     "p95": 306.9,
+     "max": 306.9
+    },
+    {
+     "name": "repaso periódico sin cambios",
+     "runs": 5,
+     "median": 118.5,
+     "p95": 138.5,
+     "max": 138.5
+    }
+   ],
+   "thresholds": [
+    {
+     "name": "arranque en frío del daemon (mediana)",
+     "value": 347.9,
+     "limit": 500,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "búsqueda (p95)",
+     "value": 40.5,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "guardado de una nota (mediana)",
+     "value": 11,
+     "limit": 50,
+     "unit": "ms",
+     "ok": true
+    },
+    {
+     "name": "reindexaciones por guardado (nota + repasos completos)",
+     "value": 1,
+     "limit": 1,
+     "unit": "",
+     "ok": true
+    }
+   ]
+  }
+ ]
+}

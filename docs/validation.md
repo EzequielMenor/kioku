@@ -547,3 +547,40 @@ Primera palabra (mediana): 5,6 s con deepseek y 6,1 s con minimax; sin herramien
 - Prueba funcional del usuario con la app instalada en el Mac y en el **iPhone real desde TestFlight interno `0.2.0 (1)`**: emparejamiento, conversación con opciones/respuesta libre, consulta de solo lectura, encargo que deja borrador, confirmación, tabla/cita y reapertura del historial. En el simulador se verificaron compilación y pruebas; no se dispone de un iPhone físico en esta sesión.
 - Botones nativos tocables en la app de iPhone: no se añadieron para no forzar una build nueva; la app `0.2.0 (1)` muestra las opciones como texto numerado que se puede responder con número o palabras. Si se quiere esa interacción nativa, corresponde a una capacidad de interfaz posterior (0.3.0) según JARV-80.
 - No se probó con un modelo remoto real ni con credenciales de proveedor; las pruebas de motor usan servidores/procesos simulados locales. La prueba con modelo real y el uso diario de la app instalada quedan para la validación del usuario.
+
+## JARV-20 / JARV-22: banco de rendimiento e índice incremental (escritorio 0.13.0, sin publicar)
+
+**Banco:** `npm run bench` (`scripts/bench.ts`; no forma parte de `npm test`). Genera en una carpeta temporal una bóveda de 10 000 notas (semilla 20: 17 315 enlaces, 3 000 tareas, 200 proyectos, 600 actividades y 5 000 eventos), con `HOME` y `KIOKU_HOME` temporales, puerto libre y sin red. Opciones: `--notes`, `--seed`, `--json`, `--keep`. Sale con código 1 si se supera un umbral. «Arranque en frío» es un proceso nuevo con el índice ya construido; la caché de disco del sistema no se vacía.
+
+**Medición:** Apple M4 (10 núcleos), Node 24.11.1. Cinco parejas alternadas de `d0efef5` y JARV-22, invirtiendo el orden en cada pareja, con el bloqueo `lockf`. Había otras sesiones: la carga de 1 min al empezar cada ejecución fue 104,8 · 10,9 · 23,2 · 6,1 · 4,4 (base) y 41,3 · 23,5 · 16,1 · 9,8 · 3,1 (JARV-22). Las cifras son la mediana de las cinco medianas. Las diez ejecuciones completas están en `docs/validation/rendimiento/`.
+
+| Medida (ms) | `d0efef5` | JARV-22 |
+|---|---:|---:|
+| Indexado completo (índice vacío) | 2 442 | 2 652 |
+| Arranque en frío del daemon | 353 | 360 |
+| Búsqueda `/api/search` (mediana / p95) | 7,3 / 35,9 | 7,9 / 36,7 |
+| `/api/today` | 578 | 569 |
+| `/api/graph` | 46 | 47 |
+| Guardado `PUT /api/note` | 71 | 9 |
+| 1 nota cambiada fuera (incluye 150 ms de agrupación) | 350 | 168 |
+| Ráfaga de 100 notas (incluye 150 ms de agrupación) | 442 | 306 |
+| Repaso periódico sin cambios | 161 | 123 |
+
+| Umbral (ejecuciones que lo cumplen) | `d0efef5` | JARV-22 |
+|---|---:|---:|
+| Arranque en frío < 500 ms | 5/5 | 5/5 |
+| Búsqueda p95 < 50 ms | 4/5 | 5/5 |
+| Guardado < 50 ms | 0/5 | 5/5 |
+| Una sola reindexación por guardado | 0/5 (nota + repaso completo) | 5/5 |
+
+- **Pendiente para JARV-23:** `/api/today` sigue en unos 570 ms (su meta allí es < 100 ms) y el banco todavía no le pone umbral. La búsqueda cumple, pero JARV-22 no la toca y su p95 llegó a 57 ms en una ejecución de la base.
+- **Coste:** el indexado completo, que solo ocurre sin índice o al reindexar, sube cerca de un 9 % por las consultas que detectan qué nombres cambian.
+- **Repaso sin cambios** (medido aparte): resolver siempre todos los enlaces reescribía 19 438 filas y detenía el hilo principal hasta 52 ms (carga 45). El repaso periódico sin candidatos ya no escribe: 0 filas y 11,5 ms (carga 33). Abrir y reindexar siguen resolviéndolo todo.
+
+**Verificado**
+- `npm test`: 1 300 pruebas, 1 243 superadas, 57 omitidas y 0 fallos (con `npm run build:web` previo; sin `dist/web` fallan 5 pruebas de empaquetado). `npm run typecheck` en verde.
+- `test/index-incremental.test.ts` compara el índice entero (notas, enlaces, nombres, etiquetas, tareas y texto buscable) con una reconstrucción tras cambios por rutas, cambios aleatorios y cambios reales con el vigilante: ediciones externas, renombrados (también de carpetas y solo de mayúsculas), borrados, ráfagas, avisos sin ruta y una escritura externa justo después de una propia.
+
+**No verificado**
+- Linux: Node emula allí el vigilante recursivo y puede perder avisos tras renombrar. El repaso de seguridad corre cada 30 s (cada 5 min en macOS), sin haberlo probado en Linux.
+- La app instalada, una bóveda real, iCloud y una bóveda editada a la vez con Obsidian.
