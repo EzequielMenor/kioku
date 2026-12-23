@@ -177,6 +177,7 @@ struct ItemSheet: View {
     @EnvironmentObject private var outbox: OutboxModel
     @Environment(\.captureConverter) private var creator
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.selectsInDetail) private var selectsInDetail
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var confirmTrash = false
     @State private var editingTask: TaskItem?
@@ -344,7 +345,7 @@ struct ItemSheet: View {
     }
 
     private func openNote() {
-        navigator.open(item.path)
+        navigator.open(item.path, replacing: selectsInDetail)
         dismiss()
     }
 
@@ -366,6 +367,7 @@ struct ItemRow<Content: View>: View {
     let content: Content
     @EnvironmentObject private var navigator: NoteNavigator
     @EnvironmentObject private var outbox: OutboxModel
+    @Environment(\.selectsInDetail) private var selectsInDetail
     @State private var isPresented = false
 
     init(item: ItemRef, @ViewBuilder content: () -> Content) {
@@ -378,9 +380,11 @@ struct ItemRow<Content: View>: View {
             if outbox.pendingDeletePaths.contains(item.path) {
                 EmptyView()
             } else if item.kind.opensNoteDirectly {
-                Button { navigator.open(item.path) } label: { row }
+                Button { navigator.open(item.path, replacing: selectsInDetail) } label: { row }
                     .buttonStyle(.plain)
                     .accessibilityHint("Abre la nota")
+                    .modifier(SelectedRow(active: selectsInDetail,
+                                          selected: navigator.path.first == .note(NoteRoute(path: item.path))))
             } else {
                 Button { isPresented = true } label: { row }
                     .buttonStyle(.plain)
@@ -400,6 +404,22 @@ struct ItemRow<Content: View>: View {
                 .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// Marca en la lista la nota que está abierta a su lado. Sin lista al lado, la fila no se toca.
+private struct SelectedRow: ViewModifier {
+    let active: Bool
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content
+                .listRowBackground(selected ? Color.kiokuInk.opacity(0.14) : Color.kiokuPage)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+        } else {
+            content
+        }
     }
 }
 

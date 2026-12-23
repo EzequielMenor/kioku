@@ -11,6 +11,7 @@ struct NoteView: View {
     @State private var resolveError: KiokuError?
     @State private var toggleError: String?
     @Environment(\.noteEditorSlot) private var editorSlot
+    @Environment(\.editsInline) private var editsInline
     @State private var confirmTrash = false
     @State private var convertCapture = false
     @Environment(\.dismiss) private var dismiss
@@ -27,6 +28,14 @@ struct NoteView: View {
     }
 
     var body: some View {
+        if editsInline, let edit = workspace.editor(for: model.route.path) {
+            NoteEditor(session: edit, embedded: true, dismiss: { workspace.closeEditor(edit.path) })
+        } else {
+            reader
+        }
+    }
+
+    private var reader: some View {
         Group {
             if let note = model.output {
                 content(note)

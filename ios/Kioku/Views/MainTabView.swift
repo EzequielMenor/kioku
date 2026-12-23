@@ -21,8 +21,11 @@ final class WorkspaceRouter: ObservableObject {
     @Published var searchText = ""
     /// Sube cuando Hoy, Tareas y Agenda deben volver a leer (vuelve la app, vuelve la conexión o se confirma un cambio).
     @Published var refreshSignal = 0
-    /// Nota que se está editando en la ventana y, aparte, en la hoja de Bases.
-    @Published var editing: NoteEditSession?
+    /// Notas en edición en la ventana, por ruta: mirar otra nota no cierra la edición de la anterior.
+    @Published private var editors: [String: NoteEditSession] = [:]
+    /// Si el editor de la nota visible va ahora en su columna. La hoja lo consulta al cerrarse, por eso vive aquí.
+    var editsInColumn = false
+    /// La hoja de Bases lleva la suya aparte.
     @Published var panelEditing: NoteEditSession?
     let todayNav = NoteNavigator()
     let kioNav = NoteNavigator()
@@ -43,6 +46,22 @@ final class WorkspaceRouter: ObservableObject {
         case .agenda: agendaNav
         }
     }
+
+    /// La edición de la nota que se está viendo en la sección actual.
+    var editing: NoteEditSession? {
+        get { visibleNotePath.flatMap { editors[$0] } }
+        set {
+            if let newValue { editors[newValue.path] = newValue }
+            else if let path = visibleNotePath { editors[path] = nil }
+        }
+    }
+
+    private var visibleNotePath: String? {
+        if case .note(let route) = navigator(for: selection).path.last { route.path } else { nil }
+    }
+
+    func editor(for path: String) -> NoteEditSession? { editors[path] }
+    func closeEditor(_ path: String) { editors[path] = nil }
 
     func openInbox() {
         searchText = ""
@@ -163,7 +182,8 @@ struct MainTabView: View {
             }
             .privacyShield()
         }
-        .noteEditorSheet($workspace.editing)
+        .modifier(WindowNoteEditor(workspace: workspace, navigator: workspace.navigator(for: workspace.selection),
+                                   inline: layout == .sidebar && workspace.selection == .notes))
         .environmentObject(outbox)
         .environmentObject(workspace)
         .environment(\.kioLook, kioLook)
@@ -218,11 +238,34 @@ struct MainTabView: View {
     }
 
     private var split: some View {
-        NavigationSplitView {
-            WorkspaceSidebar(workspace: workspace, outbox: outbox)
-        } detail: {
-            section(workspace.selection)
+        ZStack {
+            // Notas pone la lista entre la barra lateral y la nota. Qué columnas caben a cada ancho lo decide el sistema.
+            // La nota va en su propia columna porque NavigationSplitView se apropia de la pila que haya en el detalle.
+            if workspace.selection == .notes {
+                NavigationSplitView {
+                    sidebar
+                } content: {
+                    notesList
+                        .environmentObject(workspace.notesNav)
+                        .environment(\.selectsInDetail, true)
+                        // Por debajo de esto, el título y los filtros de la lista se cortan.
+                        .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
+                } detail: {
+                    stack(workspace.notesNav, besideList: true) { NotePlaceholder() }
+                }
+            } else {
+                NavigationSplitView {
+                    sidebar
+                } detail: {
+                    section(workspace.selection).environment(\.hasSidebar, true)
+                }
+            }
         }
+    }
+
+    /// Con un ancho fijo, la barra lateral no cambia de tamaño al entrar y salir de Notas.
+    private var sidebar: some View {
+        WorkspaceSidebar(workspace: workspace, outbox: outbox).navigationSplitViewColumnWidth(290)
     }
 
     /// El contenido de cada sección, igual en pestañas y en el detalle. Las columnas propias de una sección en ancho
@@ -233,18 +276,20 @@ struct MainTabView: View {
         case .today:
             stack(workspace.todayNav) { TodayView(model: today) }
         case .notes:
-            stack(workspace.notesNav) {
-                SearchView(model: search, library: library) {
-                    workspace.basesNav.path = []
-                    workspace.panel = .databases
-                }
-            }
+            stack(workspace.notesNav) { notesList }
         case .kio:
             stack(workspace.kioNav) { KioView(model: kio) }
         case .tasks:
             stack(workspace.tasksNav) { TasksView(model: tasks) }
         case .agenda:
             stack(workspace.agendaNav) { AgendaView(model: agenda) }
+        }
+    }
+
+    private var notesList: some View {
+        SearchView(model: search, library: library) {
+            workspace.basesNav.path = []
+            workspace.panel = .databases
         }
     }
 
@@ -284,8 +329,9 @@ struct MainTabView: View {
         }
     }
 
-    private func stack<Root: View>(_ navigator: NoteNavigator, @ViewBuilder root: () -> Root) -> some View {
-        NoteStack(navigator: navigator, reader: synced, tasks: tasks, root: root())
+    private func stack<Root: View>(_ navigator: NoteNavigator, besideList: Bool = false,
+                                   @ViewBuilder root: () -> Root) -> some View {
+        NoteStack(navigator: navigator, reader: synced, tasks: tasks, besideList: besideList, root: root())
     }
 }
 
@@ -293,6 +339,8 @@ private struct NoteStack<Root: View>: View {
     @ObservedObject var navigator: NoteNavigator
     let reader: SyncedReader
     let tasks: TasksModel
+    /// La pila está al lado de su lista: las notas se editan en su sitio y «atrás» no vuelve a un hueco vacío.
+    let besideList: Bool
     let root: Root
 
     var body: some View {
@@ -300,7 +348,10 @@ private struct NoteStack<Root: View>: View {
             root
                 .navigationDestination(for: NoteNavigator.Destination.self) { destination in
                     switch destination {
-                    case .note(let route): NoteView(route: route, reader: reader).id(route.path)
+                    case .note(let route):
+                        NoteView(route: route, reader: reader).id(route.path)
+                            .environment(\.editsInline, besideList)
+                            .navigationBarBackButtonHidden(besideList && navigator.path.count <= 1)
                     case .graph: NoteGraphView(reader: reader)
                     case .projects: TaskProjectsView(reader: reader)
                     case .project(let path, let title): ProjectTasksView(path: path, title: title, reader: reader, tasks: tasks)

@@ -66,8 +66,9 @@ final class WorkspaceShellTests: XCTestCase {
 
         let note = NoteNavigator.Destination.note(NoteRoute(path: "Notas/Idea.md"))
         shell.workspace.selection = .notes
+        // Una consulta sobre las copias: la combinación que se conserva también sin conexión.
         shell.workspace.searchText = "idea"
-        shell.workspace.librarySection = .inbox
+        shell.workspace.librarySection = .onIPhone
         shell.workspace.notesNav.path = [note]
         shell.workspace.navigator(for: .tasks).path = [.projects]
         shell.services.kio.attach(path: "Notas/Idea.md")
@@ -87,7 +88,7 @@ final class WorkspaceShellTests: XCTestCase {
             XCTAssertEqual(shell.workspace.notesNav.path, [note])
             XCTAssertEqual(shell.workspace.navigator(for: .tasks).path, [.projects])
             XCTAssertEqual(shell.workspace.searchText, "idea")
-            XCTAssertEqual(shell.workspace.librarySection, .inbox)
+            XCTAssertEqual(shell.workspace.librarySection, .onIPhone)
             XCTAssertEqual(shell.services.kio.draft, "¿qué me queda?")
             XCTAssertEqual(shell.services.kio.attachedPath, "Notas/Idea.md")
             XCTAssertEqual(shell.agenda.dayKey, day)
@@ -133,6 +134,8 @@ final class WorkspaceShellTests: XCTestCase {
 
     func testTheOpenEditorSurvivesAResizeWithWhatWasTyped() async throws {
         let shell = try makeShell(.compact)
+        // El editor es de la nota que se ve.
+        shell.workspace.todayNav.path = [.note(NoteRoute(path: "Notas/Idea.md"))]
         shell.workspace.editing = NoteEditSession(path: "Notas/Idea.md", title: "Idea", text: "Hola\n",
                                                   baseHash: String(repeating: "a", count: 64), pendingID: nil,
                                                   save: { _, _ in })

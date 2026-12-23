@@ -7,6 +7,7 @@ struct SearchView: View {
     @EnvironmentObject private var workspace: WorkspaceRouter
     @EnvironmentObject private var outbox: OutboxModel
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.selectsInDetail) private var selectsInDetail
     @State private var searchPresented = false
     @State private var filterPicker: NoteFilterPicker.Kind?
 
@@ -34,7 +35,15 @@ struct SearchView: View {
         }
         .navigationTitle(section == .recent ? "Notas" : section.rawValue)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { exploreMenu } }
+        .toolbar {
+            // En columnas la barra lateral puede estar oculta: la captura sigue a mano junto a la lista.
+            if selectsInDetail {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Captura rápida", systemImage: "square.and.pencil.circle") { workspace.capture = .quickCapture }
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) { exploreMenu }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if section == .recent, !searchPresented {
                 CaptureButton(title: "Nueva nota", systemImage: "square.and.pencil") {

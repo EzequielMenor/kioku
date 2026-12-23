@@ -51,6 +51,16 @@ struct QueueStatus: Equatable {
     }
 }
 
+private struct HasSidebarKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// La sección se ve junto a la barra lateral.
+    var hasSidebar: Bool {
+        get { self[HasSidebarKey.self] }
+        set { self[HasSidebarKey.self] = newValue }
+    }
+}
+
 /// Barra lateral del ancho regular: las mismas secciones que las pestañas, más los accesos que en compacto viven en cada pantalla.
 struct WorkspaceSidebar: View {
     @ObservedObject var workspace: WorkspaceRouter
@@ -96,15 +106,30 @@ struct WorkspaceSidebar: View {
     }
 }
 
-/// Una edición en marcha. Se guarda en el `WorkspaceRouter`, por encima de la nota, para que no se cierre al cambiar de ancho.
-struct NoteEditSession: Identifiable {
-    let id = UUID()
+/// Una edición en marcha. Se guarda en el `WorkspaceRouter`, por encima de la nota, para que no se cierre al cambiar de
+/// ancho ni al mirar otra nota.
+@MainActor
+final class NoteEditSession: Identifiable {
+    nonisolated let id = UUID()
     let path: String
     let title: String
     let text: String
     let baseHash: String
     let pendingID: String?
     let save: (String, String) async throws -> Void
+    /// Lo escrito y el cursor: pasan de la columna a la hoja (y al revés) sin tener que recuperar el borrador.
+    var body: String?
+    var selection = NSRange(location: 0, length: 0)
+
+    init(path: String, title: String, text: String, baseHash: String, pendingID: String?,
+         save: @escaping (String, String) async throws -> Void) {
+        self.path = path
+        self.title = title
+        self.text = text
+        self.baseHash = baseHash
+        self.pendingID = pendingID
+        self.save = save
+    }
 }
 
 /// Dónde presenta su editor una nota: en la ventana o, si la nota está dentro de una hoja, en esa hoja.
@@ -123,8 +148,25 @@ extension View {
     /// El editor se presenta desde una vista que no cambia con el ancho.
     func noteEditorSheet(_ session: Binding<NoteEditSession?>) -> some View {
         sheet(item: session) { edit in
-            NoteEditor(path: edit.path, title: edit.title, text: edit.text, baseHash: edit.baseHash,
-                       save: edit.save, dismiss: { session.wrappedValue = nil })
+            NoteEditor(session: edit, dismiss: { session.wrappedValue = nil })
+        }
+    }
+}
+
+/// La hoja del editor de la ventana, para la nota que se está viendo. Observa su pila para saber cuál es.
+struct WindowNoteEditor: ViewModifier {
+    @ObservedObject var workspace: WorkspaceRouter
+    @ObservedObject var navigator: NoteNavigator
+    /// Si esa nota se está editando en su columna, no hay hoja.
+    let inline: Bool
+
+    func body(content: Content) -> some View {
+        workspace.editsInColumn = inline
+        // Al ensanchar, la hoja se cierra y SwiftUI escribe `nil` con los valores de antes del cambio: hay que leerlo
+        // en vivo para no dar por terminada una edición que solo se ha mudado a la columna.
+        return content.sheet(item: Binding(get: { inline ? nil : workspace.editing },
+                                           set: { if $0 == nil, !workspace.editsInColumn { workspace.editing = nil } })) { edit in
+            NoteEditor(session: edit, dismiss: { workspace.closeEditor(edit.path) })
         }
     }
 }

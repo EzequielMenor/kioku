@@ -17,6 +17,13 @@ final class NoteNavigator: ObservableObject {
 
     @Published var path: [Destination] = []
 
+    /// `replacing`: elegir una fila de la lista que está al lado sustituye lo abierto en vez de apilarlo.
+    func open(_ notePath: String, replacing: Bool) {
+        guard replacing else { return open(notePath) }
+        guard KiokuEndpoint.isValidNotePath(notePath) else { return }
+        path = [.note(NoteRoute(path: notePath))]
+    }
+
     func open(_ notePath: String) {
         let destination = Destination.note(NoteRoute(path: notePath))
         guard path.last != destination else { return }

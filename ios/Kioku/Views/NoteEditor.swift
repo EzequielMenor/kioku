@@ -9,6 +9,9 @@ struct NoteEditor: View {
     let baseHash: String
     let save: (String, String) async throws -> Void
     let dismiss: () -> Void
+    private let session: NoteEditSession
+    /// Dentro de una columna usa la barra de navegación de esa pila, sin la suya.
+    private let embedded: Bool
 
     @Environment(\.drafts) private var drafts
     @State private var bodyText: String
@@ -23,19 +26,32 @@ struct NoteEditor: View {
     private var draftKey: String { DraftStore.Key.edit(path) }
     private var originalBody: String { Self.body(of: text) }
 
-    init(path: String, title: String, text: String, baseHash: String,
-         save: @escaping (String, String) async throws -> Void, dismiss: @escaping () -> Void) {
-        self.path = path
-        self.title = title
-        self.text = text
-        self.baseHash = baseHash
-        self.save = save
+    init(session: NoteEditSession, embedded: Bool = false, dismiss: @escaping () -> Void) {
+        path = session.path
+        title = session.title
+        text = session.text
+        baseHash = session.baseHash
+        save = session.save
         self.dismiss = dismiss
-        _bodyText = State(initialValue: Self.body(of: text))
+        self.session = session
+        self.embedded = embedded
+        _bodyText = State(initialValue: session.body ?? Self.body(of: session.text))
+        _selection = State(initialValue: session.selection)
+        // Si ya se había escrito en esta edición, se continúa sin anunciar un borrador recuperado.
+        _didRestoreDraft = State(initialValue: session.body != nil)
     }
 
     var body: some View {
-        NavigationStack {
+        if embedded {
+            content.navigationBarBackButtonHidden()
+        } else {
+            NavigationStack { content }
+                .interactiveDismissDisabled(isDirty || isSaving)
+                .privacyShield()
+        }
+    }
+
+    private var content: some View {
             VStack(alignment: .leading, spacing: 8) {
                 if recoveredDraft {
                     RecoveredDraftBanner { discardRecoveredDraft() }
@@ -75,11 +91,12 @@ struct NoteEditor: View {
                 }
                 Button("Seguir editando", role: .cancel) {}
             } message: { Text("El texto que has cambiado no se guardará.") }
-        }
-        .interactiveDismissDisabled(isDirty || isSaving)
         .onAppear { restoreDraftIfNeeded() }
-        .onChange(of: bodyText) { _, value in persistDraft(value) }
-        .privacyShield()
+        .onChange(of: bodyText) { _, value in
+            persistDraft(value)
+            if didRestoreDraft { session.body = value }
+        }
+        .onChange(of: selection) { _, value in session.selection = value }
     }
 
     private var isDirty: Bool { bodyText != originalBody }

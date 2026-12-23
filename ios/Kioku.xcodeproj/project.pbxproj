@@ -11,6 +11,8 @@
 		AD7400000000000000000002 /* TaskFormModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7400000000000000000001 /* TaskFormModel.swift */; };
 		AD7400000000000000000004 /* TaskFormSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7400000000000000000003 /* TaskFormSheet.swift */; };
 		AB1100000000000000000008 /* WorkspaceShellTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1100000000000000000007 /* WorkspaceShellTests.swift */; };
+		AB110000000000000000000A /* NotesColumns.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1100000000000000000009 /* NotesColumns.swift */; };
+		AB110000000000000000000C /* NotesColumnsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB110000000000000000000B /* NotesColumnsTests.swift */; };
 		AB1100000000000000000004 /* SessionRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1100000000000000000003 /* SessionRegistryTests.swift */; };
 		A10000000000000000000001 /* KiokuApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* KiokuApp.swift */; };
 		A20000000000000000000021 /* EnrollmentLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000020 /* EnrollmentLink.swift */; };
@@ -123,6 +125,8 @@
 		AD7400000000000000000001 /* TaskFormModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskFormModel.swift; sourceTree = "<group>"; };
 		AD7400000000000000000003 /* TaskFormSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskFormSheet.swift; sourceTree = "<group>"; };
 		AB1100000000000000000007 /* WorkspaceShellTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceShellTests.swift; sourceTree = "<group>"; };
+		AB1100000000000000000009 /* NotesColumns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesColumns.swift; sourceTree = "<group>"; };
+		AB110000000000000000000B /* NotesColumnsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesColumnsTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* KiokuApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KiokuApp.swift; sourceTree = "<group>"; };
 		A70000000000000000000001 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		A80000000000000000000001 /* NoteGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteGraph.swift; sourceTree = "<group>"; };
@@ -255,13 +259,13 @@
 		};
 		A2000000000000000000004E /* Views */ = {
 			isa = PBXGroup;
-			children = (A2000000000000000000002A /* PrivacyShield.swift */, A2000000000000000000002C /* RootView.swift */, A2000000000000000000002E /* WelcomeView.swift */, A20000000000000000000030 /* ScanScreen.swift */, A20000000000000000000032 /* NameDeviceView.swift */, A20000000000000000000034 /* ConnectedView.swift */, A3000000000000000000011D /* ReadingParts.swift */, A3000000000000000000011F /* TodayView.swift */, A30000000000000000000121 /* TasksView.swift */, A30000000000000000000123 /* SearchView.swift */, A30000000000000000000125 /* MarkdownView.swift */, A30000000000000000000127 /* NoteView.swift */, A30000000000000000000129 /* MainTabView.swift */, A40000000000000000000013 /* OfflineParts.swift */, A40000000000000000000015 /* CaptureSheet.swift */, A5000000000000000000000B /* AgendaView.swift */, A5000000000000000000000D /* DatabasesView.swift */, A5000000000000000000000F /* KioView.swift */, A50000000000000000000011 /* KiokuStyle.swift */, A50000000000000000000013 /* NoteEditor.swift */, A60000000000000000000003 /* NoteCreateSheet.swift */, A80000000000000000000003 /* NoteGraphView.swift */, B9000000000000000000000B /* ProposalsView.swift */, C78000000000000000000005 /* TrashView.swift */, B9000000000000000000000D /* CaptureConvertSheet.swift */, AB1100000000000000000005 /* WorkspaceShell.swift */, AD7400000000000000000003 /* TaskFormSheet.swift */);
+			children = (A2000000000000000000002A /* PrivacyShield.swift */, A2000000000000000000002C /* RootView.swift */, A2000000000000000000002E /* WelcomeView.swift */, A20000000000000000000030 /* ScanScreen.swift */, A20000000000000000000032 /* NameDeviceView.swift */, A20000000000000000000034 /* ConnectedView.swift */, A3000000000000000000011D /* ReadingParts.swift */, A3000000000000000000011F /* TodayView.swift */, A30000000000000000000121 /* TasksView.swift */, A30000000000000000000123 /* SearchView.swift */, A30000000000000000000125 /* MarkdownView.swift */, A30000000000000000000127 /* NoteView.swift */, A30000000000000000000129 /* MainTabView.swift */, A40000000000000000000013 /* OfflineParts.swift */, A40000000000000000000015 /* CaptureSheet.swift */, A5000000000000000000000B /* AgendaView.swift */, A5000000000000000000000D /* DatabasesView.swift */, A5000000000000000000000F /* KioView.swift */, A50000000000000000000011 /* KiokuStyle.swift */, A50000000000000000000013 /* NoteEditor.swift */, A60000000000000000000003 /* NoteCreateSheet.swift */, A80000000000000000000003 /* NoteGraphView.swift */, B9000000000000000000000B /* ProposalsView.swift */, C78000000000000000000005 /* TrashView.swift */, B9000000000000000000000D /* CaptureConvertSheet.swift */, AB1100000000000000000005 /* WorkspaceShell.swift */, AD7400000000000000000003 /* TaskFormSheet.swift */, AB1100000000000000000009 /* NotesColumns.swift */);
 			path = Views;
 			sourceTree = "<group>";
 		};
 		A20000000000000000000047 /* KiokuTests */ = {
 			isa = PBXGroup;
-			children = (A20000000000000000000038 /* StubURLProtocol.swift */, A2000000000000000000003A /* EnrollmentLinkTests.swift */, A2000000000000000000003C /* KiokuClientTests.swift */, A2000000000000000000003E /* CredentialStoreTests.swift */, A20000000000000000000040 /* ConnectionModelTests.swift */, A3000000000000000000012B /* ReadEndpointTests.swift */, A3000000000000000000012D /* APIModelsTests.swift */, A3000000000000000000012F /* MarkdownTests.swift */, A30000000000000000000131 /* ReadModelsTests.swift */, A40000000000000000000017 /* ChangeQueueTests.swift */, A40000000000000000000019 /* TaskMaterializerTests.swift */, A4000000000000000000001B /* SecureFilesTests.swift */, A4000000000000000000001D /* ReplicaStoreTests.swift */, A4000000000000000000001F /* ChangeTransportTests.swift */, A40000000000000000000021 /* OutboxModelTests.swift */, A40000000000000000000023 /* LocalDataWipeTests.swift */, A50000000000000000000015 /* CollectionsTests.swift */, A50000000000000000000017 /* CreationTests.swift */, A50000000000000000000019 /* KioTests.swift */, A5000000000000000000001B /* LibraryTests.swift */, A5000000000000000000001D /* NoteEditorTests.swift */, AB1100000000000000000003 /* SessionRegistryTests.swift */, B90000000000000000000001 /* ProposalsTests.swift */, C78000000000000000000007 /* RecoveryTests.swift */, B90000000000000000000003 /* CaptureConvertTests.swift */, AB1100000000000000000007 /* WorkspaceShellTests.swift */);
+			children = (A20000000000000000000038 /* StubURLProtocol.swift */, A2000000000000000000003A /* EnrollmentLinkTests.swift */, A2000000000000000000003C /* KiokuClientTests.swift */, A2000000000000000000003E /* CredentialStoreTests.swift */, A20000000000000000000040 /* ConnectionModelTests.swift */, A3000000000000000000012B /* ReadEndpointTests.swift */, A3000000000000000000012D /* APIModelsTests.swift */, A3000000000000000000012F /* MarkdownTests.swift */, A30000000000000000000131 /* ReadModelsTests.swift */, A40000000000000000000017 /* ChangeQueueTests.swift */, A40000000000000000000019 /* TaskMaterializerTests.swift */, A4000000000000000000001B /* SecureFilesTests.swift */, A4000000000000000000001D /* ReplicaStoreTests.swift */, A4000000000000000000001F /* ChangeTransportTests.swift */, A40000000000000000000021 /* OutboxModelTests.swift */, A40000000000000000000023 /* LocalDataWipeTests.swift */, A50000000000000000000015 /* CollectionsTests.swift */, A50000000000000000000017 /* CreationTests.swift */, A50000000000000000000019 /* KioTests.swift */, A5000000000000000000001B /* LibraryTests.swift */, A5000000000000000000001D /* NoteEditorTests.swift */, AB1100000000000000000003 /* SessionRegistryTests.swift */, B90000000000000000000001 /* ProposalsTests.swift */, C78000000000000000000007 /* RecoveryTests.swift */, B90000000000000000000003 /* CaptureConvertTests.swift */, AB1100000000000000000007 /* WorkspaceShellTests.swift */, AB110000000000000000000B /* NotesColumnsTests.swift */);
 			path = KiokuTests;
 			sourceTree = "<group>";
 		};
@@ -426,6 +430,7 @@
 				A50000000000000000000004 /* CreationClient.swift in Sources */,
 				AB1100000000000000000002 /* SessionRegistry.swift in Sources */,
 				AB1100000000000000000006 /* WorkspaceShell.swift in Sources */,
+				AB110000000000000000000A /* NotesColumns.swift in Sources */,
 				A50000000000000000000006 /* CollectionsModel.swift in Sources */,
 				A50000000000000000000008 /* LibraryModel.swift in Sources */,
 				A5000000000000000000000A /* KioModel.swift in Sources */,
@@ -478,6 +483,7 @@
 				C78000000000000000000008 /* RecoveryTests.swift in Sources */,
 				B90000000000000000000004 /* CaptureConvertTests.swift in Sources */,
 				AB1100000000000000000008 /* WorkspaceShellTests.swift in Sources */,
+				AB110000000000000000000C /* NotesColumnsTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

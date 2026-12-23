@@ -12,7 +12,9 @@ La versión y el número de build se leen de [`Version.xcconfig`](Version.xcconf
 
 ## Qué se puede hacer
 
-Con ancho compacto (iPhone, o una ventana estrecha en el iPad) hay pestañas. Con ancho regular (un iPad a pantalla completa o amplia, y los iPhone grandes en horizontal) las mismas secciones van en una barra lateral, con **Captura rápida**, **Nueva nota**, **Ajustes y conexión** y el estado de la cola. Con teclado, ⌘1 a ⌘5 cambian de sección. Se decide solo por la clase de tamaño horizontal (`Views/WorkspaceShell.swift`). Pasar de una disposición a otra conserva la sección, lo abierto en cada una, la nota en edición, el día de Agenda y la conversación de Kio; sí vuelven al principio el desplazamiento de las listas, los filtros del grafo y las hojas abiertas desde una fila o desde Kio.
+Con ancho compacto (iPhone, o una ventana estrecha en el iPad) hay pestañas. Con ancho regular (un iPad a pantalla completa o amplia, y los iPhone grandes en horizontal) las mismas secciones van en una barra lateral, con **Captura rápida**, **Nueva nota**, **Ajustes y conexión** y el estado de la cola. Con teclado, ⌘1 a ⌘5 cambian de sección. Se decide solo por la clase de tamaño horizontal (`Views/WorkspaceShell.swift`). Pasar de una disposición a otra conserva la sección, lo abierto en cada una, la nota en edición, el día de Agenda y la conversación de Kio; sí vuelven al principio el desplazamiento de las listas, los filtros del grafo y las hojas abiertas desde una fila o desde Kio. Con barra lateral, Hoy no repite captura, Kio ni Ajustes y no se estira de lado a lado.
+
+En ancho regular, **Notas** va en columnas (lista, con búsqueda, filtros y Explorar, y a su lado la nota): elegir una fila cambia la nota abierta, los enlaces y «atrás» navegan dentro de la columna de la nota, y la nota se **edita en esa columna**, sin hoja. Cambiar de nota no cierra la edición: al volver siguen el texto y el cursor. Al estrechar la ventana, la misma edición pasa a la hoja de siempre, y vuelve a la columna al ensanchar.
 
 Cada pestaña (o sección de la barra lateral) conserva su navegación:
 

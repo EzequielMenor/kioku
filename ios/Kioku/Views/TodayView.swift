@@ -5,6 +5,8 @@ struct TodayView: View {
     @EnvironmentObject private var outbox: OutboxModel
     @EnvironmentObject private var workspace: WorkspaceRouter
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Con barra lateral, captura, Kio y Ajustes ya están ahí: no se repiten aquí.
+    @Environment(\.hasSidebar) private var hasSidebar
 
     var body: some View {
         List {
@@ -19,6 +21,9 @@ struct TodayView: View {
             }
         }
         .scrollContentBackground(.hidden)
+        // En un iPad, las filas no se estiran de lado a lado.
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity)
         .background(Color.kiokuPaper.ignoresSafeArea())
         .refreshable { await model.load() }
         .navigationTitle("Hoy")
@@ -28,11 +33,13 @@ struct TodayView: View {
                 Text("記  Kioku").font(.system(.headline, design: .serif)).foregroundStyle(Color.kiokuInk)
                     .accessibilityLabel("Kioku")
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { workspace.panel = .settings } label: {
-                    Image(systemName: outbox.attentionCount > 0 ? "exclamationmark.icloud" : "gearshape")
+            if !hasSidebar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { workspace.panel = .settings } label: {
+                        Image(systemName: outbox.attentionCount > 0 ? "exclamationmark.icloud" : "gearshape")
+                    }
+                    .accessibilityLabel("Ajustes y sincronización")
                 }
-                .accessibilityLabel("Ajustes y sincronización")
             }
         }
         .task { if model.output == nil { await model.load() } }
@@ -44,31 +51,36 @@ struct TodayView: View {
                 .font(.system(.title, design: .serif, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            let layout = typeSize > .large ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                Button { workspace.capture = .quickCapture } label: {
-                    Label("Captura rápida", systemImage: "square.and.pencil")
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .foregroundStyle(Color.kiokuOnInk)
-                        .background(Color.kiokuInk, in: RoundedRectangle(cornerRadius: 16))
-                }
-                Button { workspace.ask() } label: {
-                    HStack(spacing: 6) {
-                        KioMark().frame(width: 30, height: 30)
-                        Text("Hablar con Kio")
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(Color.kiokuInk)
-                    .background(Color.kiokuInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
-                }
-            }
-            .font(.subheadline.weight(.semibold))
-            .buttonStyle(.plain)
+            if !hasSidebar { shortcuts }
         }
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
         .listRowSeparator(.hidden)
+    }
+
+    @ViewBuilder
+    private var shortcuts: some View {
+        let layout = typeSize > .large ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            Button { workspace.capture = .quickCapture } label: {
+                Label("Captura rápida", systemImage: "square.and.pencil")
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(Color.kiokuOnInk)
+                    .background(Color.kiokuInk, in: RoundedRectangle(cornerRadius: 16))
+            }
+            Button { workspace.ask() } label: {
+                HStack(spacing: 6) {
+                    KioMark().frame(width: 30, height: 30)
+                    Text("Hablar con Kio")
+                }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(Color.kiokuInk)
+                .background(Color.kiokuInk.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
