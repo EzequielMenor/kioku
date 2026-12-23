@@ -200,7 +200,7 @@ struct ItemSheet: View {
                 Button("Mover a la papelera", role: .destructive) { trashItem() }
                 Button("Cancelar", role: .cancel) {}
             } message: {
-                Text("Va a la papelera de Kioku; podrás recuperarla desde el Mac.")
+                Text("Va a la papelera de Kioku; podrás restaurarla en Ajustes → Papelera.")
             }
         }
         .privacyShield()

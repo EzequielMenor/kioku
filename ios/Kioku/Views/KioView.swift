@@ -7,6 +7,7 @@ struct KioView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.drafts) private var drafts
     @State private var pendingUndo: KioAction?
+    @State private var pendingJob: [KioAction] = []
     @State private var activityUndo: KioAction?
     @State private var showActivity = false
     @State private var showConversations = false
@@ -192,6 +193,18 @@ struct KioView: View {
             }
             Button("Cancelar", role: .cancel) { pendingUndo = nil }
         } message: { Text(pendingUndo?.summary ?? "") }
+        .alert("¿Deshacer todo este turno?", isPresented: Binding(
+            get: { !pendingJob.isEmpty }, set: { if !$0 { pendingJob = [] } }
+        )) {
+            Button("Deshacer todo", role: .destructive) {
+                let job = pendingJob
+                Task { await model.undoJob(job) }
+                pendingJob = []
+            }
+            Button("Cancelar", role: .cancel) { pendingJob = [] }
+        } message: {
+            Text("Se deshace todo lo que Kio cambió en esta respuesta. Si alguna nota se ha modificado después, no se deshace nada.")
+        }
         .alert("Compartir datos con el proveedor externo", isPresented: $model.requiresExternalConsent) {
             Button("Enviar solo esta vez") { Task { await model.send(consent: .once) } }
             if model.canAllowAlways {
@@ -460,13 +473,19 @@ struct KioView: View {
                         .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain)
             }
+            let singles = model.singleUndos(in: message.actions)
             ForEach(message.actions) { action in
-                if model.actions.contains(where: { $0.id == action.id && $0.undone == nil }) {
+                if singles.contains(action.id) {
                     Button("Deshacer · \(action.summary)") { pendingUndo = action }
                         .font(.footnote)
                 } else {
                     Text(action.summary).font(.footnote).foregroundStyle(.secondary)
                 }
+            }
+            let job = model.undoableJob(in: message.actions)
+            if !job.isEmpty {
+                Button("Deshacer todo", systemImage: "arrow.uturn.backward.circle") { pendingJob = job }
+                    .font(.footnote.weight(.semibold))
             }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -544,7 +563,7 @@ private struct KioViewportBottomKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-private extension KioAction {
+extension KioAction {
     var displayTime: String {
         let date = (try? Date(ts, strategy: .iso8601.time(includingFractionalSeconds: true)))
             ?? (try? Date(ts, strategy: .iso8601))
@@ -552,7 +571,7 @@ private extension KioAction {
     }
 }
 
-private extension KioConversationSummary {
+extension KioConversationSummary {
     var displayLine: String {
         let date = (try? Date(updatedAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
             ?? (try? Date(updatedAt, strategy: .iso8601))

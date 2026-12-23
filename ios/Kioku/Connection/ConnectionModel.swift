@@ -313,6 +313,19 @@ final class ConnectionModel: ObservableObject {
         }
     }
 
+    /// Una petición con la conexión actual: se descarta si cambia mientras tanto y un 401 retira el acceso.
+    func perform<T>(_ request: (KiokuClient, StoredConnection, SessionToken) async throws -> T) async throws -> T {
+        guard case .connected(let connection) = phase else { throw CancellationError() }
+        do {
+            let value = try await request(client, connection, sessionToken)
+            guard phase == .connected(connection) else { throw CancellationError() }
+            return value
+        } catch let error as KiokuError where error == .revoked {
+            if phase == .connected(connection) { forget(after: .accessRevoked) }
+            throw error
+        }
+    }
+
     func assistantRequest(path: String, body: Data, timeout: TimeInterval) async throws -> Data {
         guard case .connected(let connection) = phase else { throw CancellationError() }
         do {

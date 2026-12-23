@@ -9,7 +9,7 @@ extension KiokuEndpoint {
         case .note(let path): return ReplicaStore.notePrefix + path
         case .search, .resolve, .notes, .noteFilters, .filteredNotes, .projects, .inbox, .databases, .database, .calendar, .graph,
              .assistantStatus, .assistantEngine, .assistantActions, .assistantConversations, .assistantConversation, .kioLook,
-             .proposals: return nil
+             .proposals, .trash: return nil
         }
     }
 }

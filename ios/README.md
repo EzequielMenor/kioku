@@ -18,10 +18,24 @@ Cada pestaña (o sección de la barra lateral) conserva su navegación:
 
 - **Hoy**: cuéntale algo a Kio en Captura rápida o retoma el siguiente paso de un proyecto. La rueda de ajustes muestra la conexión, los cambios pendientes y la opción de desconectar el dispositivo.
 - **Notas**: abre en **Tus notas**, ordenadas por la última modificación. Con Kioku actualizado en el Mac, la lista y la búsqueda dejan fuera el diario de Kio, los documentos que exceden el límite de lectura y las filas de bases con carpeta propia. En **Explorar** están **Bandeja**, **Proyectos**, **Bases**, **En este dispositivo** y **Grafo**. Las vistas de Bases se consultan al elegir una base. El buscador consulta el Mac tras 300 ms sin escribir; en **En este dispositivo** filtra las copias disponibles por ruta, título o texto local.
-- **Kio**: conversa, abre las fuentes de una respuesta y revisa o deshaz acciones móviles en Actividad. Cada conversación del iPhone se guarda en el Mac (con su rol y su huella de privacidad) y se puede volver a abrir desde **Conversaciones**; las del escritorio no aparecen en el iPhone. «Nueva conversación» empieza otro hilo.
+- **Kio**: conversa, abre las fuentes de una respuesta y revisa o deshaz acciones móviles en Actividad. Si una respuesta hizo dos o más cambios, o uno solo que tocó varias notas, **Deshacer todo** los deshace de una vez (ver [Restaurar y deshacer](#restaurar-y-deshacer)). Cada conversación del iPhone se guarda en el Mac (con su rol y su huella de privacidad) y se puede volver a abrir desde **Conversaciones**; las del escritorio no aparecen en el iPhone. «Nueva conversación» empieza otro hilo.
 - **Tareas** (`GET /api/tasks`): agrupadas como en la web móvil (En curso, Vencidas, Hoy, Próximas, Sin fecha), con prioridad, vencimiento y filtro local. En el menú `…` puedes mostrar las completadas.
 - **Agenda**: elige un día para consultar eventos, bloques y tareas con vencimiento ese día.
 - **Ficha de un elemento**: tocar una fila de cualquier lista (tarea, evento, bloque, proyecto, nota, entrada de una base…) no abre la nota de golpe: abre su ficha, que dice qué es y ofrece lo que se puede hacer con ello —abrir la nota, preguntar a Kio o moverla a la papelera—.
+
+### Restaurar y deshacer
+
+Los permisos los decide el Mac en cada petición, con la privacidad de ese momento; la app solo enseña lo que recibe. Ambas acciones piden confirmación, necesitan conexión y no pasan por la cola.
+
+**Papelera** (Ajustes → Papelera, `GET /api/trash`) lista lo borrado en Kioku, desde cualquier dispositivo, que este puede ver. Lo privado no aparece ni se cuenta: carpetas privadas, rutas que pasaron a serlo, actividades que cuelgan de algo privado y copias antiguas sin metadatos de su ruta original. No se guarda en la réplica.
+
+- **Restaurar** devuelve la copia elegida a su ruta original (`POST /api/note/restore` con `id` y `hash`).
+- **Destino ocupado:** no se pisa ni se renombra nada; la copia sigue en la papelera y se explica qué hacer.
+- **Respuesta perdida:** repetirlo es seguro; si esa copia ya está en su sitio y sin cambios, el Mac la da por restaurada.
+
+**Deshacer todo** (`POST /api/assistant/undo-job`) solo aparece cuando el Mac lo permite (`jobUndo`): todas las acciones del turno nacieron en una consulta de **este** dispositivo y siguen visibles. Un borrador cuenta como del dispositivo que lo confirma en el chat; lo aplicado desde Propuestas o desde el escritorio queda fuera. Nunca alcanza cambios del escritorio, de otro móvil, del ordenado automático, con recuerdos o anteriores a esta versión del Mac. Si alguna nota cambió después, o Kio sigue respondiendo, no se deshace ninguna. Repetirlo tras perder la respuesta no vuelve a tocar nada. Si vuelves a vincular el dispositivo, los turnos anteriores solo se deshacen acción por acción.
+
+Con un Mac anterior, la papelera avisa de que hay que actualizarlo y **Deshacer todo** no aparece.
 
 ### Desde una nota
 
@@ -84,10 +98,10 @@ Estos casos dependen de que fallen a la vez varias escrituras del sistema de arc
 
 ## Estructura
 
-- `Kioku/Connection/`: `EnrollmentLink` (parser), `KiokuClient` (cliente y transporte), `KiokuEndpoint` (lecturas permitidas y validación), `CredentialStore` (Keychain y versión en memoria), `ConnectionModel` (estado y lectura autenticada), `SessionRegistry` (servicios compartidos entre ventanas), `KiokuError` (mensajes en español).
+- `Kioku/Connection/`: `EnrollmentLink` (parser), `KiokuClient` (cliente y transporte), `KiokuEndpoint` (lecturas permitidas y validación), `RecoveryClient` (restaurar y deshacer un turno), `CredentialStore` (Keychain y versión en memoria), `ConnectionModel` (estado y lectura autenticada), `SessionRegistry` (servicios compartidos entre ventanas), `KiokuError` (mensajes en español).
 - `Kioku/Models/`: tipos `Decodable` de las respuestas (tolerantes a campos que falten o sobren), fechas y agrupación de tareas.
 - `Kioku/Markdown/`: analizador de Markdown (bloques y texto en línea), política de enlaces y conversión a `AttributedString`.
-- `Kioku/Reading/`: modelos de las pestañas, el lector de notas y las bases.
+- `Kioku/Reading/`: modelos de las pestañas, el lector de notas, las bases y la papelera.
 - `Kioku/Offline/`: almacén seguro, réplica, cola de cambios, materialización de tareas, lector con copia, monitor de red y modelo de la cola para la interfaz.
 - `Kioku/Views/`: bienvenida, vinculación, pestañas y barra lateral, lector, editor, captura, ajustes y protector de privacidad.
 - `KiokuTests/`: pruebas unitarias con `URLProtocol` simulado; no usan la red ni el Keychain reales.

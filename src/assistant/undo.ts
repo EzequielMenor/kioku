@@ -40,9 +40,17 @@ export interface Snapshot {
 export class UndoStore {
   private j: Kioku;
   private lastMs = 0;
+  private sessionOwner: (sessionId: string) => string | undefined;
 
-  constructor(j: Kioku) {
+  /** `sessionOwner`: huella del dispositivo móvil que abrió la sesión; se guarda aparte del registro, que viaja al cliente. */
+  constructor(j: Kioku, sessionOwner: (sessionId: string) => string | undefined = () => undefined) {
     this.j = j;
+    this.sessionOwner = sessionOwner;
+  }
+
+  /** Dispositivo móvil que hizo la acción, o null si no consta (escritorio, tareas en segundo plano o versiones anteriores). */
+  ownerOf(id: string): Promise<string | null> {
+    return this.j.vault.readInternal(`undo/${id}.owner`);
   }
 
   /** Foto de los ficheros y recuerdos ANTES de actuar (los que no existen quedan como null). */
@@ -90,6 +98,8 @@ export class UndoStore {
         files,
         ...(memories.length ? { memories } : {}),
       };
+      const owner = this.sessionOwner(meta.sessionId);
+      if (owner) await this.j.vault.writeInternal(`undo/${rec.id}.owner`, owner); // antes que el registro: si este existe, su dueño también
       await this.j.vault.writeInternal(`undo/${rec.id}.json`, JSON.stringify(rec, null, 2) + "\n");
       return rec;
     });

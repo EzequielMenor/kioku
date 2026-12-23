@@ -159,7 +159,7 @@ test("móvil: solo puede leer y escribir lo permitido; borrar, memoria y herrami
   const s = await setup();
   try {
     const forbidden: [string, string, unknown?][] = [
-      ["POST", "/api/note/delete", { path: "Notas/Publica.md" }], ["GET", "/api/trash"],
+      ["POST", "/api/note/delete", { path: "Notas/Publica.md" }], ["GET", "/api/trash/otra"],
       ["GET", "/api/assistant/memory"], ["POST", "/api/assistant/memory/delete", { path: "a.md" }], ["GET", "/api/assistant/tools/list"], ["POST", "/api/assistant/tools/call", { name: "today" }],
       ["POST", "/api/desktop/open", { route: "/hoy" }], ["POST", "/api/desktop/quick/hide", {}],
       ["PUT", "/api/proposals/01ABC/apply", {}], ["POST", "/api/proposals/01ABC/otra", {}], ["POST", "/api/proposals", {}],

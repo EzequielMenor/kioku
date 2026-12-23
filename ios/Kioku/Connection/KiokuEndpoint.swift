@@ -13,6 +13,8 @@ enum KiokuEndpoint: Equatable {
     case assistantStatus, assistantEngine, assistantActions, assistantConversations
     /// Cómo dibuja el Mac a Kio (diseño, forma y color elegidos en el escritorio). Solo lectura.
     case kioLook
+    /// Lo borrado que este dispositivo puede restaurar. No se guarda en la réplica.
+    case trash
     case assistantConversation(id: String)
     /// Propuestas que el móvil puede revisar (solo las suyas y visibles con la privacidad actual).
     case proposals(status: String)
@@ -72,6 +74,7 @@ enum KiokuEndpoint: Equatable {
                 items.append(("view", view))
             }
         case .kioLook: components.path = "/api/kio-look"
+        case .trash: components.path = "/api/trash"
         case .proposals(let status):
             guard ["pending", "applied", "rejected", "failed"].contains(status) else { throw KiokuError.invalidRequest }
             components.path = "/api/proposals"

@@ -28,6 +28,8 @@ final class OutboxModel: ObservableObject {
     @Published private(set) var toast: Toast?
     /// Sube cada vez que el Mac confirma algo: las pantallas recargan para ver el estado real.
     @Published private(set) var appliedCount = 0
+    /// Algo cambió en el Mac fuera de la cola (una restauración): las pantallas recargan igual que tras un envío.
+    func reloadScreens() { appliedCount += 1 }
     /// Sube cuando una fila debe volver a pintarse porque la copia de su nota cambió desde que se mostró.
     @Published private(set) var rowRefresh = 0
     /// Sube cuando termina la recarga pedida por `rowRefresh`: las filas vuelven a registrar la copia con la que se pintan.

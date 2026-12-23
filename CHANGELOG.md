@@ -12,6 +12,8 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 - **Barra lateral en el iPad:** con la app a pantalla completa, las secciones están a un lado, junto a la captura rápida, la nota nueva, los ajustes y el estado de los envíos. En ventanas estrechas siguen las pestañas. Al girar o cambiar el tamaño no pierdes la nota abierta ni lo que estás escribiendo. En los iPhone grandes, la barra aparece en horizontal.
 - **Propuestas de Kio:** desde Hoy puedes ver lo que Kio te propuso en este dispositivo, leer cada cambio completo y aplicarlo o descartarlo con confirmación. Si ya se resolvió en el Mac, te lo dice.
 - **Convertir capturas:** abre una captura de Bandeja y conviértela en tarea o nota, con el título que quieras. Necesita conexión y Kioku `0.13.0` en el Mac.
+- **Papelera:** en Ajustes ves lo borrado y puedes restaurarlo a su carpeta original. Si allí ya hay otra nota, no se toca ninguna. Necesita conexión y Kioku `0.13.0` en el Mac.
+- **Deshacer todo:** cuando Kio cambia varias notas en una respuesta, puedes deshacerlo de una vez desde el mismo dispositivo. Si alguna nota se modificó después, no se deshace nada. Necesita Kioku `0.13.0` en el Mac.
 
 ### Escritorio
 
@@ -19,6 +21,7 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 - **Decisiones:** nueva pestaña en Kio con lo que has decidido, tanto en tus proyectos como en general. Las que no son de un proyecto se guardan en `Kio/Decisiones.md`.
 - **Kio en la web del móvil:** ya no ofrece adjuntar archivos ni usar rutinas, que solo funcionan en el ordenador. Si pegas un archivo, te dice que lo pases desde allí.
 - **Carpetas privadas:** convertir una captura desde el móvil ya no puede dejarla dentro de una carpeta que tengas marcada como privada.
+- **Papelera y carpetas privadas:** desde el móvil ya no se puede restaurar una nota privada usando un nombre parecido. En el iPhone y el iPad, la papelera solo enseña lo que ese dispositivo puede ver.
 - **Kio recuerda cómo quieres que te responda:** si dices «a partir de ahora, dame primero la respuesta corta», lo aplica también en los chats nuevos. Puedes corregirlo o pedirle que lo olvide. «Hazlo más corto» solo cambia esa respuesta. Es privado: solo llega a tus otros dispositivos si pides compartirlo.
 - **Guardar es mucho más rápido en bóvedas grandes:** Kioku actualiza solo lo que cambia, sin repasar toda la bóveda. Con 10 000 notas de prueba, guardar una pasó de unos 70 ms a unos 9.
 - **Cambios hechos fuera de Kioku:** renombrar una carpeta o cambiar solo mayúsculas desde Obsidian o el Finder ya se refleja bien. Si una nota no se puede leer, queda avisado en el registro.

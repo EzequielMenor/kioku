@@ -36,6 +36,12 @@ function taskProjectHidden(j: Kioku, taskPath: string, exclude: string[]): boole
   return hiddenRef(j, j.index.getNote(taskPath)?.fm.project, exclude);
 }
 
+/** ¿Las relaciones de una actividad (tarea, proyecto —también el heredado— o área) apuntan a algo privado o sin resolver? */
+export function calendarHidden(j: Kioku, fm: Record<string, unknown>, exclude: string[]): boolean {
+  const task = fm.task ? j.index.resolve(relationTarget(fm.task) ?? "") : null;
+  return hiddenRef(j, fm.task, exclude) || hiddenRef(j, fm.project, exclude) || hiddenRef(j, fm.area, exclude) || (!!task && taskProjectHidden(j, task, exclude));
+}
+
 /**
  * Rutas de actividades de calendario que el móvil no ve aunque su carpeta no sea privada: su tarea, su proyecto (también el
  * heredado de la tarea) o su área es privado o no se resuelve. Se suman a las carpetas privadas, así que todas las rutas genéricas
@@ -45,9 +51,7 @@ export function hiddenCalendarPaths(j: Kioku, exclude: string[]): string[] {
   const hidden: string[] = [];
   for (const { path } of j.index.listNotes({ type: "block", limit: 1_000_000 })) {
     if (isPrivate(path, exclude)) continue;
-    const fm = j.index.getNote(path)?.fm ?? {};
-    const task = fm.task ? j.index.resolve(relationTarget(fm.task) ?? "") : null;
-    if (hiddenRef(j, fm.task, exclude) || hiddenRef(j, fm.project, exclude) || hiddenRef(j, fm.area, exclude) || (task && taskProjectHidden(j, task, exclude))) hidden.push(path);
+    if (calendarHidden(j, j.index.getNote(path)?.fm ?? {}, exclude)) hidden.push(path);
   }
   return hidden;
 }

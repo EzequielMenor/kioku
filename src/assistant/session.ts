@@ -18,6 +18,8 @@ export interface AssistantSession {
   id: string;
   token: string;
   role: AssistantRole;
+  /** Huella de la credencial del móvil que encargó la consulta: solo ese dispositivo puede deshacerla entera. */
+  owner?: string;
   /** Huella de las exclusiones con que se abrió una consulta del móvil: si cambian, el motor debe empezar de cero (memoria y conversación). */
   scope: string;
   /** Notas modificadas en esta consulta (es el «trabajo» que se puede deshacer entero). */
@@ -71,6 +73,11 @@ export class SessionRegistry {
     };
     this.byId.set(s.id, s);
     return s;
+  }
+
+  /** La sesión abierta con ese identificador (su consulta sigue en marcha). */
+  get(id: string): AssistantSession | undefined {
+    return this.byId.get(id);
   }
 
   byToken(token: string | undefined): AssistantSession | null {

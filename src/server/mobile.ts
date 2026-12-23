@@ -13,7 +13,7 @@ import { KNOWLEDGE_TYPES, relationTarget, type Index } from "../core/index.ts";
 
 export type Role = "full" | "mobile";
 
-/** Lo único que el móvil puede escribir: capturar, tareas (estado y formulario en línea), notas, borrar/restaurar desde la papelera y el asistente (preguntar y deshacer). Escritorio y mantenimiento quedan fuera. */
+/** Lo único que el móvil puede escribir: capturar, tareas (estado y formulario en línea), notas, borrar/restaurar desde la papelera y el asistente (preguntar y deshacer una acción o un turno propio). Escritorio y mantenimiento quedan fuera. */
 const WRITES = new Set([
   "POST /api/capture", "POST /api/mobile/quick-capture", "POST /api/capture/convert", "POST /api/note/create", "POST /api/meeting/create", "PUT /api/note", "POST /api/note/props", "POST /api/note/rename",
   "POST /api/note/restore",
@@ -22,7 +22,7 @@ const WRITES = new Set([
   "POST /api/push/subscribe", "POST /api/push/unsubscribe", // avisos al móvil: cada móvil gestiona su propia suscripción
   "POST /api/calendar/create", "POST /api/calendar/move", "POST /api/calendar/finish", // calendario en línea; sin cola sin conexión
   "POST /api/calendar/areas/create", "POST /api/calendar/areas/update", "POST /api/calendar/area", // áreas del calendario y su asignación
-  "POST /api/assistant/ask", "POST /api/assistant/undo", "POST /api/assistant/cancel-mobile", "POST /api/assistant/capture-consent",
+  "POST /api/assistant/ask", "POST /api/assistant/undo", "POST /api/assistant/undo-job", "POST /api/assistant/cancel-mobile", "POST /api/assistant/capture-consent",
 ]);
 
 /** Del asistente el móvil solo lee su estado, su actividad y sus propias conversaciones: ni memoria ni herramientas (esas son del escritorio y del puente). */
@@ -32,7 +32,7 @@ const PROPOSAL_ACTION = /^\/api\/proposals\/[0-9A-Z]{26}\/(?:apply|reject)$/;
 const under = (p: string, base: string) => p === base || p.startsWith(`${base}/`);
 
 export function mobileAllowed(method: string, p: string): boolean {
-  if (method === "GET") return !(under(p, "/api/devices") || under(p, "/api/connections") || under(p, "/api/update") || under(p, "/api/ai") || under(p, "/api/trash") || (under(p, "/api/assistant") && !ASSISTANT_READS.has(p)) || (under(p, "/api/proposals") && p !== "/api/proposals"));
+  if (method === "GET") return !(under(p, "/api/devices") || under(p, "/api/connections") || under(p, "/api/update") || under(p, "/api/ai") || (under(p, "/api/trash") && p !== "/api/trash") || (under(p, "/api/assistant") && !ASSISTANT_READS.has(p)) || (under(p, "/api/proposals") && p !== "/api/proposals"));
   return WRITES.has(`${method} ${p}`) || (method === "POST" && PROPOSAL_ACTION.test(p));
 }
 

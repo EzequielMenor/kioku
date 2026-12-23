@@ -293,13 +293,13 @@ export class Vault {
   }
 
   /** Entradas de la papelera, de la más reciente a la más antigua. Las copias antiguas sin metadatos se leen como antes. */
-  async listTrash(): Promise<{ trashName: string; path: string; mtimeMs: number }[]> {
+  async listTrash(): Promise<{ trashName: string; path: string; mtimeMs: number; meta: boolean }[]> {
     const dir = this.abs(`${INTERNAL_DIR}/trash`);
     let names: string[];
     try { names = await fs.readdir(dir); }
     catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return []; throw e; }
     const old = /^(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)__(.+)\.md$/i;
-    const out: { trashName: string; path: string; mtimeMs: number }[] = [];
+    const out: { trashName: string; path: string; mtimeMs: number; meta: boolean }[] = [];
     for (const name of names) {
       const m = old.exec(name);
       if (!m) continue;
@@ -308,27 +308,31 @@ export class Vault {
       try { st = await fs.stat(full); } catch { continue; }
       if (!st.isFile()) continue;
       let rel = m[2].replaceAll("__", "/");
+      let known = false; // la ruta original consta en los metadatos; deducida del nombre, `a__b.md` y `a/b.md` se confunden
       const meta = await fs.readFile(path.join(dir, `${name}.json`), "utf8").catch(() => null);
       if (meta) {
         try {
           const parsed = JSON.parse(meta) as { path?: unknown };
-          if (typeof parsed.path === "string" && parsed.path && !parsed.path.split("/").some((s) => s === ".." || s.startsWith("."))) rel = parsed.path;
+          if (typeof parsed.path === "string" && parsed.path && !parsed.path.split("/").some((s) => s === ".." || s.startsWith("."))) { rel = parsed.path; known = true; }
         } catch { /* metadatos rotos: se usa la ruta deducida */ }
       }
-      out.push({ trashName: name, path: rel, mtimeMs: st.mtimeMs });
+      out.push({ trashName: name, path: rel, mtimeMs: st.mtimeMs, meta: known });
     }
     return out.sort((a, b) => b.mtimeMs - a.mtimeMs || b.trashName.localeCompare(a.trashName));
   }
 
-  /** Devuelve a su sitio la última copia de `rel` que está en la papelera. Falla si ya hay algo en `rel` o si no hay copia. */
-  async restoreFromTrash(rel: string): Promise<void> {
+  /**
+   * Devuelve a su sitio la última copia de `rel` que está en la papelera, o la copia `entry` (un `trashName` de `listTrash`).
+   * Falla si ya hay algo en `rel` o si no hay copia.
+   */
+  async restoreFromTrash(rel: string, entry?: string): Promise<void> {
     return this.exclusive(async () => {
       this.assertUserPath(rel);
       if (this.exists(rel)) throw new VaultError("exists", `Ya existe: ${rel}`);
       const suffix = `__${rel.replaceAll("/", "__")}`;
       const dir = this.abs(`${INTERNAL_DIR}/trash`);
       const names = (await fs.readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(suffix) && !n.slice(0, -suffix.length).includes("__")).sort();
-      const last = names[names.length - 1];
+      const last = entry === undefined ? names[names.length - 1] : names.find((n) => n === entry);
       if (!last) throw new VaultError("not-found", "No hay copia en la papelera");
       await fs.mkdir(path.dirname(this.abs(rel)), { recursive: true });
       await fs.rename(path.join(dir, last), this.abs(rel));

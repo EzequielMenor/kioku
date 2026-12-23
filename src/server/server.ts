@@ -33,6 +33,7 @@ import type { PushStore } from "./webpush.ts";
 import { assertMobileItem, calendarDto, calendarRange, hiddenCalendarPaths, mobileAreaCreateDenied, mobileCreateDenied } from "./calendar.ts";
 import { OpsLedger, validOp } from "./ops.ts";
 import { MobileOperations, operationErrorStatus } from "./mobile-operations.ts";
+import { mobileActions, mobileJobAllowed, mobileRestore, mobileTrash } from "./mobile-recovery.ts";
 import { ASSISTANT_STREAM_TYPE, mobileAssistantStream } from "./mobile-assistant-stream.ts";
 import { allowedCaptureModel, captureModelID, mobileCaptureID, mobileCaptureOwner, savedCaptureConsent, setCaptureConsent, signMobileCapture } from "./mobile-capture.ts";
 import { keyMatches, newKey, presentedKey, readCompanionKey, readMobileKey } from "./key.ts";
@@ -259,7 +260,7 @@ export async function startServer(
   /** Otro ordenador emparejado: rol completo sobre el conocimiento, nunca administración (releído del disco: revocar es inmediato). */
   const computerCredential = (given: string | undefined) => devices.accepts(given, "computer");
   const sessions = new SessionRegistry();
-  const undo = new UndoStore(j);
+  const undo = new UndoStore(j, (id) => sessions.get(id)?.owner);
   const hub = new CompanionHub(j, undo, opts.agentState);
   const organizerIdle = () => {
     const agent = hub.agent.snapshot();
@@ -433,6 +434,18 @@ export async function startServer(
   const mobileTurns = new Map<string, Set<MobileTurn>>();
   const mobileStreams = new Set<{ abort: () => void }>();
   const mobileAssistantProgress = new WeakMap<AssistantSession, (tool: string) => void>();
+  /** El móvil que llama, por la huella de su credencial (ya validada). */
+  const deviceOf = (req: http.IncomingMessage) => credentialDigest(presentedKey(req.headers) ?? "");
+  /** «Deshacer todo» desde el móvil: permiso, privacidad y cambios se comprueban en el mismo turno de escritura. */
+  const undoMobileJob = (sessionId: string, owner: string): Promise<UndoRecord[]> => j.vault.exclusive(async () => {
+    const job = async () => (await undo.list(Infinity)).filter((r) => r.sessionId === sessionId);
+    const records = await job();
+    if (!await mobileJobAllowed(j, undo, records, owner, (await mobileScope()).exclude)) throw new HttpError(404, "No existe");
+    if (sessions.get(sessionId)) throw new HttpError(409, "Kio sigue con esa respuesta. Espera a que termine para deshacerla.");
+    // Repetirlo tras perder la respuesta no vuelve a tocar nada: se contesta lo mismo.
+    if (records.some((r) => !r.undone)) await undo.undoSession(sessionId);
+    return (await job()).map((r) => mobileAction(r, [])!);
+  });
   /** Propuestas pendientes (o del estado pedido) que el móvil puede ver ahora mismo. */
   const mobileProposals = async (status: "pending" | "applied" | "rejected" | "failed", ex: string[]) =>
     (await j.proposals.list(status)).filter((pr) => mobileProposalVisible(pr, ex, (t) => j.index.resolve(t)));
@@ -459,14 +472,14 @@ export async function startServer(
     if (intent === "apply" && last.status === "failed") return `No apliqué nada: ese borrador ya no era válido (${last.error ?? "cambió el destino"}). Pídeme uno nuevo con lo que hay ahora.`;
     return null;
   };
-  const confirmStaged = async (proposal: Proposal, intent: "apply" | "reject", opts: { sessionId: string; turn?: string }): Promise<string> => {
+  const confirmStaged = async (proposal: Proposal, intent: "apply" | "reject", opts: { sessionId: string; turn?: string; owner?: string }): Promise<string> => {
     if (intent === "reject") {
       try { await j.rejectProposal(proposal.id); }
       catch (e) { if (!(e instanceof VaultError && e.code === "invalid" && /ya está/.test(e.message))) throw e; }
       return "Descarté el borrador sin cambiar nada. Si quieres, dime otro plan o ajusto lo que necesites.";
     }
     try {
-      await j.applyProposal(proposal.id, { sessionId: opts.sessionId, ...(opts.turn ? { turn: opts.turn } : {}) });
+      await j.applyProposal(proposal.id, { sessionId: opts.sessionId, owner: opts.owner, ...(opts.turn ? { turn: opts.turn } : {}) });
       return appliedProposalText(proposal);
     } catch (e) {
       if (e instanceof VaultError) {
@@ -759,7 +772,7 @@ export async function startServer(
           const pending = mobileTurns.has(id); // antes de leer: si termina entre medias, se vuelve a preguntar y ya está
           const c = await hub.conversations.get(id);
           if (!c && !pending && !asked.startsWith("mobile:")) throw new HttpError(404, "No existe");
-          const visible = new Map((await undo.list(200)).map((a) => mobileAction(a, exclude)).filter((a) => a !== null).map((a) => [a.id, a]));
+          const visible = new Map((await mobileActions(j, undo, await undo.list(200), deviceOf(req), exclude)).map((a) => [a.id, a]));
           return send(res, 200, { id, title: c?.title ?? "", pending, messages: (c?.messages ?? []).slice(-120).map((m) => ({
             ...mobileStoredMessage(m, exclude), actions: (m.actions ?? []).flatMap((a) => visible.get(a) ?? []),
           })) });
@@ -810,7 +823,7 @@ export async function startServer(
         case "/api/assistant/actions": {
           if (role !== "mobile") return send(res, 200, await undo.list(50));
           const ex = (await mobileScope()).exclude;
-          return send(res, 200, (await undo.list(200)).map((a) => mobileAction(a, ex)).filter((a) => a !== null).slice(0, 50));
+          return send(res, 200, await mobileActions(j, undo, (await undo.list(200)).filter((a) => mobileAction(a, ex)).slice(0, 50), deviceOf(req), ex));
         }
         case "/api/assistant/memory": return send(res, 200, await listMemory(j));
         case "/api/assistant/memories": {
@@ -889,7 +902,7 @@ export async function startServer(
           const { scope } = await mobileScope();
           return send(res, 200, list.map((d) => (d.sessionId && !isOwnMobileConversation(d.sessionId, scope) ? { ...d, sessionId: null } : d)));
         }
-        case "/api/trash": return send(res, 200, { items: await j.listTrash() });
+        case "/api/trash": return send(res, 200, { items: role === "mobile" ? await mobileTrash(j, mobileExclude) : await j.listTrash() });
         case "/api/sync/manifest": return send(res, 200, j.index.listNotes({ limit: 1_000_000 }).map((n) => ({ path: n.path, mtime: n.mtime, hash: n.hash })));
         case "/api/sync/notes": {
           let want: unknown;
@@ -1066,7 +1079,9 @@ export async function startServer(
         }
         case "/api/note/delete": return send(res, 200, { trashed: await j.deleteNote(userPath(body.path)) });
         case "/api/note/restore": {
-          const note = await j.restoreNote(userPath(body.path));
+          const rel = userPath(body.path);
+          const note = role !== "mobile" ? await j.restoreNote(rel)
+            : await mobileRestore(j, mobileExclude, rel, body.id === undefined ? undefined : str(body.id, "id"), body.hash === undefined ? undefined : str(body.hash, "hash"));
           return send(res, 200, { ok: true, path: note.path, title: note.title, hash: note.hash });
         }
         case "/api/note": {
@@ -1331,9 +1346,12 @@ export async function startServer(
           }
         }
         case "/api/assistant/undo-job": {
-          // Deshace todo lo que hizo Kio en un trabajo (una petición). Solo el escritorio: el móvil deshace acción por acción.
-          if (role === "mobile") throw new HttpError(404, "No existe");
+          // Deshace todo lo que hizo Kio en un trabajo (una petición). El móvil, solo los turnos propios de ese dispositivo.
           const sessionId = str(body.sessionId, "sessionId");
+          if (role === "mobile") {
+            if (!/^mobile-[0-9a-f]{16}$/.test(sessionId)) throw new HttpError(404, "No existe");
+            return send(res, 200, { undone: await undoMobileJob(sessionId, deviceOf(req)) });
+          }
           if (!/^[0-9a-f]{16}$/.test(sessionId)) throw new HttpError(400, "Trabajo no válido");
           return send(res, 200, { undone: await undo.undoSession(sessionId) });
         }
@@ -1501,6 +1519,7 @@ export async function startServer(
           sess.hasAttachments = false;
           sess.conversation = conversationId;
           sess.capture = capture;
+          sess.owner = deviceOf(req);
           askedWith.set(sess, presentedKey(req.headers) ?? "");
           openUrls(sess, conversationId, urlsIn(message));
           const validate = async () => {
@@ -1527,7 +1546,7 @@ export async function startServer(
               const ex = await validate();
               const storedView = mobileStoredMessage(existingReplyMsg, ex);
               const allUndo = new Map((await undo.list(200)).map((a) => [a.id, a]));
-              const actions = (existingReplyMsg.actions ?? []).map((id) => allUndo.get(id)).filter((a): a is UndoRecord => !!a).map((a) => mobileAction(a, ex)).filter((a) => a !== null);
+              const actions = await mobileActions(j, undo, (existingReplyMsg.actions ?? []).map((id) => allUndo.get(id)).filter((a): a is UndoRecord => !!a), sess.owner!, ex);
               const choices = storedView.choices ?? [];
               const reply = { answer: storedView.text, reads: storedView.reads ?? [], actions, ...(choices.length ? { choices } : {}) };
               if (stream) return stream.done(mobileView(p, reply, ex) as object);
@@ -1537,12 +1556,12 @@ export async function startServer(
             // La conversación del móvil se guarda en el Mac, como las del escritorio: es lo que permite verla después.
             await hub.conversations.append(conversationId, { role: "user", text: message, surface: "mobile", ...turn });
             if (deterministic) {
-              const answer = pendingDraft ? await confirmStaged(pendingDraft, intent!, { sessionId: sess.id, ...(turn.turn ? { turn: turn.turn } : {}) }) : retryText!;
+              const answer = pendingDraft ? await confirmStaged(pendingDraft, intent!, { sessionId: sess.id, owner: sess.owner, ...(turn.turn ? { turn: turn.turn } : {}) }) : retryText!;
               await hub.conversations.setPlanning(conversationId, false);
               const mine = await done();
               const ex = await validate();
               const reads = [...sess.reads].filter((r) => !isPrivate(r, ex));
-              const actions = mine.map((a) => mobileAction(a, ex)).filter((a) => a !== null);
+              const actions = await mobileActions(j, undo, mine, sess.owner!, ex);
               const choices = extractChoices(answer);
               await hub.conversations.append(conversationId, { role: "assistant", text: answer, reads, actions: actions.map((a) => a.id), ...(choices.length ? { choices } : {}), ...turn });
               const reply = { answer, reads, actions, ...(choices.length ? { choices } : {}) };
@@ -1567,7 +1586,7 @@ export async function startServer(
             // Lo leído y lo hecho se vuelven a filtrar con la privacidad de AHORA (puede haber cambiado durante la consulta).
             const ex = await validate();
             const reads = [...sess.reads].filter((r) => !isPrivate(r, ex));
-            const actions = mine.map((a) => mobileAction(a, ex)).filter((a) => a !== null);
+            const actions = await mobileActions(j, undo, mine, sess.owner!, ex);
             await hub.conversations.append(conversationId, { role: "assistant", text: answer, reads, actions: actions.map((a) => a.id), ...(choices.length ? { choices } : {}), ...turn });
             const reply = { answer, reads, actions, ...(choices.length ? { choices } : {}) };
             if (stream) return stream.done(mobileView(p, reply, ex) as object);

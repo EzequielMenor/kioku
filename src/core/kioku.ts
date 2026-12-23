@@ -490,9 +490,9 @@ export class Kioku {
   }
 
   /** Saca una nota de la papelera y la vuelve a indexar. */
-  async restoreNote(rel: string): Promise<NoteRow> {
+  async restoreNote(rel: string, entry?: string): Promise<NoteRow> {
     return this.vault.exclusive(async () => {
-      await this.vault.restoreFromTrash(rel);
+      await this.vault.restoreFromTrash(rel, entry);
       const note = await this.reindexPath(rel);
       this.changed("note", rel);
       return note;
@@ -1512,8 +1512,8 @@ export class Kioku {
     return p;
   }
 
-  /** Aplica una propuesta: valida TODOS los hashes antes de tocar nada y deja Deshacer para todo el lote. */
-  async applyProposal(id: string, opts: { sessionId?: string; turn?: string; undo?: boolean } = {}): Promise<Proposal> {
+  /** Aplica una propuesta: valida TODOS los hashes antes de tocar nada y deja Deshacer para todo el lote. `owner`: el móvil que la confirma en su chat. */
+  async applyProposal(id: string, opts: { sessionId?: string; turn?: string; undo?: boolean; owner?: string } = {}): Promise<Proposal> {
     return this.vault.exclusive(async () => {
       const p = await this.proposals.get(id);
       if (!p) throw new VaultError("not-found", "Propuesta no encontrada");
@@ -1546,7 +1546,7 @@ export class Kioku {
       }
       let undoId: string | undefined;
       if (opts.undo !== false) {
-        const rec = await new UndoStore(this).commit({ before: beforeTexts }, {
+        const rec = await new UndoStore(this, () => opts.owner).commit({ before: beforeTexts }, {
           sessionId: opts.sessionId ?? "ui",
           tool: "proposal",
           summary: p.title,

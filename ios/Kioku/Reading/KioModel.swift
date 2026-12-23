@@ -6,6 +6,18 @@ struct KioAction: Decodable, Identifiable, Equatable {
     let summary: String
     let tool: String
     let undone: String?
+    /// El turno al que pertenece. `jobUndo`: el Mac deja a este dispositivo deshacerlo entero (un Mac anterior no lo dice).
+    var sessionId: String? = nil
+    var jobUndo: Bool? = nil
+    /// Las notas que tocó: el Mac solo manda sus rutas.
+    var files: [KioFile]? = nil
+
+    /// Si tocó dos o más notas distintas. Una nota movida de carpeta llega como dos rutas con el mismo nombre: es una.
+    var coversSeveralNotes: Bool { Set((files ?? []).map { ($0.path as NSString).lastPathComponent }).count > 1 }
+}
+
+struct KioFile: Decodable, Equatable {
+    let path: String
 }
 
 struct KioReply: Decodable {
@@ -669,6 +681,42 @@ final class KioModel: ObservableObject {
             revision += 1
             error = nil
         } catch { self.error = "No se pudo deshacer el cambio. Comprueba si la nota se ha modificado en el Mac." }
+    }
+
+    /// Los cambios pendientes de ese mensaje si se pueden deshacer de una vez, según el Mac: dos o más del mismo turno,
+    /// o uno solo que tocó varias notas.
+    func undoableJob(in shown: [KioAction]) -> [KioAction] {
+        let live = pending(in: shown)
+        guard let first = live.first, let job = first.sessionId, live.count > 1 || first.coversSeveralNotes,
+              live.allSatisfy({ $0.jobUndo == true && $0.sessionId == job }) else { return [] }
+        return live
+    }
+
+    /// Los cambios con botón propio: los pendientes, salvo que «Deshacer todo» cubra exactamente ese mismo.
+    func singleUndos(in shown: [KioAction]) -> Set<String> {
+        undoableJob(in: shown).count == 1 ? [] : Set(pending(in: shown).map(\.id))
+    }
+
+    private func pending(in shown: [KioAction]) -> [KioAction] {
+        shown.compactMap { action in actions.first { $0.id == action.id && $0.undone == nil } }
+    }
+
+    func undoJob(_ job: [KioAction]) async {
+        let ids = Set(job.map(\.id))
+        guard let session = job.first?.sessionId, undoing.isDisjoint(with: ids) else { return }
+        undoing.formUnion(ids)
+        defer { undoing.subtract(ids) }
+        do {
+            let done = try await connection.perform { client, stored, token in
+                try await client.undoJob(session, connection: stored, token: token)
+            }
+            actions = actions.map { action in done.first { $0.id == action.id } ?? action }
+            revision += 1
+            error = nil
+        } catch is CancellationError {
+        } catch let failure as RecoveryFailure {
+            error = failure.message
+        } catch { self.error = "No se pudo deshacer el turno." }
     }
 
     var shouldWarnAboutExternalData: Bool { available == true && engine?.knownLocal == false }

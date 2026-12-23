@@ -43,6 +43,16 @@ struct ConnectedView: View {
             capturePermissionSection
 
             Section {
+                NavigationLink {
+                    TrashView(connection: model, restored: { outbox.reloadScreens() })
+                } label: {
+                    Label("Papelera", systemImage: "trash")
+                }
+            } footer: {
+                Text("Restaura en su carpeta original lo que hayas borrado.")
+            }
+
+            Section {
                 Button("Desconectar este dispositivo", role: .destructive) { confirmDisconnect = true }
                     .accessibilityHint("Borra el acceso guardado en este dispositivo")
             }
