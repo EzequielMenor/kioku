@@ -434,7 +434,7 @@ export function compactToolResults(messages: { role: string; content: string | n
 }
 
 const DONE_LABEL: Record<string, string> = {
-  create_note: "Nota creada", create_task: "Tarea creada", create_event: "Evento creado", create_row: "Fila añadida",
+  create_note: "Nota creada", create_meeting: "Reunión creada", create_task: "Tarea creada", create_event: "Evento creado", create_row: "Fila añadida",
   log_habit: "Hábito marcado", log_progress: "Avance apuntado", set_props: "Propiedades cambiadas", set_task_status: "Estado de tarea cambiado",
   convert_capture: "Captura convertida", append_to_note: "Texto añadido",
   remember: "Guardado en la memoria", forget: "Olvidado", create_database: "Base creada", create_rows: "Filas añadidas", update_notes: "Notas actualizadas",

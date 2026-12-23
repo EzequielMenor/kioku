@@ -1,5 +1,5 @@
 // Tipos compartidos con el backend (solo tipos: se borran al empaquetar).
-export type { TodayView, ResumeCard, FocusState, Suggestion, CaptureResult } from "../../src/core/kioku.ts";
+export type { TodayView, ResumeCard, FocusState, Suggestion, CaptureResult, TemplatesInfo } from "../../src/core/kioku.ts";
 export type { TaskRow, SearchHit, Backlink, NoteType, TaskStatus } from "../../src/core/index.ts";
 export type { Proposal, Op } from "../../src/core/proposals.ts";
 export type { Choice } from "../../src/assistant/confirmation.ts";

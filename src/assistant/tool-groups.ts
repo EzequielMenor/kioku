@@ -21,8 +21,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
     when: /\b(tareas?|pendientes?|recuerdame|recordar|urgente|hech[oa]s?|termin\w*|complet\w*|pospon\w*|aplaz\w*|pasa (lo|la|el)|comprar|compra|llamar|pagar|enviar|hacer|he comprado|ya he|marca\w*|prioridad|vence|plazo)\b/,
   },
   agenda: {
-    label: "agenda (eventos, citas y bloques de tiempo)",
-    tools: ["list_events", "create_event", "update_event", "complete_event", "delete_event"],
+    label: "agenda (eventos, citas, reuniones y bloques de tiempo)",
+    tools: ["list_events", "create_event", "update_event", "complete_event", "delete_event", "create_meeting"],
     when: new RegExp(`\\b(citas?|agenda|reunion\\w*|eventos?|calendario|manana|hoy|semana|${DAYS}|a las \\d|de \\d+ a \\d+|del? \\d+ al? \\d+|todo el dia|cumpleanos|vacaciones|aniversario|festiv\\w*|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|cancel\\w*|mueve|reserv\\w*|bloque|cuando|cena|comida|quedada|horario)\\b`),
   },
   bases: {
@@ -32,8 +32,8 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
   },
   notas: {
     label: "notas (crear, editar, añadir, mover, renombrar, borrar con aprobación)",
-    tools: ["list_notes", "create_note", "append_to_note", "edit_note", "replace_in_note", "update_notes", "move_note", "move_notes", "delete_notes", "propose", "related_notes"],
-    when: /\b(notas?|ideas?|apunta\w*|anota\w*|anade\w*|escribe|resume\w*|resumen|renombr\w*|mueve|mover|carpeta|borra\w*|elimin\w*|receta|lista|guarda\w*|enlaza\w*|reescrib\w*|corrige|cambia)\b/,
+    tools: ["list_notes", "list_templates", "create_note", "append_to_note", "edit_note", "replace_in_note", "update_notes", "move_note", "move_notes", "delete_notes", "propose", "related_notes"],
+    when: /\b(notas?|ideas?|apunta\w*|anota\w*|anade\w*|escribe|resume\w*|resumen|renombr\w*|mueve|mover|carpeta|borra\w*|elimin\w*|receta|lista|guarda\w*|enlaza\w*|reescrib\w*|corrige|cambia|plantillas?)\b/,
   },
   proyectos: {
     label: "proyectos (estado, decisiones, hitos y sus tareas)",

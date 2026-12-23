@@ -35,11 +35,12 @@ import { RowMenu } from "./row-menu.tsx";
 import { LineIcon, type IconName } from "./icons.tsx";
 import { draftAbout } from "./kio-draft.ts";
 import { SectionTabs } from "./section-tabs.tsx";
+import { TemplatePicker } from "./template-picker.tsx";
 import { afterLoad, lazyNamed } from "./lazy.tsx";
 import { parseSearchQuery, removeSearchChip, searchTokenAt, foldSearchText, SEARCH_DATE_RULE, SEARCH_OPERATORS_HELP, type SearchChip } from "../../src/core/search-query.ts";
 import type { SettingsViewProps } from "./settings-view.tsx";
 import type {
-  CalendarEntry, CalendarResponse, FocusState, NoteListItem, Proposal, ResumeCard, SearchHit, TaskRow, TaskStatus, TodayView,
+  CalendarEntry, CalendarResponse, FocusState, NoteListItem, Proposal, ResumeCard, SearchHit, TaskRow, TaskStatus, TemplatesInfo, TodayView,
 } from "./types.ts";
 import "./desktop.css"; // la última: afina en escritorio lo que definen las demás
 
@@ -169,7 +170,8 @@ function App() {
   const [route, setRoute] = useRoute();
   const [demo, setDemo] = useState(bootDemo);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [overlay, setOverlay] = useState<null | "palette" | "capture" | "help" | "context" | "endfocus" | "more" | "assistant-management">(null);
+  const [overlay, setOverlay] = useState<null | "palette" | "capture" | "help" | "context" | "endfocus" | "more" | "assistant-management" | "new-note">(null);
+  const [newNotePick, setNewNotePick] = useState<{ folder?: string; info: TemplatesInfo } | null>(null);
   const [ctxPath, setCtxPath] = useState<string | null>(null);
   const [item, setItem] = useState<string | null>(null); // elemento abierto en la ficha lateral (solo escritorio)
   const wide = useMedia("(min-width: 721px)");
@@ -333,9 +335,31 @@ function App() {
   const openContext = (path: string) => { setCtxPath(path); setOverlay("context"); };
 
   const newNote = (folder?: string) => guard(async () => {
-    const r = await api<{ path: string }>("POST", "/api/note/create", { title: UNTITLED, type: "note", folder });
-    setRoute(`/nota/${r.path}`);
+    let info: TemplatesInfo | null = null;
+    if (!demo) {
+      try {
+        const r = await api<TemplatesInfo>("GET", "/api/templates");
+        if (r.enabled && r.templates.length) info = r;
+      } catch { /* demo, sin red o servidor antiguo: se crea igual que siempre */ }
+    }
+    if (!info) {
+      const r = await api<{ path: string }>("POST", "/api/note/create", { title: UNTITLED, type: "note", folder });
+      setRoute(`/nota/${r.path}`);
+      return;
+    }
+    setNewNotePick({ folder, info });
+    setOverlay("new-note");
   });
+
+  const pickNewNote = async (title: string, template?: string) => {
+    const folder = newNotePick?.folder;
+    const r = await api<{ path: string }>("POST", "/api/note/create", {
+      title, type: "note", ...(folder ? { folder } : {}), ...(template ? { template } : {}),
+    });
+    setOverlay(null);
+    setNewNotePick(null);
+    setRoute(`/nota/${r.path}`);
+  };
 
   const openJournal = () => guard(async () => {
     const r = await api<{ path: string }>("POST", "/api/journal", {});
@@ -436,6 +460,8 @@ function App() {
       {overlay === "palette" && <Palette go={(r) => { setOverlay(null); setRoute(r); }} onClose={() => setOverlay(null)} newNote={() => { setOverlay(null); void newNote(); }} capture={() => setOverlay("capture")}
         journal={() => { setOverlay(null); void openJournal(); }} toggleFocus={() => { setOverlay(null); void toggleFocus(); }}
         focusActive={!!focus?.active} manageAssistant={() => setOverlay("assistant-management")} setTheme={(t) => { setOverlay(null); setTheme(t); }} />}
+      {overlay === "new-note" && newNotePick && <TemplatePicker info={newNotePick.info} folder={newNotePick.folder}
+        onClose={() => { setOverlay(null); setNewNotePick(null); }} onPick={pickNewNote} />}
       {overlay === "assistant-management" && !mobile && <AssistantManagement onClose={() => setOverlay(null)} go={setRoute} />}
       {overlay === "capture" && <CaptureOverlay onClose={() => setOverlay(null)} say={say} />}
       {overlay === "help" && <Help onClose={() => setOverlay(null)} />}

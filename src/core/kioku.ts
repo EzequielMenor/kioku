@@ -28,6 +28,7 @@ import { BIBLE_BOOKS } from "./bible.ts";
 import { firstDue, formatRepeat, parseRepeat, REPEAT_HELP } from "./repeat.ts";
 import { TaskSeries, type RepeatOutcome } from "./task-series.ts";
 import { normalizeRemind, parseRemind, postponeTaskSchedule, type PostponeAction } from "./notifications.ts";
+import { DEFAULT_TEMPLATES_FOLDER, parseTemplate, parseTemplatesConfig, patchTemplatesConfig, serializeTemplatesConfig, templateProps, TEMPLATES_CONFIG_FILE, type TemplatesConfig } from "./templates.ts";
 
 export const FOLDERS: Record<NoteType, string> = {
   capture: "Bandeja", task: "Tareas", project: "Proyectos", note: "Notas", journal: "Diario", resource: "Recursos", database: "Bases", block: "Calendario", area: "Areas",
@@ -198,6 +199,31 @@ export type DatabaseTemplate = typeof DATABASE_TEMPLATES[number];
 
 export interface CaptureConversion { title?: string; tags?: string[]; due?: string | null; remind?: string | null; repeat?: string | null }
 
+export interface NoteCreateOptions {
+  title: string;
+  type?: NoteType;
+  folder?: string;
+  body?: string;
+  fm?: Record<string, unknown>;
+  parked?: string | null;
+  /** Plantilla activa por nombre o ruta (relativa a la carpeta de plantillas o completa). */
+  template?: string | null;
+  /** Valor de `{{project}}`/`{{proyecto}}`; si falta se deduce de `fm.project`. */
+  project?: string | null;
+  /** Rutas de plantilla que este llamante no puede ver ni usar (privacidad del móvil o exclusiones del asistente). */
+  templateSkip?: (rel: string) => boolean;
+  /** Fecha/hora de las variables `{{date}}`/`{{time}}` (p. ej. la fecha de una reunión). */
+  templateDate?: string;
+  templateTime?: string;
+}
+
+export interface TemplatesInfo {
+  enabled: boolean;
+  folder: string;
+  defaults: Record<string, string>;
+  templates: { path: string; name: string; relative: string }[];
+}
+
 /** Una tarea guardada y, si se repite, lo que ha pasado con su serie. */
 export type SavedTask = NoteRow & { repeat?: RepeatOutcome };
 const withRepeat = (note: NoteRow, repeat: RepeatOutcome | undefined): SavedTask => (repeat ? { ...note, repeat } : note);
@@ -224,6 +250,7 @@ export class Kioku {
   private syncFailed = false;
   private syncing: Promise<void> = Promise.resolve();
   private lastEditLogged = new Map<string, number>();
+  private templatesConfig: TemplatesConfig = { enabled: false, folder: DEFAULT_TEMPLATES_FOLDER, defaults: {} };
 
   private constructor(opts: KiokuOptions) {
     this.now = opts.now ?? (() => new Date());
@@ -246,6 +273,7 @@ export class Kioku {
       "memory.db = memoria persistente de Kio (no derivada), log/ = actividad (texto plano), proposals/ = propuestas de IA, trash/ = borrados recuperables.\n");
     j.memory.importLegacy(j.vault.root);
     await j.log.reload();
+    await j.readTemplatesConfig();
     await j.index.sync(j.vault);
     // La revisión de adjuntos (huellas, caché, extracción) va en segundo plano: no retrasa el arranque.
     j.queueAttachmentRefresh();
@@ -381,11 +409,145 @@ export class Kioku {
     this.vault.outsideTurn(() => { this.bus.emit("change", { kind, path: p }); });
   }
 
+  /* ---------------- plantillas (D-30) ---------------- */
+
+  /** Lee `.kioku/templates.json` y actualiza qué rutas quedan fuera del índice. Desactivado por defecto. */
+  private async readTemplatesConfig(): Promise<void> {
+    let raw: string | null = null;
+    try { raw = await this.vault.readInternal(TEMPLATES_CONFIG_FILE); } catch { raw = null; }
+    this.templatesConfig = parseTemplatesConfig(raw);
+    this.index.setHiddenPath((rel) => this.isTemplatePath(rel));
+  }
+
+  /** ¿Es una plantilla activa? Solo dentro de la carpeta configurada cuando las plantillas están activadas. */
+  isTemplatePath(rel: string): boolean {
+    if (!this.templatesConfig.enabled) return false;
+    const norm = (s: string) => s.normalize("NFC").toLowerCase().replace(/\\/g, "/").replace(/^\.?\/+/, "");
+    const p = norm(rel), folder = norm(this.templatesConfig.folder);
+    return p === folder || p.startsWith(`${folder}/`);
+  }
+
+  /** Plantillas visibles en disco (nombres y rutas; nunca su contenido). */
+  private async templateFiles(): Promise<{ path: string; name: string; relative: string }[]> {
+    if (!this.templatesConfig.enabled) return [];
+    const folder = this.templatesConfig.folder;
+    const depth = folder.split("/").length;
+    const files = await this.vault.listMarkdown(folder);
+    return files.map((f) => {
+      const parts = f.path.split("/");
+      return { path: f.path, name: parts[parts.length - 1]!.replace(/\.md$/i, ""), relative: parts.slice(depth).join("/") };
+    }).sort((a, b) => a.path.localeCompare(b.path, "es"));
+  }
+
+  /** Resuelve una plantilla por ruta completa, relativa a la carpeta o nombre (insensible a mayúsculas/tildes). */
+  async resolveTemplatePath(ref: string, skip?: (rel: string) => boolean): Promise<string | null> {
+    if (!this.templatesConfig.enabled || typeof ref !== "string") return null;
+    const cleanRef = ref.trim().replace(/\\/g, "/").replace(/^\.?\/+/, "").replace(/\.md$/i, "");
+    if (!cleanRef || cleanRef.split("/").some((s) => s === ".." || s.startsWith("."))) return null;
+    const want = normKey(cleanRef);
+    const folder = this.templatesConfig.folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const matches: { path: string; score: number }[] = [];
+    for (const t of await this.templateFiles()) {
+      if (skip?.(t.path)) continue;
+      const keys = [
+        { k: t.path.replace(/\.md$/i, ""), score: 0 },
+        { k: t.relative.replace(/\.md$/i, ""), score: 1 },
+        { k: t.name, score: 2 },
+        { k: `${folder}/${t.relative.replace(/\.md$/i, "")}`, score: 0 },
+      ];
+      const hit = keys.find((x) => normKey(x.k) === want);
+      if (hit) matches.push({ path: t.path, score: hit.score });
+    }
+    matches.sort((a, b) => a.score - b.score || a.path.localeCompare(b.path));
+    return matches[0]?.path ?? null;
+  }
+
+  private async findConventionTemplate(key: string, skip?: (rel: string) => boolean): Promise<string | null> {
+    const norm = normKey(key);
+    const aliases = norm === "journal" ? ["diario", "journal"] : norm === "meeting" ? ["reunion", "meeting"] : norm === "project" ? ["proyecto", "project"] : [];
+    if (!aliases.length) return null;
+    for (const t of await this.templateFiles()) {
+      if (skip?.(t.path)) continue;
+      const keys = [normKey(t.name), normKey(t.relative.replace(/\.md$/i, ""))];
+      if (keys.some((k) => aliases.includes(k))) return t.path;
+    }
+    return null;
+  }
+
+  private async resolveDefaultTemplate(key: string, skip?: (rel: string) => boolean): Promise<string | null> {
+    if (!this.templatesConfig.enabled) return null;
+    const want = normKey(key);
+    const found = Object.entries(this.templatesConfig.defaults).find(([k]) => normKey(k) === want);
+    if (found) return found[1] === null ? null : this.resolveTemplatePath(found[1], skip);
+    // Sin valor configurado, una plantilla con el nombre convencional (Diario.md, Reunión.md, Proyecto.md…) sirve de
+    // valor por defecto; sigue siendo explícito activar la carpeta de plantillas.
+    return this.findConventionTemplate(key, skip);
+  }
+
+  /** Plantillas activas y valores por defecto visibles para quien pregunta (`skip` filtra por privacidad/exclusiones). */
+  async templatesInfo(skip?: (rel: string) => boolean): Promise<TemplatesInfo> {
+    const cfg = this.templatesConfig;
+    if (!cfg.enabled) return { enabled: false, folder: cfg.folder, defaults: {}, templates: [] };
+    if (skip?.(`${cfg.folder}/__`)) return { enabled: false, folder: "", defaults: {}, templates: [] };
+    const all = await this.templateFiles();
+    const visible = all.filter((t) => !skip?.(t.path));
+    const defaults: Record<string, string> = {};
+    for (const [key, ref] of Object.entries(cfg.defaults)) {
+      if (ref !== null && await this.resolveTemplatePath(ref, skip)) defaults[key] = ref;
+    }
+    for (const key of ["journal", "project", "meeting"]) {
+      if (key in cfg.defaults) continue;
+      const t = await this.findConventionTemplate(key, skip);
+      if (t) defaults[key] = t;
+    }
+    return { enabled: true, folder: cfg.folder, defaults, templates: visible };
+  }
+
+  /** Activa, desactiva o cambia la carpeta y valores por defecto; resincroniza el índice (nada se esconde sin este paso). */
+  async setTemplatesConfig(patch: unknown): Promise<TemplatesInfo> {
+    let next: TemplatesConfig;
+    try { next = patchTemplatesConfig(this.templatesConfig, patch); }
+    catch (e) { throw new VaultError("invalid", e instanceof Error ? e.message : String(e)); }
+    await this.vault.writeInternal(TEMPLATES_CONFIG_FILE, serializeTemplatesConfig(next));
+    this.templatesConfig = next;
+    this.index.setHiddenPath((rel) => this.isTemplatePath(rel));
+    await this.index.sync(this.vault);
+    this.changed("reindex", null);
+    return this.templatesInfo();
+  }
+
+  /** Crea un Markdown de plantilla en la carpeta activa (para gestionarla sin salir de Kioku). */
+  async createTemplate(opts: { name: string; body?: string }): Promise<NoteRow> {
+    if (!this.templatesConfig.enabled) throw new VaultError("invalid", "Las plantillas no están activadas");
+    const raw = typeof opts.name === "string" ? opts.name.trim().replace(/\.md$/i, "") : "";
+    if (!raw) throw new VaultError("invalid", "Escribí un nombre para la plantilla");
+    const folder = this.templatesConfig.folder;
+    return this.writeNew(() => {
+      const base = sanitizeFileName(raw);
+      const rel = this.vault.uniquePath(`${folder}/${base}.md`);
+      const body = typeof opts.body === "string" ? opts.body : "# {{title}}\n\n";
+      return { rel, text: body };
+    });
+  }
+
   /* ---------------- notas ---------------- */
+
+  /** Metadatos de una plantilla activa para el editor (no está en el índice, pero se abre y se edita como una nota). */
+  private templateNote(rel: string, text: string, mtime: number): NoteRow {
+    const parsed = parseNote(text, rel);
+    const fm = parsed.frontmatter;
+    return {
+      path: rel, uid: typeof fm.id === "string" ? fm.id : null, type: "note", title: parsed.title,
+      mtime, size: Buffer.byteLength(text), hash: hashText(text), body: parsed.body, fm,
+      fmError: parsed.frontmatterError, tags: parsed.tags,
+    };
+  }
 
   async readNote(rel: string): Promise<{ text: string; hash: string; note: NoteRow | null }> {
     const r = await this.vault.read(rel);
-    return { text: r.text, hash: r.hash, note: this.index.getNote(rel) };
+    const indexed = this.index.getNote(rel);
+    const note = indexed ?? (this.isTemplatePath(rel) ? this.templateNote(rel, r.text, r.mtimeMs) : null);
+    return { text: r.text, hash: r.hash, note };
   }
 
   async openedNote(rel: string): Promise<void> {
@@ -394,18 +556,24 @@ export class Kioku {
 
   /** Guarda desde el editor. Falla con VaultError("conflict") si el archivo cambió fuera. */
   async saveNote(rel: string, text: string, baseHash: string): Promise<{ hash: string; note: NoteRow; repeat?: RepeatOutcome }> {
+    const isTemplate = this.isTemplatePath(rel);
     const { result: { hash, note }, repeat } = await this.vault.exclusive(async () => {
       // Con un hash viejo no se toca ninguna serie: la escritura falla por conflicto.
       const cur = await this.vault.read(rel).catch((e) => { if (e instanceof VaultError && e.code === "not-found") return null; throw e; });
-      return this.series.write(rel, cur?.hash === baseHash ? cur.text : null, text, async (final) => {
+      const write = async (final: string) => {
         const { hash } = await this.vault.write(rel, final, baseHash);
         return { hash, note: await this.reindexPath(rel) };
-      });
+      };
+      // Una plantilla es texto de apoyo, no una tarea: guardarla nunca dispara series ni avisos.
+      if (isTemplate) return { result: await write(text), repeat: undefined };
+      return this.series.write(rel, cur?.hash === baseHash ? cur.text : null, text, write);
     });
-    const last = this.lastEditLogged.get(rel) ?? 0;
-    if (Date.now() - last > 5 * 60_000) {
-      this.lastEditLogged.set(rel, Date.now());
-      await this.log.record("note.edit", rel, { project: this.projectOf(note) });
+    if (!isTemplate) {
+      const last = this.lastEditLogged.get(rel) ?? 0;
+      if (Date.now() - last > 5 * 60_000) {
+        this.lastEditLogged.set(rel, Date.now());
+        await this.log.record("note.edit", rel, { project: this.projectOf(note) });
+      }
     }
     this.changed("note", rel);
     this.queueAttachmentRefresh([rel]);
@@ -428,21 +596,61 @@ export class Kioku {
     return { rel, text: renderNote(fm, opts.body ?? "") };
   }
 
-  async createNote(opts: {
-    title: string; type?: NoteType; folder?: string; body?: string; fm?: Record<string, unknown>; parked?: string | null;
-  }): Promise<NoteRow> {
-    return this.writeNew(() => this.buildNote(opts));
+  /** Como `buildNote`, pero resuelve la plantilla elegida y rellena sus variables y propiedades (D-30). */
+  async planNewNote(opts: NoteCreateOptions): Promise<{ rel: string; text: string }> {
+    const type = opts.type ?? "note";
+    const title = opts.title.trim() || "Sin título";
+    if (!opts.template) return this.buildNote({ title, type, folder: opts.folder, body: opts.body, fm: opts.fm, parked: opts.parked });
+    const path = await this.resolveTemplatePath(opts.template, opts.templateSkip);
+    if (!path) throw new VaultError("not-found", "Plantilla no encontrada");
+    const raw = await this.vault.read(path);
+    const projectFromFm = opts.fm && typeof opts.fm.project === "string" ? relationTarget(opts.fm.project) : null;
+    const parsed = parseTemplate(raw.text, {
+      title,
+      date: opts.templateDate ?? localDate(this.now()),
+      time: opts.templateTime ?? localTime(this.now()),
+      project: opts.project ?? projectFromFm ?? null,
+    });
+    const props = templateProps(parsed.fm);
+    const extra = opts.body ?? "";
+    const body = extra.trim() ? (parsed.body.trimEnd() ? `${parsed.body.trimEnd()}\n\n${extra}` : extra) : parsed.body;
+    const given = opts.fm ?? {};
+    // Valores que Kioku fija al crear una tarea o un proyecto: si la plantilla trae otro status, gana Kioku.
+    const managed: Record<string, unknown> = {};
+    if (type === "task" && !("status" in given)) managed.status = "todo";
+    if (type === "project" && !("status" in given)) managed.status = "active";
+    return this.buildNote({
+      title, type, folder: opts.folder,
+      body,
+      fm: { ...props, ...managed, ...given },
+      parked: opts.parked,
+    });
   }
 
-  /** Reunión: nota en `Meetings/` con fecha, hora y participantes, y una plantilla de orden del día, notas y acuerdos. */
-  async createMeeting(input: MeetingInput): Promise<NoteRow> {
-    return this.createNote({ title: input.title, type: "note", folder: MEETINGS_FOLDER, fm: meetingFrontmatter(input), body: MEETING_BODY });
+  async createNote(opts: NoteCreateOptions): Promise<NoteRow> {
+    return this.writeNew(() => this.planNewNote(opts));
+  }
+
+  /** Ruta y texto de una reunión, sin escribir (plantilla de reunión activa si existe). */
+  async planMeeting(input: MeetingInput, opts: { template?: string; templateSkip?: (rel: string) => boolean } = {}): Promise<{ rel: string; text: string }> {
+    const template = opts.template ?? await this.resolveDefaultTemplate("meeting", opts.templateSkip);
+    if (!template) return this.buildNote({ title: input.title, type: "note", folder: MEETINGS_FOLDER, fm: meetingFrontmatter(input), body: MEETING_BODY });
+    return this.planNewNote({
+      title: input.title, type: "note", folder: MEETINGS_FOLDER, fm: meetingFrontmatter(input),
+      template, templateSkip: opts.templateSkip,
+      templateDate: input.date, templateTime: input.time,
+    });
+  }
+
+  /** Reunión: nota en `Meetings/` con fecha, hora y participantes; usa la plantilla de reunión si está activa. */
+  async createMeeting(input: MeetingInput, opts: { template?: string; templateSkip?: (rel: string) => boolean } = {}): Promise<NoteRow> {
+    return this.writeNew(() => this.planMeeting(input, opts));
   }
 
   /** Elige el nombre y escribe en el mismo turno: dos altas a la vez con el mismo título no acaban en el mismo fichero. */
-  private async writeNew(build: () => { rel: string; text: string }): Promise<NoteRow> {
+  private async writeNew(build: () => { rel: string; text: string } | Promise<{ rel: string; text: string }>): Promise<NoteRow> {
     const note = await this.vault.exclusive(async () => {
-      const { rel, text } = build();
+      const { rel, text } = await build();
       await this.vault.write(rel, text, null);
       return this.reindexPath(rel);
     });
@@ -1438,11 +1646,24 @@ export class Kioku {
     return null;
   }
 
-  async createProject(title: string): Promise<NoteRow> {
-    return this.createNote({
-      title, type: "project", fm: { status: "active" },
-      body: `# ${title}\n\n## Objetivo\n\n## Decisiones\n\n## Bitácora\n`,
-    });
+  /** Ruta y texto de un proyecto, sin escribir (plantilla por tipo de proyecto o la de proyecto si existe). */
+  async planProject(title: string, opts: { kind?: string | null; template?: string | null; templateSkip?: (rel: string) => boolean; plainBody?: string } = {}): Promise<{ rel: string; text: string }> {
+    const kind = typeof opts.kind === "string" ? opts.kind.trim() : "";
+    const fm: Record<string, unknown> = { status: "active", ...(kind ? { kind } : {}) };
+    let template: string | null = opts.template ?? null;
+    if (!template) {
+      template = (kind ? await this.resolveDefaultTemplate(`project:${kind}`, opts.templateSkip) : null)
+        ?? await this.resolveDefaultTemplate("project", opts.templateSkip);
+    }
+    if (!template) {
+      return this.buildNote({ title, type: "project", fm, body: opts.plainBody ?? `# ${title}\n\n## Objetivo\n\n## Decisiones\n\n## Bitácora\n` });
+    }
+    return this.planNewNote({ title, type: "project", fm, template, project: title, templateSkip: opts.templateSkip });
+  }
+
+  /** Crea un proyecto; `kind` es su tipo y elige la plantilla `project:<tipo>` si existe (o la de proyecto). */
+  async createProject(title: string, opts: { kind?: string | null; template?: string | null; templateSkip?: (rel: string) => boolean; plainBody?: string } = {}): Promise<NoteRow> {
+    return this.writeNew(() => this.planProject(title, opts));
   }
 
   /** Texto resultante de añadir una entrada a «Decisiones» o «Bitácora» (sin escribir). */
@@ -1661,12 +1882,24 @@ export class Kioku {
 
   /* ---------------- diario ---------------- */
 
-  async journal(date = this.today_()): Promise<NoteRow> {
+  async journal(date = this.today_(), opts: { templateSkip?: (rel: string) => boolean } = {}): Promise<NoteRow> {
     return this.vault.exclusive(async () => {
       const rel = `${FOLDERS.journal}/${date}.md`;
       const ex = this.index.getNote(rel);
       if (ex) return ex;
-      await this.vault.write(rel, renderNote({ id: ulid(this.now().getTime()), type: "journal", created: this.now().toISOString() }, `# ${date}\n\n`), null);
+      const template = await this.resolveDefaultTemplate("journal", opts.templateSkip);
+      if (!template) {
+        // Sin plantilla: exactamente igual que siempre.
+        await this.vault.write(rel, renderNote({ id: ulid(this.now().getTime()), type: "journal", created: this.now().toISOString() }, `# ${date}\n\n`), null);
+      } else {
+        const raw = await this.vault.read(template);
+        const parsed = parseTemplate(raw.text, { title: date, date, time: localTime(this.now()), project: null });
+        const fm: Record<string, unknown> = { ...templateProps(parsed.fm) };
+        fm.id = ulid(this.now().getTime());
+        fm.type = "journal";
+        fm.created = this.now().toISOString();
+        await this.vault.write(rel, renderNote(fm, parsed.body), null);
+      }
       const n = await this.reindexPath(rel);
       this.changed("note", rel);
       return n;

@@ -20,7 +20,7 @@ export const BUILTIN_SKILLS: SkillDoc[] = [
     id: "agenda",
     name: "Agenda",
     when: "Resolver solapes, completar bloques o consultar la semana; una cita nueva o un cambio simple van directos.",
-    tools: ["list_events", "create_event", "update_event", "complete_event", "delete_event", "create_task", "list_tasks", "today"],
+    tools: ["list_events", "create_event", "update_event", "complete_event", "delete_event", "create_meeting", "create_task", "list_tasks", "today"],
     body: `# Agenda
 
 ## Antes de escribir
@@ -28,7 +28,8 @@ export const BUILTIN_SKILLS: SkillDoc[] = [
 - Si la fecha y la hora están claras, crea directamente con create_event y comprueba el resultado con la ruta que devuelve. Consulta list_events antes solo si dudas del día, si es un bloque largo o si podría solaparse con algo importante. Si ya existe la misma cita, no la dupliques.
 
 ## Apuntar una cita o un bloque
-- Cita o reunión: create_event con kind "event" (por defecto). Bloque de trabajo para concentrarse: kind "block".
+- Cita o reunión en el calendario: create_event con kind "event" (por defecto). Bloque de trabajo para concentrarse: kind "block".
+- Con día y hora es una cita: create_event. create_meeting crea la nota de una reunión (orden del día, notas, acuerdos) en Meetings/ con su plantilla: úsala si piden la nota o el acta, o «crea una reunión con Ana» sin decir cuándo. Si quieren las dos cosas, haz ambas.
 - Si dice la hora de inicio pero no la de fin, propón una duración razonable (30 o 60 minutos) y dilo en la respuesta. Si no dice hora y hace falta, pregunta solo esa cosa.
 - Repetición: la regla va en repeat con RRULE (FREQ=WEEKLY;BYDAY=TU para «cada martes», FREQ=DAILY, FREQ=MONTHLY;BYMONTHDAY=31, FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=3 para un cumpleaños, INTERVAL, COUNT o UNTIL). La primera cita es start/end como siempre. Si la regla no encaja en ese subconjunto, pregunta; no la inventes ni la aproximes.
 - Todo el día: all_day=true y start/end como fechas AAAA-MM-DD, con el fin exclusivo («vacaciones del 1 al 7 de agosto» → start 2026-08-01, end 2026-08-08); un día suelto termina al día siguiente. Un cumpleaños es un evento de todo el día que se repite cada año.

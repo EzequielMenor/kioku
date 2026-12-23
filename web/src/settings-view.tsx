@@ -8,6 +8,7 @@ import { KioAppearanceSettings } from "./kio-appearance-settings.tsx";
 import { CompanionModeButton } from "./companion.tsx";
 import { ConnectionsView } from "./connections.tsx";
 import { UpdateSection } from "./update-panel.tsx";
+import { TemplatesSettings } from "./templates-settings.tsx";
 import { SectionTabs } from "./section-tabs.tsx";
 import { useApi, encodeRoute } from "./hooks.ts";
 import { isAdmin } from "./role.ts";
@@ -48,6 +49,7 @@ export function SettingsView({ route, mobile, demo, theme, setTheme, onManageKio
     route: "/ajustes/conexiones", label: "Conexiones y sincronización",
     content: <ConnectionsView mobile={mobile} demo={demo}>{mobile && <OfflineSection off={off} />}</ConnectionsView>,
   });
+  if (!demo && !mobile && isAdmin()) tabs.push({ route: "/ajustes/plantillas", label: "Plantillas", content: <TemplatesSettings /> });
   if (!demo && !mobile && isAdmin()) tabs.push({ route: "/ajustes/actualizaciones", label: "Actualizaciones", content: <UpdateSection /> });
   if (!demo && mobile) tabs.push({ route: "/ajustes/avisos", label: "Avisos", content: <PushSetting /> });
   const active = tabs.find((tab) => tab.route === route) ?? tabs[0];

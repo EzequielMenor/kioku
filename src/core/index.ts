@@ -236,6 +236,17 @@ export class Index {
   /** Notas con referencias a adjuntos guardadas (evita borrar/consultar por nota en bóvedas sin adjuntos). */
   private attachmentSources = new Set<string>();
   private attachmentLinksReady = false;
+  /** Rutas que el índice no debe contener (plantillas activas, D-30). Por defecto ninguna. */
+  private hiddenPath: (rel: string) => boolean = () => false;
+
+  /** Cambia el predicado de rutas ocultas. El llamante debe resincronizar para retirar o readmitir sus filas. */
+  setHiddenPath(fn: (rel: string) => boolean): void {
+    this.hiddenPath = fn;
+  }
+
+  isHidden(rel: string): boolean {
+    return this.hiddenPath(rel);
+  }
   /** Lo que no se ha podido indexar. Nunca se calla. */
   onError: (path: string, error: unknown) => void = (rel, e) => {
     console.error(`Kioku: no se pudo indexar «${rel}»: ${e instanceof Error ? e.message : String(e)}`);
@@ -396,6 +407,10 @@ export class Index {
     const type = (NOTE_TYPES.has(rawType) ? rawType : "note") as NoteType;
     const hash = hashText(text);
     const uid = typeof fm.id === "string" ? fm.id : null;
+    if (this.hiddenPath(rel)) {
+      if (this.db.prepare("SELECT 1 AS x FROM notes WHERE path=?").get(rel)) this.removeNote(rel);
+      return { path: rel, uid, type, title: parsed.title, mtime: stat.mtimeMs, size: stat.size, hash, body: parsed.body, fm, fmError: parsed.frontmatterError, tags: parsed.tags };
+    }
     const before = this.identity(rel);
 
     const row = this.db
@@ -624,7 +639,7 @@ export class Index {
   async sync(vault: Vault, opts: { periodic?: boolean } = {}): Promise<SyncResult> {
     this.vaultRoot = vault.root;
     const hadNotes = this.count() > 0;
-    const files = await vault.listMarkdown();
+    const files = (await vault.listMarkdown()).filter((f) => !this.hiddenPath(f.path));
     const rows = this.db.prepare("SELECT path,mtime,size FROM notes").all() as { path: string; mtime: number; size: number }[];
     const known = new Map(rows.map((r) => [r.path, r]));
     const candidates = new Map<string, boolean>();
@@ -672,7 +687,7 @@ export class Index {
           if (found.actual) queue.push(found.actual);
           continue;
         }
-        for (const f of await vault.listMarkdown(rel)) {
+        for (const f of (await vault.listMarkdown(rel)).filter((x) => !this.hiddenPath(x.path))) {
           const k = indexed.get(f.path);
           if (!k || k.mtime !== f.mtimeMs || k.size !== f.size) candidates.set(f.path, true);
           indexed.delete(f.path);
@@ -699,6 +714,7 @@ export class Index {
       const gone: string[] = [];
       const listings: Parameters<Vault["locate"]>[1] = new Map();
       for (const [p, verify] of candidates) {
+        if (this.hiddenPath(p)) { gone.push(p); continue; }
         try {
           if (verify && (await vault.locate(p, listings)).kind !== "file") { gone.push(p); continue; }
           const r = await vault.read(p);

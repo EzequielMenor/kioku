@@ -95,6 +95,7 @@ export function stepLabel(tool: string, args: Record<string, unknown>, path?: st
     case "create_task": return title ? `Creó la tarea «${title}»` : "Creó una tarea";
     case "postpone_task": return `Posposó${on || " una tarea"}${typeof args.action === "string" ? ` (${args.action})` : ""}`;
     case "create_event": return title ? `Creó el evento «${title}»` : "Creó un evento";
+    case "create_meeting": return title ? `Creó la reunión «${title}»` : "Creó una reunión";
     case "update_event": return title ? `Actualizó «${title}» en el calendario` : "Actualizó tu calendario";
     case "complete_event": return "Terminó un bloque de trabajo";
     case "delete_event": return p ? `Canceló ${p} (a la papelera)` : "Canceló una actividad del calendario";

@@ -15,7 +15,7 @@ import { FOLDERS, Kioku, type TaskInput } from "../core/kioku.ts";
 import { isLocalUrl } from "../core/llm.ts";
 import { VaultError } from "../core/vault.ts";
 import { KNOWLEDGE_TYPES, type Index, type NoteType, type TaskStatus } from "../core/index.ts";
-import { planNoteRename, RenamePlanError } from "../core/markdown.ts";
+import { planNoteRename, RenamePlanError, parseNote } from "../core/markdown.ts";
 import { splitCalendarPath } from "../core/calendar-store.ts";
 import type { CalendarInput } from "../core/calendar-store.ts";
 import type { AssistantEngine, EngineInfo } from "../assistant/engine.ts";
@@ -1075,6 +1075,7 @@ export async function startServer(
           return send(res, 200, mobileLibraryFilters(j.index, mobileExclude));
         }
         case "/api/meetings": return send(res, 200, listMeetings(j.index, skip));
+        case "/api/templates": return send(res, 200, await j.templatesInfo(skip));
         case "/api/decisions": {
           const list = listDecisions(j.index, skip);
           if (role !== "mobile") return send(res, 200, list);
@@ -1185,11 +1186,12 @@ export async function startServer(
           const requested = str(q.get("path"), "path");
           const rel = j.index.getNote(requested) ? userPath(requested) : userPath(splitCalendarPath(requested).notePath);
           const r = await j.readNote(rel);
+          const isTemplate = j.isTemplatePath(rel);
           return send(res, 200, {
             path: requested, text: r.text, hash: r.hash,
             note: r.note && { title: r.note.title, type: r.note.type, tags: r.note.tags, fm: r.note.fm, fmError: r.note.fmError },
-            backlinks: j.index.backlinks(rel), outgoing: j.index.outgoing(rel), unlinked: j.index.unlinkedMentions(rel),
-            related: j.index.related(rel, 6),
+            backlinks: isTemplate ? [] : j.index.backlinks(rel), outgoing: isTemplate ? [] : j.index.outgoing(rel),
+            unlinked: isTemplate ? [] : j.index.unlinkedMentions(rel), related: isTemplate ? [] : j.index.related(rel, 6),
           });
         }
         case "/api/proposals": {
@@ -1285,14 +1287,39 @@ export async function startServer(
             try { folder = planNoteRename("Notas/tmp.md", "tmp", { folder: raw }).targetDir; }
             catch (e) { if (e instanceof RenamePlanError) throw new HttpError(400, e.message); throw e; }
           }
-          const n = await j.createNote({ title: str(body.title, "title"), type: (body.type as NoteType) ?? "note", body: (body.body as string) ?? "", folder });
+          let template: string | undefined;
+          if (body.template !== undefined && body.template !== null) {
+            const raw = str(body.template, "template");
+            if (role === "mobile" && !await j.resolveTemplatePath(raw, skip)) throw new HttpError(404, "No existe");
+            template = raw;
+          }
+          const project = body.project === undefined || body.project === null ? undefined : str(body.project, "project");
+          const opts = {
+            title: str(body.title, "title"), type: (body.type as NoteType) ?? "note", body: (body.body as string) ?? "", folder,
+            ...(template ? { template, templateSkip: skip } : {}), ...(project !== undefined ? { project } : {}),
+          };
+          if (role === "mobile" && template) {
+            const planned = await j.planNewNote(opts);
+            const fm = parseNote(planned.text, planned.rel).frontmatter;
+            if ([fm.project, fm.area].some((r) => hiddenRelation(r, (t) => j.index.resolve(t), mobileExclude))) throw new HttpError(403, "Esa carpeta es privada y no se toca desde el móvil");
+          }
+          const n = await j.createNote(opts);
           return send(res, 200, { path: n.path, title: n.title });
+        }
+        case "/api/template/create": {
+          if (role !== "full" || !admin) throw new HttpError(403, "Las plantillas se gestionan desde el ordenador principal");
+          const n = await j.createTemplate({ name: str(body.name, "name"), ...(body.body === undefined ? {} : { body: str(body.body, "body") }) });
+          return send(res, 200, { path: n.path, title: n.title });
+        }
+        case "/api/templates/config": {
+          if (role !== "full" || !admin) throw new HttpError(403, "Las plantillas se gestionan desde el ordenador principal");
+          return send(res, 200, await j.setTemplatesConfig(body));
         }
         case "/api/meeting/create": {
           if (role === "mobile" && isPrivate(`${MEETINGS_FOLDER}/reunion.md`, mobileExclude)) throw new HttpError(403, "Esa carpeta es privada y no se toca desde el móvil");
           let input;
           try { input = parseMeetingInput(body); } catch (e) { if (e instanceof MeetingInputError) throw new HttpError(400, e.message); throw e; }
-          const n = await j.createMeeting(input);
+          const n = await j.createMeeting(input, { templateSkip: skip });
           return send(res, 200, { path: n.path, title: n.title });
         }
         case "/api/note/open": { await j.openedNote(userPath(body.path)); return send(res, 200, { ok: true }); }
@@ -1501,14 +1528,18 @@ export async function startServer(
           const n = await j.updateDatabaseMeta(userPath(body.path), { title, icon, source });
           return send(res, 200, { path: n.path, title: n.title });
         }
-        case "/api/project/create": { const n = await j.createProject(str(body.title, "title")); return send(res, 200, { path: n.path }); }
+        case "/api/project/create": {
+          const kind = body.kind === undefined || body.kind === null ? undefined : str(body.kind, "kind");
+          const n = await j.createProject(str(body.title, "title"), { kind, templateSkip: skip });
+          return send(res, 200, { path: n.path });
+        }
         case "/api/project/checkpoint": { await j.addCheckpoint(userPath(body.path), str(body.text, "text")); return send(res, 200, { ok: true }); }
         case "/api/project/decision": { await j.addDecision(userPath(body.path), str(body.text, "text")); return send(res, 200, { ok: true }); }
         case "/api/focus/start": return send(res, 200, await j.startFocus({
           taskPath: body.taskPath ? userPath(body.taskPath) : undefined, projectPath: body.projectPath ? userPath(body.projectPath) : undefined,
         }));
         case "/api/focus/end": return send(res, 200, await j.endFocus({ checkpoint: body.checkpoint as string | undefined, done: !!body.done }));
-        case "/api/journal": { const n = await j.journal(body.date as string | undefined); return send(res, 200, { path: n.path }); }
+        case "/api/journal": { const n = await j.journal(body.date as string | undefined, { templateSkip: skip }); return send(res, 200, { path: n.path }); }
         case "/api/note/props": {
           const props = body.props;
           if (!props || typeof props !== "object" || Array.isArray(props)) throw new HttpError(400, "Falta «props»");

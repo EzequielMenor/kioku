@@ -55,6 +55,7 @@ export function toolLabel(tool: string, path?: string | null, args: { query?: un
   if (tool === "delete_notes") return "Preparando un borrado para que lo apruebes…";
   if (tool.endsWith("_routine") || tool === "list_routines") return "Gestionando rutinas…";
   if (!path && tool === "create_note") return "Creando una nota…";
+  if (!path && tool === "create_meeting") return "Creando una reunión…";
   if (!path && tool === "create_task") return "Creando una tarea…";
   if (!path && tool === "create_event") return "Creando un evento…";
   if (tool.startsWith("create_") || tool.startsWith("add_") || tool === "append_to_note") return `Escribiendo${p}…`;
