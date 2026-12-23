@@ -460,7 +460,7 @@ export async function startServer(
   const latestStaged = async (conversation: string): Promise<Proposal | null> =>
     (await j.proposals.list()).filter((pr) => pr.source === "assistant" && pr.conversation === conversation).sort((a, b) => a.id.localeCompare(b.id)).at(-1) ?? null;
   const appliedProposalText = (proposal: Proposal) =>
-    `Apliqué solo los cambios que confirmaste:\n${describeOps(proposal.ops, fmLookup).map((l) => `- ${l}`).join("\n")}\n\nPuedes deshacer todo el lote en «Ver detalle y deshacer».`;
+    `Apliqué solo los cambios que confirmaste:\n${describeOps(proposal.ops, fmLookup).map((l) => `- ${l}`).join("\n")}\n\nPuedes deshacerlo todo desde esta misma respuesta.`;
   /** Texto determinista para una confirmación repetida: no vuelve a aplicar nada. */
   const stagedRetryReplyText = async (conversation: string, intent: "apply" | "reject"): Promise<string | null> => {
     const last = await latestStaged(conversation);
