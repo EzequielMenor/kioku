@@ -9,6 +9,8 @@ final class TasksModel: ObservableObject {
     /// Si lo que se ve es la última copia guardada (sin conexión), de cuándo es.
     @Published private(set) var cachedAt: Date?
     @Published var filter = ""
+    /// Si «Más adelante» está desplegado; vive aquí para que sobreviva a un cambio de ancho.
+    @Published var laterExpanded = false
     @Published var showCompleted = false {
         didSet { if showCompleted, completed == nil { Task { await load() } } }
     }

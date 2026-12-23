@@ -1,14 +1,11 @@
 import SwiftUI
 
 struct AgendaView: View {
-    @StateObject private var model: AgendaModel
+    /// De la ventana, no de esta vista: el día elegido sobrevive a un cambio de ancho.
+    @ObservedObject var model: AgendaModel
     @EnvironmentObject private var workspace: WorkspaceRouter
     @EnvironmentObject private var outbox: OutboxModel
     @Environment(\.scenePhase) private var scenePhase
-
-    init(reader: any KiokuReader) {
-        _model = StateObject(wrappedValue: AgendaModel(reader: reader))
-    }
 
     private var retryKey: String {
         let needsRetry = model.cachedAt != nil || (model.data == nil && model.error != nil)

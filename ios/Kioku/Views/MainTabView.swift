@@ -3,7 +3,7 @@ import SwiftUI
 /// Cambiar de pestaña conserva la nota y el borrador de Kio. Adjuntar una ruta nunca envía una pregunta.
 @MainActor
 final class WorkspaceRouter: ObservableObject {
-    enum Tab: Hashable { case today, notes, kio, tasks, agenda }
+    enum Tab: Hashable, CaseIterable { case today, notes, kio, tasks, agenda }
     enum Panel: String, Identifiable {
         case settings, databases, proposals
         var id: String { rawValue }
@@ -21,11 +21,28 @@ final class WorkspaceRouter: ObservableObject {
     @Published var searchText = ""
     /// Sube cuando Hoy, Tareas y Agenda deben volver a leer (vuelve la app, vuelve la conexión o se confirma un cambio).
     @Published var refreshSignal = 0
+    /// Nota que se está editando en la ventana y, aparte, en la hoja de Bases.
+    @Published var editing: NoteEditSession?
+    @Published var panelEditing: NoteEditSession?
+    let todayNav = NoteNavigator()
     let kioNav = NoteNavigator()
     let notesNav = NoteNavigator()
+    let tasksNav = NoteNavigator()
+    let agendaNav = NoteNavigator()
+    let basesNav = NoteNavigator()
     private let kio: KioModel
 
     init(kio: KioModel) { self.kio = kio }
+
+    func navigator(for tab: Tab) -> NoteNavigator {
+        switch tab {
+        case .today: todayNav
+        case .notes: notesNav
+        case .kio: kioNav
+        case .tasks: tasksNav
+        case .agenda: agendaNav
+        }
+    }
 
     func openInbox() {
         searchText = ""
@@ -46,7 +63,8 @@ final class WorkspaceRouter: ObservableObject {
 }
 
 /// La vista conectada de una ventana. Los datos (cola, réplica, borradores y Kio) son de `SessionServices`, comunes a todas;
-/// aquí solo vive la navegación y lo que esta ventana está mirando.
+/// aquí solo vive la navegación y lo que esta ventana está mirando. Todo ello queda por encima del contenedor, así que pasar
+/// de pestañas a barra lateral (o al revés) no lo recrea.
 struct MainTabView: View {
     @ObservedObject var model: ConnectionModel
     let connection: StoredConnection
@@ -62,13 +80,13 @@ struct MainTabView: View {
     @StateObject private var today: TodayModel
     @StateObject private var tasks: TasksModel
     @StateObject private var search: SearchModel
-    @StateObject private var todayNav = NoteNavigator()
-    @StateObject private var tasksNav = NoteNavigator()
-    @StateObject private var agendaNav = NoteNavigator()
-    @StateObject private var basesNav = NoteNavigator()
+    @StateObject private var agenda: AgendaModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var widthClass
 
-    init(model: ConnectionModel, connection: StoredConnection, services: SessionServices) {
+    /// `workspace` y `agenda` solo se pasan en las pruebas; cada ventana crea los suyos.
+    init(model: ConnectionModel, connection: StoredConnection, services: SessionServices,
+         workspace: WorkspaceRouter? = nil, agenda: AgendaModel? = nil) {
         self.model = model
         self.connection = connection
         _drafts = ObservedObject(wrappedValue: services.drafts)
@@ -78,42 +96,29 @@ struct MainTabView: View {
         _kioLook = ObservedObject(wrappedValue: services.kioLook)
         let reader = services.synced
         let assistant = services.kio
-        _workspace = StateObject(wrappedValue: WorkspaceRouter(kio: assistant))
+        _workspace = StateObject(wrappedValue: workspace ?? WorkspaceRouter(kio: assistant))
         _library = StateObject(wrappedValue: LibraryModel(reader: reader))
         let cacheTaskNotes: @MainActor ([String]) async -> Void = { paths in await reader.cacheTaskNotes(paths: paths) }
         _today = StateObject(wrappedValue: TodayModel(reader: reader, cacheTaskNotes: cacheTaskNotes))
         _tasks = StateObject(wrappedValue: TasksModel(reader: reader, cacheTaskNotes: cacheTaskNotes))
         _search = StateObject(wrappedValue: SearchModel(reader: reader))
+        _agenda = StateObject(wrappedValue: agenda ?? AgendaModel(reader: reader))
     }
 
+    private var layout: ShellLayout { ShellLayout(widthClass) }
+
     var body: some View {
-        TabView(selection: $workspace.selection) {
-            stack(todayNav) { TodayView(model: today) }
-                .tabItem { Label("Hoy", systemImage: "sun.max") }
-                .badge(outbox.attentionCount)
-                .tag(Tab.today)
-            stack(workspace.notesNav) {
-                SearchView(model: search, library: library) {
-                    basesNav.path = []
-                    workspace.panel = .databases
-                }
+        // Un ZStack y no un Group: las hojas y tareas de abajo deben colgar de una vista que no cambia con el ancho.
+        ZStack {
+            switch layout {
+            case .tabs: tabs
+            case .sidebar: split
             }
-            .tabItem { Label("Notas", systemImage: "book.closed") }
-            .tag(Tab.notes)
-            stack(workspace.kioNav) { KioView(model: kio) }
-                .tabItem { Label("Kio", systemImage: "bubble.left.and.bubble.right") }
-                .tag(Tab.kio)
-            stack(tasksNav) { TasksView(model: tasks) }
-                .tabItem { Label("Tareas", systemImage: "checklist") }
-                .tag(Tab.tasks)
-            stack(agendaNav) { AgendaView(reader: synced) }
-                .tabItem { Label("Agenda", systemImage: "calendar") }
-                .tag(Tab.agenda)
         }
         .overlay(alignment: .bottom) {
             if let toast = outbox.toast {
                 ToastView(toast: toast, action: toastAction(toast))
-                    .padding(.bottom, 64)
+                    .padding(.bottom, layout == .tabs ? 64 : 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .onTapGesture { if toastAction(toast) == nil { outbox.dismissToast() } }
             }
@@ -134,7 +139,7 @@ struct MainTabView: View {
             }
             .privacyShield()
         }
-        .sheet(item: $workspace.panel) { panel in
+        .sheet(item: $workspace.panel, onDismiss: { workspace.panelEditing = nil }) { panel in
             Group {
                 switch panel {
                 case .settings:
@@ -143,10 +148,12 @@ struct MainTabView: View {
                             .toolbar { Button("Listo") { workspace.panel = nil } }
                     }
                 case .databases:
-                    stack(basesNav) {
+                    stack(workspace.basesNav) {
                         DatabasesView(reader: synced)
                             .toolbar { Button("Listo") { workspace.panel = nil } }
                     }
+                    .noteEditorSheet($workspace.panelEditing)
+                    .environment(\.noteEditorSlot, \.panelEditing)
                 case .proposals:
                     NavigationStack {
                         ProposalsView(model: model)
@@ -156,6 +163,7 @@ struct MainTabView: View {
             }
             .privacyShield()
         }
+        .noteEditorSheet($workspace.editing)
         .environmentObject(outbox)
         .environmentObject(workspace)
         .environment(\.kioLook, kioLook)
@@ -191,6 +199,48 @@ struct MainTabView: View {
                 Task { await model.checkConnection() }
                 reload()
             }
+        }
+    }
+
+    private var tabs: some View {
+        TabView(selection: $workspace.selection) {
+            ForEach(Tab.allCases, id: \.self) { tab in
+                section(tab)
+                    .tabItem { Label(tab.title, systemImage: tab.symbol) }
+                    .badge(tab == .today ? outbox.attentionCount : 0)
+                    .tag(tab)
+            }
+        }
+    }
+
+    private var split: some View {
+        NavigationSplitView {
+            WorkspaceSidebar(workspace: workspace, outbox: outbox)
+        } detail: {
+            section(workspace.selection)
+        }
+    }
+
+    /// El contenido de cada sección, igual en pestañas y en el detalle. Las columnas propias de una sección en ancho
+    /// regular (lista y detalle, o Kio al lado) se añaden aquí.
+    @ViewBuilder
+    private func section(_ tab: Tab) -> some View {
+        switch tab {
+        case .today:
+            stack(workspace.todayNav) { TodayView(model: today) }
+        case .notes:
+            stack(workspace.notesNav) {
+                SearchView(model: search, library: library) {
+                    workspace.basesNav.path = []
+                    workspace.panel = .databases
+                }
+            }
+        case .kio:
+            stack(workspace.kioNav) { KioView(model: kio) }
+        case .tasks:
+            stack(workspace.tasksNav) { TasksView(model: tasks) }
+        case .agenda:
+            stack(workspace.agendaNav) { AgendaView(model: agenda) }
         }
     }
 

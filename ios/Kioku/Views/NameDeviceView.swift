@@ -58,6 +58,7 @@ struct NameDeviceView: View {
                 }
             }
             .padding()
+            .readableColumn()
         }
         .navigationTitle("Nombre del dispositivo")
         .navigationBarTitleDisplayMode(.inline)

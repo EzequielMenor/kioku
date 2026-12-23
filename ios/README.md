@@ -12,7 +12,9 @@ La versión y el número de build se leen de [`Version.xcconfig`](Version.xcconf
 
 ## Qué se puede hacer
 
-Cada pestaña conserva su navegación:
+Con ancho compacto (iPhone, o una ventana estrecha en el iPad) hay pestañas. Con ancho regular (un iPad a pantalla completa o amplia, y los iPhone grandes en horizontal) las mismas secciones van en una barra lateral, con **Captura rápida**, **Nueva nota**, **Ajustes y conexión** y el estado de la cola. Con teclado, ⌘1 a ⌘5 cambian de sección. Se decide solo por la clase de tamaño horizontal (`Views/WorkspaceShell.swift`). Pasar de una disposición a otra conserva la sección, lo abierto en cada una, la nota en edición, el día de Agenda y la conversación de Kio; sí vuelven al principio el desplazamiento de las listas, los filtros del grafo y las hojas abiertas desde una fila o desde Kio.
+
+Cada pestaña (o sección de la barra lateral) conserva su navegación:
 
 - **Hoy**: cuéntale algo a Kio en Captura rápida o retoma el siguiente paso de un proyecto. La rueda de ajustes muestra la conexión, los cambios pendientes y la opción de desconectar el dispositivo.
 - **Notas**: abre en **Tus notas**, ordenadas por la última modificación. Con Kioku actualizado en el Mac, la lista y la búsqueda dejan fuera el diario de Kio, los documentos que exceden el límite de lectura y las filas de bases con carpeta propia. En **Explorar** están **Bandeja**, **Proyectos**, **Bases**, **En este dispositivo** y **Grafo**. Las vistas de Bases se consultan al elegir una base. El buscador consulta el Mac tras 300 ms sin escribir; en **En este dispositivo** filtra las copias disponibles por ruta, título o texto local.
@@ -87,7 +89,7 @@ Estos casos dependen de que fallen a la vez varias escrituras del sistema de arc
 - `Kioku/Markdown/`: analizador de Markdown (bloques y texto en línea), política de enlaces y conversión a `AttributedString`.
 - `Kioku/Reading/`: modelos de las pestañas, el lector de notas y las bases.
 - `Kioku/Offline/`: almacén seguro, réplica, cola de cambios, materialización de tareas, lector con copia, monitor de red y modelo de la cola para la interfaz.
-- `Kioku/Views/`: bienvenida, vinculación, pestañas, lector, editor, captura, ajustes y protector de privacidad.
+- `Kioku/Views/`: bienvenida, vinculación, pestañas y barra lateral, lector, editor, captura, ajustes y protector de privacidad.
 - `KiokuTests/`: pruebas unitarias con `URLProtocol` simulado; no usan la red ni el Keychain reales.
 
 ## Probar en el simulador

@@ -1,13 +1,5 @@
 import SwiftUI
 
-private struct NoteEditSession: Identifiable {
-    let id = UUID()
-    let title: String
-    let text: String
-    let baseHash: String
-    let pendingID: String?
-}
-
 struct NoteView: View {
     @StateObject private var model: NoteModel
     @EnvironmentObject private var navigator: NoteNavigator
@@ -18,13 +10,14 @@ struct NoteView: View {
     @State private var missingTarget: String?
     @State private var resolveError: KiokuError?
     @State private var toggleError: String?
-    @State private var editSession: NoteEditSession?
+    @Environment(\.noteEditorSlot) private var editorSlot
     @State private var confirmTrash = false
     @State private var convertCapture = false
     @Environment(\.dismiss) private var dismiss
     private var pending: PendingChange? {
         outbox.changes.last { $0.path == model.route.path && $0.kind != .capture && $0.kind != .delete && $0.state == .pending }
     }
+    private var isEditing: Bool { workspace[keyPath: editorSlot]?.path == model.route.path }
     private var hasPendingDelete: Bool {
         outbox.changes.contains { $0.path == model.route.path && $0.kind == .delete && $0.state == .pending }
     }
@@ -66,18 +59,6 @@ struct NoteView: View {
                 }
             }
         }
-        .sheet(item: $editSession) { session in
-            NoteEditor(path: model.route.path, title: session.title,
-                       text: session.text, baseHash: session.baseHash,
-                       save: { text, baseHash in
-                           guard model.output != nil else {
-                               throw ChangeQueue.QueueError.refused("La nota ya no está disponible.")
-                           }
-                           try await outbox.enqueueEdit(path: model.route.path, title: session.title, text: text,
-                                                        baseHash: baseHash, expectedPendingID: session.pendingID)
-                       },
-                       dismiss: { editSession = nil })
-        }
         .sheet(isPresented: $convertCapture) {
             if let converter = captureConverter, let note = model.output {
                 CaptureConvertSheet(path: model.route.path, currentTitle: note.title, converter: converter) { newPath in
@@ -107,8 +88,8 @@ struct NoteView: View {
         .task { await model.load() }
         // Mientras la nota está abierta sin editar, pregunta de vez en cuando para enterarse de cambios hechos en otro sitio.
         // Cada 15 s y solo con la app delante: suficiente para ver lo que cambies en el Mac sin gastar batería.
-        .task(id: editSession == nil && scenePhase == .active) {
-            guard editSession == nil, scenePhase == .active else { return }
+        .task(id: !isEditing && scenePhase == .active) {
+            guard !isEditing, scenePhase == .active else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 if model.output != nil { await model.load() }
@@ -213,9 +194,17 @@ struct NoteView: View {
     private func beginEditing() {
         guard let note = model.output, let hash = note.hash, ChangeQueue.isHash(hash) else { return }
         let pending = self.pending
-        editSession = NoteEditSession(title: note.title, text: pending?.text ?? note.text,
-                                      baseHash: pending?.baseHash ?? hash,
-                                      pendingID: pending?.opId)
+        let path = model.route.path, title = note.title, pendingID = pending?.opId
+        workspace[keyPath: editorSlot] = NoteEditSession(
+            path: path, title: title, text: pending?.text ?? note.text,
+            baseHash: pending?.baseHash ?? hash, pendingID: pendingID,
+            save: { [model, outbox] text, baseHash in
+                guard model.output != nil else {
+                    throw ChangeQueue.QueueError.refused("La nota ya no está disponible.")
+                }
+                try await outbox.enqueueEdit(path: path, title: title, text: text,
+                                             baseHash: baseHash, expectedPendingID: pendingID)
+            })
     }
 
     @ViewBuilder

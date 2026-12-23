@@ -1,0 +1,130 @@
+import SwiftUI
+
+/// Qué contenedor toca según el ancho: barra lateral en regular; pestañas en compacto (o si aún no se sabe).
+enum ShellLayout: Equatable {
+    case tabs, sidebar
+
+    init(_ width: UserInterfaceSizeClass?) { self = width == .regular ? .sidebar : .tabs }
+}
+
+extension WorkspaceRouter.Tab {
+    var title: String {
+        switch self {
+        case .today: "Hoy"
+        case .notes: "Notas"
+        case .kio: "Kio"
+        case .tasks: "Tareas"
+        case .agenda: "Agenda"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .today: "sun.max"
+        case .notes: "book.closed"
+        case .kio: "bubble.left.and.bubble.right"
+        case .tasks: "checklist"
+        case .agenda: "calendar"
+        }
+    }
+}
+
+/// El estado de la cola en una línea. Manda lo que hay que mirar, luego lo que falta por enviar y luego la red.
+struct QueueStatus: Equatable {
+    let text: String
+    let symbol: String
+
+    init(attention: Int, unsent: Int, sending: Bool, online: Bool) {
+        if attention > 0 {
+            text = "\(plural(attention, "cambio", "cambios")) por revisar"
+            symbol = "exclamationmark.icloud"
+        } else if unsent > 0 {
+            text = sending ? "Enviando \(plural(unsent, "cambio", "cambios"))…" : "\(plural(unsent, "cambio", "cambios")) sin enviar"
+            symbol = sending ? "arrow.triangle.2.circlepath" : "clock"
+        } else if !online {
+            text = "Sin red"
+            symbol = "wifi.slash"
+        } else {
+            text = "Nada pendiente"
+            symbol = "checkmark.icloud"
+        }
+    }
+}
+
+/// Barra lateral del ancho regular: las mismas secciones que las pestañas, más los accesos que en compacto viven en cada pantalla.
+struct WorkspaceSidebar: View {
+    @ObservedObject var workspace: WorkspaceRouter
+    @ObservedObject var outbox: OutboxModel
+
+    var body: some View {
+        // Sin `List(selection:)` a propósito: al cambiar su selección, NavigationSplitView devuelve el detalle a la raíz
+        // y se perdería la nota abierta en cada sección. La fila activa se marca a mano.
+        List {
+            Section {
+                ForEach(Array(WorkspaceRouter.Tab.allCases.enumerated()), id: \.element) { index, tab in
+                    let selected = workspace.selection == tab
+                    Button { workspace.selection = tab } label: {
+                        Label(tab.title, systemImage: tab.symbol)
+                            .fontWeight(selected ? .semibold : .regular)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .badge(tab == .today ? outbox.attentionCount : 0)
+                    .listRowBackground(selected ? RoundedRectangle(cornerRadius: 12).fill(Color.kiokuInk.opacity(0.14)) : nil)
+                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            Section {
+                Button("Captura rápida", systemImage: "square.and.pencil") { workspace.capture = .quickCapture }
+                Button("Nueva nota", systemImage: "doc.badge.plus") { workspace.capture = .newNote }
+            }
+            Section {
+                Button("Ajustes y conexión", systemImage: "gearshape") { workspace.panel = .settings }
+                Button { workspace.panel = .settings } label: {
+                    Label(status.text, systemImage: status.symbol).foregroundStyle(.secondary)
+                }
+                .accessibilityHint("Abre Ajustes y conexión para ver la cola")
+            }
+        }
+        .navigationTitle("Kioku")
+    }
+
+    private var status: QueueStatus {
+        QueueStatus(attention: outbox.attentionCount, unsent: outbox.unsentCount,
+                    sending: outbox.isSending, online: outbox.isOnline)
+    }
+}
+
+/// Una edición en marcha. Se guarda en el `WorkspaceRouter`, por encima de la nota, para que no se cierre al cambiar de ancho.
+struct NoteEditSession: Identifiable {
+    let id = UUID()
+    let path: String
+    let title: String
+    let text: String
+    let baseHash: String
+    let pendingID: String?
+    let save: (String, String) async throws -> Void
+}
+
+/// Dónde presenta su editor una nota: en la ventana o, si la nota está dentro de una hoja, en esa hoja.
+private struct NoteEditorSlotKey: EnvironmentKey {
+    static let defaultValue: ReferenceWritableKeyPath<WorkspaceRouter, NoteEditSession?> = \.editing
+}
+
+extension EnvironmentValues {
+    var noteEditorSlot: ReferenceWritableKeyPath<WorkspaceRouter, NoteEditSession?> {
+        get { self[NoteEditorSlotKey.self] }
+        set { self[NoteEditorSlotKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// El editor se presenta desde una vista que no cambia con el ancho.
+    func noteEditorSheet(_ session: Binding<NoteEditSession?>) -> some View {
+        sheet(item: session) { edit in
+            NoteEditor(path: edit.path, title: edit.title, text: edit.text, baseHash: edit.baseHash,
+                       save: edit.save, dismiss: { session.wrappedValue = nil })
+        }
+    }
+}

@@ -225,3 +225,10 @@ private struct SealMark: View {
         }
     }
 }
+
+extension View {
+    /// Columna centrada de ancho legible: en un iPad, los textos y botones no se estiran de borde a borde.
+    func readableColumn() -> some View {
+        frame(maxWidth: 560).frame(maxWidth: .infinity)
+    }
+}

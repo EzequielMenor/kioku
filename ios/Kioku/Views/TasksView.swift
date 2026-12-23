@@ -5,7 +5,6 @@ struct TasksView: View {
     @EnvironmentObject private var outbox: OutboxModel
     @EnvironmentObject private var workspace: WorkspaceRouter
     @State private var searchPresented = false
-    @State private var laterExpanded = false
 
     private var hasSearch: Bool {
         !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -62,7 +61,7 @@ struct TasksView: View {
             ForEach(groups) { group in
                 if group.kind == .later, !hasSearch {
                     Section {
-                        DisclosureGroup(isExpanded: $laterExpanded) {
+                        DisclosureGroup(isExpanded: $model.laterExpanded) {
                             TaskMonthRows(months: group.months, today: today, unsent: unsent)
                         } label: {
                             groupTitle(group)

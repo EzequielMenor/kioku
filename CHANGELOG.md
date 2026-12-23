@@ -9,6 +9,7 @@ Escritorio `0.13.0` (previsto) e iOS `0.4.0` (previsto).
 ### iPhone y iPad
 
 - **Kioku llega al iPad:** es la misma app que en el iPhone y funciona en vertical y en horizontal. Puedes abrir varias ventanas, que comparten las copias guardadas, los borradores, los envíos pendientes y la conversación con Kio. Al desconectar, se cierran todas.
+- **Barra lateral en el iPad:** con la app a pantalla completa, las secciones están a un lado, junto a la captura rápida, la nota nueva, los ajustes y el estado de los envíos. En ventanas estrechas siguen las pestañas. Al girar o cambiar el tamaño no pierdes la nota abierta ni lo que estás escribiendo. En los iPhone grandes, la barra aparece en horizontal.
 - **Propuestas de Kio:** desde Hoy puedes ver lo que Kio te propuso en este dispositivo, leer cada cambio completo y aplicarlo o descartarlo con confirmación. Si ya se resolvió en el Mac, te lo dice.
 - **Convertir capturas:** abre una captura de Bandeja y conviértela en tarea o nota, con el título que quieras. Necesita conexión y Kioku `0.13.0` en el Mac.
 

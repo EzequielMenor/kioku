@@ -24,6 +24,7 @@ struct WelcomeView: View {
                     }
                 }
                 .padding(24)
+                .readableColumn()
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { actions }
             .onChange(of: model.linkProblem) { _, problem in
@@ -67,7 +68,7 @@ struct WelcomeView: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
-        .frame(maxWidth: .infinity)
+        .readableColumn()
         .background(Color.kiokuPaper)
         .overlay(alignment: .top) { Divider() }
     }
