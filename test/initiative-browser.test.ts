@@ -11,11 +11,12 @@ test("Kio: activar sugerencias, recibir el mensaje en Hoy y continuar en su conv
   const now = () => new Date("2026-12-17T10:00");
   const j = await Kioku.open({ root: vault.root, now });
   const answer = "¿Preparamos tu clase de fotografía de las 10:45?";
+  const raw = `**Hoy** ${answer} [[Notas/Cámara|Cámara]]`;
   const srv = await startServer(j, {
     port: 0, webDir: WEB, routines: true, initiative: { now, notify: async () => {} },
     assistant: { engine: {
       available: async () => ({ ok: true }),
-      ask: async (i) => ({ answer: i.session.origin === "initiative" ? answer : `Contexto: ${i.context}` }),
+      ask: async (i) => ({ answer: i.session.origin === "initiative" ? raw : `Contexto: ${i.context}` }),
     } },
   });
   let page: Awaited<ReturnType<typeof launch>> | undefined;
@@ -33,6 +34,7 @@ test("Kio: activar sugerencias, recibir el mensaje en Hoy y continuar en su conv
     await until(() => ev<boolean>(`!!document.querySelector("main h1") && !document.body.innerText.includes("Encargos programados")`), "Hoy");
     await srv.initiative.tick();
     await until(() => ev<boolean>(`document.body.innerText.includes(${JSON.stringify(answer)})`), "mensaje sin recargar");
+    assert.deepEqual(await ev(`(() => { const x = document.querySelector(".kio-nudge-text"); return [x.innerText.includes("**") || x.innerText.includes("[["), x.querySelectorAll("a").length, x.querySelector("strong, b")?.innerText]; })()`), [false, 1, "Hoy"], "con formato y enlace, como en el chat");
     await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await until(() => ev<boolean>(`document.documentElement.scrollWidth <= innerWidth`), "mensaje en pantalla estrecha");
     await ev(`[...document.querySelectorAll("button")].find(b => b.innerText === "Responder a Kio").click()`);

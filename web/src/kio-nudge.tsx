@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { api } from "./api.ts";
+import { ChatText } from "./chat-text.tsx";
 import { companion } from "./companion.tsx";
 import { isDemoMode } from "./demo/mode.ts";
 import { useApi } from "./hooks.ts";
@@ -33,7 +34,7 @@ export function KioNudge({ rev }: { rev: number }) {
   return (
     <section class="card kio-nudge" aria-label="Mensaje de Kio">
       <strong>Kio</strong>
-      <p role="status">{data.text}</p>
+      <div class="kio-nudge-text" role="status"><ChatText text={data.text} markdown /></div>
       <div class="row">
         <button class="mini" disabled={busy} onClick={open}>Responder a Kio</button>
         <button class="mini ghost" disabled={busy} onClick={() => act(() => api("POST", endpoint, { dismiss: data.id }))}>Descartar</button>

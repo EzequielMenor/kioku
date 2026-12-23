@@ -14,6 +14,7 @@ import type { PostponeActionsProps } from "./postpone.tsx";
 import type { HistoryPanelProps } from "./history-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
 import { isMobile } from "./role.ts";
+import { checklistProgress } from "../../src/core/repeat.ts";
 
 import { loadMutations, persistDraft, readDraft, submitMutation, deleteNote as deleteOffline, flushEditsFor, resetMutationPath } from "./offline/runtime.ts";
 import { trashNote, type TrashGuard, type TrashSay } from "./trash.ts";
@@ -1207,6 +1208,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
   const n = info?.note;
   const fm = n?.fm ?? {};
   const reminder = remindLabel(fm.due, fm.remind);
+  const steps = n?.type === "task" && info ? checklistProgress(splitNote(info.text).body) : null;
   const refreshAfterPostpone = async () => {
     try {
       const fresh = await api<NoteInfo>("GET", `/api/note?path=${encodeURIComponent(path)}`);
@@ -1322,6 +1324,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
                   {reminder !== null && <><dt>Aviso</dt><dd>{reminder}</dd></>}
                   <dt>Prioridad</dt><dd>{priorityLabel(fm.priority != null ? Number(fm.priority) : null) || "—"}</dd>
                   <dt>Proyecto</dt><dd>{fm.project ? String(fm.project) : "—"}</dd>
+                  {steps && <><dt>Subtareas</dt><dd>{steps.done} de {steps.total} hechas</dd></>}
                 </>
               )}
               {n.type === "project" && (

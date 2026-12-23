@@ -877,9 +877,12 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 }
 
 /* ── Mensaje y actividad de Kio (Hoy) ── */
+.next-why { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; color: var(--muted); }
 .kio-nudge { margin: 0 0 16px; overflow-wrap: anywhere; }
 .kio-nudge > strong { color: var(--accent); }
 .kio-nudge p { margin: 6px 0 12px; }
+.kio-nudge-text { margin: 6px 0 12px; max-height: min(46vh, 420px); overflow: auto; }
+.kio-nudge-text .btext p { margin: 0 0 8px; }
 .undo-line { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 13.5px; border-bottom: 1px solid var(--line); }
 .undo-line:last-child { border-bottom: 0; }
 .undo-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -387,6 +387,19 @@ test("API calendario: editar, borrar y deshacer; el móvil no puede usar estas r
     assert.equal(r.json.title, "Gym");
     assert.equal((await t.call("POST", "/api/calendar/restore", { path: c.json.path })).status, 409);
     assert.equal((await t.call("POST", "/api/calendar/restore", { path: "Tareas/Escribir.md" })).status, 400);
+    // Una serie creada a mano, con tildes y espacios en el nombre, también se deshace; una nota corriente de la papelera, no.
+    const serie = "Calendario/Reunión semanal.md";
+    await t.j.vault.write(serie, "---\ntype: block\ntitle: Reunión semanal\nkind: event\nstart: 2026-10-28T10:00\nend: 2026-10-28T11:00\nrepeat: FREQ=WEEKLY;BYDAY=WE\n---\n");
+    await t.j.vault.write("Notas/Suelta.md", "suelta\n");
+    await t.j.index.sync(t.j.vault);
+    const gone = await t.call("POST", "/api/calendar/delete", { path: serie, hash: (await t.j.vault.read(serie)).hash, scope: "series" });
+    assert.equal(gone.status, 200, gone.text);
+    const back = await t.call("POST", "/api/calendar/restore", { path: serie });
+    assert.equal(back.status, 200, back.text);
+    assert.equal(existsSync(path.join(t.root, serie)), true);
+    await t.j.deleteNote("Notas/Suelta.md");
+    assert.equal((await t.call("POST", "/api/calendar/restore", { path: "Notas/Suelta.md" })).status, 400);
+    await t.j.deleteNote(serie);
 
     for (const route of ["update", "delete", "restore"]) assert.equal((await t.mobile("POST", `/api/calendar/${route}`, { path: c.json.path, hash: r.json.hash, title: "x" })).status, 403, route);
     assert.equal(read(t.root, c.json.path).includes("title: Gym"), true);

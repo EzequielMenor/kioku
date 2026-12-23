@@ -1,6 +1,6 @@
 import type { Kioku, TaskInput } from "./kioku.ts";
 import { relationTarget, type NoteRow } from "./index.ts";
-import { setFrontmatter } from "./markdown.ts";
+import { parseNote, setFrontmatter } from "./markdown.ts";
 import { VaultError } from "./vault.ts";
 import { addDays, diffDays } from "./dates.ts";
 import { calendarState, parseBlockInfo, parseLocal, taskEstimate, type BlockData, type CalendarItem, type CalendarState, type ParsedBlock } from "./calendar.ts";
@@ -698,7 +698,13 @@ export class Calendar {
 
   /** Deshacer un borrado: recupera de la papelera la última copia de esa actividad. */
   async restore(path: string): Promise<CalendarItem> {
-    if (!/^Calendario\/[a-zA-Z0-9-]{8,64}\.md$/.test(path)) throw new VaultError("invalid", "No es una actividad de calendario válida");
+    // La actividad puede llamarse como sea y estar en otra carpeta (creada a mano u Obsidian): decide su contenido, no su nombre.
+    const { vault } = this.host;
+    if (!vault.exists(path)) {
+      const last = (await vault.listTrash()).filter((e) => e.path === path).sort((a, b) => b.trashName.localeCompare(a.trashName))[0];
+      const text = last ? await vault.readInternal(`trash/${last.trashName}`) : null;
+      if (text === null || parseNote(text, path).frontmatter.type !== "block") throw new VaultError("invalid", "No es una actividad de calendario válida");
+    }
     await this.host.restoreNote(path);
     return this.item(path);
   }
