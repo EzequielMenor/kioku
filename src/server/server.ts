@@ -55,6 +55,7 @@ import type { AgentStateOptions } from "../assistant/agent-state.ts";
 import { seedBuiltinSkills } from "../assistant/skills.ts";
 import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryFilters, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, mobileVisiblePaths, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
 import { dedicatedBaseRowPaths } from "../core/database.ts";
+import { BackupError, BackupManager, type PreparedRestore } from "../core/backups.ts";
 
 export const DEFAULT_PORT = 47800;
 
@@ -269,7 +270,7 @@ export interface ServerHandle {
 export function adminRoute(p: string, q: URLSearchParams): boolean {
   const under = (base: string) => p === base || p.startsWith(base + "/");
   return under("/api/devices") || under("/api/connections") || under("/api/update") || under("/api/assistant/model") || under("/api/assistant/web") || under("/api/desktop") || under("/api/assistant/routines")
-    || under("/api/assistant/initiative") || (p === "/api/assistant/models" && q.has("provider"));
+    || under("/api/assistant/initiative") || under("/api/backups") || (p === "/api/assistant/models" && q.has("provider"));
 }
 
 export async function startServer(
@@ -306,10 +307,15 @@ export async function startServer(
     /** El planificador de rutinas de Kio corre solo (el daemon real lo activa; las pruebas lo lanzan a mano). */
     routines?: boolean;
     initiative?: { now(): Date; notify(text: string): Promise<void> };
+    /** Copias de seguridad de esta bóveda; si falta se crea una con la configuración de este ordenador. */
+    backups?: BackupManager;
+    /** Avisa tras preparar una restauración (el daemon reinicia para activarla; las pruebas no). */
+    onRestorePrepared?: (prepared: PreparedRestore) => void | Promise<void>;
   },
 ): Promise<ServerHandle> {
   await seedBuiltinSkills(j.vault.root); // las skills originales viven en la bóveda desde el primer arranque; no pisa ediciones
   const devices = new Devices(j.vault.root);
+  const backups = opts.backups ?? new BackupManager({ vaultRoot: j.vault.root });
   const mobileCredential = (given: string | undefined) => {
     const legacy = readMobileKey(j.vault.root);
     return !!(legacy && keyMatches(legacy, given)) || devices.accepts(given, "mobile");
@@ -833,6 +839,66 @@ export async function startServer(
     }
 
     const isLocalHost = (h: string | undefined) => h === `127.0.0.1:${boundPort}` || h === `localhost:${boundPort}`;
+    if (p === "/api/backups" || p.startsWith("/api/backups/")) {
+      if (companion || role !== "full" || !isLocalHost(req.headers.host)) throw new HttpError(403, "Las copias de seguridad solo se gestionan desde el ordenador principal de Kioku");
+      try {
+        if (p === "/api/backups" && m === "GET") return sendJson(res, 200, await backups.status());
+        if (p === "/api/backups/config" && m === "PUT") {
+          if (!("folder" in body) || (body.folder !== null && typeof body.folder !== "string")) throw new HttpError(400, "Indica una carpeta o null para apagar las copias");
+          return sendJson(res, 200, await backups.configure(body.folder as string | null));
+        }
+        if (p === "/api/backups/run" && m === "POST") {
+          const r = await backups.runBackupNow();
+          return sendJson(res, 200, { ok: true, ...r });
+        }
+        if (p === "/api/backups/preview" && m === "GET") {
+          const source = q.get("source") || undefined;
+          return sendJson(res, 200, await backups.previewRestore(q.get("name") ?? "", source));
+        }
+        if (p === "/api/backups/restore" && m === "POST") {
+          if (typeof body.name !== "string") throw new HttpError(400, "Falta el nombre de la copia");
+          const source = typeof body.source === "string" && body.source ? body.source : undefined;
+          const r = await backups.prepareRestore(body.name, body.confirm, source);
+          sendJson(res, 200, { ok: true, ...r, restarting: !!opts.onRestorePrepared });
+          if (opts.onRestorePrepared) {
+            const cb = opts.onRestorePrepared;
+            setTimeout(() => { void Promise.resolve(cb(r.prepared)).catch(() => undefined); }, 300);
+          }
+          return;
+        }
+        if (p === "/api/backups/accept" && m === "POST") {
+          if (typeof body.name !== "string") throw new HttpError(400, "Falta el nombre de la copia");
+          return sendJson(res, 200, { ok: true, ...await backups.acceptReference(body.name) });
+        }
+        if (p === "/api/backups/restart" && m === "POST") {
+          const st = await backups.status();
+          if (!st.pendingRestore) throw new HttpError(400, "No hay ninguna restauración pendiente");
+          sendJson(res, 200, { ok: true, restarting: !!opts.onRestorePrepared });
+          if (opts.onRestorePrepared) {
+            const cb = opts.onRestorePrepared;
+            setTimeout(() => { void Promise.resolve(cb({
+              backupName: st.pendingRestoreInfo?.backupName ?? "", restoredDir: st.pendingRestoreInfo?.restoredDir ?? "",
+              previousDir: "", preRestoreBackupName: st.pendingRestoreInfo?.preRestoreBackupName ?? "", journalPath: "",
+            })).catch(() => undefined); }, 300);
+          }
+          return;
+        }
+        if (p === "/api/backups/cancel" && m === "POST") {
+          return sendJson(res, 200, { ok: true, status: await backups.cancelPendingRestore() });
+        }
+        if (p === "/api/backups/notice/dismiss" && m === "POST") {
+          return sendJson(res, 200, { ok: true, status: await backups.dismissRestoreNotice() });
+        }
+        if (p === "/api/backups/remove-unverified" && m === "POST") {
+          if (typeof body.name !== "string") throw new HttpError(400, "Falta el nombre de la copia");
+          return sendJson(res, 200, { ok: true, status: await backups.removeUnverified(body.name) });
+        }
+        throw new HttpError(405, "Método no permitido");
+      } catch (e) {
+        if (e instanceof BackupError) throw new HttpError(e.status, e.message);
+        throw e;
+      }
+    }
     if (p === "/api/connections/status" && m === "GET") {
       if (role !== "full") throw new HttpError(403, "Las conexiones se gestionan desde el ordenador");
       const localAdmin = isLocalHost(req.headers.host);
@@ -918,7 +984,7 @@ export async function startServer(
     if (m === "GET") {
       const mobileLibrary = role === "mobile" && q.get("collection") === "notes";
       switch (p) {
-        case "/api/health": return send(res, 200, { ok: true });
+        case "/api/health": return q.has("vault") ? send(res, 200, { ok: true, vaultId: await backups.vaultId() }) : send(res, 200, { ok: true });
         case "/api/session": return send(res, 200, companion ? { role: "companion" } : { role, admin: role === "full" && admin });
         // Cómo se dibuja a Kio (diseño, forma y color del bot): lo único del compañero que el móvil necesita para
         // mostrar el mismo que el usuario eligió en el escritorio. Nada de modo, posición ni conversación.

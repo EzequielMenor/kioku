@@ -38,6 +38,7 @@ import { SectionTabs } from "./section-tabs.tsx";
 import { TemplatePicker } from "./template-picker.tsx";
 import { afterLoad, lazyNamed } from "./lazy.tsx";
 import { parseSearchQuery, removeSearchChip, searchTokenAt, foldSearchText, SEARCH_DATE_RULE, SEARCH_OPERATORS_HELP, type SearchChip } from "../../src/core/search-query.ts";
+import { BackupsBanner } from "./backups-banner.tsx";
 import type { SettingsViewProps } from "./settings-view.tsx";
 import type {
   CalendarEntry, CalendarResponse, FocusState, NoteListItem, Proposal, ResumeCard, SearchHit, TaskRow, TaskStatus, TemplatesInfo, TodayView,
@@ -448,6 +449,7 @@ function App() {
       <div class="content">
         {demo && <DemoBar onReset={resetDemo} onLanding={() => setRoute("/inicio")} onExit={canExitDemo ? exitDemo : undefined} />}
         {!mobile && !demo && !isLanding && isAdmin() && <UpdateBanner go={setRoute} />}
+        {!mobile && !demo && !isLanding && isAdmin() && <BackupsBanner />}
         {focus?.active && !mobile && <FocusBar focus={focus} onEnd={() => setOverlay("endfocus")} go={setRoute} />}
         <main class={sectionClass} ref={mainRef} onScroll={(e) => navSaveScroll(e.currentTarget.scrollTop)}>{mobile && !off.online && <div class="offline-bar" role="status">{off.lastSync ? `Sin conexión · datos de ${formatAgo(off.lastSync, Date.now())}` : "Sin conexión · aún sin copia"}</div>}{tabs && <SectionTabs tabs={tabs} active={subRoute!} />}{view}</main>
       </div>

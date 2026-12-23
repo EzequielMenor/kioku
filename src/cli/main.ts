@@ -18,7 +18,10 @@ const assistantEngine = (home: string) => new RouterEngine({ homeDir: home, user
 import type { UndoRecord } from "../assistant/undo.ts";
 import { Notifier, desktopChannel } from "../server/notifier.ts";
 import { PushStore, pushChannel } from "../server/webpush.ts";
-import { UpdateManager } from "../server/updates.ts";
+import { UpdateManager, performDefaultRestart } from "../server/updates.ts";
+import { readBuildInfo } from "../server/build-info.ts";
+import { BackupManager, backupPrefsPathFor, processStartTime } from "../core/backups.ts";
+import { ensureVaultFormat } from "../core/format.ts";
 import { parseMobileConfig } from "../server/mobile.ts";
 import { hiddenCalendarPaths } from "../server/calendar.ts";
 import { installFor, parseServiceArgs, statusFor, uninstallFor } from "./service.ts";
@@ -26,7 +29,7 @@ import { loadOrCreateKey, readKey } from "../server/key.ts";
 import { allowedHostsFrom, pairReport, publicHost } from "./pair.ts";
 import { SEARCH_DATE_RULE, SEARCH_OPERATORS_HELP } from "../core/search-query.ts";
 import { doctorReport, setupGuide } from "./setup.ts";
-import { daemonAlive, ensureDaemon, hideQuick, kiokuHome, loginUrl, openWorkspace, readRuntime, toggleQuick, webDir } from "./desktop.ts";
+import { ensureDaemon, hideQuick, kiokuHome, loginUrl, openWorkspace, readRuntime, toggleQuick, webDir } from "./desktop.ts";
 import { assistantStatusLines } from "./assistant-status.ts";
 import { companionAlive, companionCommand, overlayPid, realDeps as companionDeps } from "./companion.ts";
 import { assistantModelCommand } from "./assistant-model.ts";
@@ -141,12 +144,17 @@ async function main(): Promise<void> {
     }
     case "daemon": {
       guardHome(home);
+      const backups = new BackupManager({ vaultRoot: home, prefsPath: backupPrefsPathFor(home) });
       const prev = readRuntime(home);
-      if (prev && prev.pid !== process.pid && (await daemonAlive(prev.port))) {
+      if (prev && prev.pid !== process.pid && await backups.daemonLive()) {
         console.error(`Ya hay un daemon sirviendo ${home} en el puerto ${prev.port}; no se lanza otro.`);
         return;
       }
+      // Solo el arranque del daemon cambia de bóveda o aplica migraciones con cambios, y solo si no hay otro proceso vivo.
+      try { await backups.activatePendingOnDaemonStart(); }
+      catch (e) { die(e instanceof Error ? e.message : String(e)); }
       const j = await Kioku.open({ root: home });
+      j.openWarnings.forEach((w) => console.warn(`Aviso: ${w}`));
       j.watch();
       const push = await PushStore.open(home);
       let shutdownDaemon: () => Promise<void> = async () => {};
@@ -154,18 +162,27 @@ async function main(): Promise<void> {
       const allowedHosts = allowedHostsFrom(process.env.KIOKU_ALLOWED_HOSTS);
       const pub = publicHost();
       if (pub && !allowedHosts.includes(pub)) allowedHosts.push(pub);
-      const srv = await startServer(j, { push, updates, userHome: os.homedir(), port: Number(process.env.KIOKU_PORT) || undefined, key: loadOrCreateKey(home), allowedHosts, webDir, onQuickHide: hideQuick, assistant: { engine: process.env.KIOKU_ASSISTANT_FAKE === "1" ? new FakeEngine() : assistantEngine(home) }, organize: process.env.KIOKU_ORGANIZE !== "0", routines: process.env.KIOKU_ROUTINES !== "0", onOpenWorkspace: (route) => {
+      const srv = await startServer(j, { push, updates, backups, userHome: os.homedir(), port: Number(process.env.KIOKU_PORT) || undefined, key: loadOrCreateKey(home), allowedHosts, webDir, onQuickHide: hideQuick, assistant: { engine: process.env.KIOKU_ASSISTANT_FAKE === "1" ? new FakeEngine() : assistantEngine(home) }, organize: process.env.KIOKU_ORGANIZE !== "0", routines: process.env.KIOKU_ROUTINES !== "0", onOpenWorkspace: (route) => {
         // En macOS, si Kioku.app está en marcha, ella misma abre su ventana al recibir el evento `navigate`.
         if (process.platform === "darwin" && overlayPid({ home, alive: (pid) => companionAlive(pid) })) return;
         openWorkspace(`http://127.0.0.1:${srv.port}`, route);
+      }, onRestorePrepared: () => {
+        // La bóveda se cambia al arrancar (BackupManager.activatePendingOnDaemonStart): tras responder, se reinicia el daemon.
+        setTimeout(() => {
+          void (async () => {
+            const appRoot = path.resolve(import.meta.dirname, "..", "..");
+            await performDefaultRestart({ installed: readBuildInfo(appRoot), appRoot, shutdown: () => shutdownDaemon() });
+          })().catch(() => undefined);
+        }, 250);
       } });
       const rtFile = path.join(home, ".kioku", "runtime.json");
-      writeFileSync(rtFile, JSON.stringify({ pid: process.pid, port: srv.port, startedAt: new Date().toISOString() }));
+      writeFileSync(rtFile, JSON.stringify({ pid: process.pid, port: srv.port, startedAt: new Date().toISOString(), vaultId: await backups.vaultId(), procStart: processStartTime(process.pid) }));
       console.log(`Kioku escuchando en ${srv.url}  (datos: ${home})`);
       const mobileExclude = async () => { const cfg = parseMobileConfig(await j.vault.readInternal("mobile.json")); return [...cfg, ...hiddenCalendarPaths(j, cfg)]; };
       const notifier = new Notifier(j, [desktopChannel(), pushChannel(j, push, { exclude: mobileExclude })]);
       notifier.start();
-      shutdownDaemon = async () => { updates.close(); notifier.stop(); try { if (readRuntime(home)?.pid === process.pid) unlinkSync(rtFile); } catch { /* ya no está */ } await srv.close(); j.close(); };
+      backups.start();
+      shutdownDaemon = async () => { backups.stop(); updates.close(); notifier.stop(); try { if (readRuntime(home)?.pid === process.pid) unlinkSync(rtFile); } catch { /* ya no está */ } await srv.close(); j.close(); };
       const stop = async () => { await shutdownDaemon(); process.exit(0); };
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
@@ -181,6 +198,7 @@ async function main(): Promise<void> {
     case "url": { guardHome(home); console.log(loginUrl(await ensureDaemon(home), readKey(home), "/#/hoy")); return; }
     case "pair": {
       guardHome(home);
+      await ensureVaultFormat(home, { allowChanges: false }); // no escribe credenciales ni migra cambios sin el daemon
       const r = pairReport({ home, host: args.includes("--revoke") ? null : publicHost(), revoke: args.includes("--revoke") });
       r.lines.forEach((l) => console.log(l));
       if (r.url && spawnSync("sh", ["-c", "command -v qrencode"]).status === 0) spawnSync("qrencode", ["-t", "ANSIUTF8", r.url], { stdio: "inherit" });
@@ -234,6 +252,7 @@ async function main(): Promise<void> {
     }
     case "companion": {
       guardHome(home);
+      await ensureVaultFormat(home, { allowChanges: false });
       const r = await companionCommand(args[0], args.slice(1), companionDeps(home));
       r.lines.forEach((l) => console.log(l));
       process.exitCode = r.code;
@@ -251,19 +270,23 @@ async function main(): Promise<void> {
       const r = exportVault(home, dest);
       for (const w of r.warnings) console.warn(`Aviso: ${w}`);
       console.log(`Exportado → ${path.resolve(dest)}`);
+      console.log("Para usar los móviles tras restaurar esta copia habrá que volver a emparejarlos (no incluye secretos ni credenciales de dispositivos).");
       return;
     }
     case "restore": {
       const [archive, dest] = args;
       if (!archive || !dest) die("uso: kioku restore <archivo.tar.gz> <carpeta-vacía>");
       const r = await restoreVault(archive, dest);
-      console.log(`Restaurados ${r.files} archivos en ${path.resolve(dest)} (el índice se reconstruye al abrir)`);
+      r.warnings.forEach((w) => console.warn(`Aviso: ${w}`));
+      console.log(`Restaurados ${r.files} archivos en ${path.resolve(dest)} (el índice se reconstruye al abrir).`);
+      console.log("Recuerda que los móviles tendrán que emparejarse de nuevo: la copia no incluye secretos ni credenciales de dispositivos, ni calendarios externos (tendrás que volver a añadirlos).");
       return;
     }
     case "import-obsidian": {
       guardHome(home);
       const src = args.find((a) => !a.startsWith("--")) ?? die("uso: kioku import-obsidian <ruta> [--yes]");
       const apply = args.includes("--yes");
+      if (apply) await ensureVaultFormat(home, { allowChanges: false });
       const r = await importObsidian(src, home, apply);
       console.log(`${apply ? "Importado" : "Simulación (no se copió nada; añade --yes)"} desde ${r.source}`);
       console.log(`  notas: ${r.notes} · adjuntos: ${r.attachments} · ya presentes: ${r.alreadyThere}`);
@@ -281,6 +304,7 @@ async function main(): Promise<void> {
     try { await fetch(`http://127.0.0.1:${rt.port}/api/health`, { signal: AbortSignal.timeout(500) }); base = `http://127.0.0.1:${rt.port}`; } catch { base = null; }
   }
   const direct = base ? null : await Kioku.open({ root: home });
+  direct?.openWarnings.forEach((w) => console.warn(`Aviso: ${w}`));
   try {
     switch (cmd) {
       case "add": {

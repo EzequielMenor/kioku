@@ -1,6 +1,6 @@
 // Fachada del producto. Toda la lógica de Kioku vive aquí; servidor, CLI y UI son clientes finos.
 import { EventEmitter } from "node:events";
-import { watch as fsWatch, type FSWatcher } from "node:fs";
+import { existsSync, watch as fsWatch, type FSWatcher } from "node:fs";
 import path from "node:path";
 import { ActivityLog, type EventKind } from "./activity.ts";
 import { MemoryStore } from "../assistant/memory.ts";
@@ -30,6 +30,8 @@ import { firstDue, formatRepeat, parseRepeat, REPEAT_HELP } from "./repeat.ts";
 import { TaskSeries, type RepeatOutcome } from "./task-series.ts";
 import { normalizeRemind, parseRemind, postponeTaskSchedule, type PostponeAction } from "./notifications.ts";
 import { DEFAULT_TEMPLATES_FOLDER, parseTemplate, parseTemplatesConfig, patchTemplatesConfig, serializeTemplatesConfig, templateProps, TEMPLATES_CONFIG_FILE, type TemplatesConfig } from "./templates.ts";
+import { ensureVaultFormat } from "./format.ts";
+import { restoreJournalPath } from "./backups.ts";
 
 export const FOLDERS: Record<NoteType, string> = {
   capture: "Bandeja", task: "Tareas", project: "Proyectos", note: "Notas", journal: "Diario", resource: "Recursos", database: "Bases", block: "Calendario", area: "Areas",
@@ -243,6 +245,8 @@ export class Kioku {
   readonly attachmentIndexer: AttachmentIndexer;
   readonly history: HistoryStore;
   readonly now: () => Date;
+  /** Avisos de apertura (p. ej. restauración pendiente que solo activa el daemon). */
+  readonly openWarnings: string[] = [];
   private watcher: FSWatcher | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
   private sweepTimers: NodeJS.Timeout[] = [];
@@ -271,7 +275,18 @@ export class Kioku {
   }
 
   static async open(opts: KiokuOptions): Promise<Kioku> {
+    // Un proceso que no es el arranque del daemon nunca cambia de bóveda ni aplica migraciones con cambios:
+    // avisa y abre la bóveda actual sin tocarla. El daemon lo hace en BackupManager.activatePendingOnDaemonStart.
+    const warnings: string[] = [];
+    if (existsSync(restoreJournalPath(opts.root))) {
+      if (!existsSync(opts.root)) {
+        throw new Error("Hay una restauración pendiente y la bóveda no está en su sitio. Arranca el daemon de Kioku en el ordenador principal para activarla; no se ha tocado nada.");
+      }
+      warnings.push("Hay una restauración pendiente de activar. Reinicia el daemon de Kioku en el ordenador principal; esta orden no ha cambiado la bóveda.");
+    }
+    await ensureVaultFormat(opts.root, { allowChanges: false });
     const j = new Kioku(opts);
+    j.openWarnings.push(...warnings);
     await j.vault.writeInternal("README.txt",
       "Carpeta interna de Kioku. index.db es un índice DERIVADO: se puede borrar y se reconstruye.\n" +
       "memory.db = memoria persistente de Kio (no derivada), log/ = actividad (texto plano), proposals/ = propuestas de IA, trash/ = borrados recuperables.\n" +

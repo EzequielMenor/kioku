@@ -4,6 +4,16 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
+Escritorio `0.15.0` (previsto).
+
+### Escritorio
+
+- **Copia de seguridad diaria:** elige una carpeta en Ajustes → Copias de seguridad y Kioku guardará allí una copia al día. Conserva 7 diarias, 4 semanales y 6 mensuales, y comprueba cada una antes de borrar ninguna antigua. Está apagada hasta que elijas carpeta.
+- **Restaurar con calma:** antes de confirmar ves qué contiene la copia. Kioku guarda primero tu estado actual y hace el cambio al reiniciarse; si algo falla, sigues con tus notas de ahora. La carpeta anterior no se borra.
+- **Avisos en las copias:** si de un día para otro desaparece más de la mitad de tus notas, la copia queda marcada para que lo revises y no sustituye a las buenas. También te avisa de los archivos que no pudo leer.
+- **Lo que no va en la copia:** claves, móviles vinculados y calendarios externos. Tras restaurar tendrás que volver a añadirlos.
+- **Bóvedas de versiones más nuevas:** si una versión posterior de Kioku ya cambió el formato de tus datos, esta avisa y no escribe nada.
+
 ## [0.14.0] — 2026-12-23
 
 - **Tareas que se repiten:** escribe «t Regar las plantas cada lunes» en la captura o pídeselo a Kio («cada mes», «cada lunes y jueves», «3 días después de hacerla»). Al marcarla como hecha en Kioku, se crea la siguiente con su fecha, también si la marcaste en el iPhone sin conexión, y nunca salen dos. Si la desmarcas o deshaces, la siguiente va a la papelera, salvo que ya la hayas cambiado. Marcarla desde Obsidian todavía no crea la siguiente.
