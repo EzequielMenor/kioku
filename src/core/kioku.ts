@@ -15,6 +15,8 @@ import { fuzzyScore, Index, relationTarget, type NoteRow, type NoteType, type Sy
 import { ulid } from "./ids.ts";
 import { Areas } from "./areas.ts";
 import { Calendar } from "./calendar-store.ts";
+import { parseLocal, taskEstimate } from "./calendar.ts";
+import { planDay, slotConflicts, type DayPlan } from "./day-plan.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, renameFrontmatterKey, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter, type RenameOpts } from "./markdown.ts";
 import { ProposalStore, type Op, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { hashText, sanitizeFileName, Vault, VaultError } from "./vault.ts";
@@ -1947,7 +1949,8 @@ export class Kioku {
     return out;
   }
 
-  async today(): Promise<TodayView> {
+  /** Tareas abiertas que tocan hoy (vencidas, de hoy o elegidas para hoy), la más urgente primero. `doing`: también las que están en curso. */
+  private async rankedToday(o: { doing?: boolean } = {}) {
     const date = this.today_();
     const focus = this.focusState();
     const projects = this.index.listNotes({ type: "project", limit: 500 }).filter((p) => {
@@ -1965,9 +1968,59 @@ export class Kioku {
     const parked = (t: TaskRow) => !!focus.active && !!t.focus && t.focus === focus.id;
     const open = this.index.tasks({ status: ["todo", "doing"] }).filter((t) => !parked(t));
     const ranked = open
-      .filter((t) => (t.due !== null && t.due <= date) || dayFocus.has(t.path))
+      .filter((t) => (t.due !== null && t.due <= date) || dayFocus.has(t.path) || (o.doing && t.status === "doing"))
       .map((t) => scoreTask(t, { today: date, hotProjects: hot, dayFocus }))
       .sort(compareSuggestions);
+    return { date, focus, projects, touch, open, ranked };
+  }
+
+  /** Propuesta para repartir las tareas de hoy en los huecos de la agenda. No escribe nada. */
+  async dayPlan(o: { skip?: (path: string) => boolean } = {}): Promise<DayPlan> {
+    const { date, ranked } = await this.rankedToday({ doing: true });
+    const tasks = ranked.map((r) => r.task)
+      .filter((t) => !o.skip?.(t.path) && !(t.projectPath && o.skip?.(t.projectPath)))
+      .map((t) => ({ ...t, estimate: taskEstimate(this.index.getNote(t.path)?.fm.estimate) }));
+    return planDay({ tasks, items: this.calendar.range(date, date).items, now: this.now() });
+  }
+
+  /** Guarda en el calendario los bloques elegidos del plan, con un solo Deshacer. Si algo cambió desde que se propuso, no escribe nada. */
+  async applyDayPlan(date: string, slots: { taskPath: string; start: string; end: string }[]): Promise<{ created: string[]; undoId: string }> {
+    return this.vault.exclusive(async () => {
+      const changed = (why: string) => new VaultError("conflict", `${why}. No se ha guardado nada: revisa el plan actualizado.`);
+      if (date !== this.today_()) throw changed("El plan era de otro día");
+      const paths = new Set(slots.map((s) => s.taskPath));
+      if (!slots.length || slots.length > 20 || paths.size !== slots.length) throw new VaultError("invalid", "El plan no es válido");
+      const now = this.now();
+      const items = this.calendar.range(date, date).items;
+      const titles = new Map<string, string>();
+      for (const s of slots) {
+        let start: Date, end: Date;
+        try { start = parseLocal(s.start); end = parseLocal(s.end); } catch (e) { throw new VaultError("invalid", (e as Error).message); }
+        if (end <= start || !s.start.startsWith(date) || !s.end.startsWith(date)) throw new VaultError("invalid", "Las horas del plan no son válidas");
+        if (end <= now) throw changed("Alguna de las horas ya ha pasado");
+        const task = this.index.getNote(s.taskPath);
+        const status = task?.fm.status ?? "todo";
+        if (!task || task.type !== "task" || (status !== "todo" && status !== "doing")) throw changed("Alguna de las tareas ya no está pendiente");
+        if (items.some((i) => i.taskPath === s.taskPath)) throw changed(`«${task.title}» ya está en el calendario de hoy`);
+        titles.set(s.taskPath, task.title);
+      }
+      if (slotConflicts(slots, items)) throw changed("La agenda cambió y alguna hora ya está ocupada");
+
+      const undo = new UndoStore(this);
+      const created: string[] = [];
+      const commit = () => undo.commit({ before: new Map() }, { sessionId: "ui", tool: "day-plan", summary: `Planificar el día (${created.length} ${created.length === 1 ? "bloque" : "bloques"})` }, created);
+      try {
+        for (const s of slots) created.push((await this.calendar.create({ id: ulid(), title: titles.get(s.taskPath)!, kind: "block", start: s.start, end: s.end, taskPath: s.taskPath })).path);
+      } catch (e) {
+        if (created.length) await undo.undo((await commit()).id);
+        throw e;
+      }
+      return { created, undoId: (await commit()).id };
+    });
+  }
+
+  async today(): Promise<TodayView> {
+    const { date, focus, projects, touch, open, ranked } = await this.rankedToday();
     const resume = projects
       .sort((a, b) => (touch.get(b.path) ?? "").localeCompare(touch.get(a.path) ?? ""))
       .slice(0, 3)

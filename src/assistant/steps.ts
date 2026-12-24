@@ -33,7 +33,7 @@ export interface Usage {
   window?: number;
 }
 
-const SEARCH = new Set(["search", "recall", "list_notes", "list_tasks", "list_events", "list_databases", "query_database", "related_notes", "neighbors", "recent_activity", "find_broken_links", "find_duplicates", "stale_projects", "list_routines", "search_conversations"]);
+const SEARCH = new Set(["search", "recall", "list_notes", "list_tasks", "list_events", "list_databases", "query_database", "related_notes", "neighbors", "recent_activity", "find_broken_links", "find_duplicates", "stale_projects", "list_routines", "search_conversations", "plan_day"]);
 const READ = new Set(["read_note", "get_project", "inbox", "today", "read_attachment"]);
 
 export function toolActivity(tool: string): Activity {
@@ -71,6 +71,7 @@ export function stepLabel(tool: string, args: Record<string, unknown>, path?: st
     case "today": return "Miró tu día";
     case "list_tasks": return "Revisó tus tareas";
     case "list_notes": return "Listó tus notas";
+    case "plan_day": return "Buscó hueco para tus tareas de hoy";
     case "list_events": return "Miró tu calendario";
     case "list_databases": return "Miró qué bases tienes";
     case "query_database": return `Consultó la base${on}`;

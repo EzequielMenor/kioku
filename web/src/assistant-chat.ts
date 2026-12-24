@@ -24,6 +24,7 @@ export function activityOrigin(a: Pick<UndoRecord, "sessionId" | "tool">): strin
   if (a.sessionId !== "ui") return null;
   if (a.tool.startsWith("database.")) return "Desde la tabla";
   if (a.tool === "memory.forget") return "Desde memoria";
+  if (a.tool === "day-plan") return "Desde Hoy";
   return null;
 }
 

@@ -1,6 +1,7 @@
 // Motor en el navegador para el modo Demo interactivo (Vercel / portfolio).
 // Implementa el contrato de /api/* sobre los archivos Markdown en memoria + localStorage.
 import { parseBlock, taskEstimate, type CalendarState } from "../../../src/core/calendar.ts";
+import { planDay, type PlanItem, type PlanTask } from "../../../src/core/day-plan.ts";
 import { parseCapture } from "../../../src/core/capture.ts";
 import { availableColumns, dedicatedBaseRowPaths, matchesSource, parseDatabase, queryRows, type DbRow, type View } from "../../../src/core/database.ts";
 import { applyDatabaseMetaText, applyRowEditToText, planSchemaOp, SchemaError, type SchemaOp } from "../../../src/core/database-schema.ts";
@@ -350,6 +351,20 @@ function buildCalendarDto(e: ParsedEntry, entries: ParsedEntry[], nowStr: string
   }
 }
 
+/** Actividades del día tal como las necesita el plan: con la tarea enlazada y si son transparentes. */
+function planItems(entries: ParsedEntry[]): PlanItem[] {
+  const items: PlanItem[] = [];
+  for (const e of entries) {
+    if (e.type !== "block" && !e.path.startsWith("Calendario/")) continue;
+    try {
+      const b = parseBlock(e.fm);
+      const target = b.task ? relationTarget(b.task) : null;
+      items.push({ ...b, taskPath: target ? resolveTarget(entries, target)?.path ?? null : null, transparent: e.fm.transparent === true });
+    } catch { /* bloques inválidos: fuera del plan */ }
+  }
+  return items;
+}
+
 const DEMO_CONVERSATION = "demo";
 let demoThread: MessageView[] = [];
 let demoMessageId = 0;
@@ -454,6 +469,59 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       proposals: pendingProposals,
     };
     return view as T;
+  }
+
+  // ── Planificar mi día ──
+  if (route === "/api/day-plan" && method === "GET") {
+    const parked = (t: TaskRow) => !!st.focus.active && !!t.focus && t.focus === st.focus.id;
+    const tasks: PlanTask[] = entries
+      .filter((e) => e.type === "task")
+      .map((e) => ({ e, t: toTaskRow(e, entries) }))
+      .filter(({ t }) => (t.status === "todo" || t.status === "doing") && !parked(t) && ((t.due !== null && t.due <= today) || t.status === "doing"))
+      .map(({ e, t }) => ({ e, t, score: rankTask(t, today).score }))
+      .sort((a, b) => b.score - a.score || (a.t.due ?? "9999").localeCompare(b.t.due ?? "9999") || a.t.title.localeCompare(b.t.title))
+      .map(({ e, t }) => ({ path: t.path, title: t.title, status: t.status, due: t.due, estimate: taskEstimate(e.fm.estimate), projectTitle: t.projectTitle }));
+    return planDay({ tasks, items: planItems(entries), now }) as T;
+  }
+  if (route === "/api/day-plan/apply" && method === "POST") {
+    const conflict = (why: string) => new ApiError(409, `${why}. No se ha guardado nada: revisa el plan actualizado.`);
+    const date = String(payload.date ?? "");
+    const raw = Array.isArray(payload.slots) ? payload.slots : [];
+    const slots = raw.map((s) => {
+      const o = (s && typeof s === "object" ? s : {}) as Record<string, unknown>;
+      return { taskPath: String(o.taskPath ?? ""), start: String(o.start ?? ""), end: String(o.end ?? "") };
+    });
+    if (date !== today) throw conflict("El plan era de otro día");
+    if (!slots.length || slots.length > 20 || new Set(slots.map((s) => s.taskPath)).size !== slots.length) throw new ApiError(400, "El plan no es válido");
+    const items = planItems(entries);
+    const toCreate: { task: ParsedEntry; start: string; end: string }[] = [];
+    for (const s of slots) {
+      const task = entries.find((e) => e.type === "task" && e.path === s.taskPath);
+      const status = String(task?.fm.status ?? "todo");
+      if (!task || (status !== "todo" && status !== "doing")) throw conflict("Alguna de las tareas ya no está pendiente");
+      if (items.some((i) => i.taskPath === s.taskPath)) throw conflict(`«${task.title}» ya está en el calendario de hoy`);
+      if (!s.start.startsWith(date) || !s.end.startsWith(date) || s.end <= s.start) throw new ApiError(400, "Las horas del plan no son válidas");
+      if (items.some((i) => !i.all_day && !i.transparent && s.start < i.end && s.end > i.start)) throw conflict("La agenda cambió y alguna hora ya está ocupada");
+      toCreate.push({ task, start: s.start, end: s.end });
+    }
+    const created: string[] = [];
+    const files: UndoRecord["files"] = [];
+    for (const c of toCreate) {
+      const n = createDemoNote(st, {
+        title: c.task.title, type: "block", folder: "Calendario",
+        fm: { kind: "block", start: c.start, end: c.end, task: `[[${c.task.path.replace(/\.md$/i, "")}]]` },
+      });
+      created.push(n.path);
+      files.push({ path: n.path, beforeText: null, afterHash: n.hash });
+    }
+    const undoId = `demo-day-plan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    st.actions.unshift({
+      id: undoId, ts: new Date().toISOString(), sessionId: "ui", tool: "day-plan",
+      summary: `Planificar el día (${created.length} ${created.length === 1 ? "bloque" : "bloques"})`, files,
+    });
+    saveState();
+    emitChange("note", null);
+    return { created, undoId } as T;
   }
 
   // ── Bandeja y Captura ──

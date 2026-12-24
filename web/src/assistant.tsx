@@ -64,6 +64,7 @@ export function liveLabel(tool: string, path?: string | null): string {
   if (tool === "inbox") return "Revisando tu Bandeja…";
   if (tool === "today") return "Mirando tu día…";
   if (tool === "list_tasks") return "Revisando tus tareas…";
+  if (tool === "plan_day") return "Buscando hueco para tus tareas…";
   if (tool === "search_conversations") return "Buscando en conversaciones anteriores…";
   if (tool === "list_events") return "Mirando tu calendario…";
   if (tool === "update_event") return "Actualizando tu calendario…";

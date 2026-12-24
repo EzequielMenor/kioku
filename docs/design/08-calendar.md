@@ -56,7 +56,7 @@ Se exploraron tres propuestas con los mismos datos ficticios (miércoles 10:20):
 2. **El bloque en curso es la fila rellena de índigo**, con la pastilla «En curso», su progreso y los botones «Terminar bloque» y «Reprogramar».
 3. **Aviso «Siguiente»** de una línea sobre la lista, con el tiempo libre que hay antes.
 4. **Día / Semana.** Semana muestra los días en orden, una tira con la ocupación de cada día (07:00–22:00) y encabezados con el tiempo libre. Mover entre días: arrastrar una fila sobre un día, o «Un día antes / después» (alternativa táctil y de teclado).
-5. **Los huecos ayudan a decidir, sin presión.** «Usar este hueco» lista las tareas pendientes cuya estimación cabe; «Dejarlo libre» es una respuesta válida. No se rellena nada automáticamente.
+5. **Los huecos ayudan a decidir, sin presión.** «Usar este hueco» lista las tareas pendientes cuya estimación cabe; «Dejarlo libre» es una respuesta válida. No se rellena nada automáticamente. «Planificar mi día», en Hoy, propone varias tareas a la vez y solo guarda al pulsar (`src/core/day-plan.ts`).
 6. **Filtro por área** (letra + nombre), incluida «Sin área».
 7. **Lo vencido no se mueve solo.** Un bloque pasado sin terminar se muestra como «Sin terminar» (trazo punteado, nunca rojo) y se ofrece «Reprogramar».
 8. **Estados sin depender del color:** pastilla con glifo y texto (Hecho, En curso, Sin terminar, Ya pasó, Pendiente); eventos con ◆ y barra hueca.

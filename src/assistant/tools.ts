@@ -415,6 +415,10 @@ const CALENDAR_DEFS: Def[] = [
         .map((i) => calendarView(i, c.exclude));
     },
   },
+  {
+    spec: { name: "plan_day", level: "read", description: "Propone cómo repartir las tareas de hoy (en curso, vencidas o de hoy) en los huecos libres de la agenda. No guarda nada. Úsala para «planifica mi día» y como base si pide ajustarlo. slots: bloques propuestos; estimated: true = 30 min por defecto; unplaced: las que no entran. Para guardarlos, un create_event por bloque con kind block y task = taskPath.", inputSchema: obj({}) },
+    run: (c) => c.j.dayPlan({ skip: (p) => isExcluded(p, c.exclude) }),
+  },
 ];
 
 /** Actividad existente y su versión actual; rechaza notas que no son de calendario y hashes ausentes o viejos. */
@@ -508,8 +512,8 @@ const CALENDAR_WRITE_DEFS: Def[] = [
   writeDef(
     {
       name: "create_event",
-      description: "Crea un evento (kind: event) o bloque de trabajo (kind: block) en el calendario. «start» y «end» en hora local AAAA-MM-DDTHH:mm; el fin debe ser posterior al inicio. Para todo el día (varios días inclusive, p. ej. vacaciones del 1 al 7 de agosto), all_day=true y start/end como fechas AAAA-MM-DD con fin exclusivo (el 8). Para una cita que se repite (reunión cada martes a las 10, cumpleaños el 3 de mayo) añade repeat con FREQ=WEEKLY;BYDAY=TU, FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=3, etc. (DAILY, WEEKLY con BYDAY, MONTHLY con BYMONTHDAY, YEARLY con BYMONTH/BYMONTHDAY, INTERVAL, COUNT o UNTIL). Si la cita tiene una zona propia porque se viaja (Madrid), añade timezone IANA (Europe/Madrid); sin zona es hora local flotante. Si no hay hora de fin, propón una duración razonable (30–60 min) y dilo. Si la regla no se entiende, pregunta: no la inventes.",
-      inputSchema: obj({ title: S, start: S, end: S, kind: S, all_day: { type: "boolean" }, timezone: S, repeat: S }, ["title", "start", "end"]),
+      description: "Crea un evento (kind: event) o bloque de trabajo (kind: block) en el calendario. «start» y «end» en hora local AAAA-MM-DDTHH:mm; el fin debe ser posterior al inicio. Para todo el día (varios días inclusive, p. ej. vacaciones del 1 al 7 de agosto), all_day=true y start/end como fechas AAAA-MM-DD con fin exclusivo (el 8). Para una cita que se repite (reunión cada martes a las 10, cumpleaños el 3 de mayo) añade repeat con FREQ=WEEKLY;BYDAY=TU, FREQ=YEARLY;BYMONTH=5;BYMONTHDAY=3, etc. (DAILY, WEEKLY con BYDAY, MONTHLY con BYMONTHDAY, YEARLY con BYMONTH/BYMONTHDAY, INTERVAL, COUNT o UNTIL). Si la cita tiene una zona propia porque se viaja (Madrid), añade timezone IANA (Europe/Madrid); sin zona es hora local flotante. Si no hay hora de fin, propón una duración razonable (30–60 min) y dilo. Si la regla no se entiende, pregunta: no la inventes. task: ruta de la tarea a la que se dedica el bloque.",
+      inputSchema: obj({ title: S, start: S, end: S, kind: S, all_day: { type: "boolean" }, timezone: S, repeat: S, task: S }, ["title", "start", "end"]),
     },
     async (c, a) => {
       const title = argStr(a, "title"), start = argStr(a, "start"), end = argStr(a, "end");
@@ -520,6 +524,11 @@ const CALENDAR_WRITE_DEFS: Def[] = [
       if (extras.allDay === true) fm.all_day = true;
       if (typeof extras.timezone === "string" && extras.timezone.trim()) fm.tz = extras.timezone.trim();
       if (typeof extras.repeat === "string" && extras.repeat) fm.repeat = extras.repeat;
+      const task = argOpt(a, "task") ? existingNote(c, a.task) : undefined;
+      if (task) {
+        if (c.j.index.getNote(task)?.type !== "task") throw new AssistantError("invalid", "«task» debe ser la ruta de una tarea");
+        fm.task = `[[${task.replace(/\.md$/i, "")}]]`;
+      }
       try { parseBlockInfo(fm); } catch (e) { throw new AssistantError("invalid", (e as Error).message); }
       const id = randomUUID();
       const opts = { title: id, type: "block" as NoteType, folder: "Calendario", fm };
@@ -529,7 +538,7 @@ const CALENDAR_WRITE_DEFS: Def[] = [
         ops: async () => { const b = c.j.buildNote(opts); return [{ op: "create", path: b.rel, text: b.text }]; },
         apply: async () => {
           const item = await c.j.calendar.create({
-            id, title, kind, start, end,
+            id, title, kind, start, end, taskPath: task,
             ...(extras.allDay !== undefined ? { allDay: extras.allDay } : {}),
             ...(extras.timezone !== undefined ? { timezone: extras.timezone } : {}),
             ...(extras.repeat !== undefined ? { repeat: extras.repeat } : {}),

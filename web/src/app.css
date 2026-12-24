@@ -888,6 +888,21 @@ button.small { padding: 4px 9px; font-size: 12px; min-height: 0; }
 .undo-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .undo-line.undone span { text-decoration: line-through; color: var(--muted); }
 .kio-recent { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px 16px; }
+/* ── Planificar mi día (Hoy, escritorio) ── */
+.day-plan { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 18px; }
+.day-plan > p { margin: 0; }
+.day-plan.open { display: block; padding: 18px 22px; }
+.today .day-plan { margin: 12px 0 0; }
+.day-plan .sec { margin: 0 0 6px; }
+.day-plan-list { list-style: none; margin: 0; padding: 0; }
+.day-plan .day-plan-row { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.day-plan .day-plan-row:last-child { border-bottom: 0; }
+.day-plan .day-plan-row label { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; cursor: pointer; }
+.day-plan .day-plan-row input { flex: none; }
+.day-plan .day-plan-time { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; white-space: nowrap; }
+.day-plan .day-plan-title { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.day-plan .day-plan-row .chip { font-size: 11px; line-height: 18px; }
+.day-plan .row { margin-top: 12px; }
 .sec a.small { font-weight: 400; margin-left: 8px; }
 .kio-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .kio-head h1 { margin: 0; }

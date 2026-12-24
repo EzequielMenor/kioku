@@ -71,6 +71,7 @@ const LandingView = lazyNamed<{ theme: string; setTheme(t: string): void; onStar
 const TrashView = lazyNamed<{ rev: number; guard: Guard; say: Say }>(() => import("./trash-view.tsx"), "TrashView");
 const MeetingsView = lazyNamed<{ rev: number; go: Go; guard: Guard }>(() => import("./meetings.tsx"), "MeetingsView");
 const DecisionsView = lazyNamed<{ rev: number; go: Go }>(() => import("./decisions.tsx"), "DecisionsView");
+const DayPlanCard = lazyNamed<{ rev: number; go: Go; say: Say }>(() => import("./day-plan.tsx"), "DayPlanCard", true);
 
 let demoEnginePending: Promise<typeof import("./demo/engine.ts")> | null = null;
 function loadDemoEngine(): Promise<typeof import("./demo/engine.ts")> {
@@ -695,6 +696,7 @@ function TodayScreen({ demo, rev, go, guard, say, openItem, item }: { demo: bool
         <div class="today-main">
           {nudge}
           {nextStep}
+          {!mobile && <DayPlanCard rev={rev} go={go} say={say} />}
           {resume}
           <KioRecent rev={rev} say={say} />
         </div>

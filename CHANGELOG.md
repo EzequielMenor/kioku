@@ -8,6 +8,8 @@ Escritorio `0.15.0` (previsto).
 
 ### Escritorio
 
+- **Planificar mi día:** en Hoy, un botón propone una hora para tus tareas en curso, vencidas o de hoy, entre los huecos de la agenda. Quitas las que no quieras y las guardas en el calendario de una vez, con un solo Deshacer. Funciona aunque Kio no esté disponible, y nada se guarda sin que lo pulses. De momento, solo en el ordenador.
+- **Ajustar el plan con Kio:** lleva la propuesta al chat y dile qué cambiar, o pídele directamente «planifica mi día». Los bloques que crea quedan enlazados a su tarea.
 - **Kio encuentra lo que ya hablasteis:** pregúntale «¿qué hablamos de la mudanza?» y buscará en vuestras conversaciones anteriores, con la fecha y un enlace para abrirlas. Busca por palabras. Si tu modelo es remoto, recibe los fragmentos encontrados.
 - **Conversaciones y privacidad:** no salen las borradas ni nada de lo hablado después de leer o nombrar una carpeta excluida de Kio. El móvil solo busca en las suyas.
 - **Copia de seguridad diaria:** elige una carpeta en Ajustes → Copias de seguridad y Kioku guardará allí una copia al día. Conserva 7 diarias, 4 semanales y 6 mensuales, y comprueba cada una antes de borrar ninguna antigua. Está apagada hasta que elijas carpeta.

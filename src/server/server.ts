@@ -1256,6 +1256,10 @@ export async function startServer(
           }
           return send(res, 200, { notes, pending, gone });
         }
+        case "/api/day-plan": {
+          if (role === "mobile") throw new HttpError(403, "Solo desde el ordenador");
+          return send(res, 200, await j.dayPlan());
+        }
         case "/api/calendar": {
           const r = calendarRange(j, q.get("from"), q.get("to"));
           const items = role === "mobile" ? r.items.filter((i) => !i.external || j.calendar.externalMobileVisible(i.calendarId)) : r.items;
@@ -1596,6 +1600,12 @@ export async function startServer(
           if (!fresh || typeof fresh !== "object" || Array.isArray(fresh)) throw new HttpError(400, "«task» debe ser un objeto");
           const fields = fresh as Record<string, unknown>;
           return send(res, 200, calendarDto(await j.calendar.linkNewTask(rel, { ...taskFields(fields), title: str(fields.title, "title") }, hash)));
+        }
+        case "/api/day-plan/apply": {
+          if (role === "mobile") throw new HttpError(403, "Solo desde el ordenador");
+          if (!Array.isArray(body.slots)) throw new HttpError(400, "Falta «slots»");
+          const slots = body.slots.map((s: Record<string, unknown> | null) => ({ taskPath: userPath(s?.taskPath), start: str(s?.start, "start"), end: str(s?.end, "end") }));
+          return send(res, 200, await j.applyDayPlan(str(body.date, "date"), slots));
         }
         case "/api/calendar/create": {
           const optional = (v: unknown) => (v === undefined || v === null ? undefined : userPath(v));
