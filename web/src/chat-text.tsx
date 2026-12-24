@@ -2,6 +2,7 @@
 import type { ComponentChildren } from "preact";
 import { api } from "./api.ts";
 import { parseChatMarkdown, parseInline, type Block, type Inline } from "./chat-markdown.ts";
+import { isMobile } from "./role.ts";
 import type { Choice } from "./types.ts";
 
 const notePath = (p: string) => `#/nota/${p.split("/").map(encodeURIComponent).join("/")}`;
@@ -24,6 +25,8 @@ function Inlines({ parts }: { parts: Inline[] }) {
           case "code": return looksLikeNote(p.text) ? <a key={i} class="chat-note" href={notePath(p.text)}>{p.text.replace(/\.md$/, "").split("/").pop()}</a> : <code key={i}>{p.text}</code>;
           case "link": return <a key={i} href={p.href} target="_blank" rel="noopener noreferrer">{p.text}</a>;
           case "wiki": return <a key={i} class="chat-note" href="#" onClick={(e) => { e.preventDefault(); void openWiki(p.target); }}>{p.text}</a>;
+          // La web móvil solo tiene su propio chat: allí se queda en texto.
+          case "chat": return isMobile() ? p.text : <a key={i} class="chat-note" href={`#/asistente/chat/${p.id}`}>{p.text}</a>;
           default: return p.text;
         }
       })}

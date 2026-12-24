@@ -33,3 +33,12 @@ test("chat: tablas para comparar y citas legibles, con el contenido comprensible
   assert.equal(quote.t === "quote" && quote.blocks[0].t === "p" && quote.blocks[0].lines.length, 2);
   assert.deepEqual(parseChatMarkdown("Opciones:\n1. **A** — corta\n2. **B** — larga").map((b) => b.t), ["p", "ol"], "una lista numerada normal no se confunde con tabla");
 });
+
+test("chat: el enlace a otra conversación se abre; cualquier otra ruta interna sigue siendo texto", () => {
+  assert.deepEqual(parseInline("Ver [La mudanza](#/asistente/chat/c-01abc)"), [
+    { t: "text", text: "Ver " }, { t: "chat", id: "c-01abc", text: "La mudanza" },
+  ]);
+  for (const href of ["#/ajustes", "#/asistente/chat/", "#/asistente/chat/a/b", "#/asistente/chat/a%22b", "#/asistente/chat/mobile:abc:1"]) {
+    assert.deepEqual(parseInline(`[x](${href})`), [{ t: "text", text: "x" }], href);
+  }
+});

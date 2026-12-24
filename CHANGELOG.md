@@ -8,6 +8,8 @@ Escritorio `0.15.0` (previsto).
 
 ### Escritorio
 
+- **Kio encuentra lo que ya hablasteis:** pregúntale «¿qué hablamos de la mudanza?» y buscará en vuestras conversaciones anteriores, con la fecha y un enlace para abrirlas. Busca por palabras. Si tu modelo es remoto, recibe los fragmentos encontrados.
+- **Conversaciones y privacidad:** no salen las borradas ni nada de lo hablado después de leer o nombrar una carpeta excluida de Kio. El móvil solo busca en las suyas.
 - **Copia de seguridad diaria:** elige una carpeta en Ajustes → Copias de seguridad y Kioku guardará allí una copia al día. Conserva 7 diarias, 4 semanales y 6 mensuales, y comprueba cada una antes de borrar ninguna antigua. Está apagada hasta que elijas carpeta.
 - **Restaurar con calma:** antes de confirmar ves qué contiene la copia. Kioku guarda primero tu estado actual y hace el cambio al reiniciarse; si algo falla, sigues con tus notas de ahora. La carpeta anterior no se borra.
 - **Avisos en las copias:** si de un día para otro desaparece más de la mitad de tus notas, la copia queda marcada para que lo revises y no sustituye a las buenas. También te avisa de los archivos que no pudo leer.

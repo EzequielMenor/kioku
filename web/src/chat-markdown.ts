@@ -7,7 +7,9 @@ export type Inline =
   | { t: "em"; text: string }
   | { t: "code"; text: string }
   | { t: "link"; href: string; text: string }
-  | { t: "wiki"; target: string; text: string };
+  | { t: "wiki"; target: string; text: string }
+  /** Otra conversación con Kio (la enlaza `search_conversations`). */
+  | { t: "chat"; id: string; text: string };
 
 export type Block =
   | { t: "p"; lines: Inline[][] }
@@ -19,6 +21,9 @@ export type Block =
   | { t: "table"; header: Inline[][]; rows: Inline[][][] };
 
 const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|\[([^\]]+)\]\(([^)\s]+)\)|(?<![\w*])[*_]([^*_\s][^*_]*?)[*_](?![\w*])/g;
+
+/** Única ruta interna que se acepta como enlace: abrir una conversación por su id. */
+const CHAT_LINK = /^#\/asistente\/chat\/([A-Za-z0-9_-]{1,120})$/;
 
 export function parseInline(src: string): Inline[] {
   const out: Inline[] = [];
@@ -35,7 +40,9 @@ export function parseInline(src: string): Inline[] {
     else if (m[2] !== undefined) out.push({ t: "code", text: m[2] });
     else if (m[3] !== undefined) out.push({ t: "wiki", target: m[3].trim(), text: (m[4] ?? m[3]).trim() });
     else if (m[5] !== undefined) {
+      const chat = CHAT_LINK.exec(m[6]);
       if (/^https?:\/\//i.test(m[6])) out.push({ t: "link", href: m[6], text: m[5] });
+      else if (chat) out.push({ t: "chat", id: chat[1], text: m[5] });
       else text(m[5]); // solo http(s): nada de javascript: ni rutas raras
     } else out.push({ t: "em", text: m[7] });
   }

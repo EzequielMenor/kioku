@@ -363,7 +363,7 @@ export async function startServer(
   const openUrls = (sess: AssistantSession, conversation: string, urls: string[]) => { sess.urls = web.urlsFor(conversation); WebAccess.allow(sess.urls, urls); };
   const attachments = opts.attachments ?? new AttachmentStore(j.vault.root);
   void attachments.sweep().catch(() => undefined);
-  const assistantTools = new AssistantTools(j, undo, { exclude, routines, web, attachments });
+  const assistantTools = new AssistantTools(j, undo, { exclude, routines, web, attachments, conversations: hub.conversations });
   /** Lo que el diario de Kio no debe mencionar: carpetas excluidas del asistente y privadas del móvil (el móvil sí lee el diario). */
   const journalHidden = async (): Promise<(path: string) => boolean> => {
     let mobile: string[] = [];

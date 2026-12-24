@@ -58,7 +58,7 @@ const DatabasesList = lazyNamed<{ rev: number; go?: unknown; guard?: unknown }>(
 const DatabaseView = lazyNamed<{ path: string; rev: number; go?: unknown; guard?: unknown; say?: unknown }>(() => import("./databases.tsx"), "DatabaseView");
 const GraphView = lazyNamed<{ rev: number; go: Go; focus?: string }>(() => import("./graph.tsx"), "GraphView");
 const NoteView = lazyNamed<{ path: string; rev: number; go(route: string): void; say: Say; guard: Guard; embedded?: boolean }>(() => import("./note-view.tsx"), "NoteView");
-const AssistantView = lazyNamed<{ rev: number; say: Say; go: Go; demo?: boolean }>(() => import("./assistant.tsx"), "AssistantView");
+const AssistantView = lazyNamed<{ rev: number; say: Say; go: Go; demo?: boolean; open?: string }>(() => import("./assistant.tsx"), "AssistantView");
 const AssistantActivity = lazyNamed<{ rev: number; say: Say }>(() => import("./assistant.tsx"), "AssistantActivity");
 const AssistantMemory = lazyNamed<{ rev: number; say: Say }>(() => import("./assistant.tsx"), "AssistantMemory");
 const AssistantRoutines = lazyNamed<{ rev: number; say: Say; go: Go }>(() => import("./assistant-routines.tsx"), "AssistantRoutines");
@@ -402,7 +402,7 @@ function App() {
     case "notas": view = <NotesView rev={rev} go={setRoute} guard={guard} say={say} onNew={(folder) => void newNote(folder)} onJournal={() => void openJournal()} />; break;
     case "bases": view = arg ? <DatabaseView key={arg} path={arg} rev={rev} go={setRoute} guard={guard} say={say} /> : <DatabasesList rev={rev} go={setRoute} guard={guard} />; break;
     case "grafo": view = <GraphView key={arg} rev={rev} go={setRoute} focus={arg || undefined} />; break;
-    case "asistente": view = arg === "decisiones" ? <DecisionsView rev={rev} go={setRoute} /> : arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} />; break;
+    case "asistente": view = arg === "decisiones" ? <DecisionsView rev={rev} go={setRoute} /> : arg === "actividad" ? <AssistantActivity rev={rev} say={say} /> : arg === "memoria" ? <AssistantMemory rev={rev} say={say} /> : arg === "rutinas" && !mobile ? <AssistantRoutines rev={rev} say={say} go={setRoute} /> : <AssistantView rev={rev} say={say} go={setRoute} demo={demo} open={arg?.startsWith("chat/") ? arg.slice(5) : undefined} />; break;
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
     case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route} off={off} />; break;
     case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} />; break;
@@ -414,7 +414,7 @@ function App() {
   }
   const activeRoute = head ? SECTION_OF[head] ?? `/${head}` : "/hoy";
   const inbox = counts?.inbox.count ?? 0;
-  const subRoute = head === "nota" ? null : head === "asistente" && arg ? (arg === "rutinas" ? "/asistente/rutinas" : arg === "decisiones" ? "/asistente/decisiones" : "/asistente/actividad") : `/${head ?? "hoy"}`;
+  const subRoute = head === "nota" ? null : head === "asistente" && arg && !arg.startsWith("chat/") ? (arg === "rutinas" ? "/asistente/rutinas" : arg === "decisiones" ? "/asistente/decisiones" : "/asistente/actividad") : `/${head ?? "hoy"}`;
   const tabs = subRoute && ({
     "/notas": [["/notas", "Notas"], ["/reuniones", "Reuniones"], ["/bandeja", inbox ? `Sin organizar · ${inbox}` : "Sin organizar"], ["/grafo", "Grafo"], ...(mobile ? [] : [["/papelera", "Papelera"] as [string, string]])],
     "/asistente": [["/asistente", "Conversación"], ["/asistente/decisiones", "Decisiones"], ["/propuestas", counts?.proposals ? `Propuestas · ${counts.proposals}` : "Propuestas"], ["/asistente/actividad", "Actividad"], ...(mobile ? [] : [["/asistente/rutinas", "Rutinas"] as [string, string]])],

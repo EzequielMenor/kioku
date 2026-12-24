@@ -64,6 +64,7 @@ export function liveLabel(tool: string, path?: string | null): string {
   if (tool === "inbox") return "Revisando tu Bandeja…";
   if (tool === "today") return "Mirando tu día…";
   if (tool === "list_tasks") return "Revisando tus tareas…";
+  if (tool === "search_conversations") return "Buscando en conversaciones anteriores…";
   if (tool === "list_events") return "Mirando tu calendario…";
   if (tool === "update_event") return "Actualizando tu calendario…";
   if (tool === "complete_event") return "Terminando el bloque…";
@@ -90,7 +91,7 @@ export function liveLabel(tool: string, path?: string | null): string {
   return `Consultando (${tool})…`;
 }
 
-export function AssistantView({ rev, say, go, demo = false }: { rev: number; say: Say; go(r: string): void; demo?: boolean }) {
+export function AssistantView({ rev, say, go, demo = false, open }: { rev: number; say: Say; go(r: string): void; demo?: boolean; /** Conversación anterior que abrir (enlace «#/asistente/chat/<id>»). */ open?: string }) {
   const [legacy, setChat] = useState(chat.getState());
   useEffect(() => { setChat(chat.getState()); return chat.subscribe(setChat); }, []);
   const [text, setText] = useState(takeDraft);
@@ -110,6 +111,17 @@ export function AssistantView({ rev, say, go, demo = false }: { rev: number; say
   // Escritorio: la conversación vive en el daemon y es la misma que la del compañero (aquí y en el escritorio).
   // Móvil: sigue en memoria del cliente, con su privacidad propia.
   const shared = useCompanion(!local);
+  useEffect(() => {
+    if (!open || local) return;
+    void (async () => {
+      try {
+        const c = await api<{ messages: unknown[] }>("GET", `/api/assistant/conversation?id=${encodeURIComponent(open)}`);
+        if (c.messages.length) await companion.selectConversation(open);
+        else say("Esa conversación ya no existe.", true);
+      } catch (e) { say((e as Error).message, true); }
+      location.replace("#/asistente"); // sin dejar el enlace en el historial: volver atrás no la reabre
+    })();
+  }, [open, local]);
   const msgs: Msg[] = local ? legacy.msgs : shared.msgs;
   const busy = local ? legacy.busy : shared.agent.busy || shared.sending;
   const live = local ? legacy.live : shared.agent.label ?? "Pensando…";

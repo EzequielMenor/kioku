@@ -40,6 +40,11 @@ export const TOOL_GROUPS: Record<string, ToolGroup> = {
     tools: ["get_project", "create_project", "add_decision", "add_checkpoint", "stale_projects", "list_tasks", "create_task"],
     when: /\b(proyectos?|decisi\w*|decidi\w*|objetivos?|hitos?|se quedo|avance|empaquetad\w*|mudanza)\b/,
   },
+  conversaciones: {
+    label: "conversaciones anteriores (buscar en chats pasados)",
+    tools: ["search_conversations"],
+    when: /\b(?:que (?:hablamos|dijimos|comentamos|decidimos|quedamos|acordamos|te dije|dijiste|me dijiste|me contaste|contaste)|lo que (?:hablamos|dijimos|comentamos|decidimos|quedamos|acordamos|te dije|me dijiste|contaste)|(?:en )?(?:otra|otro|una|un) (?:conversacion|chat)|(?:conversaciones?|chats?) (?:anteriores|pasadas?|viejas?)|(?:la )?(?:semana|mes|vez) pasad[ao] (?:me |te )?(?:dijiste|dije|hablamos|comentamos|contaste|conte)|me dijiste que|contaste que)\b/,
+  },
   memoria: {
     label: "memoria sobre el usuario (recordar, corregir, olvidar)",
     tools: ["recall", "remember", "forget"],
