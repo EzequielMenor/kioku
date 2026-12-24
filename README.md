@@ -405,7 +405,7 @@ Ideas siguientes, sin orden de compromiso:
 
 ## Versiones
 
-Consulta el [CHANGELOG](CHANGELOG.md). Versión actual: **0.8.0**.
+Consulta el [CHANGELOG](CHANGELOG.md). Versión actual de escritorio: **0.14.0**.
 
 ## Licencia
 
