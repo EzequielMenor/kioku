@@ -880,7 +880,7 @@ export class Index {
     };
   }
 
-  listNotes(opts: { type?: NoteType; prefix?: string; limit?: number; excerpt?: boolean; paths?: ReadonlySet<string> } = {}): (Omit<NoteRow, "body" | "fm"> & { excerpt?: string })[] {
+  listNotes(opts: { type?: NoteType; prefix?: string; limit?: number; excerpt?: boolean; paths?: ReadonlySet<string> } = {}): (Omit<NoteRow, "body" | "fm"> & { excerpt?: string; pinned?: true })[] {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (opts.type) { where.push("type=?"); args.push(opts.type); }
@@ -888,13 +888,14 @@ export class Index {
     if (opts.paths) { where.push("path IN (SELECT value FROM json_each(?))"); args.push(JSON.stringify([...opts.paths])); }
     args.push(opts.limit ?? 1000);
     const rows = this.db
-      .prepare(`SELECT path,uid,type,title,mtime,size,hash,fm_error,tags_json,json_extract(fm_json, '$.icon') AS icon${opts.excerpt ? ", substr(body,1,600) AS head" : ""} FROM notes ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY mtime DESC LIMIT ?`)
+      .prepare(`SELECT path,uid,type,title,mtime,size,hash,fm_error,tags_json,json_extract(fm_json, '$.icon') AS icon,json_type(fm_json, '$.pinned') AS pinned_type${opts.excerpt ? ", substr(body,1,600) AS head" : ""} FROM notes ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY mtime DESC LIMIT ?`)
       .all(...args) as Record<string, unknown>[];
     return rows.map((r) => ({
       path: r.path as string, uid: (r.uid as string) ?? null, type: r.type as NoteType, title: r.title as string,
       mtime: r.mtime as number, size: r.size as number, hash: r.hash as string, fmError: !!r.fm_error,
       tags: JSON.parse(r.tags_json as string),
       ...(typeof r.icon === "string" && r.icon ? { icon: r.icon } : {}),
+      ...(r.pinned_type === "true" ? { pinned: true as const } : {}),
       ...(opts.excerpt ? { excerpt: excerptOf(String(r.head ?? ""), r.title as string) } : {}),
     }));
   }

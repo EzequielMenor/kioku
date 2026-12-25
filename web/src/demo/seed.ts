@@ -67,7 +67,7 @@ export function buildSeedState(now = new Date()): DemoState {
   // ── Proyectos ──
   put(
     "Proyectos/Lanzamiento de Kioku Cloud.md",
-    { type: "project", title: "Lanzamiento de Kioku Cloud", status: "active", aliases: ["Kioku Cloud", "Cloud"] },
+    { type: "project", title: "Lanzamiento de Kioku Cloud", status: "active", pinned: true, aliases: ["Kioku Cloud", "Cloud"] },
     `# Lanzamiento de Kioku Cloud\n\n## Objetivo\n\nKioku funciona hoy **100 % local y gratis** en tu portátil. **Kioku Cloud** es solo una idea planificada (sin servicio alojado, precios ni cuentas) para quien quisiera sincronizar escritorio y móvil sin configurar daemons ni Tailscale.\n\nRelacionado con [[Filosofía Local-First]], [[Arquitectura de índices derivados]] y [[Sincronización móvil y PWA]].\n\n## Decisiones\n\n- ${yesterday} — Los archivos Markdown siguen siendo la única fuente de verdad también si algún día existe un servidor alojado (idea, sin implementar)\n- ${yesterday} — Demo interactiva 100 % en el navegador para el portfolio en Vercel sin coste de servidor\n- ${today} — Si Kioku Cloud llega a existir, aislar cada cuenta en su propio directorio (solo diseño, sin implementar)\n\n## Bitácora\n\n- ${yesterday} 18:40 — Terminado el motor de bases de datos sobre frontmatter YAML y el calendario de bloques\n- ${today} 09:20 — Lista la demo interactiva con datos de prueba; falta revisar la guía de instalación\n`,
     15,
   );
@@ -237,7 +237,7 @@ export function buildSeedState(now = new Date()): DemoState {
 
   put(
     "Notas/Lecturas de ingeniería.md",
-    { type: "note", title: "Lecturas de ingeniería", tags: ["lecturas", "ingeniería"] },
+    { type: "note", pinned: true, title: "Lecturas de ingeniería", tags: ["lecturas", "ingeniería"] },
     `# Lecturas de ingeniería\n\nNotas conectadas con la base de datos de **Libros** y con [[Laboratorio de Sistemas Local-First]]:\n\n- [[Diseñando aplicaciones intensivas en datos]] — referencia clave para índices derivados y logs append-only.\n- [[El programador pragmático]] — diseño ortogonal y herramientas en texto plano.\n- [[Sistemas operativos en tres piezas fáciles]] — base para aislamiento de procesos y virtualización.\n`,
     260,
   );
@@ -303,7 +303,7 @@ export function buildSeedState(now = new Date()): DemoState {
   put(
     "Bases/Biblioteca técnica.md",
     {
-      type: "database",
+      type: "database", pinned: true,
       title: "Biblioteca técnica",
       source: { folder: "Libros/" },
       properties: {

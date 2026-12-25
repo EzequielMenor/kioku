@@ -21,7 +21,7 @@ export interface ExternalCalendarSummary {
 }
 export interface CalendarResponse { items: CalendarEntry[]; tasks: CalendarTask[]; invalid: { path: string }[]; areas: AreaRow[]; now: string; externalCalendars?: ExternalCalendarSummary[] }
 
-export interface NoteListItem { path: string; title: string; type: string; mtime: number; tags?: string[]; icon?: string; /** Primeras líneas en texto plano (no llega sin conexión). */ excerpt?: string }
+export interface NoteListItem { path: string; title: string; type: string; mtime: number; tags?: string[]; icon?: string; pinned?: true; /** Primeras líneas en texto plano (no llega sin conexión). */ excerpt?: string }
 export interface NoteInfo {
   path: string;
   text: string;

@@ -242,7 +242,7 @@ function buildResume(proj: ParsedEntry, entries: ParsedEntry[], today: string): 
   const lastActivity = new Date(proj.mtime).toISOString();
   const idleDays = Math.max(0, diffDays(localDate(new Date(proj.mtime)), today));
   return {
-    project: { path: proj.path, title: proj.title, status: String(proj.fm.status ?? "active") },
+    project: { path: proj.path, title: proj.title, status: String(proj.fm.status ?? "active"), ...(proj.fm.pinned === true ? { pinned: true as const } : {}) },
     idleDays,
     lastActivity,
     lastCheckpoint,
@@ -790,6 +790,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
       mtime: e.mtime,
       tags: e.tags,
       ...(typeof e.fm.icon === "string" && e.fm.icon ? { icon: e.fm.icon } : {}),
+      ...(e.fm.pinned === true ? { pinned: true as const } : {}),
     }));
     return list as T;
   }
@@ -1093,6 +1094,8 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
           path: def.path,
           title: def.title,
           ...(icon ? { icon } : {}),
+          ...(r.fm.pinned === true ? { pinned: true as const } : {}),
+          source: def.source,
           rows: rows.filter((x) => matchesSource(def, x)).length,
           views: def.views,
           warnings: def.warnings,
@@ -1122,6 +1125,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
         path: def.path,
         title: def.title,
         ...(typeof dbEntry.fm.icon === "string" && dbEntry.fm.icon ? { icon: dbEntry.fm.icon } : {}),
+        ...(dbEntry.fm.pinned === true ? { pinned: true as const } : {}),
         source: def.source,
         views: def.views,
         warnings: def.warnings,

@@ -9,9 +9,12 @@ import type { Result } from "./db-common.ts";
 import { ViewPanel } from "./db-panel.tsx";
 import { Board, List, Table } from "./db-views.tsx";
 import { Habits, Progress } from "./db-trackers.tsx";
+import { RowMenu } from "./row-menu.tsx";
+import { pinAction } from "./pins.tsx";
+import { isMobile } from "./role.ts";
 import type { View } from "./types.ts";
 
-interface DbListItem { path: string; title: string; icon?: string; rows: number; views: View[]; warnings: string[] }
+interface DbListItem { path: string; title: string; icon?: string; pinned?: true; rows: number; views: View[]; warnings: string[] }
 
 /* ───────────────────────── lista de bases ───────────────────────── */
 
@@ -38,7 +41,7 @@ export function DatabasesList({ rev }: { rev: number; go?: unknown; guard?: unkn
 
 /* ───────────────────────── una base ───────────────────────── */
 
-export function DatabaseView({ path, rev }: { path: string; rev: number; go?: unknown; guard?: unknown; say?: unknown }) {
+export function DatabaseView({ path, rev, say }: { path: string; rev: number; go?: unknown; guard?: unknown; say?: (t: string, e?: boolean, action?: { label: string; run(): void }) => void }) {
   const [viewName, setViewName] = useState<string | null>(lsGet(`db.view.${path}`));
   const [draft, setDraft] = useState<View | null>(null);
   const [panel, setPanel] = useState(false);
@@ -63,6 +66,7 @@ export function DatabaseView({ path, rev }: { path: string; rev: number; go?: un
   if (!res) return <div class="page"><div class="empty">Cargando…</div></div>;
 
   const db = res.database;
+  const pinned = (db as { pinned?: unknown }).pinned === true;
   const saved = db.views.find((v) => v.name === (viewName ?? db.views[0].name)) ?? db.views[0];
   const view = draft ?? saved;
   const kind = view.kind;
@@ -82,6 +86,7 @@ export function DatabaseView({ path, rev }: { path: string; rev: number; go?: un
         <div class="row">
           <a class="muted small" href="#/bases">Todas las bases</a>
           <a class="muted small" href={`#/nota/${enc(path)}`}>Abrir la nota de la base</a>
+          {!isMobile() && say && <RowMenu label="Opciones de la base" items={[pinAction({ path: db.path, title: db.title, pinned }, say)]} />}
         </div>
       </header>
       <p class="muted small">Consulta de solo lectura. Para crear o cambiar bases, filas, propiedades o vistas, pídeselo a Kio o usa «Captura rápida».</p>

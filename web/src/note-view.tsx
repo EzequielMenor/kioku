@@ -13,6 +13,7 @@ import { lazyNamed } from "./lazy.tsx";
 import type { PostponeActionsProps } from "./postpone.tsx";
 import type { HistoryPanelProps } from "./history-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
+import { pinAction } from "./pins.tsx";
 import { isMobile } from "./role.ts";
 import { checklistProgress } from "../../src/core/repeat.ts";
 
@@ -1277,6 +1278,7 @@ function DesktopNoteView({ path, rev, go, embedded, say, guard }: ViewProps) {
             {info && <NoteActions editing={editing && writable && !recovered} onEdit={toggleEditing} canEdit={writable && !recovered} clean={clean} onClean={() => setClean(!clean)} panelOpen={panelOpen} onPanel={() => setPanelOpen(!panelOpen)} panelId={panelId} />}
             {n && (writable || !embedded) && <RowMenu label="Opciones de la nota" items={[
               { label: "Historial", icon: "history", run: () => void openHistory() },
+              writable && !isMobile() && pinAction({ path, title: n.title, pinned: fm.pinned === true }, say),
               canRename && { label: "Renombrar o mover", icon: "edit", run: () => setRenaming(true) },
               { label: "Ver en el grafo", icon: "graph", run: () => go(`/grafo/${path}`) },
               writable && !embedded && { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trash() },

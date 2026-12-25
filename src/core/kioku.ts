@@ -133,7 +133,7 @@ export interface Suggestion {
 }
 
 export interface ResumeCard {
-  project: { path: string; title: string; status: string };
+  project: { path: string; title: string; status: string; pinned?: true };
   idleDays: number | null;
   lastActivity: string | null;
   lastCheckpoint: { ts: string | null; text: string } | null;
@@ -1122,17 +1122,17 @@ export class Kioku {
   }
 
   /** `skip`: filas que quien consulta no debe ver (p. ej. carpetas excluidas del asistente); tampoco se cuentan. */
-  listDatabases(opts: { skip?: (path: string) => boolean } = {}): { path: string; title: string; icon?: string; source: DbSource; rows: number; views: View[]; warnings: string[] }[] {
+  listDatabases(opts: { skip?: (path: string) => boolean } = {}): { path: string; title: string; icon?: string; pinned?: true; source: DbSource; rows: number; views: View[]; warnings: string[] }[] {
     const all = this.index.noteRows().filter((r) => !opts.skip?.(r.path) || r.type === "database");
     return all.filter((r) => r.type === "database").map((r) => {
       const def = parseDatabase(r);
       const icon = typeof r.fm.icon === "string" && r.fm.icon ? r.fm.icon : undefined;
-      return { path: def.path, title: def.title, ...(icon ? { icon } : {}), source: def.source, rows: all.filter((x) => matchesSource(def, x)).length, views: def.views, warnings: def.warnings };
+      return { path: def.path, title: def.title, ...(icon ? { icon } : {}), ...(r.fm.pinned === true ? { pinned: true as const } : {}), source: def.source, rows: all.filter((x) => matchesSource(def, x)).length, views: def.views, warnings: def.warnings };
     });
   }
 
   /** `view`: nombre de una vista guardada, o una vista ad hoc (filtros del momento sin guardar). Sin `view`, la primera. */
-  queryDatabase(rel: string, view?: string | View, opts: { skip?: (path: string) => boolean } = {}): QueryResult & { database: { path: string; title: string; icon?: string; source: DbSource; views: View[]; warnings: string[]; available: Column[] } } {
+  queryDatabase(rel: string, view?: string | View, opts: { skip?: (path: string) => boolean } = {}): QueryResult & { database: { path: string; title: string; icon?: string; pinned?: true; source: DbSource; views: View[]; warnings: string[]; available: Column[] } } {
     const def = this.databaseDef(rel);
     const noteRow = this.index.getNote(rel)!;
     const icon = typeof noteRow.fm.icon === "string" && noteRow.fm.icon ? noteRow.fm.icon : undefined;
@@ -1144,7 +1144,7 @@ export class Kioku {
       v = found;
     } else v = this.validView(view);
     const rows = this.index.noteRows().filter((r) => !opts.skip?.(r.path) && matchesSource(def, r));
-    return { ...queryRows(def, v, rows), database: { path: def.path, title: def.title, ...(icon ? { icon } : {}), source: def.source, views: def.views, warnings: def.warnings, available: availableColumns(def, rows) } };
+    return { ...queryRows(def, v, rows), database: { path: def.path, title: def.title, ...(icon ? { icon } : {}), ...(noteRow.fm.pinned === true ? { pinned: true as const } : {}), source: def.source, views: def.views, warnings: def.warnings, available: availableColumns(def, rows) } };
   }
 
   /** Personaliza título, icono y origen de filas (`source`) de una base sin editar el Markdown a mano. */
@@ -1865,7 +1865,7 @@ export class Kioku {
     const touched = [...related.values()].sort((a, b) => b.mtime - a.mtime).slice(0, 5).map(({ path, title }) => ({ path, title }));
     const idleDays = lastActivity ? Math.max(0, diffDays(localDate(new Date(lastActivity)), this.today_())) : null;
     return {
-      project: { path: p.path, title: p.title, status: String(p.fm.status ?? "active") },
+      project: { path: p.path, title: p.title, status: String(p.fm.status ?? "active"), ...(p.fm.pinned === true ? { pinned: true as const } : {}) },
       idleDays, lastActivity, lastCheckpoint, decisions, open, touched,
     };
   }

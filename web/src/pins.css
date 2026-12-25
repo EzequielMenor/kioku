@@ -1,0 +1,6 @@
+.pin-picker { width: min(520px, 100%); }
+.pin-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 12px; max-height: 46vh; overflow: auto; }
+.pin-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; }
+.pin-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pin-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-path { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
