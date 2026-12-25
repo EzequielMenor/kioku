@@ -4,7 +4,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
-Escritorio `0.15.0` e iPhone y iPad `0.5.0` (previstos).
+Escritorio `0.15.0` (previsto).
 
 ### Escritorio
 
@@ -28,9 +28,9 @@ Escritorio `0.15.0` e iPhone y iPad `0.5.0` (previstos).
 - **Lo que no va en la copia:** claves, móviles vinculados y calendarios externos. Tras restaurar tendrás que volver a añadirlos.
 - **Bóvedas de versiones más nuevas:** si una versión posterior de Kioku ya cambió el formato de tus datos, esta avisa y no escribe nada.
 
-### iPhone y iPad
+## [iOS 0.5.0 (4)] — 2026-12-25
 
-Necesita Kioku `0.15.0` o posterior en el Mac.
+Actualiza primero Kioku en el Mac a `0.15.0`. Con una versión anterior, Inicio solo muestra lo que pide atención.
 
 - **Inicio sustituye a Hoy:** ves tu agenda de hoy, un adelanto de mañana y, solo si hay algo, lo que pide atención: tareas para hoy o vencidas, capturas sin organizar y propuestas de Kio. Ya no salen el siguiente paso ni «Retomar».
 - **Lo que fijas en el ordenador, a mano:** las notas, los proyectos y las bases fijadas salen arriba y se abren con un toque. De momento, fijar y quitar se hace desde el ordenador. Lo privado no aparece.
