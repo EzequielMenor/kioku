@@ -11,7 +11,7 @@ import {
   type AssistantEngineInfo,
 } from "./capture-flow.ts";
 
-/** Ventana rápida: una sola entrada natural que habla con Kio o guarda la captura literal. */
+/** Ventana rápida: una sola entrada natural. Al enviar se guarda y se esconde; Kio la atiende después y avisa. */
 function Quick() {
   const [text, setText] = useState("");
   const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
@@ -101,6 +101,9 @@ function Quick() {
         setReply(true);
         setMsg({ t: outcome.answer.length > 320 ? `${outcome.answer.slice(0, 320)}…` : outcome.answer });
         input.current?.focus();
+      } else if (outcome.kind === "accepted") {
+        retryOp.current = null;
+        void hide();
       } else if (outcome.kind === "saved" || outcome.kind === "queued") {
         retryOp.current = null;
         setText("");

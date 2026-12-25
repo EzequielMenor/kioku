@@ -9,7 +9,7 @@ import {
 } from "./capture-flow.ts";
 import "./capture.css";
 
-/** Entrada única en lenguaje natural: Kio atiende lo escrito; sin asistente se guarda literal. */
+/** Entrada única en lenguaje natural. En el escritorio se guarda y se cierra: Kio la atiende después y avisa. En el móvil responde aquí. */
 export function CaptureOverlay({ onClose, say }: { onClose(): void; say(message: string): void }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -21,7 +21,7 @@ export function CaptureOverlay({ onClose, say }: { onClose(): void; say(message:
   const [privacyBlocked, setPrivacyBlocked] = useState(false);
   const sending = useRef(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  // El hilo activo se conserva entre turnos: escritorio usa el del daemon; el móvil recibe su id en el primer turno.
+  // Móvil: el hilo se conserva entre turnos con el id del primero.
   const conversation = useRef<string | undefined>(undefined);
   const retryOp = useRef<{ text: string; opId: string } | null>(null);
   const mobile = isMobile();
@@ -79,7 +79,7 @@ export function CaptureOverlay({ onClose, say }: { onClose(): void; say(message:
         setText("");
         setReply(outcome.answer);
         window.setTimeout(() => input.current?.focus(), 0);
-      } else if (outcome.kind === "saved" || outcome.kind === "queued") {
+      } else if (outcome.kind === "accepted" || outcome.kind === "saved" || outcome.kind === "queued") {
         retryOp.current = null;
         say(outcome.message);
         onClose();
@@ -124,7 +124,8 @@ export function CaptureOverlay({ onClose, say }: { onClose(): void; say(message:
             void submit();
           }} />
         <p id="capture-hint" class="muted small">
-          {reply ? "Responde si Kio te pregunta algo o pídele otra cosa." : "Escríbelo como quieras: Kio lo entiende, lo guarda o lo hace por ti."}
+          {reply ? "Responde si Kio te pregunta algo o pídele otra cosa." : mobile || demo ? "Escríbelo como quieras: Kio lo entiende, lo guarda o lo hace por ti."
+            : "Escríbelo como quieras y sigue con lo tuyo: Kio lo guarda o lo hace por ti y te avisa."}
         </p>
         {privacyNotice && (
           <div class="capture-privacy" role="status">

@@ -13,12 +13,13 @@ import { askCaptureConvert, askConfirm } from "./dialogs.tsx";
 import { captureUndoError, undoCaptureConvert } from "./capture-convert.ts";
 import { WorkspaceDialog } from "./workspace-dialog.tsx";
 import { CaptureOverlay } from "./capture-overlay.tsx";
+import { captureNotice, type CaptureOutcome } from "./capture-flow.ts";
 import { useApi, useMedia, useRevision, useRoute, encodeRoute } from "./hooks.ts";
 import { extractKey } from "./pairing.ts";
 import { SEAL_PATH } from "./seal.ts";
 import { MOBILE_HIDDEN, getRole, isAdmin, isMobile, setRole } from "./role.ts";
 import { formatAgo, startOffline, useOffline, wipeOffline, setTaskStatus } from "./offline/runtime.ts";
-import { repeatOf } from "./series.ts";
+import { repeatOf, undoneText } from "./series.ts";
 import { TYPE_LABEL } from "./type-label.ts";
 import { KioRecent } from "./kio-box.tsx";
 import { KioNudge } from "./kio-nudge.tsx";
@@ -33,6 +34,7 @@ import {
   TASK_FILTER_KEYS, applyTaskFilters, canDoToday, filterTasks, groupOpenTasks, isOpenTask, liveProject, parseTaskFilters, projectOptions,
   type TaskFilterSettings,
 } from "./task-groups.ts";
+import { nextToast, pushToast, type ToastTurn } from "./toasts.ts";
 import { TaskFilterBar, useDoToday } from "./tasks-view.tsx";
 import { ItemPanel } from "./item-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
@@ -50,7 +52,16 @@ import type {
 import "./desktop.css"; // la última: afina en escritorio lo que definen las demás
 
 type Go = (route: string) => void;
-type Toast = { text: string; error?: boolean; action?: { label: string; run(): void } };
+type ToastAction = { label: string; run(): void };
+type Toast = { text: string; error?: boolean; action?: ToastAction; /** Segunda acción, detrás de la principal. */ also?: ToastAction; ms?: number; /** Espera su turno y vuelve si otro aviso lo tapa. */ keep?: boolean };
+function ToastView({ toast, onClose }: { toast: Toast; onClose(): void }) {
+  return (
+    <div class={`toast ${toast.error ? "err" : ""}`} role="status">
+      <span>{toast.text}</span>
+      {[toast.action, toast.also].map((a) => a && <button key={a.label} onClick={(e) => { if (e.detail > 1) return; /* el segundo clic de un doble clic caería en el aviso siguiente */ onClose(); a.run(); }}>{a.label}</button>)}
+    </div>
+  );
+}
 /** Aviso de la app, para lo que vive fuera del componente (completar una tarea desde cualquier lista). */
 let toastApi: ((t: Toast) => void) | null = null;
 type Say = (t: string, e?: boolean, action?: Toast["action"]) => void;
@@ -175,7 +186,9 @@ if (bootDemo) enableDemoMode();
 function App() {
   const [route, setRoute] = useRoute();
   const [demo, setDemo] = useState(bootDemo);
-  const [toast, setToast] = useState<Toast | null>(null);
+  const [toasts, setToasts] = useState<ToastTurn<Toast>>({ current: null, pending: [] });
+  const toast = toasts.current;
+  const closeToast = () => setToasts(nextToast);
   const [overlay, setOverlay] = useState<null | "palette" | "capture" | "help" | "context" | "endfocus" | "more" | "assistant-management" | "new-note">(null);
   const [newNotePick, setNewNotePick] = useState<{ folder?: string; info: TemplatesInfo } | null>(null);
   const [ctxPath, setCtxPath] = useState<string | null>(null);
@@ -206,10 +219,12 @@ function App() {
   }, []);
   const [theme, setTheme] = useState(lsGet("theme") ?? "auto");
   const isLanding = route === "/inicio";
-  const rev = useRevision((e) => { if (e.kind === "navigate" && e.route) setRoute(e.route); });
+  const rev = useRevision((e) => {
+    if (e.kind === "navigate" && e.route) setRoute(e.route);
+    if (e.kind === "capture.result" && e.result) captureDone(e.result as CaptureOutcome);
+  });
   const focus = useApi<FocusState>(isLanding ? null : "/api/focus", rev).data;
   const counts = useApi<TodayView>(isLanding ? null : "/api/today", rev).data;
-  const toastTimer = useRef(0);
   const [locked, setLocked] = useState(false);
 
   const canExitDemo = !isStaticDemoHost(location.hostname);
@@ -275,12 +290,29 @@ function App() {
   const off = useOffline();
   const mobile = isMobile();
 
-  const show = (t: Toast) => {
-    setToast(t);
-    clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), t.error || t.action ? 6000 : 2800);
-  };
+  const show = (t: Toast) => setToasts((s) => pushToast(s, t));
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(closeToast, toast.ms ?? (toast.error || toast.action ? 6000 : 2800));
+    return () => clearTimeout(timer);
+  }, [toast]);
   toastApi = show;
+  /** Kio ha terminado con una captura enviada antes: se dice qué ha pasado, dondequiera que estés. */
+  const captureDone = (outcome: CaptureOutcome) => {
+    const n = captureNotice(outcome);
+    const undo = async () => {
+      const warnings: string[] = [];
+      try {
+        for (const id of n.undoIds) warnings.push(...((await api<{ warnings?: string[] }>("POST", "/api/assistant/undo", { id })).warnings ?? []));
+        say(undoneText({ warnings }));
+      }
+      catch (e) { say(errText(e), true); }
+    };
+    show({
+      text: n.text, ms: 12_000, keep: true, action: { label: "Abrir", run: () => setRoute(n.open) },
+      ...(n.undoIds.length ? { also: { label: "Deshacer", run: () => void undo() } } : {}),
+    });
+  };
   const say = (text: string, error = false, action?: Toast["action"]) => show({ text, error, action });
   const guard = async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
     try { return await fn(); } catch (e) { say(errText(e), true); return undefined; }
@@ -377,7 +409,7 @@ function App() {
       <>
         {demo && canExitDemo && <DemoBar onReset={resetDemo} onLanding={() => setRoute("/inicio")} onExit={exitDemo} />}
         <LandingView theme={theme} setTheme={setTheme} onStartDemo={(r) => void activateDemo(r ?? "/hoy")} />
-        {toast && <div class={`toast ${toast.error ? "err" : ""}`} role="status"><span>{toast.text}</span>{toast.action && <button onClick={() => { const a = toast.action!; setToast(null); a.run(); }}>{toast.action.label}</button>}</div>}
+        {toast && <ToastView toast={toast} onClose={closeToast} />}
       </>
     );
   }
@@ -475,7 +507,7 @@ function App() {
       {overlay === "endfocus" && focus?.active && <EndFocus focus={focus} onClose={() => setOverlay(null)} say={say} guard={guard} />}
       {overlay === "context" && ctxPath && <ContextDialog path={ctxPath} onClose={() => setOverlay(null)} />}
       {!mobile && !demo && <Companion route={route} go={setRoute} say={say} />}
-      {toast && <div class={`toast ${toast.error ? "err" : ""}`} role="status"><span>{toast.text}</span>{toast.action && <button onClick={() => { const a = toast.action!; setToast(null); a.run(); }}>{toast.action.label}</button>}</div>}
+      {toast && <ToastView toast={toast} onClose={closeToast} />}
     </div>
   );
 }

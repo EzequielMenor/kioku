@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../web/src/api.ts";
-import { currentContext, isCaptureUnavailable, runNatural, type CaptureAskBody, type NaturalDeps } from "../web/src/capture-flow.ts";
+import { captureNotice, currentContext, isCaptureUnavailable, runNatural, type CaptureAskBody, type NaturalDeps } from "../web/src/capture-flow.ts";
 import type { CaptureResult } from "../web/src/types.ts";
 import type { QueuedCapture } from "../web/src/offline/store.ts";
 
@@ -9,13 +9,15 @@ const RESULT: CaptureResult = { kind: "capture", path: "Bandeja/Idea.md", messag
 const QUEUED: QueuedCapture = { opId: "op-1", text: "hola", natural: true, createdAt: 1, state: "pending" };
 const CONTEXT = { route: "/nota/Notas/Cocina.md", path: "Notas/Cocina.md" };
 
-function setup(overrides: Partial<NaturalDeps> & { asks?: CaptureAskBody[]; saved?: { text: string; opId: string }[]; queuedMobile?: { text: string; offline: boolean }[] } = {}) {
+function setup(overrides: Partial<NaturalDeps> & { asks?: CaptureAskBody[]; saved?: { text: string; opId: string }[]; queuedMobile?: { text: string; offline: boolean }[]; enqueued?: unknown[] } = {}) {
+  const enqueued = overrides.enqueued ?? [];
   const asks = overrides.asks ?? [];
   const saved = overrides.saved ?? [];
   const queuedMobile = overrides.queuedMobile ?? [];
   let seq = 0;
   const deps: NaturalDeps = {
     ask: async (body) => { asks.push(body); return { answer: "Hecho.", conversation: "c-1", reads: [], actions: [] }; },
+    enqueue: async (body, opId) => { enqueued.push({ ...body, opId }); return { queued: true, id: opId }; },
     saveDirect: async (text, opId) => { saved.push({ text, opId }); return RESULT; },
     submitMobile: async (text, { offline }) => {
       queuedMobile.push({ text, offline });
@@ -24,20 +26,45 @@ function setup(overrides: Partial<NaturalDeps> & { asks?: CaptureAskBody[]; save
     newId: () => `id-${++seq}`,
     ...overrides,
   };
-  return { deps, asks, saved, queuedMobile };
+  return { deps, asks, saved, queuedMobile, enqueued };
 }
 
-test("natural: pide el texto a Kio con surface capture, contexto de la ruta y conserva la conversación", async () => {
-  const t = setup({ ask: async (body) => { t.asks.push(body); return { answer: "He guardado la tarea.", conversation: "c-verdadera" }; } });
-  const first = await runNatural({ text: "  Prepara la mudanza  ", context: CONTEXT, mobile: false, online: true }, t.deps);
-  assert.deepEqual(first, { kind: "assistant", answer: "He guardado la tarea.", conversation: "c-verdadera", reads: [], actions: [] });
-  assert.equal(t.asks.length, 1);
-  assert.deepEqual(t.asks[0], { surface: "capture", message: "Prepara la mudanza", context: CONTEXT });
-  assert.equal(t.saved.length, 0, "con asistente no se guarda una copia literal");
+test("escritorio: la captura se entrega al momento con su contexto, sin esperar la respuesta de Kio", async () => {
+  const t = setup();
+  const r = await runNatural({ text: "  Mueve el dentista al martes  ", context: CONTEXT, mobile: false, online: true }, t.deps);
+  assert.equal(r.kind, "accepted");
+  assert.deepEqual(t.enqueued, [{ text: "Mueve el dentista al martes", context: CONTEXT, opId: "id-1" }]);
+  assert.equal(t.asks.length, 0, "el diálogo no espera el turno de Kio");
+  assert.equal(t.saved.length, 0, "ni guarda una segunda copia");
+});
 
-  const second = await runNatural({ text: "y mándamelo mañana", context: { route: "/hoy" }, conversation: "c-verdadera", mobile: false, online: true }, t.deps);
-  assert.equal(second.kind, "assistant");
-  assert.deepEqual(t.asks[1], { surface: "capture", message: "y mándamelo mañana", context: { route: "/hoy" }, conversation: "c-verdadera" });
+test("escritorio sin asistente o con un foco activo: el servidor la guarda literal y se dice", async () => {
+  const t = setup({ enqueue: async () => ({ queued: false, result: { ...RESULT, warnings: ["Aviso"] } }) });
+  const r = await runNatural({ text: "Todo esto\ncon dos líneas", context: { route: "/hoy" }, mobile: false, online: true }, t.deps);
+  assert.deepEqual(r, { kind: "saved", result: { ...RESULT, warnings: ["Aviso"] }, message: "Guardado en Bandeja · Aviso", opId: "id-1" });
+});
+
+test("escritorio: si se corta al enviar, el reintento reutiliza el mismo envío; un rechazo claro no", async () => {
+  const ops: string[] = [];
+  let fails = true;
+  const t = setup({ enqueue: async (_b, opId) => { ops.push(opId); if (fails) { fails = false; throw new TypeError("Failed to fetch"); } return { queued: true, id: opId }; } });
+  const first = await runNatural({ text: "No duplicar", context: { route: "/hoy" }, mobile: false, online: true }, t.deps);
+  assert.ok(first.kind === "error" && first.ambiguous && first.retryOpId === "id-1");
+  assert.equal((await runNatural({ text: "No duplicar", context: { route: "/hoy" }, mobile: false, online: true, opId: "id-1" }, t.deps)).kind, "accepted");
+  assert.deepEqual(ops, ["id-1", "id-1"]);
+
+  const no = setup({ enqueue: async () => { throw new ApiError(403, "Prohibido"); } });
+  assert.deepEqual(await runNatural({ text: "x", context: { route: "/hoy" }, mobile: false, online: true }, no.deps), { kind: "error", error: "Prohibido", ambiguous: false });
+});
+
+test("aviso al terminar: abre lo que cambió o el chat, y solo ofrece Deshacer si hay algo que deshacer", () => {
+  const base = { id: "1", conversation: "captura-1", text: "He movido «Dentista» al martes", path: "Calendario/Dentista.md", undoIds: ["b", "a"] };
+  assert.deepEqual(captureNotice({ ...base, status: "done" }), { text: base.text, open: "/nota/Calendario/Dentista.md", undoIds: ["b", "a"] });
+  assert.equal(captureNotice({ ...base, status: "done", path: null }).open, "/asistente/chat/captura-1");
+  assert.deepEqual(captureNotice({ ...base, status: "reply", text: "¿Cuál de los dos?", undoIds: [] }), { text: "Kio: ¿Cuál de los dos?", open: "/asistente/chat/captura-1", undoIds: [] });
+  assert.equal(captureNotice({ ...base, status: "interrupted" }).open, "/asistente/chat/captura-1", "se abre el chat para ver qué llegó a hacer");
+  assert.equal(captureNotice({ ...base, status: "saved", path: "Bandeja/Idea.md", undoIds: [] }).open, "/nota/Bandeja/Idea.md");
+  assert.ok(captureNotice({ ...base, status: "reply", text: `Hola\n\n${"a".repeat(400)}` }).text.length <= 165, "una línea corta: el resto está en el chat");
 });
 
 test("natural móvil: el hilo tiene un id explícito aunque la respuesta no lo devuelva", async () => {
@@ -51,22 +78,6 @@ test("natural móvil: el hilo tiene un id explícito aunque la respuesta no lo d
   assert.equal(second.kind, "assistant");
   assert.equal(asks[0].conversation, "id-1");
   assert.equal(asks[1].conversation, "id-1");
-});
-
-test("sin asistente antes de actuar (503 capture_unavailable): guarda literal con natural directo", async () => {
-  const asks: CaptureAskBody[] = [];
-  const saved: { text: string; opId: string }[] = [];
-  const t = setup({
-    asks, saved,
-    ask: async (body) => { asks.push(body); throw new ApiError(503, "No hay modelo", "capture_unavailable"); },
-    saveDirect: async (text, opId) => { saved.push({ text, opId }); return { ...RESULT, warnings: ["Aviso"] }; },
-  });
-  assert.equal(isCaptureUnavailable(new ApiError(503, "x", "capture_unavailable")), true);
-  assert.equal(isCaptureUnavailable(new ApiError(503, "x")), false);
-  const r = await runNatural({ text: "Todo esto\ncon dos líneas", context: { route: "/hoy" }, mobile: false, online: true }, t.deps);
-  assert.deepEqual(r, { kind: "saved", result: { ...RESULT, warnings: ["Aviso"] }, message: "Guardado en Bandeja · Aviso", opId: "id-1" });
-  assert.equal(asks.length, 1);
-  assert.deepEqual(saved, [{ text: "Todo esto\ncon dos líneas", opId: "id-1" }]);
 });
 
 test("fallo ambiguo al preguntar (502 tras actuar o red): no lo guarda otra vez para no duplicar", async () => {
@@ -84,8 +95,10 @@ test("fallo ambiguo al preguntar (502 tras actuar o red): no lo guarda otra vez 
 });
 
 test("un 503 sin code no se toma por disponible: se trata como ambiguo", async () => {
+  assert.equal(isCaptureUnavailable(new ApiError(503, "x", "capture_unavailable")), true);
+  assert.equal(isCaptureUnavailable(new ApiError(503, "x")), false);
   const t = setup({ ask: async () => { throw new ApiError(503, "otro"); } });
-  const r = await runNatural({ text: "hola", context: { route: "/hoy" }, mobile: false, online: true }, t.deps);
+  const r = await runNatural({ text: "hola", context: { route: "/hoy" }, mobile: true, online: true }, t.deps);
   assert.equal(r.kind, "error");
   if (r.kind === "error") assert.equal(r.ambiguous, true);
   assert.equal(t.saved.length, 0);
@@ -133,37 +146,6 @@ test("demo: no llama al asistente y guarda la captura natural directa", async ()
   assert.equal(r.kind, "saved");
   assert.deepEqual(t.saved, [{ text: "Idea demo", opId: "id-1" }]);
   assert.equal(t.queuedMobile.length, 0);
-});
-
-test("guardado directo ambiguo: avisa y conserva el opId para reintentar sin duplicar", async () => {
-  const opIds: string[] = [];
-  let fails = true;
-  const t = setup({
-    ask: async () => { throw new ApiError(503, "sin modelo", "capture_unavailable"); },
-    saveDirect: async (_text, opId) => {
-      opIds.push(opId);
-      if (fails) { fails = false; throw new TypeError("Failed to fetch"); }
-      return RESULT;
-    },
-  });
-  const first = await runNatural({ text: "No duplicar", context: { route: "/hoy" }, mobile: false, online: true }, t.deps);
-  assert.equal(first.kind, "error");
-  if (first.kind !== "error") return;
-  assert.equal(first.ambiguous, true);
-  assert.equal(first.retryOpId, "id-1");
-  assert.match(first.error, /no duplicarla|reutilizará/i);
-  const second = await runNatural({ text: "No duplicar", context: { route: "/hoy" }, mobile: false, online: true, opId: first.retryOpId }, t.deps);
-  assert.equal(second.kind, "saved");
-  assert.deepEqual(opIds, ["id-1", "id-1"]);
-});
-
-test("guardado directo rechazado (403) no propone reintentar con el mismo envío", async () => {
-  const t = setup({
-    ask: async () => { throw new ApiError(503, "sin modelo", "capture_unavailable"); },
-    saveDirect: async () => { throw new ApiError(403, "Prohibido"); },
-  });
-  const r = await runNatural({ text: "x", context: { route: "/hoy" }, mobile: false, online: true }, t.deps);
-  assert.deepEqual(r, { kind: "error", error: "Prohibido", ambiguous: false });
 });
 
 test("contexto de captura: ruta de nota/proyecto con path y vista simple sin path", () => {

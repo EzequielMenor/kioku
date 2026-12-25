@@ -1,32 +1,34 @@
 // Daemon HTTP local (solo 127.0.0.1). API JSON + SSE + estáticos de la UI.
 import { Organizer, ORGANIZE_TOOLS, organizePrompt } from "./organizer.ts";
 import { Initiative, INITIATIVE_CHAT } from "./initiative.ts";
+import { CaptureQueue, type CaptureActionInfo, type CaptureContext, type CaptureJob, type CaptureOutcome, type CaptureTurnOutcome } from "./capture-queue.ts";
 import { desktopChannel } from "./notifier.ts";
 import { parseCapture } from "../core/capture.ts";
-import { parsePostponeAction } from "../core/notifications.ts";
+import { parseNotifyConfig, parsePostponeAction, type Notification } from "../core/notifications.ts";
 import { listDecisions } from "../core/decisions.ts";
 import { listMeetings, MEETINGS_FOLDER, MeetingInputError, parseMeetingInput } from "../core/meetings.ts";
+import { ulid } from "../core/ids.ts";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FOLDERS, Kioku, type TaskInput } from "../core/kioku.ts";
+import { FOLDERS, Kioku, type CaptureResult, type TaskInput } from "../core/kioku.ts";
 import { isLocalUrl } from "../core/llm.ts";
 import { VaultError } from "../core/vault.ts";
 import { KNOWLEDGE_TYPES, type Index, type NoteType, type TaskStatus } from "../core/index.ts";
 import { planNoteRename, RenamePlanError, parseNote } from "../core/markdown.ts";
 import { splitCalendarPath } from "../core/calendar-store.ts";
 import type { CalendarInput } from "../core/calendar-store.ts";
-import type { AssistantEngine, EngineInfo } from "../assistant/engine.ts";
+import { NO_TEXT, type AssistantEngine, type EngineInfo } from "../assistant/engine.ts";
 import { ModelConfigError } from "../assistant/model-config.ts";
 import { ModelManagementError } from "../assistant/model-management.ts";
 import { isExcludedPath, parseAssistantConfig } from "../assistant/policy.ts";
-import { SessionRegistry, type AssistantSession } from "../assistant/session.ts";
+import { SessionRegistry, type AssistantSession, type SessionOrigin } from "../assistant/session.ts";
 import { AssistantTools, MEMORY_TOOLS, WEB_TOOLS } from "../assistant/tools.ts";
 import { MAX_ESSENTIALS, MAX_ESSENTIAL_TOKENS, MemoryError, matchMemoryScope } from "../assistant/memory.ts";
 import { filterCitationsInAnswer, matchingSourceRules, parseSourceRules } from "../assistant/source-policy.ts";
-import { AttachmentStore, MAX_ATTACHMENT_BYTES } from "../assistant/attachments.ts";
+import { AttachmentStore, MAX_ATTACHMENT_BYTES, type AttachmentInput } from "../assistant/attachments.ts";
 import { ATTACHMENTS_FOLDER, detectAttachmentType, MAX_NOTE_ATTACHMENT_BYTES } from "../core/attachment-links.ts";
 import { listAttachmentFiles, resolveExistingNoteAttachment, resolveNamedAttachment, safeAttachmentPath } from "../core/attachments.ts";
 import { WebAccess, urlsIn } from "../assistant/web.ts";
@@ -47,9 +49,9 @@ import { keyMatches, newKey, presentedKey, readCompanionKey, readMobileKey } fro
 import { credentialDigest, DeviceError, Devices } from "./devices.ts";
 import { ConnectionError, PrivateConnection, savedRemoteHost, type ConnectionProbeFetch, type ConnectionRunner } from "./private-connection.ts";
 import { UpdateError, UpdateManager } from "./updates.ts";
-import { CompanionHub, companionAllowed } from "./companion.ts";
+import { CompanionHub, companionAllowed, type MessageView } from "./companion.ts";
 import { AssistantError } from "../assistant/policy.ts";
-import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText, type WriteMode } from "../assistant/confirmation.ts";
+import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText, type Choice, type WriteMode } from "../assistant/confirmation.ts";
 import type { Proposal } from "../core/proposals.ts";
 import type { AgentStateOptions } from "../assistant/agent-state.ts";
 import { seedBuiltinSkills } from "../assistant/skills.ts";
@@ -307,6 +309,12 @@ export async function startServer(
     /** El planificador de rutinas de Kio corre solo (el daemon real lo activa; las pruebas lo lanzan a mano). */
     routines?: boolean;
     initiative?: { now(): Date; notify(text: string): Promise<void> };
+    /** Captura rápida en segundo plano: aviso de escritorio inyectable (las pruebas no lanzan avisos reales). */
+    capture?: {
+      notify?(n: Notification): void | Promise<void>;
+      /** El daemon real activa el aviso nativo del escritorio; las pruebas no. */
+      desktopNotifications?: boolean;
+    };
     /** Copias de seguridad de esta bóveda; si falta se crea una con la configuración de este ordenador. */
     backups?: BackupManager;
     /** Avisa tras preparar una restauración (el daemon reinicia para activarla; las pruebas no). */
@@ -657,6 +665,199 @@ export async function startServer(
     return planDeadlines([...said.slice(start), message], j.today_());
   };
 
+  /** Turno de escritorio compartido por /api/assistant/ask y la cola de capturas. */
+  const desktopTurn = async (i: {
+    message: string;
+    conversation: string;
+    context?: unknown;
+    capture: boolean;
+    origin: SessionOrigin;
+    surface: string;
+    /** Credencial de otro ordenador: la sesión deja de actuar si se desconecta. */
+    credential?: string;
+    attachments?: AttachmentInput[];
+    onSession?: (sess: AssistantSession) => Promise<void> | void;
+    onBegin?: (conversation: string) => Promise<void> | void;
+  }): Promise<{ answer: string; choices: Choice[]; stored: MessageView; conversation: string }> => {
+    const sess = sessions.open("full", "", i.origin);
+    try {
+      sess.request = i.message;
+      sess.hasAttachments = (i.attachments?.length ?? 0) > 0;
+      sess.capture = i.capture;
+      if (i.credential !== undefined) askedWith.set(sess, i.credential);
+      await i.onSession?.(sess);
+      const turn = await hub.begin({
+        conversation: i.conversation, message: i.message, surface: i.surface, session: sess, model: await engineModel(),
+        attachments: (i.attachments ?? []).map(({ id, name, kind }) => ({ id, name, kind })),
+      });
+      sess.conversation = turn.conversation;
+      openUrls(sess, turn.conversation, urlsIn([i.message, ...(i.attachments ?? []).map((f) => f.head)].join("\n")));
+      await i.onBegin?.(turn.conversation);
+      try {
+        await j.log.record("ai.request", null, { sessionId: sess.id, chars: i.message.length });
+        const oldDraft = await supersedeStagedIfRevision(turn.conversation, i.message);
+        sess.writeMode = await conversationWriteMode(turn.conversation, i.message, i.capture, !!oldDraft);
+        if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(turn.conversation, i.message, !!oldDraft);
+        await hub.conversations.setPlanning(turn.conversation, sess.writeMode === "confirm");
+        const prior = turn.conversation === INITIATIVE_CHAT ? (await hub.conversations.get(INITIATIVE_CHAT))?.messages.at(-2) : null;
+        const suggestion = prior?.surface === "initiative" && prior.role === "assistant"
+          ? `[Tu sugerencia anterior, solo como contexto] ${prior.text}` : undefined;
+        const { answer: rawAnswer } = await opts.assistant!.engine.ask({
+          message: i.message, conversation: turn.conversation, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
+          context: [i.capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(i.context, exclude)].filter(Boolean).join("\n") || undefined,
+          attachments: i.attachments, onEvent: turn.onEvent, signal: turn.signal,
+        });
+        const citationRules = matchingSourceRules(parseSourceRules(j.memory.sharedPreferences().map((m) => m.text)), [i.message]);
+        let answer = filterCitationsInAnswer(rawAnswer, citationRules);
+        answer = await withStagedPreview(answer, sess);
+        const choices = extractChoices(answer);
+        const { message: stored } = await turn.done(answer, choices);
+        await journal.record({ sessionId: sess.id, request: i.message, hidden: await journalHidden() }).catch(() => undefined);
+        return { answer, choices, stored, conversation: turn.conversation };
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e);
+        await turn.fail(text);
+        throw e;
+      }
+    } finally {
+      sessions.close(sess.id);
+    }
+  };
+
+  /* ───────── capturas rápidas en segundo plano (JARV-91) ───────── */
+
+  const captureComputerKeys = new Map<string, string>();
+  const QUEUE_FILE = "capture-queue.json";
+  const existingLiteral = (path: string): CaptureResult => {
+    const note = j.index.getNote(path);
+    const kind = note?.type === "task" ? "task" : note?.type === "note" ? "note" : "capture";
+    const parked = kind === "capture" && !!note?.fm.parked;
+    const message = kind === "task" ? "Tarea creada" : kind === "note" ? "Nota creada" : parked ? "Guardado para después del foco" : "Guardado en Bandeja";
+    return { kind: kind as CaptureResult["kind"], path, message, parked, warnings: [] };
+  };
+  /** Guarda el texto tal cual con el identificador del encargo: si un corte dejó la nota ya escrita, se reconoce y no se duplica. */
+  const captureLiteral = async (job: CaptureJob): Promise<CaptureResult> => {
+    const id = job.id.toUpperCase();
+    const saved = j.index.getNoteByUid(id);
+    if (saved) return existingLiteral(saved.path);
+    try { return await j.capture(job.text, { natural: true, id }); }
+    catch (e) {
+      if (!(e instanceof VaultError) || e.code !== "invalid") throw e;
+      // Un texto que la captura no sabe interpretar tampoco se pierde ni atasca la cola.
+      return existingLiteral((await j.createNote({ title: "Captura", type: "capture", body: `${job.text}\n`, fm: { id } })).path);
+    }
+  };
+  const captureActions = async (sessionId: string): Promise<CaptureActionInfo> => {
+    const records = (await undo.list(2000)).filter((r) => r.sessionId === sessionId);
+    const chronological = [...records].reverse();
+    let path: string | null = null;
+    const summaries: string[] = [];
+    for (const rec of chronological) {
+      if (rec.summary) summaries.push(rec.summary);
+      if (!path) {
+        const useful = rec.files.find((f) => f.beforeText === null && f.afterHash !== null)
+          ?? rec.files.find((f) => f.afterHash !== null); // lo que mandó a la papelera no se puede abrir
+        if (useful?.path) path = useful.path;
+      }
+    }
+    const events = j.index.events({ kinds: ["ai.action", "ai.routine"], limit: 5000 })
+      .filter((e) => (e.data as { sessionId?: unknown }).sessionId === sessionId).reverse();
+    let extra = 0;
+    for (const ev of events) {
+      const data = ev.data as Record<string, unknown>;
+      if (ev.kind === "ai.routine") {
+        const op = data.op;
+        if (op !== "create" && op !== "update" && op !== "delete") continue;
+        extra++;
+        const title = typeof data.title === "string" ? data.title : "";
+        const label = op === "create" ? "Crear rutina" : op === "update" ? "Actualizar rutina" : "Quitar rutina";
+        summaries.push(title ? `${label} «${title}»` : label);
+        continue;
+      }
+      if (data.level !== "auto" || data.staged === true) continue;
+      if (typeof data.undoId === "string" && data.undoId) continue;
+      const tool = typeof data.tool === "string" ? data.tool : "";
+      if (!tool || tool === "create_routine" || tool === "update_routine" || tool === "delete_routine") continue;
+      extra++;
+    }
+    return { undoIds: records.map((r) => r.id), summaries, path, any: records.length > 0 || extra > 0 };
+  };
+  const captureNotification = (result: CaptureOutcome): Notification | null => {
+    const line = result.text.replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
+    const short = line.length > 160 ? `${line.slice(0, 159)}…` : line;
+    if (!short) return null;
+    return {
+      id: `capture:${result.id}`, kind: "digest", title: "Kio",
+      body: result.status === "reply" ? `Tiene una respuesta para ti: ${short}` : short,
+      paths: result.path ? [result.path] : [],
+    };
+  };
+  const sendCaptureNotification = async (result: CaptureOutcome): Promise<void> => {
+    if (hub.webForeground()) return;
+    const notification = captureNotification(result);
+    if (!notification) return;
+    try {
+      const config = parseNotifyConfig(await j.vault.readInternal("notifications.json"));
+      if (!config.desktop) return;
+      if (opts.capture?.notify) { await opts.capture.notify(notification); return; }
+      if (!opts.capture?.desktopNotifications) return;
+      await desktopChannel().send(notification);
+    } catch { /* un aviso fallido no afecta a la captura */ }
+  };
+  const captureQueue = new CaptureQueue({
+    read: () => j.vault.readInternal(QUEUE_FILE),
+    write: (text) => j.vault.writeInternal(QUEUE_FILE, text),
+    quarantine: async (raw) => {
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      let name = `capture-queue.broken-${stamp}.json`;
+      for (let n = 1; await j.vault.readInternal(name) !== null; n++) name = `capture-queue.broken-${stamp}-${n}.json`;
+      await j.vault.writeInternal(name, raw);
+      await j.vault.removeInternal(QUEUE_FILE);
+    },
+    now: () => j.now().getTime(),
+    newId: () => ulid().toLowerCase(),
+    // Un foco empezado mientras esperaba: la captura se aparta hasta que termine, como al enviarla durante el foco.
+    available: async () => !!opts.assistant && !j.focusState().active && (await opts.assistant.engine.available().catch(() => ({ ok: false }))).ok,
+    idle: organizerIdle,
+    computerAllowed: (jobId) => {
+      const key = captureComputerKeys.get(jobId);
+      return !!key && computerCredential(key);
+    },
+    run: async (job, hooks): Promise<CaptureTurnOutcome> => {
+      await loadExclude();
+      const credential = job.computer ? captureComputerKeys.get(job.id) : undefined;
+      if (job.computer && (!credential || !computerCredential(credential))) throw new Error("Ese ordenador ya no está conectado");
+      organizer?.noteUserActivity();
+      mobileOrganizer?.noteUserActivity();
+      const result = await desktopTurn({
+        message: job.text, conversation: job.conversation, context: job.context, capture: true,
+        origin: job.computer ? "computer" : "user", surface: "capture", credential,
+        onSession: async (sess) => { await hooks.sessionStarted(sess.id); },
+        onBegin: async (conv) => { await hooks.turnStarted(conv); },
+      });
+      return {
+        answer: result.answer.trim() === NO_TEXT ? "" : result.answer,
+        asks: result.choices.length > 0 || (result.stored.proposals?.length ?? 0) > 0,
+      };
+    },
+    literal: captureLiteral,
+    actions: captureActions,
+    hide: (conversation, hidden) => hub.conversations.setHidden(conversation, hidden),
+    interrupted: async (conversation, undoIds) => {
+      await hub.conversations.append(conversation, {
+        role: "assistant",
+        text: "Kioku se cerró a medias mientras Kio atendía esta captura. Lo que ya había hecho sigue en Actividad y puedes deshacerlo; no se repetirá.",
+        error: true,
+        ...(undoIds.length ? { actions: undoIds } : {}),
+      });
+    },
+    finish: async (result) => {
+      captureComputerKeys.delete(result.id);
+      j.bus.emit("change", { kind: "capture.result", result });
+      await sendCaptureNotification(result);
+    },
+  });
+
   const allowedHosts = new Set((opts.allowedHosts ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean));
   const savedHost = savedRemoteHost(j.vault.root);
   if (savedHost) allowedHosts.add(savedHost);
@@ -704,6 +905,8 @@ export async function startServer(
       }
       // Otro ordenador no recibe órdenes del equipo principal (navegar su escritorio, estado de actualizaciones).
       if (role === "full" && credential !== undefined && (ev.kind === "navigate" || ev.kind === "update")) continue;
+      // El resultado de una captura rápida solo llega al escritorio con rol completo; nunca al móvil.
+      if (ev.kind === "capture.result" && role !== "full") continue;
       if (role === "full" || mobileEvent(ev, (exclude ??= currentExclude()))) c.write(data);
     }
   });
@@ -1375,6 +1578,42 @@ export async function startServer(
           await opts.push.remove(str(body.endpoint, "endpoint"));
           return send(res, 200, { ok: true });
         }
+        case "/api/capture/ask": {
+          if (role !== "full" || companion) throw new HttpError(403, "La captura rápida con Kio se usa desde el ordenador");
+          const text = str(body.text, "text").trim();
+          if (!text) throw new HttpError(400, "Escribe algo para guardar o pedir a Kio.");
+          let context: CaptureContext | undefined;
+          if (body.context !== undefined && body.context !== null) {
+            if (typeof body.context !== "object" || Array.isArray(body.context)) throw new HttpError(400, "Contexto inválido");
+            const raw = body.context as { route?: unknown; path?: unknown };
+            if (typeof raw.route !== "string") throw new HttpError(400, "Falta «context.route»");
+            if (raw.path !== undefined && typeof raw.path !== "string") throw new HttpError(400, "«context.path» debe ser texto");
+            context = { route: raw.route.slice(0, 500), ...(raw.path ? { path: raw.path.slice(0, 1000) } : {}) };
+          }
+          const run = async () => {
+            if (!opts.assistant || j.focusState().active) {
+              const result = await j.capture(text, { natural: true });
+              return { queued: false as const, result };
+            }
+            organizer?.noteUserActivity();
+            mobileOrganizer?.noteUserActivity();
+            const id = captureQueue.newJobId();
+            const credential = presentedKey(req.headers);
+            if (!admin && credential) captureComputerKeys.set(id, credential);
+            try {
+              const job = await captureQueue.enqueue({ text, ...(context ? { context } : {}), computer: !admin }, { id });
+              return { queued: true as const, id: job.id };
+            } catch (e) {
+              captureComputerKeys.delete(id);
+              throw e;
+            }
+          };
+          const op = req.headers["x-kioku-op"];
+          if (op === undefined) return send(res, 200, await run());
+          let opId: string;
+          try { opId = validOp(Array.isArray(op) ? op[0] : op); } catch (e) { throw new HttpError(400, (e as Error).message); }
+          return send(res, 200, await ops.run(opId, run));
+        }
         case "/api/capture": {
           const text = str(body.text, "text");
           const natural = body.natural === true;
@@ -1965,42 +2204,24 @@ export async function startServer(
             const avail = await opts.assistant.engine.available();
             if (!avail.ok) return unavailable(avail.reason ?? "El asistente no está disponible");
             const files = await attachments.take(body.attachments).catch(badRequest);
-            const sess = sessions.open("full", "", admin ? "user" : "computer");
-            sess.request = message;
-            sess.hasAttachments = files.length > 0;
-            sess.capture = capture;
-            if (!admin) askedWith.set(sess, presentedKey(req.headers) ?? ""); // otro ordenador: al desconectarlo, su turno en curso deja de actuar
-            const turn = await hub.begin({ conversation, message, surface: companion ? "desktop" : typeof body.surface === "string" ? body.surface : "web", session: sess, model: await engineModel(), attachments: files.map(({ id, name, kind }) => ({ id, name, kind })) });
-            sess.conversation = turn.conversation;
-            openUrls(sess, turn.conversation, urlsIn([message, ...files.map((f) => f.head)].join("\n")));
             try {
-              await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length });
-              const oldDraft = await supersedeStagedIfRevision(turn.conversation, message);
-              sess.writeMode = await conversationWriteMode(turn.conversation, message, capture, !!oldDraft);
-              if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(turn.conversation, message, !!oldDraft);
-              await hub.conversations.setPlanning(turn.conversation, sess.writeMode === "confirm");
-              const prior = turn.conversation === INITIATIVE_CHAT ? (await hub.conversations.get(INITIATIVE_CHAT))?.messages.at(-2) : null;
-              const suggestion = prior?.surface === "initiative" && prior.role === "assistant"
-                ? `[Tu sugerencia anterior, solo como contexto] ${prior.text}` : undefined;
-              const { answer: rawAnswer } = await opts.assistant.engine.ask({
-                message, conversation: turn.conversation, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
-                context: [capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(body.context, exclude)].filter(Boolean).join("\n") || undefined,
-                attachments: files, onEvent: turn.onEvent, signal: turn.signal,
+              const out = await desktopTurn({
+                message,
+                conversation,
+                context: body.context,
+                capture,
+                origin: admin ? "user" : "computer",
+                surface: companion ? "desktop" : typeof body.surface === "string" ? body.surface : "web",
+                ...(admin ? {} : { credential: presentedKey(req.headers) ?? "" }),
+                attachments: files,
               });
-              const citationRules = matchingSourceRules(parseSourceRules(j.memory.sharedPreferences().map((m) => m.text)), [message]);
-              let answer = filterCitationsInAnswer(rawAnswer, citationRules);
-              answer = await withStagedPreview(answer, sess);
-              const choices = extractChoices(answer);
-              const { message: stored } = await turn.done(answer, choices);
-              await journal.record({ sessionId: sess.id, request: message, hidden: await journalHidden() }).catch(() => undefined);
-              return send(res, 200, { answer, reads: stored.reads ?? [], actions: stored.actions, conversation: turn.conversation, message: stored, ...(choices.length ? { choices } : {}) });
+              return send(res, 200, {
+                answer: out.answer, reads: out.stored.reads ?? [], actions: out.stored.actions, conversation: out.conversation, message: out.stored,
+                ...(out.choices.length ? { choices: out.choices } : {}),
+              });
             } catch (e) {
-              const text = e instanceof Error ? e.message : String(e);
-              await turn.fail(text);
               if (e instanceof HttpError || e instanceof VaultError) throw e;
-              throw new HttpError(502, text);
-            } finally {
-              sessions.close(sess.id);
+              throw new HttpError(502, e instanceof Error ? e.message : String(e));
             }
           }
           const scope = await mobileScope();
@@ -2234,6 +2455,7 @@ export async function startServer(
   port = boundPort;
   organizer?.start();
   mobileOrganizer?.start();
+  await captureQueue.start().catch(() => undefined); // una cola ilegible no impide arrancar; el fichero se queda como está
   externalCalendars?.start();
   if (opts.routines) routineRunner?.start();
   if (opts.routines && opts.assistant) initiative.start();
@@ -2243,6 +2465,7 @@ export async function startServer(
       unsubUpdates();
       if (!opts.updates) updates.close();
       clearInterval(keepAlive);
+      captureQueue.stop();
       hub.close();
       organizer?.stop();
       mobileOrganizer?.stop();

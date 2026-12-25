@@ -1,5 +1,6 @@
 // Entrada única en lenguaje natural para captura (diálogo de captura rápida y ventana Quick).
-// Decide entre pedirle el trabajo a Kio o guardar la captura literal: nunca repite una operación ambigua.
+// En el escritorio la captura se entrega al servidor y Kio la atiende después; en el móvil se le pide a Kio y se espera su
+// respuesta. Sin asistente se guarda literal. Nunca se repite una operación ambigua.
 import { ApiError, api, lsGet, lsSet } from "./api.ts";
 import type { CaptureResult } from "./types.ts";
 import { postCapture } from "./offline/capture.ts";
@@ -24,6 +25,19 @@ export interface CaptureAskResponse {
   conversation?: string;
 }
 
+export type EnqueueResponse = { queued: true; id: string } | { queued: false; result: CaptureResult };
+
+/** Cómo acabó una captura que Kio atendió en segundo plano (evento `capture.result`). */
+export interface CaptureOutcome {
+  id: string;
+  conversation: string;
+  status: "done" | "reply" | "saved" | "interrupted";
+  text: string;
+  path: string | null;
+  /** En el orden en que hay que deshacer. */
+  undoIds: string[];
+}
+
 export interface MobileQueueResult {
   sent: true;
   result: CaptureResult;
@@ -37,6 +51,8 @@ export interface MobileQueuedResult {
 export type MobileSubmitResult = MobileQueueResult | MobileQueuedResult;
 
 export type NaturalOutcome =
+  /** Guardada en el servidor: Kio la atiende en segundo plano y avisa. */
+  | { kind: "accepted"; message: string }
   | { kind: "assistant"; answer: string; conversation?: string; reads?: string[]; actions?: unknown[] }
   | { kind: "saved"; result: CaptureResult; message: string; opId?: string }
   | { kind: "queued"; queued: QueuedCapture; durable: boolean; message: string }
@@ -55,6 +71,7 @@ export interface NaturalRequest {
 
 export interface NaturalDeps {
   ask(body: CaptureAskBody): Promise<CaptureAskResponse>;
+  enqueue(body: { text: string; context: CaptureContext }, opId: string): Promise<EnqueueResponse>;
   saveDirect(text: string, opId: string): Promise<CaptureResult>;
   submitMobile(text: string, options: { offline: boolean }): Promise<MobileSubmitResult>;
   newId(): string;
@@ -68,6 +85,7 @@ const fallbackId = (): string => {
 
 export const defaultNaturalDeps: NaturalDeps = {
   ask: (body) => api<CaptureAskResponse>("POST", "/api/assistant/ask", body),
+  enqueue: (body, opId) => api<EnqueueResponse>("POST", "/api/capture/ask", body, { "x-kioku-op": opId }),
   saveDirect: (text, opId) => postCapture(text, opId, true),
   submitMobile: (text, { offline }) => submitMobileCapture(text, { natural: true, offline }),
   newId: fallbackId,
@@ -125,10 +143,15 @@ async function saveLiteral(req: NaturalRequest, deps: NaturalDeps, forcedOffline
       return { kind: "error", error: errorText(e), ambiguous: false };
     }
   }
-  try {
+  return saveOnce(opId, async () => {
     const result = await deps.saveDirect(req.text, opId);
     return { kind: "saved", result, message: savedMessage(result), opId };
-  } catch (e) {
+  });
+}
+
+/** Un guardado con identificador: si no se sabe si llegó, se reintenta con el mismo para no duplicarlo. */
+async function saveOnce(opId: string, run: () => Promise<NaturalOutcome>): Promise<NaturalOutcome> {
+  try { return await run(); } catch (e) {
     if (definitiveSaveError(e)) return { kind: "error", error: errorText(e), ambiguous: false };
     return {
       kind: "error",
@@ -139,9 +162,31 @@ async function saveLiteral(req: NaturalRequest, deps: NaturalDeps, forcedOffline
   }
 }
 
+/** Escritorio: el servidor la guarda en disco y contesta enseguida; lo que haga Kio llega después como aviso. */
+function handOver(req: NaturalRequest, deps: NaturalDeps): Promise<NaturalOutcome> {
+  const opId = req.opId ?? deps.newId();
+  return saveOnce(opId, async () => {
+    const r = await deps.enqueue({ text: req.text, context: req.context }, opId);
+    return r.queued
+      ? { kind: "accepted", message: "Guardado. Kio se encarga y te avisa." }
+      : { kind: "saved", result: r.result, message: savedMessage(r.result), opId };
+  });
+}
+
+const NOTICE_MAX = 160;
+
+/** El aviso de una captura ya atendida: qué dice, qué abre y qué se puede deshacer. */
+export function captureNotice(r: CaptureOutcome): { text: string; open: string; undoIds: string[] } {
+  const line = r.text.replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim(); // el aviso no interpreta Markdown
+  const short = line.length > NOTICE_MAX ? `${line.slice(0, NOTICE_MAX - 1)}…` : line;
+  const chat = `/asistente/chat/${r.conversation}`;
+  const open = (r.status === "done" || r.status === "saved") && r.path ? `/nota/${r.path}` : chat;
+  return { text: r.status === "reply" ? `Kio: ${short}` : short, open, undoIds: r.undoIds };
+}
+
 /**
- * Pide a Kio que atienda el texto. Si no hay asistente antes de actuar (503 capture_unavailable),
- * sin red en el móvil o en la demo, lo guarda literal con natural:true. Un fallo ambiguo (por ejemplo
+ * En el escritorio entrega la captura y no espera a Kio. En el móvil se la pide: si no hay asistente antes de actuar (503 capture_unavailable),
+ * sin red en el móvil o en la demo, la guarda literal con natural:true. Un fallo ambiguo (por ejemplo
  * 502 tras actuar o red cortada) no se reenvía como captura para no duplicar cambios.
  */
 export async function runNatural(req: NaturalRequest, deps: NaturalDeps = defaultNaturalDeps): Promise<NaturalOutcome> {
@@ -150,13 +195,14 @@ export async function runNatural(req: NaturalRequest, deps: NaturalDeps = defaul
   const request = { ...req, text };
   const offlineMobile = request.mobile && !request.online;
   if (request.demo || offlineMobile) return saveLiteral(request, deps, offlineMobile);
+  if (!request.mobile) return handOver(request, deps);
 
-  const askedConversation = request.conversation ?? (request.mobile ? deps.newId() : undefined);
+  const askedConversation = request.conversation ?? deps.newId();
   const body: CaptureAskBody = {
     surface: "capture",
     message: request.text,
     context: { route: request.context.route, ...(request.context.path ? { path: request.context.path } : {}) },
-    ...(askedConversation ? { conversation: askedConversation } : {}),
+    conversation: askedConversation,
   };
   try {
     const res = await deps.ask(body);

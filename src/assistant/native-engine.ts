@@ -9,7 +9,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { MORE_TOOLS, TOOL_GROUPS, groupsFor, moreToolsSpec, toolsFor } from "./tool-groups.ts";
-import { INITIATIVE_ROLE, soulText, type AskInput, type AssistantEngine, type EngineEvent, type EngineInfo } from "./engine.ts";
+import { INITIATIVE_ROLE, NO_TEXT, soulText, type AskInput, type AssistantEngine, type EngineEvent, type EngineInfo } from "./engine.ts";
 import { readSkills } from "./skills.ts";
 import { FIXED_BASE, ModelConfigError, isTrustedHost, resolveModelSettings, resolveProviderSecrets, type ModelSettings } from "./model-config.ts";
 import type { AssistantSession } from "./session.ts";
@@ -859,11 +859,11 @@ export class NativeEngine implements AssistantEngine {
     }
 
     if (i.signal?.aborted) throw new Error(cancelledText(answer));
-    if (ephemeral) return { answer: answer || "(El modelo no devolvió texto.)" };
+    if (ephemeral) return { answer: answer || NO_TEXT };
     const keep = [...history, { role: "user" as const, content: i.message.slice(0, HISTORY_CHARS) + attachmentNote(files) }, { role: "assistant" as const, content: answer.slice(0, HISTORY_CHARS) }].slice(-HISTORY_MESSAGES);
     await fs.mkdir(path.dirname(sessionFile), { recursive: true });
     await fs.writeFile(sessionFile, JSON.stringify({ conversation: i.conversation, messages: keep }, null, 2) + "\n", { mode: 0o600 });
-    return { answer: answer || "(El modelo no devolvió texto.)" };
+    return { answer: answer || NO_TEXT };
   }
 
   /** Ejecuta una herramienta pedida por el modelo. Nunca lanza: lo que falle vuelve al modelo como error para que rectifique. */

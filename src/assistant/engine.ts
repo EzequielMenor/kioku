@@ -18,6 +18,9 @@ import { attachmentBlock, type AttachmentInput } from "./attachments.ts";
 import { buildDockerArgs, DOCKER_IMAGE } from "./docker-jail.ts";
 import { readSkills, skillsPrompt } from "./skills.ts";
 
+/** Lo que se enseña cuando el modelo responde vacío. */
+export const NO_TEXT = "(El modelo no devolvió texto.)";
+
 export interface AssistantEngine {
   /** Verdadero solo si el motor mantiene estado (memoria, sesiones, skills) separado para el rol móvil. */
   readonly isolatesMobile?: boolean;
@@ -412,7 +415,7 @@ export class HermesEngine implements AssistantEngine {
         sessions[i.conversation] = parsed.sessionId;
         await fs.writeFile(sessionsFile, JSON.stringify(sessions, null, 2) + "\n");
       }
-      return { answer: parsed.answer || (proactive ? "SILENCIO" : "(El asistente no devolvió texto.)") };
+      return { answer: parsed.answer || (proactive ? "SILENCIO" : NO_TEXT) };
     } finally {
       // El token solo existe durante la ejecución.
       await fs.writeFile(path.join(dir, "config.yaml"), hermesConfigYaml({ ...base, token: "" })).catch(() => undefined);

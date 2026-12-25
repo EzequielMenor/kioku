@@ -129,7 +129,7 @@ export async function uploadAttachment(data: Blob, name: string): Promise<{ id: 
   return j;
 }
 
-export interface ChangeEvent { kind: string; path?: string | null; route?: string; tool?: string; level?: string }
+export interface ChangeEvent { kind: string; path?: string | null; route?: string; tool?: string; level?: string; result?: unknown }
 
 /** Suscripción a cambios del vault (SSE) con reconexión, o en memoria en modo Demo. */
 export function onChange(cb: (e: ChangeEvent) => void): () => void {

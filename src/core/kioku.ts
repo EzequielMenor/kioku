@@ -1556,7 +1556,7 @@ export class Kioku {
 
   /* ---------------- captura (Quick) ---------------- */
 
-  async capture(input: string, opts: { projectPath?: string | null; natural?: boolean; /** Guardar literal aunque empiece por «recuérdame …». */ literal?: boolean; mobile?: { id: string; tag: string } } = {}): Promise<CaptureResult> {
+  async capture(input: string, opts: { projectPath?: string | null; natural?: boolean; /** Guardar literal aunque empiece por «recuérdame …». */ literal?: boolean; mobile?: { id: string; tag: string }; /** Identificador de la nota que se cree: reconoce un envío ya guardado. */ id?: string } = {}): Promise<CaptureResult> {
     if (!input.trim()) throw new VaultError("invalid", "Nada que capturar");
     let explicitProject: NoteRow | null = null;
     if (opts.projectPath !== undefined && opts.projectPath !== null) {
@@ -1594,6 +1594,7 @@ export class Kioku {
       if (p.priority) fm.priority = p.priority;
       // Captura desde el iPhone: el id de la operación evita duplicar la tarea si se reenvía.
       if (opts.mobile) fm.id = opts.mobile.id;
+      else if (opts.id) fm.id = opts.id;
       const note = await this.createNote({ title: p.title, type: "task", fm, parked: parkedId });
       await this.log.record("capture", note.path, { kind: "task", project: proj?.path ?? null });
       const when = due ? `${due}${p.remind ? ` a las ${p.remind}` : ""}` : "";
@@ -1602,7 +1603,7 @@ export class Kioku {
 
     const type: NoteType = p.kind === "note" ? "note" : "capture";
     const body = p.text !== p.title ? p.text + "\n" : "";
-    const fm = type === "capture" && opts.mobile ? { id: opts.mobile.id, mobile_capture: opts.mobile.tag } : undefined;
+    const fm = type === "capture" && opts.mobile ? { id: opts.mobile.id, mobile_capture: opts.mobile.tag } : opts.id ? { id: opts.id } : undefined;
     const note = await this.createNote({ title: p.title, type, body, fm, parked: type === "capture" ? parkedId : null });
     await this.log.record("capture", note.path, { kind: p.kind });
     return {

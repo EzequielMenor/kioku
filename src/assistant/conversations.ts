@@ -50,6 +50,8 @@ export interface Conversation {
   messages: StoredMessage[];
   /** Kio está ayudando a preparar un plan: las respuestas de datos siguen en modo borrador hasta confirmar. */
   planning?: boolean;
+  /** Captura en segundo plano en curso o terminada en «done»/«saved»: fuera de la lista de chats hasta que el usuario escriba en ella. */
+  hidden?: boolean;
 }
 
 const MAX_MESSAGES = 400;
@@ -207,6 +209,8 @@ export class ConversationStore {
       const cur = (await this.get(id)) ?? { id, title: "", createdAt: now.toISOString(), updatedAt: now.toISOString(), messages: [] };
       const msg: StoredMessage = { ...m, id: ulid(Math.max(now.getTime(), 0)), ts: m.ts ?? now.toISOString() };
       cur.messages = [...cur.messages, msg].slice(-MAX_MESSAGES);
+      // El usuario vuelve a escribir en una conversación oculta: pasa a verse.
+      if (m.role === "user" && cur.hidden) delete cur.hidden;
       if (!cur.title && m.role === "assistant" && (m.surface === "initiative" || m.surface === "routine")) cur.title = m.surface === "initiative" ? "Sugerencias de Kio" : "Mensajes de Kio";
       if (!cur.title && m.role === "user") cur.title = titleOf(m.text);
       cur.updatedAt = msg.ts;
@@ -229,13 +233,26 @@ export class ConversationStore {
     return run;
   }
 
+  /** Oculta o muestra una conversación en la lista de chats (no cambia su fecha de actualización). */
+  setHidden(id: string, hidden: boolean): Promise<void> {
+    const run = (this.queues.get(id) ?? Promise.resolve()).then(async () => {
+      const cur = await this.get(id);
+      if (!cur || Boolean(cur.hidden) === hidden) return;
+      if (hidden) cur.hidden = true;
+      else delete cur.hidden;
+      await this.vault.writeInternal(conversationFile(id), JSON.stringify(cur, null, 2) + "\n");
+    });
+    this.queues.set(id, run.catch(() => undefined));
+    return run;
+  }
+
   async list(limit = 30): Promise<{ id: string; title: string; updatedAt: string; count: number }[]> {
     const out: { id: string; title: string; updatedAt: string; count: number }[] = [];
     for (const f of await this.vault.listInternal(DIR)) {
       if (!f.endsWith(".json")) continue;
       try {
         const c = JSON.parse((await this.vault.readInternal(`${DIR}/${f}`)) ?? "") as Conversation;
-        if (c?.id && c.messages?.length) out.push({ id: c.id, title: c.title || "Conversación", updatedAt: c.updatedAt, count: c.messages.length });
+        if (c?.id && c.messages?.length && c.hidden !== true) out.push({ id: c.id, title: c.title || "Conversación", updatedAt: c.updatedAt, count: c.messages.length });
       } catch { /* ilegible: se ignora */ }
     }
     return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
