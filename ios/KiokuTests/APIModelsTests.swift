@@ -45,18 +45,6 @@ final class APIModelsTests: XCTestCase {
         let today = try decode(TodayData.self, json)
         XCTAssertEqual(today.date, "2026-11-20")
         XCTAssertEqual(today.focus, .init(active: false))
-        XCTAssertEqual(today.suggestion?.task.title, "Pagar IVA")
-        XCTAssertEqual(today.suggestion?.task.priority, 1)
-        XCTAssertEqual(today.suggestion?.task.due, "2026-11-19")
-        XCTAssertEqual(today.suggestion?.task.projectTitle, "Gestoría")
-        XCTAssertEqual(today.suggestion?.reasons, ["venció ayer", "prioridad alta"])
-        XCTAssertEqual(today.alternatives.count, 1)
-        XCTAssertEqual(today.alternatives.first?.task.status, .doing)
-        XCTAssertEqual(today.resume.count, 1)
-        XCTAssertEqual(today.resume.first?.project.title, "Casa")
-        XCTAssertEqual(today.resume.first?.idleDays, 3)
-        XCTAssertEqual(today.resume.first?.lastCheckpoint, "Falta elegir la pintura")
-        XCTAssertEqual(today.resume.first?.openTasks, 2)
         XCTAssertEqual(today.inbox.count, 5)
         XCTAssertEqual(today.inbox.items.map(\.title), ["idea", "llamar"])
         XCTAssertEqual(today.overdue, 1)
@@ -67,8 +55,6 @@ final class APIModelsTests: XCTestCase {
         // `mobileView`: lo privado desaparece y el foco queda `{active:false}`.
         let json = #"{"date":"2026-11-20","focus":{"active":false},"suggestion":null,"alternatives":[],"resume":[],"inbox":{"count":0,"items":[]},"overdue":0,"proposals":0}"#
         let today = try decode(TodayData.self, json)
-        XCTAssertNil(today.suggestion)
-        XCTAssertTrue(today.resume.isEmpty)
         XCTAssertEqual(today.inbox, .init())
     }
 
@@ -80,12 +66,6 @@ final class APIModelsTests: XCTestCase {
          "inbox":{"items":[{"path":"B.md"},{"title":"sin ruta"}]},"overdue":"3","proposals":null}
         """#
         let today = try decode(TodayData.self, json)
-        XCTAssertNil(today.suggestion, "una sugerencia sin tarea se descarta, no rompe «Hoy»")
-        XCTAssertEqual(today.alternatives.map(\.task.path), ["A.md"])
-        XCTAssertEqual(today.alternatives.first?.task.title, "A", "sin título se usa el nombre de la nota")
-        XCTAssertEqual(today.resume.map(\.project.path), ["P.md"])
-        XCTAssertEqual(today.resume.first?.idleDays, 2)
-        XCTAssertEqual(today.resume.first?.openTasks, 0)
         XCTAssertEqual(today.inbox.items.map(\.path), ["B.md"])
         XCTAssertEqual(today.overdue, 0)
         XCTAssertEqual(today.proposals, 0)

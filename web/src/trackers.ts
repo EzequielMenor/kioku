@@ -1,5 +1,8 @@
 // Cálculos de los seguimientos visuales (hábitos y lectura), sin interfaz: días, marcar/desmarcar, racha y totales.
 import type { ResultRow } from "./types.ts";
+import { daysOf } from "../../src/core/dates.ts";
+
+export { daysOf };
 
 const DAY = 86_400_000;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
@@ -9,8 +12,6 @@ const at = (d: string) => Date.parse(`${d}T00:00:00Z`);
 export function lastDays(today: string, n: number): string[] {
   return Array.from({ length: n }, (_, i) => iso(at(today) - (n - 1 - i) * DAY));
 }
-
-export const daysOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)) : []);
 
 /** Marca el día si no estaba y lo quita si estaba; la lista queda ordenada y sin repetidos. */
 export function toggleDay(list: unknown, day: string): string[] {

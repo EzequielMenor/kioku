@@ -2,7 +2,7 @@ import Foundation
 
 @MainActor
 final class TodayModel: RemoteResource<TodayData, TodayData> {
-    /// Guarda en la réplica la nota de las tareas de Hoy (sugerencia, alternativas y foco) para marcarlas sin red.
+    /// Guarda en la réplica la nota de la tarea en foco para marcarla sin red.
     private let cacheTaskNotes: (@MainActor ([String]) async -> Void)?
 
     init(reader: any KiokuReader, cacheTaskNotes: (@MainActor ([String]) async -> Void)? = nil) {
@@ -18,11 +18,6 @@ final class TodayModel: RemoteResource<TodayData, TodayData> {
 
     override func load() async {
         await super.load()
-        guard let today = output, let cacheTaskNotes else { return }
-        var paths = Set<String>()
-        if let path = today.suggestion?.task.path { paths.insert(path) }
-        for alternative in today.alternatives { paths.insert(alternative.task.path) }
-        if let path = today.focus?.taskPath { paths.insert(path) }
-        if !paths.isEmpty { await cacheTaskNotes(Array(paths)) }
+        if let path = output?.focus?.taskPath { await cacheTaskNotes?([path]) }
     }
 }

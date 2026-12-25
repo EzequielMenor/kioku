@@ -397,6 +397,7 @@ extension View {
 /// Fila de lista: las notas abren la nota con un toque; tareas, eventos y bases abren su ficha con opciones.
 struct ItemRow<Content: View>: View {
     let item: ItemRef
+    let chevron: Bool
     let content: Content
     @EnvironmentObject private var navigator: NoteNavigator
     @EnvironmentObject private var outbox: OutboxModel
@@ -404,8 +405,9 @@ struct ItemRow<Content: View>: View {
     @Environment(\.selectsInDetail) private var selectsInDetail
     @Environment(\.itemSheetSlot) private var sheetSlot
 
-    init(item: ItemRef, @ViewBuilder content: () -> Content) {
+    init(item: ItemRef, chevron: Bool = true, @ViewBuilder content: () -> Content) {
         self.item = item
+        self.chevron = chevron
         self.content = content()
     }
 
@@ -442,11 +444,13 @@ struct ItemRow<Content: View>: View {
     private var row: some View {
         HStack(spacing: 8) {
             content
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+            if chevron {
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
         }
         .contentShape(Rectangle())
     }

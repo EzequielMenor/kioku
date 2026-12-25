@@ -16,10 +16,12 @@ final class WorkspaceRouter: ObservableObject {
 
     @Published var selection: Tab = .today
     @Published var panel: Panel?
+    /// La base con la que se abre el panel de Bases.
+    private(set) var databasePath: String?
     @Published var capture: CaptureRoute?
     @Published var librarySection: LibraryModel.Section = .recent
     @Published var searchText = ""
-    /// Sube cuando Hoy, Tareas y Agenda deben volver a leer (vuelve la app, vuelve la conexión o se confirma un cambio).
+    /// Sube cuando Inicio, Tareas y Agenda deben volver a leer (vuelve la app, vuelve la conexión o se confirma un cambio).
     @Published var refreshSignal = 0
     /// Notas en edición en la ventana, por ruta: mirar otra nota no cierra la edición de la anterior.
     @Published private var editors: [String: NoteEditSession] = [:]
@@ -67,6 +69,13 @@ final class WorkspaceRouter: ObservableObject {
 
     func editor(for path: String) -> NoteEditSession? { editors[path] }
     func closeEditor(_ path: String) { editors[path] = nil }
+
+    /// Abre Bases; con `path`, ya en esa base.
+    func openDatabases(at path: String? = nil) {
+        basesNav.path = []
+        databasePath = path
+        panel = .databases
+    }
 
     func openInbox() {
         searchText = ""
@@ -180,7 +189,7 @@ struct MainTabView: View {
                     }
                 case .databases:
                     stack(workspace.basesNav) {
-                        DatabasesView(reader: synced)
+                        DatabasesView(reader: synced, selecting: workspace.databasePath)
                             .toolbar { Button("Listo") { workspace.panel = nil } }
                     }
                     .noteEditorSheet($workspace.panelEditing)
@@ -224,7 +233,7 @@ struct MainTabView: View {
         // Cuando el Mac confirma un cambio, o vuelve la red tras enseñar una copia, se recarga lo que se ve.
         .onChange(of: outbox.appliedCount) { _, _ in reload() }
         .onChange(of: kio.revision) { _, _ in reload() }
-        // «Hoy» y «Tareas» se recargan aquí, y no en sus vistas, para que estén al día aunque se mire otra sección.
+        // «Inicio» y «Tareas» se recargan aquí, y no en sus vistas, para que estén al día aunque se mire otra sección.
         .onChange(of: workspace.refreshSignal) { _, _ in
             if today.output != nil || today.error != nil { Task { await today.load() } }
             Task {
@@ -330,10 +339,7 @@ struct MainTabView: View {
     }
 
     private var notesList: some View {
-        SearchView(model: search, library: library) {
-            workspace.basesNav.path = []
-            workspace.panel = .databases
-        }
+        SearchView(model: search, library: library) { workspace.openDatabases() }
     }
 
     /// Si el Mac estaba apagado o dormido, se reintenta con espera creciente y, en cuanto vuelve, se recarga lo visible.

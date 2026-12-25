@@ -25,17 +25,20 @@ struct CalendarEntry: Decodable, Identifiable, Equatable {
     let start: String
     let end: String
     let taskPath: String?
+    /// «done» si se dio por terminada en el Mac.
+    let state: String?
     var id: String { path }
 
-    private enum CodingKeys: String, CodingKey { case path, title, kind, start, end, taskPath }
+    private enum CodingKeys: String, CodingKey { case path, title, kind, start, end, taskPath, state }
 
-    init(path: String, title: String, kind: String, start: String, end: String, taskPath: String? = nil) {
+    init(path: String, title: String, kind: String, start: String, end: String, taskPath: String? = nil, state: String? = nil) {
         self.path = path
         self.title = title
         self.kind = kind
         self.start = start
         self.end = end
         self.taskPath = taskPath
+        self.state = state
     }
 
     init(from decoder: Decoder) throws {
@@ -46,6 +49,7 @@ struct CalendarEntry: Decodable, Identifiable, Equatable {
         start = try container.decode(String.self, forKey: .start)
         end = try container.decode(String.self, forKey: .end)
         taskPath = try? container.decodeIfPresent(String.self, forKey: .taskPath)
+        state = container.lenient(.state)
     }
 }
 
@@ -330,7 +334,11 @@ final class DatabasesModel: ObservableObject {
     var rows: [DatabaseRow] { result?.rows ?? [] }
     var selectedDatabase: DatabaseListItem? { databases?.first { $0.path == selectedPath } }
 
-    init(reader: any KiokuReader) { self.reader = reader }
+    /// `selecting`: la base que se enseña abierta al cargar.
+    init(reader: any KiokuReader, selecting path: String? = nil) {
+        self.reader = reader
+        selectedPath = path
+    }
 
     func load() async {
         generation += 1

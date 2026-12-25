@@ -151,6 +151,23 @@ final class CollectionsTests: XCTestCase {
         XCTAssertEqual(model.rows[0].displayValue(for: "author"), "Ada")
     }
 
+    func testDatabasesOpenOnTheOneAskedForAndForgetItIfItIsGone() async {
+        let reader = CollectionsReader()
+        reader.responses = [
+            (.databases, #"[{"path":"Bases/A.md","title":"A","views":[]}]"#),
+            (.database(path: "Bases/A.md", view: nil), #"{"database":{"path":"Bases/A.md","title":"A","views":[]},"rows":[{"path":"A/Uno.md","title":"Uno","cells":{}}]}"#)
+        ]
+        let model = DatabasesModel(reader: reader, selecting: "Bases/A.md")
+        await model.load()
+        XCTAssertEqual(model.selectedDatabase?.title, "A")
+        XCTAssertEqual(model.rows.map(\.title), ["Uno"])
+
+        let gone = DatabasesModel(reader: reader, selecting: "Bases/Borrada.md")
+        await gone.load()
+        XCTAssertNil(gone.selectedPath)
+        XCTAssertNil(gone.error)
+    }
+
     func testChangingDatabaseClearsOldRowsAndFailedSelectionShowsError() async {
         let reader = CollectionsReader()
         reader.responses = [

@@ -2,7 +2,7 @@ import Foundation
 
 // Formas de las respuestas de solo lectura del servidor (`src/server/server.ts`, `src/core/kioku.ts`).
 // Todo salvo la ruta es opcional o tiene un valor por defecto: el Mac puede añadir campos y el filtro
-// de privacidad del móvil puede vaciar otros (`suggestion: null`, `focus: {active: false}`).
+// de privacidad del móvil puede vaciar otros (`focus: {active: false}`).
 
 enum TaskStatus: String, Decodable, Equatable, CaseIterable {
     case todo, doing, done, dropped, unknown
@@ -16,7 +16,7 @@ enum TaskStatus: String, Decodable, Equatable, CaseIterable {
     static let requestable: [TaskStatus] = [.todo, .doing, .done, .dropped]
 }
 
-/// Fila de `GET /api/tasks`, y también la tarea dentro de «Hoy».
+/// Fila de `GET /api/tasks`, y también la tarea de una ficha.
 struct TaskItem: Decodable, Identifiable, Equatable, Hashable {
     let path: String
     let title: String
@@ -71,17 +71,16 @@ enum NoteName {
     }
 }
 
-// MARK: - Hoy (`GET /api/today`)
+// MARK: - Inicio (`GET /api/today?home=1`)
 
 struct TodayData: Decodable, Equatable {
     var date: String?
     var focus: Focus?
-    var suggestion: Suggestion?
-    var alternatives: [Suggestion]
-    var resume: [ResumeCard]
     var inbox: Inbox
     var overdue: Int
     var proposals: Int
+    /// `nil` con un Mac anterior a 0.15.0.
+    var home: HomeSummary?
 
     struct Focus: Decodable, Equatable {
         var active: Bool
@@ -96,19 +95,6 @@ struct TodayData: Decodable, Equatable {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             self.init(active: c.lenient(.active) ?? false, taskPath: c.lenient(.taskPath), taskTitle: c.lenient(.taskTitle), projectTitle: c.lenient(.projectTitle))
-        }
-    }
-
-    struct Suggestion: Decodable, Equatable, Identifiable {
-        var task: TaskItem
-        var reasons: [String]
-        var id: String { task.path }
-
-        private enum CodingKeys: String, CodingKey { case task, reasons }
-        init(task: TaskItem, reasons: [String] = []) { self.task = task; self.reasons = reasons }
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            self.init(task: try c.decode(TaskItem.self, forKey: .task), reasons: c.lenientList(.reasons))
         }
     }
 
@@ -138,42 +124,16 @@ struct TodayData: Decodable, Equatable {
         }
     }
 
-    /// Proyecto para retomar (`ResumeCard`).
-    struct ResumeCard: Decodable, Equatable, Identifiable {
-        var project: NoteRef
-        var idleDays: Int?
-        var lastCheckpoint: String?
-        var openTasks: Int
-        var id: String { project.path }
-
-        private enum CodingKeys: String, CodingKey { case project, idleDays, lastCheckpoint, open }
-        private struct Checkpoint: Decodable { let text: String? }
-        init(project: NoteRef, idleDays: Int? = nil, lastCheckpoint: String? = nil, openTasks: Int = 0) {
-            self.project = project; self.idleDays = idleDays; self.lastCheckpoint = lastCheckpoint; self.openTasks = openTasks
-        }
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            let open: [TaskItem] = c.lenientList(.open)
-            let checkpoint: Checkpoint? = c.lenient(.lastCheckpoint)
-            let text = checkpoint?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
-            self.init(project: try c.decode(NoteRef.self, forKey: .project), idleDays: c.lenientInt(.idleDays),
-                      lastCheckpoint: (text?.isEmpty ?? true) ? nil : text, openTasks: open.count)
-        }
+    init(date: String? = nil, focus: Focus? = nil, inbox: Inbox = Inbox(), overdue: Int = 0, proposals: Int = 0, home: HomeSummary? = nil) {
+        self.date = date; self.focus = focus; self.inbox = inbox; self.overdue = overdue; self.proposals = proposals; self.home = home
     }
 
-    init(date: String? = nil, focus: Focus? = nil, suggestion: Suggestion? = nil, alternatives: [Suggestion] = [], resume: [ResumeCard] = [],
-         inbox: Inbox = Inbox(), overdue: Int = 0, proposals: Int = 0) {
-        self.date = date; self.focus = focus; self.suggestion = suggestion; self.alternatives = alternatives
-        self.resume = resume; self.inbox = inbox; self.overdue = overdue; self.proposals = proposals
-    }
-
-    private enum CodingKeys: String, CodingKey { case date, focus, suggestion, alternatives, resume, inbox, overdue, proposals }
+    private enum CodingKeys: String, CodingKey { case date, focus, inbox, overdue, proposals, home }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(date: c.lenient(.date), focus: c.lenient(.focus), suggestion: c.lenient(.suggestion), alternatives: c.lenientList(.alternatives),
-                  resume: c.lenientList(.resume), inbox: c.lenient(.inbox) ?? Inbox(), overdue: c.lenientInt(.overdue) ?? 0,
-                  proposals: c.lenientInt(.proposals) ?? 0)
+        self.init(date: c.lenient(.date), focus: c.lenient(.focus), inbox: c.lenient(.inbox) ?? Inbox(), overdue: c.lenientInt(.overdue) ?? 0,
+                  proposals: c.lenientInt(.proposals) ?? 0, home: c.lenient(.home))
     }
 }
 

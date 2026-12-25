@@ -1,32 +1,47 @@
 import SwiftUI
 
+/// Inicio: tu día y cómo está lo demás. En el iPhone, una columna que no repite lo que ya está en las pestañas; junto a la
+/// barra lateral y con sitio, dos columnas como en el Mac.
 struct TodayView: View {
     @ObservedObject var model: TodayModel
     @EnvironmentObject private var outbox: OutboxModel
     @EnvironmentObject private var workspace: WorkspaceRouter
+    @EnvironmentObject private var navigator: NoteNavigator
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Con barra lateral, captura, Kio y Ajustes ya están ahí: no se repiten aquí.
     @Environment(\.hasSidebar) private var hasSidebar
+    @State private var width: CGFloat = 0
+
+    private var twoColumns: Bool { hasSidebar && width >= 640 && !typeSize.isAccessibilitySize }
 
     var body: some View {
-        List {
-            entry
-            queued
-            if let today = model.output {
-                content(today)
-            } else if let error = model.error {
-                Section { LoadFailureView(error: error) { Task { await model.load() } } }
-            } else {
-                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+        // Cada minuto, para que «ahora» y lo que ya pasó sigan siendo verdad con la pantalla abierta.
+        TimelineView(.everyMinute) { timeline in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    entry(today: ISODay.today(now: timeline.date))
+                    queued
+                    if let today = model.output {
+                        content(today, now: timeline.date)
+                    } else if let error = model.error {
+                        HomeCard { LoadFailureView(error: error) { Task { await model.load() } }.padding(16) }
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                // En un iPad, las filas no se estiran de lado a lado.
+                .frame(maxWidth: twoColumns ? 1000 : 680)
+                .frame(maxWidth: .infinity)
             }
         }
-        .scrollContentBackground(.hidden)
-        // En un iPad, las filas no se estiran de lado a lado.
-        .frame(maxWidth: 680)
-        .frame(maxWidth: .infinity)
+        .background(GeometryReader { space in
+            Color.clear.onChange(of: space.size.width, initial: true) { _, value in width = value }
+        })
         .background(Color.kiokuPaper.ignoresSafeArea())
         .refreshable { await model.load() }
-        .navigationTitle("Hoy")
+        .navigationTitle("Inicio")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -45,17 +60,15 @@ struct TodayView: View {
         .task { if model.output == nil { await model.load() } }
     }
 
-    private var entry: some View {
+    private func entry(today: String) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(ISODay.human(model.output?.date ?? ISODay.today()).capitalizedFirst)
+            Text(ISODay.human(today).capitalizedFirst)
                 .font(.system(.title, design: .serif, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 8)
                 .accessibilityAddTraits(.isHeader)
             if !hasSidebar { shortcuts }
         }
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
-        .listRowSeparator(.hidden)
     }
 
     @ViewBuilder
@@ -84,110 +97,230 @@ struct TodayView: View {
     }
 
     @ViewBuilder
-    private func content(_ today: TodayData) -> some View {
-        Group {
-            if let cachedAt = model.cachedAt {
-                Section { OfflineBanner(cachedAt: cachedAt) }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
-            }
-            if let error = model.error {
-                Section { LoadFailureView(error: error) { Task { await model.load() } } }
-            }
-            if let focus = today.focus, focus.active { focusSection(focus) }
-            nextStep(today)
-            pending(today)
-            inbox(today.inbox)
-            resume(today.resume)
+    private func content(_ today: TodayData, now: Date) -> some View {
+        let day = ISODay.today(now: now)
+        if let cachedAt = model.cachedAt { OfflineBanner(cachedAt: cachedAt).padding(.horizontal, 8) }
+        if let error = model.error {
+            HomeCard { LoadFailureView(error: error) { Task { await model.load() } }.padding(16) }
         }
-        .listRowBackground(Color.kiokuPage)
+        if let home = today.home {
+            pins(home.pins.filter { !hidden.contains($0.path) })
+            if let focus = today.focus, focus.active { focusCard(focus) }
+            let columns = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: 26)) : AnyLayout(VStackLayout(spacing: 22))
+            columns {
+                agenda(home, from: today.date, day: day, minute: ISODay.minute(now: now))
+                VStack(spacing: 22) {
+                    if !hasSidebar { attention(today, home: home, day: day) }
+                    doors(today, home: home, day: day)
+                }
+            }
+        } else {
+            if let focus = today.focus, focus.active { focusCard(focus) }
+            attention(today, home: nil, day: day)
+            HomeCard {
+                Text(model.cachedAt == nil
+                     ? "Actualiza Kioku en el Mac a la versión 0.15.0 o posterior para ver aquí tu agenda y lo que tengas fijado."
+                     : "Tu agenda y lo que tengas fijado aparecerán cuando vuelva la conexión con el Mac.")
+                    .font(.subheadline).foregroundStyle(.secondary).padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 
     // MARK: secciones
 
-    private func focusSection(_ focus: TodayData.Focus) -> some View {
-        Section("Foco en marcha") {
-            if let path = focus.taskPath, let title = focus.taskTitle {
-                ItemRow(item: ItemRef(path: path, title: title, kind: .task)) {
-                    Label(title, systemImage: "scope")
-                }
-            } else {
-                Label(focus.taskTitle ?? "Estás en foco en el Mac", systemImage: "scope")
-            }
-        }
+    private var hidden: Set<String> { outbox.pendingDeletePaths }
+
+    /// Lo que aquí ya no está pendiente, aunque el Mac aún no lo sepa.
+    private var closed: Set<String> {
+        hidden.union(outbox.statusOverrides().filter { $0.value == .done || $0.value == .dropped }.keys)
     }
 
     @ViewBuilder
-    private func nextStep(_ today: TodayData) -> some View {
-        if let suggestion = today.suggestion {
-            let task = shown(suggestion.task)
-            Section("Siguiente paso") {
-                HStack(alignment: .top, spacing: 4) {
-                    TaskCheckbox(task: task)
-                    ItemRow(item: ItemRef(path: suggestion.task.path, title: task.title, kind: .task, task: task)) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(task.title).font(.headline).strikethrough(isClosed(task))
-                            if let project = suggestion.task.projectTitle, !project.isEmpty {
-                                Label(project, systemImage: "folder").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            if !suggestion.reasons.isEmpty {
-                                Text(suggestion.reasons.joined(separator: " · ").capitalizedFirst).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
+    private func pins(_ pins: [HomeSummary.Pin]) -> some View {
+        if !pins.isEmpty {
+            Group {
+                if hasSidebar {
+                    FlowLayout(spacing: 8) { ForEach(pins) { pinButton($0) } }
+                } else {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) { ForEach(pins) { pinButton($0) } }.padding(.horizontal, 16)
                     }
-                }
-                if !today.alternatives.isEmpty {
-                    DisclosureGroup("Otras opciones (\(today.alternatives.count))") {
-                        ForEach(today.alternatives) { alternative in
-                            let option = shown(alternative.task)
-                            HStack(alignment: .top, spacing: 4) {
-                                TaskCheckbox(task: option)
-                                ItemRow(item: ItemRef(path: alternative.task.path, title: option.title, kind: .task, task: option)) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(option.title).strikethrough(isClosed(option))
-                                        if !alternative.reasons.isEmpty {
-                                            Text(alternative.reasons.joined(separator: " · ").capitalizedFirst).font(.footnote).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .accessibilityElement(children: .combine)
-                                }
-                            }
-                        }
-                    }
+                    .scrollIndicators(.hidden)
+                    .padding(.horizontal, -16)
                 }
             }
-        } else {
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Tu próxima tarea").font(.headline)
-                    Text("No hay una tarea sugerida. Cuéntale a Kio qué tienes pendiente y te ayuda a planificar el día.")
-                        .font(.subheadline).foregroundStyle(.secondary)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Fijadas")
+        }
+    }
+
+    private func pinButton(_ pin: HomeSummary.Pin) -> some View {
+        Button {
+            if pin.type == "database" { workspace.openDatabases(at: pin.path) } else { navigator.open(pin.path) }
+        } label: {
+            Text([pin.icon, pin.title].compactMap { $0 }.joined(separator: " "))
+                .font(.subheadline)
+                .lineLimit(1)
+                .frame(maxWidth: 240)
+                .fixedSize()
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(Color.kiokuPage, in: RoundedRectangle(cornerRadius: 11))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(pin.title)
+        .accessibilityHint(pin.type == "database" ? "Abre la base" : "Abre la nota")
+    }
+
+    private func focusCard(_ focus: TodayData.Focus) -> some View {
+        HomeCard("Foco en marcha") {
+            Group {
+                if let path = focus.taskPath, let title = focus.taskTitle {
+                    ItemRow(item: ItemRef(path: path, title: title, kind: .task)) { Label(title, systemImage: "scope") }
+                } else {
+                    Label(focus.taskTitle ?? "Estás en foco en el Mac", systemImage: "scope")
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .accessibilityElement(children: .combine)
+            }
+            .homeRow()
+        }
+    }
+
+    private func agenda(_ home: HomeSummary, from date: String?, day: String, minute: String) -> some View {
+        let entries = home.entries(on: day).filter { !hidden.contains($0.path) }
+        return HomeCard("Tu día") {
+            if !HomeSummary.covers(day, from: date) {
+                Text("Esta copia es antigua y no tiene tu agenda de hoy.").foregroundStyle(.secondary).homeRow()
+            } else {
+                if entries.isEmpty { Text("Nada en el calendario.").foregroundStyle(.secondary).homeRow() }
+                ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                    if index > 0 { Divider().padding(.leading, 16) }
+                    agendaRow(entry, day: day, minute: minute)
+                }
+                if let next = ISODay.shift(day, by: 1), HomeSummary.covers(next, from: date) {
+                    Divider().padding(.leading, 16)
+                    Button { workspace.selection = .agenda } label: {
+                        Text("Mañana: \(home.tomorrow(after: day))").font(.subheadline).foregroundStyle(.secondary).homeRow()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Abre Agenda")
+                }
             }
         }
     }
 
-    /// La tarea con el estado que ya pidió el usuario, aunque el cambio aún no haya llegado al Mac.
-    private func shown(_ task: TaskItem) -> TaskItem {
-        guard let status = outbox.statusOverrides()[task.path], status != task.status else { return task }
-        return task.with(status: status, doneAt: task.doneAt)
+    private func agendaRow(_ entry: CalendarEntry, day: String, minute: String) -> some View {
+        let moment = entry.moment(at: minute)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        return ItemRow(item: ItemRef(path: entry.path, title: entry.title, kind: entry.kind == "event" ? .event : .block,
+                                     detail: AgendaModel.detail(for: entry, on: day)), chevron: false) {
+            layout {
+                Text(entry.homeTime(on: day))
+                    .font(.body.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(moment == .past ? Color.secondary : Color.kiokuInk)
+                    .frame(minWidth: 50, alignment: .leading)
+                Text(entry.title)
+                    .foregroundStyle(moment == .past ? .secondary : .primary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(entry.homeNote(at: minute)).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+        }
+        .homeRow()
+        .background(moment == .now && !entry.isAllDay ? Color.kiokuInk.opacity(0.12) : .clear)
     }
 
-    private func isClosed(_ task: TaskItem) -> Bool { task.status == .done || task.status == .dropped }
+    /// Lo que pide algo de ti. Si no hay nada, no ocupa sitio.
+    @ViewBuilder
+    private func attention(_ today: TodayData, home: HomeSummary?, day: String) -> some View {
+        let tasks = home.map { $0.tasksAttention(today: day, closed: closed) }
+            ?? (today.overdue > 0 ? .init(text: plural(today.overdue, "tarea vencida", "tareas vencidas"), urgent: true) : nil)
+        let inbox = inboxCount(today.inbox)
+        if tasks != nil || inbox > 0 || today.proposals > 0 {
+            HomeCard("Por atender") {
+                if let tasks {
+                    door("checklist", tasks.text, urgent: tasks.urgent) { workspace.selection = .tasks }
+                }
+                if inbox > 0 {
+                    if tasks != nil { Divider().padding(.leading, 54) }
+                    door("tray", plural(inbox, "cosa sin organizar", "cosas sin organizar")) { workspace.openInbox() }
+                }
+                if today.proposals > 0 {
+                    if tasks != nil || inbox > 0 { Divider().padding(.leading, 54) }
+                    door("sparkles", plural(today.proposals, "propuesta por revisar", "propuestas por revisar")) { workspace.panel = .proposals }
+                }
+            }
+        }
+    }
+
+    private func doors(_ today: TodayData, home: HomeSummary, day: String) -> some View {
+        let projects = door("folder", "Proyectos", home.projectsLine) { navigator.path.append(.projects) }
+        let habits = today.date == day ? home.habits?.path : nil
+        let bases = door("tablecells", "Bases", home.basesLine(sameDay: today.date == day)) { workspace.openDatabases(at: habits) }
+        return HomeCard("Ir a") {
+            if hasSidebar {
+                let tasks = home.tasksLine(today: day, closed: closed)
+                let inbox = inboxCount(today.inbox)
+                if HomeSummary.covers(day, from: today.date) {
+                    door("calendar", "Agenda", HomeSummary.agendaLine(home.entries(on: day).filter { !hidden.contains($0.path) }.count)) { workspace.selection = .agenda }
+                    Divider().padding(.leading, 54)
+                }
+                door("checklist", "Tareas", tasks.text, urgent: tasks.urgent) { workspace.selection = .tasks }
+                Divider().padding(.leading, 54)
+                projects
+                Divider().padding(.leading, 54)
+                door("book.closed", "Notas", home.notesLine(hidden: hidden)) { workspace.selection = .notes }
+                Divider().padding(.leading, 54)
+                bases
+                Divider().padding(.leading, 54)
+                if inbox > 0 {
+                    door("tray", "Sin organizar", plural(inbox, "cosa", "cosas")) { workspace.openInbox() }
+                    Divider().padding(.leading, 54)
+                }
+                door("bubble.left.and.bubble.right", "Kio", today.proposals > 0 ? plural(today.proposals, "propuesta por revisar", "propuestas por revisar") : "Nada pendiente") {
+                    if today.proposals > 0 { workspace.panel = .proposals } else { workspace.selection = .kio }
+                }
+            } else {
+                projects
+                Divider().padding(.leading, 54)
+                bases
+            }
+        }
+    }
+
+    private func door(_ symbol: String, _ title: String, _ status: String? = nil, urgent: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).foregroundStyle(Color.kiokuInk).frame(width: 24).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).foregroundStyle(urgent && status == nil ? .red : .primary)
+                    if let status { Text(status).font(.subheadline).foregroundStyle(urgent ? .red : .secondary) }
+                }
+                .multilineTextAlignment(.leading)
+            }
+            .homeRow()
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Las capturas que se están borrando ya no cuentan.
+    private func inboxCount(_ inbox: TodayData.Inbox) -> Int {
+        max(0, inbox.count - inbox.items.filter { hidden.contains($0.path) }.count)
+    }
 
     /// Capturas y cambios que esperan a enviarse al Mac.
     @ViewBuilder
     private var queued: some View {
         let captures = outbox.pendingCaptures
         if outbox.attentionCount > 0 {
-            Button { workspace.panel = .settings } label: {
-                Label("Revisar cambios sin enviar", systemImage: "exclamationmark.icloud")
-            }
+            HomeCard { door("exclamationmark.icloud", "Revisar cambios sin enviar") { workspace.panel = .settings } }
         }
         if !captures.isEmpty {
-            Section {
+            HomeCard("Pendientes de enviar") {
                 ForEach(captures) { capture in
                     VStack(alignment: .leading, spacing: 2) {
                         Label(capture.title, systemImage: "tray.and.arrow.up").lineLimit(2)
@@ -195,83 +328,42 @@ struct TodayView: View {
                             .font(.footnote).foregroundStyle(capture.state == .failed ? Color.red : Color.secondary)
                     }
                     .accessibilityElement(children: .combine)
-                }
-            } header: {
-                Text("Pendientes de enviar")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func pending(_ today: TodayData) -> some View {
-        if today.overdue > 0 || today.proposals > 0 {
-            Section("Pendiente") {
-                if today.overdue > 0 {
-                    Button { workspace.selection = .tasks } label: {
-                        Label(plural(today.overdue, "tarea vencida", "tareas vencidas"), systemImage: "exclamationmark.circle.fill")
-                            .foregroundStyle(.red)
-                    }
-                }
-                if today.proposals > 0 {
-                    Button { workspace.panel = .proposals } label: {
-                        Label(plural(today.proposals, "propuesta por revisar", "propuestas por revisar"), systemImage: "sparkles")
-                    }
+                    .homeRow()
                 }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func inbox(_ inbox: TodayData.Inbox) -> some View {
-        let visible = inbox.items.filter { !outbox.pendingDeletePaths.contains($0.path) }
-        let hidden = inbox.items.count - visible.count
-        let count = max(0, inbox.count - hidden)
-        if count > 0 || inbox.count > inbox.items.count {
-            Section {
-                ForEach(visible) { item in
-                    ItemRow(item: ItemRef(path: item.path, title: item.title, kind: .capture)) {
-                        Label(item.title, systemImage: "tray")
-                    }
-                }
-                if inbox.count > inbox.items.count {
-                    Button("Ver toda la bandeja") { workspace.openInbox() }
-                }
-            } header: {
-                Text(plural(count, "cosa sin organizar", "cosas sin organizar"))
-            }
-        }
+/// Un grupo de filas sobre papel, con su título fuera. Una `List` no puede repartirse en dos columnas.
+private struct HomeCard<Content: View>: View {
+    let title: String?
+    let content: Content
+
+    init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
     }
 
-    @ViewBuilder
-    private func resume(_ cards: [TodayData.ResumeCard]) -> some View {
-        if !cards.isEmpty {
-            Section("Retomar") {
-                ForEach(cards) { card in
-                    ItemRow(item: ItemRef(path: card.project.path, title: card.project.title, kind: .project,
-                                          detail: resumeSubtitle(card))) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(card.project.title).font(.headline)
-                            Text(resumeSubtitle(card)).font(.subheadline).foregroundStyle(.secondary)
-                            if let checkpoint = card.lastCheckpoint {
-                                Text(checkpoint).font(.footnote).lineLimit(3)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let title {
+                Text(title).font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
             }
+            VStack(spacing: 0) { content }
+                .frame(maxWidth: .infinity)
+                .background(Color.kiokuPage)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
         }
     }
+}
 
-    private func resumeSubtitle(_ card: TodayData.ResumeCard) -> String {
-        let idle: String
-        switch card.idleDays {
-        case nil: idle = "sin actividad registrada"
-        case 0?: idle = "activo hoy"
-        case 1?: idle = "ayer"
-        case let days?: idle = "hace \(days) días"
-        }
-        return "\(idle) · \(plural(card.openTasks, "tarea abierta", "tareas abiertas"))"
+private extension View {
+    func homeRow() -> some View {
+        padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .contentShape(Rectangle())
     }
 }
 

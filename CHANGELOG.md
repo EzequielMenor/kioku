@@ -4,11 +4,11 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
-Escritorio `0.15.0` (previsto).
+Escritorio `0.15.0` e iPhone y iPad `0.5.0` (previstos).
 
 ### Escritorio
 
-- **Inicio sustituye a Hoy en el ordenador:** ves tu agenda de hoy, un adelanto de mañana y cada sección con su estado, como las tareas vencidas, los hábitos del día o la última nota. Ya no salen «Siguiente paso», «Retomar» ni lo último que hizo Kio. En el móvil, Hoy sigue igual.
+- **Inicio sustituye a Hoy en el ordenador:** ves tu agenda de hoy, un adelanto de mañana y cada sección con su estado, como las tareas vencidas, los hábitos del día o la última nota. Ya no salen «Siguiente paso», «Retomar» ni lo último que hizo Kio. En la web del móvil, Hoy sigue igual.
 - **Fijar en Inicio:** ten a mano las notas, los proyectos y las bases que más usas, con «+ Fijar» o desde su menú. Se guarda en la propia nota (`pinned: true`), así que sigue fijada aunque la muevas o la renombres.
 - **Preguntar a Kio desde el buscador:** escribe la pregunta en ⌘K y elige «Preguntar a Kio». Queda escrita en el chat para que la envíes.
 - **Captura rápida sin esperas:** al enviar, tu texto se guarda, la ventana se cierra y sigues con lo tuyo. Kio atiende las capturas en orden, también las órdenes como «mueve el dentista al martes», y te avisa al terminar, con Abrir y Deshacer. Si Kioku no está delante, sale una notificación.
@@ -27,6 +27,15 @@ Escritorio `0.15.0` (previsto).
 - **Avisos en las copias:** si de un día para otro desaparece más de la mitad de tus notas, la copia queda marcada para que lo revises y no sustituye a las buenas. También te avisa de los archivos que no pudo leer.
 - **Lo que no va en la copia:** claves, móviles vinculados y calendarios externos. Tras restaurar tendrás que volver a añadirlos.
 - **Bóvedas de versiones más nuevas:** si una versión posterior de Kioku ya cambió el formato de tus datos, esta avisa y no escribe nada.
+
+### iPhone y iPad
+
+Necesita Kioku `0.15.0` o posterior en el Mac.
+
+- **Inicio sustituye a Hoy:** ves tu agenda de hoy, un adelanto de mañana y, solo si hay algo, lo que pide atención: tareas para hoy o vencidas, capturas sin organizar y propuestas de Kio. Ya no salen el siguiente paso ni «Retomar».
+- **Lo que fijas en el ordenador, a mano:** las notas, los proyectos y las bases fijadas salen arriba y se abren con un toque. De momento, fijar y quitar se hace desde el ordenador. Lo privado no aparece.
+- **Aprovecha el iPad:** con la barra lateral, Inicio usa dos columnas y muestra el estado de cada sección.
+- **También sin conexión:** Inicio muestra la última copia y su hora, y descuenta las tareas que ya marcaste en el dispositivo.
 
 ## [0.14.0] — 2026-12-23
 

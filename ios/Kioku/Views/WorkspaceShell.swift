@@ -10,7 +10,7 @@ enum ShellLayout: Equatable {
 extension WorkspaceRouter.Tab {
     var title: String {
         switch self {
-        case .today: "Hoy"
+        case .today: "Inicio"
         case .notes: "Notas"
         case .kio: "Kio"
         case .tasks: "Tareas"
@@ -20,7 +20,7 @@ extension WorkspaceRouter.Tab {
 
     var symbol: String {
         switch self {
-        case .today: "sun.max"
+        case .today: "house"
         case .notes: "book.closed"
         case .kio: "bubble.left.and.bubble.right"
         case .tasks: "checklist"

@@ -314,16 +314,14 @@ final class ReadModelsTests: XCTestCase {
         XCTAssertEqual(reader.requests, [.tasks(statuses: [.todo, .doing])])
     }
 
-    func testTodayLoadCachesTheNotesOfSuggestedAndAlternativeTasks() async {
+    func testTodayLoadCachesTheNoteOfTheFocusedTask() async {
         let reader = FakeReader()
-        reader.handler = { _ in
-            #"{"date":"2026-11-20","focus":{"active":true,"taskPath":"T/F.md","taskTitle":"Foco"},"suggestion":{"task":{"path":"T/S.md","title":"Sugerida","status":"todo"},"reasons":["vence hoy"]},"alternatives":[{"task":{"path":"T/A.md","title":"Alternativa","status":"todo"}}]}"#
-        }
+        reader.handler = { _ in #"{"date":"2026-11-20","focus":{"active":true,"taskPath":"T/F.md","taskTitle":"Foco"}}"# }
         var cached: [String] = []
         let model = TodayModel(reader: reader, cacheTaskNotes: { paths in cached = paths })
         await model.load()
 
-        XCTAssertEqual(Set(cached), ["T/F.md", "T/S.md", "T/A.md"])
+        XCTAssertEqual(cached, ["T/F.md"])
     }
 
     // MARK: abrir notas directamente y mantener la ficha donde aporta

@@ -57,6 +57,7 @@ import type { AgentStateOptions } from "../assistant/agent-state.ts";
 import { seedBuiltinSkills } from "../assistant/skills.ts";
 import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryFilters, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, mobileVisiblePaths, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
 import { dedicatedBaseRowPaths } from "../core/database.ts";
+import { homeSummary, visibleCalendarItems } from "./home.ts";
 import { BackupError, BackupManager, type PreparedRestore } from "../core/backups.ts";
 
 export const DEFAULT_PORT = 47800;
@@ -1244,8 +1245,12 @@ export async function startServer(
           return send(res, 200, { publicKey: opts.push.vapid.publicKey });
         case "/api/today": {
           const t = await j.today();
+          const wantHome = q.get("home") === "1";
+          if (role !== "mobile") return send(res, 200, wantHome ? { ...t, home: homeSummary(j, t.date, { mobile: false, exclude: [] }) } : t);
           // El contador de propuestas del móvil solo cuenta las que puede ver.
-          return send(res, 200, role === "mobile" ? { ...t, proposals: (await mobileProposals("pending", (await mobileScope()).exclude)).length } : t);
+          const { exclude } = await mobileScope();
+          const base = { ...t, proposals: (await mobileProposals("pending", exclude)).length };
+          return send(res, 200, wantHome ? { ...base, home: homeSummary(j, t.date, { mobile: true, exclude }) } : base);
         }
         case "/api/focus": return send(res, 200, j.focusState());
         case "/api/inbox": return send(res, 200, j.inbox().map((n) => ({ path: n.path, title: n.title, mtime: n.mtime, hash: n.hash, excerpt: n.body.trim().slice(0, 200) })));
@@ -1466,7 +1471,7 @@ export async function startServer(
         }
         case "/api/calendar": {
           const r = calendarRange(j, q.get("from"), q.get("to"));
-          const items = role === "mobile" ? r.items.filter((i) => !i.external || j.calendar.externalMobileVisible(i.calendarId)) : r.items;
+          const items = visibleCalendarItems(j, r.items, role === "mobile");
           let externalSummaries: unknown[] = [];
           if (externalCalendars) {
             try { externalSummaries = (await externalCalendars.list()).filter((s) => role !== "mobile" || s.mobile); }

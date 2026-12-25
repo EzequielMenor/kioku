@@ -34,9 +34,9 @@ final class WorkspaceShellTests: XCTestCase {
     }
 
     func testSidebarAndTabsOfferTheSameSectionsInTheSameOrder() {
-        XCTAssertEqual(WorkspaceRouter.Tab.allCases.map(\.title), ["Hoy", "Notas", "Kio", "Tareas", "Agenda"])
+        XCTAssertEqual(WorkspaceRouter.Tab.allCases.map(\.title), ["Inicio", "Notas", "Kio", "Tareas", "Agenda"])
         XCTAssertEqual(WorkspaceRouter.Tab.allCases.map(\.symbol),
-                       ["sun.max", "book.closed", "bubble.left.and.bubble.right", "checklist", "calendar"])
+                       ["house", "book.closed", "bubble.left.and.bubble.right", "checklist", "calendar"])
     }
 
     func testEachSectionKeepsItsOwnNavigator() {

@@ -105,7 +105,7 @@ final class ReadEndpointTests: XCTestCase {
         XCTAssertEqual(try KiokuEndpoint.tasks(statuses: [.todo, .doing]).url(origin: origin).absoluteString,
                        "https://mac.tail1234.ts.net/api/tasks?status=todo%2Cdoing")
         XCTAssertEqual(try KiokuEndpoint.tasks(statuses: []).url(origin: origin).absoluteString, "https://mac.tail1234.ts.net/api/tasks")
-        XCTAssertEqual(try KiokuEndpoint.today.url(origin: origin).absoluteString, "https://mac.tail1234.ts.net/api/today")
+        XCTAssertEqual(try KiokuEndpoint.today.url(origin: origin).absoluteString, "https://mac.tail1234.ts.net/api/today?home=1")
     }
 
     func testCollectionQueriesAndAssistantStayOnThePairedMac() throws {

@@ -17,6 +17,9 @@ export function addDays(date: string, n: number): string {
   return localDate(dt);
 }
 
+/** Días `AAAA-MM-DD` de una lista (p. ej. la propiedad de hábitos). */
+export const daysOf = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)) : []);
+
 /** Días entre dos fechas YYYY-MM-DD (b - a). */
 export function diffDays(a: string, b: string): number {
   const [ya, ma, da] = a.split("-").map(Number);

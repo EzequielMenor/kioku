@@ -38,6 +38,7 @@ enum KiokuEndpoint: Equatable {
         switch self {
         case .today:
             components.path = "/api/today"
+            items = [("home", "1")]
         case .notes:
             components.path = "/api/notes"
             items = [("collection", "notes"), ("limit", String(LibraryModel.noteLimit))]

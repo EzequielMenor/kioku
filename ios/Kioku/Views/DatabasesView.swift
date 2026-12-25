@@ -3,8 +3,8 @@ import SwiftUI
 struct DatabasesView: View {
     @StateObject private var model: DatabasesModel
 
-    init(reader: any KiokuReader) {
-        _model = StateObject(wrappedValue: DatabasesModel(reader: reader))
+    init(reader: any KiokuReader, selecting path: String? = nil) {
+        _model = StateObject(wrappedValue: DatabasesModel(reader: reader, selecting: path))
     }
 
     var body: some View {
