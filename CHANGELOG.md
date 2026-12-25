@@ -9,6 +9,7 @@ Escritorio `0.15.0` (previsto).
 ### Escritorio
 
 - **Notas antiguas a salvo:** si una nota no está guardada en UTF-8 (pasa con algunas de Windows), Kioku ya no la reescribe, porque perdería los acentos. Te avisa y la deja como estaba, también al renombrar otra nota a la que enlaza.
+- **Proyectos privados en el móvil:** una tarea ligada a un proyecto o un área privados ya no se puede abrir, editar ni completar desde el móvil, aunque la tarea esté en otra carpeta.
 - **Planificar mi día:** en Hoy, un botón propone una hora para tus tareas en curso, vencidas o de hoy, entre los huecos de la agenda. Quitas las que no quieras y las guardas en el calendario de una vez, con un solo Deshacer. Funciona aunque Kio no esté disponible, y nada se guarda sin que lo pulses. De momento, solo en el ordenador.
 - **Ajustar el plan con Kio:** lleva la propuesta al chat y dile qué cambiar, o pídele directamente «planifica mi día». Los bloques que crea quedan enlazados a su tarea.
 - **Kio encuentra lo que ya hablasteis:** pregúntale «¿qué hablamos de la mudanza?» y buscará en vuestras conversaciones anteriores, con la fecha y un enlace para abrirlas. Busca por palabras. Si tu modelo es remoto, recibe los fragmentos encontrados.

@@ -37,7 +37,7 @@ import { buildDigest, digestPrompt, validateDigestText } from "../assistant/dige
 import { JOURNAL_FOLDER, KioJournal } from "../assistant/journal.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
 import type { PushStore } from "./webpush.ts";
-import { assertMobileItem, calendarDto, calendarRange, hiddenCalendarPaths, mobileAreaCreateDenied, mobileCreateDenied } from "./calendar.ts";
+import { assertMobileItem, calendarDto, calendarRange, hiddenCalendarPaths, hiddenForMobile, mobileAreaCreateDenied, mobileCreateDenied } from "./calendar.ts";
 import { OpsLedger, validOp } from "./ops.ts";
 import { MobileOperations, operationErrorStatus } from "./mobile-operations.ts";
 import { mobileActions, mobileJobAllowed, mobileRestore, mobileTrash } from "./mobile-recovery.ts";
@@ -495,8 +495,9 @@ export async function startServer(
     try { mobile = parseMobileConfig(await j.vault.readInternal("mobile.json")); }
     catch (e) { throw new HttpError(503, (e as Error).message); }
     const config = [...(await readAssistantExclude()), ...mobile];
-    const exclude = [...config, ...hiddenCalendarPaths(j, config)];
-    return { exclude, scope: exclusionScope(exclude) };
+    // La huella no cuenta las tareas ocultas: cambian a diario y cada una dejaría al móvil sin sus conversaciones.
+    const scope = exclusionScope([...config, ...hiddenCalendarPaths(j, config)]);
+    return { exclude: [...config, ...hiddenForMobile(j, config)], scope };
   };
   /** Clave móvil con la que se abrió cada consulta del móvil: si se revoca o se rota mientras corre, sus herramientas y su respuesta dejan de valer. */
   const askedWith = new WeakMap<AssistantSession, string>();
@@ -663,7 +664,7 @@ export async function startServer(
   const updates = opts.updates ?? new UpdateManager({ home: j.vault.root, appRoot: path.resolve(import.meta.dirname, "..", ".."), autoCheck: false });
   const unsubUpdates = updates.subscribe((status) => { j.bus.emit("change", { kind: "update", status }); });
   let mobileConfig: string[] = []; // carpetas privadas del móvil (`mobile.json`); se refresca en cada petición del rol `mobile`
-  let mobileExclude: string[] = []; // lo anterior + actividades de calendario que apuntan a algo privado o sin resolver
+  let mobileExclude: string[] = []; // lo anterior + actividades y tareas ligadas a algo privado
   /** Adjuntos recién subidos por cada móvil: se pueden previsualizar antes de que la nota que los enlaza se guarde. */
   const mobileUploads = new Map<string, Map<string, number>>();
   const MOBILE_UPLOAD_MS = 10 * 60_000;
@@ -682,7 +683,7 @@ export async function startServer(
     return true;
   };
   /** Carpetas privadas más las actividades ocultas según el estado actual del índice (no el de la última petición). */
-  const currentExclude = () => [...mobileConfig, ...hiddenCalendarPaths(j, mobileConfig)];
+  const currentExclude = () => [...mobileConfig, ...hiddenForMobile(j, mobileConfig)];
   // Cada cliente SSE lleva su rol: el móvil solo recibe eventos de notas visibles.
   const sseClients = new Map<http.ServerResponse, Role>();
   const sseCredentials = new Map<http.ServerResponse, string>();

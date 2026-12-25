@@ -57,6 +57,29 @@ export function hiddenCalendarPaths(j: Kioku, exclude: string[]): string[] {
   return hidden;
 }
 
+/** Tareas cuyo proyecto o área cae en una carpeta privada. Una relación que no se resuelve no las oculta: suele ser un proyecto borrado. */
+function hiddenTaskPaths(j: Kioku, exclude: string[]): string[] {
+  if (!exclude.length) return [];
+  const seen = new Map<string, boolean>();
+  const isHidden = (raw: unknown): boolean => {
+    const target = raw ? relationTarget(raw) : null;
+    if (!target) return false;
+    let hidden = seen.get(target);
+    if (hidden === undefined) {
+      const path = j.index.resolve(target);
+      seen.set(target, hidden = !!path && isPrivate(path, exclude));
+    }
+    return hidden;
+  };
+  return j.index.noteRows(["task"]).filter((t) => isHidden(t.fm.project) || isHidden(t.fm.area)).map((t) => t.path);
+}
+
+/** Todo lo que el móvil no ve aunque su carpeta no sea privada: actividades y tareas ligadas a algo que sí lo es. */
+export function hiddenForMobile(j: Kioku, exclude: string[]): string[] {
+  const tasks = hiddenTaskPaths(j, exclude);
+  return [...tasks, ...hiddenCalendarPaths(j, [...exclude, ...tasks])];
+}
+
 /** `exclude` ya incluye las actividades ocultas; el filtrado de lo privado lo hace `mobileView`. */
 export function calendarRange(j: Kioku, from: unknown, to: unknown) {
   if (typeof from !== "string" || typeof to !== "string" || !DAY.test(from) || !DAY.test(to)) throw new VaultError("invalid", "Indica «from» y «to» como YYYY-MM-DD");

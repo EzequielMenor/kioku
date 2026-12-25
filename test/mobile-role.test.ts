@@ -240,6 +240,32 @@ test("móvil: no puede escribir en carpetas privadas", async () => {
   } finally { await s.done(); }
 });
 
+test("móvil: una tarea fuera de lo privado pero de un proyecto o área privados ni se lee ni se cambia por ninguna ruta", async () => {
+  const s = await setup();
+  try {
+    const file = path.join(s.root, "Tareas", "Reservada.md");
+    writeFileSync(file, FM('type: task\ntitle: Reservada\nstatus: todo\nproject: "[[Privado/Proyecto oculto]]"\n') + "MARCASECRETA\n");
+    writeFileSync(path.join(s.root, "Tareas", "Huerfana.md"), FM('type: task\ntitle: Huerfana\nstatus: todo\nproject: "[[Ya no existe]]"\n'));
+    await s.j.reindex();
+    const p = "Tareas/Reservada.md", before = readFileSync(file, "utf8");
+    const { hash } = (await s.call("GET", `/api/note?path=${encodeURIComponent(p)}`, undefined, KEY)).json;
+    assert.ok(hash, "la clave completa sí la lee");
+    assert.equal((await s.call("GET", `/api/note?path=${encodeURIComponent(p)}`)).status, 404);
+    for (const [m, r, b] of [
+      ["PUT", "/api/note", { path: p, text: "x", hash }],
+      ["POST", "/api/note/props", { path: p, props: { priority: 1 } }],
+      ["POST", "/api/note/rename", { path: p, title: "X", hash }],
+      ["POST", "/api/task/status", { path: p, status: "done" }],
+      ["POST", "/api/task/update", { path: p, hash, priority: 1 }],
+      ["POST", "/api/task/postpone", { path: p, hash, action: "tomorrow" }],
+    ] as const) assert.equal((await s.call(m, r, b)).status, 403, `${m} ${r}`);
+    assert.equal(readFileSync(file, "utf8"), before);
+    const list = (await s.call("GET", "/api/tasks")).text;
+    assert.doesNotMatch(list, /Reservada/);
+    assert.match(list, /Huerfana/, "un proyecto borrado no esconde la tarea");
+  } finally { await s.done(); }
+});
+
 test("móvil: revocar la clave surte efecto al instante, sin reiniciar el daemon", async () => {
   const s = await setup();
   try {

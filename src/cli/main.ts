@@ -23,7 +23,7 @@ import { readBuildInfo } from "../server/build-info.ts";
 import { BackupManager, backupPrefsPathFor, processStartTime } from "../core/backups.ts";
 import { ensureVaultFormat } from "../core/format.ts";
 import { parseMobileConfig } from "../server/mobile.ts";
-import { hiddenCalendarPaths } from "../server/calendar.ts";
+import { hiddenForMobile } from "../server/calendar.ts";
 import { installFor, parseServiceArgs, statusFor, uninstallFor } from "./service.ts";
 import { loadOrCreateKey, readKey } from "../server/key.ts";
 import { allowedHostsFrom, pairReport, publicHost } from "./pair.ts";
@@ -178,7 +178,7 @@ async function main(): Promise<void> {
       const rtFile = path.join(home, ".kioku", "runtime.json");
       writeFileSync(rtFile, JSON.stringify({ pid: process.pid, port: srv.port, startedAt: new Date().toISOString(), vaultId: await backups.vaultId(), procStart: processStartTime(process.pid) }));
       console.log(`Kioku escuchando en ${srv.url}  (datos: ${home})`);
-      const mobileExclude = async () => { const cfg = parseMobileConfig(await j.vault.readInternal("mobile.json")); return [...cfg, ...hiddenCalendarPaths(j, cfg)]; };
+      const mobileExclude = async () => { const cfg = parseMobileConfig(await j.vault.readInternal("mobile.json")); return [...cfg, ...hiddenForMobile(j, cfg)]; };
       const notifier = new Notifier(j, [desktopChannel(), pushChannel(j, push, { exclude: mobileExclude })]);
       notifier.start();
       backups.start();
