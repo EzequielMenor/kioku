@@ -1,6 +1,7 @@
 // Acceso al disco. Única puerta de escritura: todo pasa por aquí.
 // Garantías: nunca se sale de la raíz, escritura atómica, detección de conflictos, borrado = papelera.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs, readdirSync, statSync, type Dirent, type Stats } from "node:fs";
 import path from "node:path";
@@ -29,6 +30,10 @@ function translateReadError(e: unknown, what: string): unknown {
   return e;
 }
 
+/** Reescribir un archivo que no está en UTF-8 cambiaría sus acentos por «�» para siempre: se avisa y no se toca. */
+export const notUtf8 = (rel: string): VaultError =>
+  new VaultError("invalid", `«${rel}» no está guardada en UTF-8 y Kioku no la cambia para no estropear sus acentos. Ábrela con otro editor y guárdala como UTF-8.`);
+
 export interface FileInfo {
   path: string; // relativa, con "/"
   mtimeMs: number;
@@ -46,6 +51,8 @@ export interface ReadResult {
   text: string;
   hash: string;
   mtimeMs: number;
+  /** No está en UTF-8: el texto lleva «�» donde había otra cosa. Se puede leer, pero no reescribir. */
+  lossy?: true;
 }
 
 /** Ganchos del historial (D-31): el único enganche está aquí, en la puerta de escritura. Nunca pueden romper una escritura. */
@@ -197,8 +204,9 @@ export class Vault {
   private async readDisk(rel: string): Promise<ReadResult> {
     try {
       const full = this.abs(rel);
-      const [text, st] = await Promise.all([fs.readFile(full, "utf8"), fs.stat(full)]);
-      return { text, hash: hashText(text), mtimeMs: st.mtimeMs };
+      const [raw, st] = await Promise.all([fs.readFile(full), fs.stat(full)]);
+      const text = raw.toString("utf8");
+      return { text, hash: hashText(text), mtimeMs: st.mtimeMs, ...(isUtf8(raw) ? {} : { lossy: true as const }) };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new VaultError("not-found", `No existe: ${rel}`);
       throw translateReadError(e, rel);
@@ -215,12 +223,14 @@ export class Vault {
       const full = this.abs(rel);
       let before: string | null = null;
       let beforeMtimeMs: number | null = null;
+      let lossy = false;
       if (expectHash !== undefined) {
         let current: string | null = null;
         try {
-          const [raw, st] = await Promise.all([fs.readFile(full, "utf8"), fs.stat(full)]);
-          current = hashText(raw);
-          before = raw;
+          const [raw, st] = await Promise.all([fs.readFile(full), fs.stat(full)]);
+          lossy = !isUtf8(raw);
+          before = raw.toString("utf8");
+          current = hashText(before);
           beforeMtimeMs = st.mtimeMs;
         } catch (e) {
           if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
@@ -229,14 +239,16 @@ export class Vault {
         if (expectHash !== null && current !== expectHash) {
           throw new VaultError("conflict", `El archivo cambió fuera de Kioku: ${rel}`);
         }
-      } else if (this.historyHook) {
+      } else {
         // Sin comprobación de hash, el historial necesita el texto anterior y su fecha real: si no se puede leer, se guarda sin versión previa.
         try {
-          const [raw, st] = await Promise.all([fs.readFile(full, "utf8"), fs.stat(full)]);
-          before = raw;
+          const [raw, st] = await Promise.all([fs.readFile(full), fs.stat(full)]);
+          lossy = !isUtf8(raw);
+          before = raw.toString("utf8");
           beforeMtimeMs = st.mtimeMs;
         } catch { before = null; beforeMtimeMs = null; }
       }
+      if (lossy) throw notUtf8(rel);
       const isNew = !this.exists(rel);
       await this.writeRaw(full, text);
       if (isNew) this.turn.getStore()?.created.add(rel);

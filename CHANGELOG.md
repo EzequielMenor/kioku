@@ -8,6 +8,7 @@ Escritorio `0.15.0` (previsto).
 
 ### Escritorio
 
+- **Notas antiguas a salvo:** si una nota no está guardada en UTF-8 (pasa con algunas de Windows), Kioku ya no la reescribe, porque perdería los acentos. Te avisa y la deja como estaba, también al renombrar otra nota a la que enlaza.
 - **Planificar mi día:** en Hoy, un botón propone una hora para tus tareas en curso, vencidas o de hoy, entre los huecos de la agenda. Quitas las que no quieras y las guardas en el calendario de una vez, con un solo Deshacer. Funciona aunque Kio no esté disponible, y nada se guarda sin que lo pulses. De momento, solo en el ordenador.
 - **Ajustar el plan con Kio:** lleva la propuesta al chat y dile qué cambiar, o pídele directamente «planifica mi día». Los bloques que crea quedan enlazados a su tarea.
 - **Kio encuentra lo que ya hablasteis:** pregúntale «¿qué hablamos de la mudanza?» y buscará en vuestras conversaciones anteriores, con la fecha y un enlace para abrirlas. Busca por palabras. Si tu modelo es remoto, recibe los fragmentos encontrados.
@@ -36,7 +37,6 @@ Escritorio `0.15.0` (previsto).
 - **Citas que se repiten:** pídele a Kio «reunión cada martes a las 10» o «cumpleaños de Ana el 3 de mayo». Pueden repetirse por días, semanas, meses o años, con fecha de fin o número de veces. Cada serie es una sola nota en Obsidian.
 - **Todo el día y zona horaria:** las vacaciones o los cumpleaños salen en una franja propia en Calendario y Hoy. Una cita puede fijarse en la hora de otra ciudad para que no cambie al viajar.
 - **Cambiar una cita repetida:** en su ficha eliges «Solo esta» o «Todas» para moverla o quitarla, con opción de deshacer al quitar. Si mover toda la serie no puede hacerse con exactitud, Kioku avisa y no cambia nada.
-- **Captura rápida sin Kio:** una frase como «reunión cada martes» se guarda tal cual en la Bandeja, en lugar de crear una sola cita con el título cortado.
 - **Plantillas de nota y de diario:** actívalas en Ajustes → Plantillas y elige una al crear una nota, también en la versión móvil web. Rellenan `{{title}}`, `{{date}}`, `{{time}}` y `{{project}}` (o sus nombres en español) y pueden traer propiedades y etiquetas, como las de Obsidian. Diario, reuniones y proyectos pueden tener la suya por defecto.
 - **Tus notas no cambian al actualizar:** si ya tenías una carpeta «Plantillas» o «Templates», sigue igual hasta que actives esta función, y puedes desactivarla cuando quieras. Las plantillas activas no salen en la búsqueda, el grafo, las tareas ni los avisos.
 - **Imágenes y PDF en las notas:** pégalos o arrástralos al editor. Se guardan en `Adjuntos/`, con enlaces compatibles con Obsidian, y se ven al leer la nota, también en la versión móvil web.

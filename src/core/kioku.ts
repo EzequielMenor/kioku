@@ -19,7 +19,7 @@ import { parseLocal, taskEstimate } from "./calendar.ts";
 import { planDay, slotConflicts, type DayPlan } from "./day-plan.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, renameFrontmatterKey, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter, type RenameOpts } from "./markdown.ts";
 import { ProposalStore, type Op, type Proposal, type ProposalDraft } from "./proposals.ts";
-import { hashText, sanitizeFileName, Vault, VaultError } from "./vault.ts";
+import { hashText, sanitizeFileName, Vault, VaultError, notUtf8 } from "./vault.ts";
 import { HistoryStore, type HistoryReadOptions, type HistorySettings, type HistoryVersion } from "./history.ts";
 import { rewriteAttachmentRelativePaths, isKiokuAttachmentPath, isAttachmentExtension, mightHaveAttachmentLinks, extractAttachmentLinks, resolveRelativeNotePath, resolveRootNotePath, wikiTargetMatches, decodeMarkdownDestination, type AttachmentKind } from "./attachment-links.ts";
 import { attachmentsMentionedIn, linkedAttachments, listAttachmentFilesSync, listCanvasFiles, resolveExistingNoteAttachment, safeRegularFileSync, saveAttachment } from "./attachments.ts";
@@ -1053,6 +1053,12 @@ export class Kioku {
       if (destRel !== rel) nextText = rewriteAttachmentRelativePaths(nextText, rel, destRel, (noteRel, raw) => resolveExistingNoteAttachment(this.vault.root, noteRel, raw));
 
       const backlinkPaths = this.index.backlinks(rel).map((b) => b.path);
+      const mapper = createRenameLinkMapper(rel, parsed.title, destRel, nextBase, titleChanged ? nextTitle : parsed.title);
+      // Antes de escribir nada: si una nota que enlaza aquí no se puede reescribir, renombrar la dejaría con el enlace roto.
+      for (const refPath of backlinkPaths) {
+        const ref = refPath === rel ? null : await this.vault.read(refPath).catch(() => null);
+        if (ref?.lossy && rewriteWikilinks(ref.text, mapper) !== ref.text) throw notUtf8(refPath);
+      }
       if (nextText !== cur.text) await this.vault.write(rel, nextText, cur.hash);
       if (destRel !== rel) {
         const focus = curType === "task" || curType === "project" ? this.focusState() : null;
@@ -1064,7 +1070,6 @@ export class Kioku {
       }
       const after = await this.vault.read(destRel);
 
-      const mapper = createRenameLinkMapper(rel, parsed.title, destRel, nextBase, titleChanged ? nextTitle : parsed.title);
       const updatedRefs: { path: string; text: string; mtimeMs: number; hash: string }[] = [];
       for (const refPath of backlinkPaths) {
         if (refPath === rel || refPath === destRel) continue;
@@ -2161,10 +2166,13 @@ export class Kioku {
         touched.add(rel);
         let cur: string | null = null;
         let text: string | null = null;
-        try { const r = await this.vault.read(rel); cur = r.hash; text = r.text; } catch (e) { if (!(e instanceof VaultError) || e.code !== "not-found") throw e; }
+        let lossy = false;
+        try { const r = await this.vault.read(rel); cur = r.hash; text = r.text; lossy = !!r.lossy; } catch (e) { if (!(e instanceof VaultError) || e.code !== "not-found") throw e; }
         if (before === null ? cur !== null : cur !== before) {
           throw new VaultError("conflict", `«${rel}» cambió desde que se hizo la propuesta; no se aplica nada`);
         }
+        // Tampoco se mueve ni se borra: Deshacer la rehace desde el texto leído, ya sin sus acentos.
+        if (lossy) throw notUtf8(rel);
         beforeTexts.set(rel, text);
       };
       try {
