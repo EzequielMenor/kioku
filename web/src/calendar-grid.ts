@@ -47,21 +47,25 @@ export function layoutDay(items: GridItem[], day: string, win: GridWindow): Plac
   const list = items.flatMap((item) => { const c = clip(item, day); return c ? [{ item, ...c }] : []; })
     .sort((a, b) => a.from - b.from || b.to - a.to || a.item.path.localeCompare(b.item.path));
   const placed: PlacedItem[] = [];
-  let cluster: { entry: PlacedItem; to: number }[] = [], columnEnds: number[] = [], clusterEnd = -1;
-  const close = () => { for (const c of cluster) c.entry.cols = columnEnds.length; cluster = []; columnEnds = []; };
+  let cluster: PlacedItem[] = [], columnEnds: number[] = [], clusterEnd = -1;
+  const close = () => { for (const c of cluster) c.cols = columnEnds.length; cluster = []; columnEnds = []; };
   for (const e of list) {
+    const end = Math.max(e.to, e.from + SNAP); // lo que ocupa en pantalla: una de 5 min no tapa a la siguiente
     if (e.from >= clusterEnd) close();
-    let col = columnEnds.findIndex((end) => end <= e.from);
+    let col = columnEnds.findIndex((busy) => busy <= e.from);
     if (col < 0) col = columnEnds.length;
-    columnEnds[col] = e.to;
-    clusterEnd = cluster.length ? Math.max(clusterEnd, e.to) : e.to;
-    const entry: PlacedItem = { path: e.item.path, top: e.from - win.from, height: Math.max(e.to - e.from, SNAP), col, cols: 1, continued: e.continued, continues: e.continues };
-    cluster.push({ entry, to: e.to });
+    columnEnds[col] = end;
+    clusterEnd = cluster.length ? Math.max(clusterEnd, end) : end;
+    const entry: PlacedItem = { path: e.item.path, top: e.from - win.from, height: end - e.from, col, cols: 1, continued: e.continued, continues: e.continues };
+    cluster.push(entry);
     placed.push(entry);
   }
   close();
   return placed;
 }
+
+/** Por debajo de 45 min no caben dos líneas: la hora va al lado del título. */
+export const isShortBlock = (p: { height: number }): boolean => p.height < 45;
 
 const snap = (min: number) => Math.round(min / SNAP) * SNAP;
 export const minuteToY = (minute: number, pxPerMin: number, win: GridWindow): number => (minute - win.from) * pxPerMin;

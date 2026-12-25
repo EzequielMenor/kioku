@@ -1,7 +1,7 @@
 // Cuadrícula horaria del día en modo consulta. La colocación de actividades vive en calendar-grid.ts (sin DOM).
 import { useEffect } from "preact/hooks";
 import { areaLabel } from "./calendar-model.ts";
-import { gridCaption, gridWindow, layoutDay, minuteToY } from "./calendar-grid.ts";
+import { gridCaption, gridWindow, isShortBlock, layoutDay, minuteToY } from "./calendar-grid.ts";
 import type { CalendarEntry } from "./types.ts";
 
 /** Píxeles por minuto: 15 min = 18 px, el mínimo cómodo para un bloque con una línea de texto. */
@@ -37,12 +37,14 @@ export function DayGrid({ day, items, now, today, onOpen }: {
         {placed.map((p) => {
           const item = items.find((i) => i.path === p.path)!;
           const area = areaLabel(item);
+          const short = isShortBlock(p);
+          const caption = `${gridCaption(item)}${item.external ? ` · Externo${item.calendarName ? ` · ${item.calendarName}` : ""}` : ""}`;
           return (
-            <button key={p.path} type="button" class={`cal-ev st-${item.state} ${item.kind} ${p.continued ? "carried" : ""}${item.external ? " external" : ""}`} aria-haspopup="dialog"
+            <button key={p.path} type="button" class={`cal-ev st-${item.state} ${item.kind} ${p.continued ? "carried" : ""}${item.external ? " external" : ""}${short ? " short" : ""}`} aria-haspopup="dialog" title={short ? `${item.title} · ${caption}` : undefined}
               style={{ top: `${p.top * PX}px`, height: `${p.height * PX - 2}px`, left: `calc(${(p.col / p.cols) * 100}% + 2px)`, width: `calc(${100 / p.cols}% - 4px)`, borderLeftColor: (item.calendarColor ?? area.color) ?? "var(--line2)" }}
               onClick={() => onOpen(p.path)}>
               <b>{item.kind === "event" || item.external ? "◆ " : ""}{item.title}</b>
-              <small>{gridCaption(item)}{item.external ? ` · Externo${item.calendarName ? ` · ${item.calendarName}` : ""}` : ""}</small>
+              {short ? <small>{item.start.slice(11)}<span>–{item.end.slice(11)}</span></small> : <small>{caption}</small>}
             </button>
           );
         })}

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SNAP, createRange, gridCaption, gridWindow, layoutDay, minuteToY, resizeRange, moveRange, yToMinute, type GridItem } from "../web/src/calendar-grid.ts";
+import { SNAP, createRange, gridCaption, gridWindow, isShortBlock, layoutDay, minuteToY, resizeRange, moveRange, yToMinute, type GridItem } from "../web/src/calendar-grid.ts";
 
 const DAY = "2026-10-28";
 const it = (path: string, from: string, to: string, over: Partial<GridItem> = {}): GridItem => ({ path, start: `${DAY}T${from}`, end: `${DAY}T${to}`, ...over });
@@ -36,8 +36,25 @@ test("texto de la rejilla: muestra la duración real aunque la actividad cruce l
   assert.equal(gridCaption({ start: "2028-02-29T09:00", end: "2028-02-29T10:15" }), "09:00–10:15 · 1 h 15 min");
 });
 
+test("los bloques de menos de 45 min llevan la hora al lado: cuenta lo que se ve, no la duración total", () => {
+  const short = (from: string, to: string) => isShortBlock(layoutDay([it("a", from, to)], DAY, WIN)[0]);
+  assert.deepEqual([short("09:00", "09:05"), short("09:00", "09:30"), short("09:00", "09:44")], [true, true, true]);
+  assert.deepEqual([short("09:00", "09:45"), short("09:00", "11:00")], [false, false]);
+  const [cut] = layoutDay([{ path: "n", start: "2026-10-27T22:00", end: `${DAY}T00:20` }], DAY, { from: 0, to: 24 * 60 });
+  assert.equal(isShortBlock(cut), true, "de una larga que cruza la medianoche solo se ven 20 min");
+});
+
 test("las pequeñas conservan una altura mínima visible", () => {
   assert.equal(layoutDay([it("a", "09:00", "09:05")], DAY, WIN)[0].height, 15);
+});
+
+test("las muy cortas y seguidas van en columnas: ninguna tapa a la siguiente", () => {
+  const rows = layoutDay([it("a", "09:00", "09:05"), it("b", "09:05", "09:10"), it("c", "09:15", "09:45"), it("d", "10:00", "10:15")], DAY, WIN);
+  const by = Object.fromEntries(rows.map((r) => [r.path, r]));
+  assert.deepEqual([by.a.col, by.b.col, by.c.col, by.a.cols], [0, 1, 0, 2]);
+  assert.deepEqual([by.d.col, by.d.cols], [0, 1]);
+  const next = layoutDay([it("a", "09:00", "09:15"), it("b", "09:15", "09:30")], DAY, WIN);
+  assert.ok(next.every((r) => r.cols === 1), "de 15 min en adelante ya caben una bajo otra");
 });
 
 test("píxeles ↔ minutos con ajuste a 15 min y límites", () => {

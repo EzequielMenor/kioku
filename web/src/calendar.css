@@ -53,11 +53,18 @@
 .cal-gutter span { position: absolute; right: 8px; transform: translateY(-50%); }
 .cal-gbody { position: relative; flex: 1 1 0; min-width: 0; touch-action: pan-y; user-select: none; border-left: 1px solid var(--line); }
 .cal-hline { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); pointer-events: none; }
-.cal-gnow { position: absolute; left: 0; right: 0; border-top: 2px solid var(--accent); z-index: 2; pointer-events: none; }
+/* Detrás de las actividades: por encima tachaba la hora de la que está en curso. */
+.cal-gnow { position: absolute; left: 0; right: 0; border-top: 2px solid var(--accent); pointer-events: none; }
 .cal-ev { position: absolute; display: block; box-sizing: border-box; min-width: 0; padding: 2px 6px; overflow: hidden; border: 1px solid var(--line2); border-left: 1px solid var(--line2); border-radius: 6px; background: var(--surface); color: var(--fg); text-align: left; font: inherit; }
 .cal-ev b, .cal-ev small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cal-ev small { font-size: 12px; }
 .cal-ev.event { border-style: double; border-width: 3px; }
+/* Bloque corto: una sola línea. Si falta sitio se recorta el título; la hora de inicio no se corta nunca. */
+.cal-ev.short { display: flex; align-items: center; gap: 8px; padding: 0 6px; font-size: 13px; line-height: 1.1; container-type: inline-size; }
+.cal-ev.short.event { border-block-width: 1px; }
+.cal-ev.short b { flex: 0 1 auto; min-width: 0; }
+.cal-ev.short small { flex: none; overflow: visible; font-variant-numeric: tabular-nums; }
+@container (max-width: 170px) { .cal-ev.short small span { display: none; } }
 .cal-ev.st-active { background: var(--accent); color: var(--accent-fg); }
 .cal-ev.st-done, .cal-ev.st-past { color: var(--muted); }
 .cal-ev.st-unfinished { border-style: dashed; }
