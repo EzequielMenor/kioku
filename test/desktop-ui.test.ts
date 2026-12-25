@@ -11,14 +11,14 @@ import type { TaskRow } from "../web/src/types.ts";
 const src = (f: string) => readFileSync(new URL(`../web/src/${f}`, import.meta.url), "utf8");
 const task = (title: string, o: Partial<TaskRow> = {}) => ({ path: `Tareas/${title}.md`, title, status: "todo", due: null, priority: null, projectPath: null, projectTitle: null, doneAt: null, ...o }) as TaskRow;
 
-test("grupos de tareas: en curso, vencidas, hoy, próximas y sin fecha; sin vacíos y cada uno por fecha y prioridad", () => {
+test("grupos de tareas: en curso, vencidas, hoy, esta semana, más adelante y sin fecha; sin vacíos y cada uno por fecha y prioridad", () => {
   const list = [
     task("sin"), task("luego", { due: "2026-12-20" }), task("pronto", { due: "2026-12-17" }), task("hoy-baja", { due: "2026-12-16", priority: 3 }),
     task("hoy-alta", { due: "2026-12-16", priority: 1 }), task("tarde", { due: "2026-12-01" }), task("ya", { status: "doing", due: "2026-12-01" }),
     task("hecha", { status: "done", due: "2026-12-16" }), task("fuera", { status: "dropped" }),
   ];
   assert.deepEqual(groupOpenTasks(list, "2026-12-16").map((g) => [g.id, g.tasks.map((t) => t.title)]), [
-    ["doing", ["ya"]], ["overdue", ["tarde"]], ["today", ["hoy-alta", "hoy-baja"]], ["upcoming", ["pronto", "luego"]], ["undated", ["sin"]],
+    ["doing", ["ya"]], ["overdue", ["tarde"]], ["today", ["hoy-alta", "hoy-baja"]], ["week", ["pronto", "luego"]], ["undated", ["sin"]],
   ]);
   assert.deepEqual(groupOpenTasks([task("sin")], "2026-12-16").map((g) => g.id), ["undated"]);
   // Antes de saber qué día es, ninguna tarea abierta se pierde.

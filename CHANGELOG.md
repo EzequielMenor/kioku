@@ -8,6 +8,8 @@ Escritorio `0.15.0` (previsto).
 
 ### Escritorio
 
+- **Filtrar y agrupar tareas:** filtra por proyecto, fecha y prioridad, y agrupa por cualquiera de los tres. Kioku recuerda tu elección. La lista separa «Esta semana» de «Más adelante» y muestra el proyecto debajo de cada título.
+- **Hacer hoy:** un botón cambia a hoy la fecha de una tarea futura o sin fecha, con opción de deshacer.
 - **Horas visibles en el calendario:** en las actividades de menos de 45 minutos, la hora sale junto al título. La línea de la hora actual ya no tapa el texto de la actividad en curso.
 - **Notas antiguas a salvo:** si una nota no está guardada en UTF-8 (pasa con algunas de Windows), Kioku ya no la reescribe, porque perdería los acentos. Te avisa y la deja como estaba, también al renombrar otra nota a la que enlaza.
 - **Proyectos privados en el móvil:** una tarea ligada a un proyecto o un área privados ya no se puede abrir, editar ni completar desde el móvil, aunque la tarea esté en otra carpeta.

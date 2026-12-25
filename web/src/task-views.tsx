@@ -3,9 +3,10 @@ import { useState } from "preact/hooks";
 import { priorityLabel } from "./priority.ts";
 import { draftAbout } from "./kio-draft.ts";
 import { RowMenu, type MenuItem } from "./row-menu.tsx";
+import { canDoToday } from "./task-groups.ts";
 import type { TaskRow, TaskStatus } from "./types.ts";
 
-interface Props { tasks: TaskRow[]; today?: string; fmt(d: string | null, today?: string): string; onEdit?(path: string): void; onDelete?: (path: string, title: string) => void; /** Tarea abierta en la ficha lateral. */ selected?: string | null }
+interface Props { tasks: TaskRow[]; today?: string; fmt(d: string | null, today?: string): string; onEdit?(path: string): void; onDelete?: (path: string, title: string) => void; /** Tarea abierta en la ficha lateral. */ selected?: string | null; /** Pasa una tarea a hoy desde el menú (Tabla y Tablero). */ onToday?: (t: TaskRow) => void; busy?: (path: string) => boolean }
 
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 export const STATUS: { id: TaskStatus; label: string }[] = [
@@ -28,7 +29,8 @@ const editClick = (onEdit: Props["onEdit"], path: string) => (e: MouseEvent) => 
   onEdit(path);
 };
 
-const rowItems = (t: TaskRow, onDelete?: Props["onDelete"]): MenuItem[] => [
+const rowItems = (t: TaskRow, onDelete?: Props["onDelete"], onToday?: Props["onToday"], today?: string, busy?: boolean): MenuItem[] => [
+  ...(onToday && canDoToday(t, today) ? [{ label: "Hacer hoy", icon: "task" as const, disabled: busy, run: () => onToday(t) }] : []),
   { label: "Abrir nota", icon: "open", run: () => { location.hash = `/nota/${enc(t.path)}`; } },
   { label: "Preguntar a Kio", icon: "kio", run: () => { draftAbout(t.path); location.hash = "/asistente"; } },
   ...(onDelete ? [{ label: "A la papelera", icon: "trash" as const, danger: true, run: () => onDelete(t.path, t.title) }] : []),
@@ -49,7 +51,7 @@ const order = (t: TaskRow, k: SortKey): string | number => {
   }
 };
 
-export function TaskTable({ tasks, today, fmt, onEdit, onDelete, selected }: Props) {
+export function TaskTable({ tasks, today, fmt, onEdit, onDelete, selected, onToday, busy }: Props) {
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "due", dir: 1 });
   const rows = [...tasks].sort((a, b) => {
     const x = order(a, sort.k), y = order(b, sort.k);
@@ -77,7 +79,7 @@ export function TaskTable({ tasks, today, fmt, onEdit, onDelete, selected }: Pro
                 <td><span class="chip">{taskStatusLabel(t.status)}</span></td>
                 <td class={!closed && t.due && today && t.due < today ? "bad-text" : ""}>{t.due ? fmt(t.due, today) : <span class="muted">—</span>}</td>
                 <td>{t.priority ? priorityLabel(t.priority) : <span class="muted">—</span>}</td>
-                {actions && <td class="col-more"><RowMenu label={`Opciones de «${t.title}»`} items={rowItems(t, onDelete)} /></td>}
+                {actions && <td class="col-more"><RowMenu label={`Opciones de «${t.title}»`} items={rowItems(t, onDelete, onToday, today, !!busy?.(t.path))} /></td>}
               </tr>
             );
           })}
@@ -88,7 +90,7 @@ export function TaskTable({ tasks, today, fmt, onEdit, onDelete, selected }: Pro
   );
 }
 
-export function TaskBoard({ tasks, today, fmt, onEdit, onDelete, selected }: Props) {
+export function TaskBoard({ tasks, today, fmt, onEdit, onDelete, selected, onToday, busy }: Props) {
   const [shown, setShown] = useState<Partial<Record<TaskStatus, number>>>({});
   return (
     <div class="board">
@@ -105,7 +107,7 @@ export function TaskBoard({ tasks, today, fmt, onEdit, onDelete, selected }: Pro
               return (
                 <article key={t.path} class={`kcard ${selected === t.path ? "is-open" : ""}`}>
                   <a href={`#/nota/${enc(t.path)}`} onClick={editClick(onEdit, t.path)}>{t.title}</a>
-                  {onDelete && <RowMenu label={`Opciones de «${t.title}»`} items={rowItems(t, onDelete)} />}
+                  {onDelete && <RowMenu label={`Opciones de «${t.title}»`} items={rowItems(t, onDelete, onToday, today, !!busy?.(t.path))} />}
                   <div class="meta">
                     {t.priority && <span class="chip">{priorityLabel(t.priority)}</span>}
                     <SeriesChips t={t} />

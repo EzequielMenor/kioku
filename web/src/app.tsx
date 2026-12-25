@@ -29,7 +29,11 @@ import { trashNote } from "./trash.ts";
 import { priorityLabel } from "./priority.ts";
 import { OpView } from "./proposal-ops.tsx";
 import { SeriesChips, TaskBoard, TaskTable, taskStatusLabel } from "./task-views.tsx";
-import { groupOpenTasks, filterTasks } from "./task-groups.ts";
+import {
+  TASK_FILTER_KEYS, applyTaskFilters, canDoToday, filterTasks, groupOpenTasks, isOpenTask, liveProject, parseTaskFilters, projectOptions,
+  type TaskFilterSettings,
+} from "./task-groups.ts";
+import { TaskFilterBar, useDoToday } from "./tasks-view.tsx";
 import { ItemPanel } from "./item-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
 import { LineIcon, type IconName } from "./icons.tsx";
@@ -587,10 +591,36 @@ const commonActions = (path: string, go: Go) => [
 /** Clic en el hueco de una fila = clic en su título; los controles y enlaces de dentro hacen lo suyo. */
 const rowClick = (open?: () => void) => open && ((e: MouseEvent) => { if (!(e.target as HTMLElement).closest("a, button, input, select") && !getSelection()?.toString()) open(); });
 
-/** `compact`: la fecha ya la dice el grupo (Hoy, Sin fecha…), así que solo se repite si está vencida. */
-function TaskLine({ t, today, go, guard, onFocus, onEdit, onDelete, compact, selected }: { t: TaskRow; today?: string; go: Go; guard: Guard; onFocus?: () => void; onEdit?: (path: string) => void; onDelete?: () => void; compact?: boolean; selected?: boolean }) {
+/** `compact`: la fecha ya la dice el grupo (Hoy, Sin fecha…), así que solo se repite si está vencida. `stacked`: fila de Tareas en escritorio (título y proyecto en dos líneas); Hoy, Proyecto y el móvil conservan la fila de siempre. */
+function TaskLine({ t, today, go, guard, onFocus, onEdit, onDelete, compact, selected, stacked, hideProject, hidePriority, onToday, todayBusy }: { t: TaskRow; today?: string; go: Go; guard: Guard; onFocus?: () => void; onEdit?: (path: string) => void; onDelete?: () => void; compact?: boolean; selected?: boolean; stacked?: boolean; hideProject?: boolean; hidePriority?: boolean; onToday?: () => void; todayBusy?: boolean }) {
   const done = t.status === "done" || t.status === "dropped";
   const overdue = !!t.due && !!today && t.due < today && !done;
+  const canToday = !!onToday && canDoToday(t, today);
+  const menu = (
+    <RowMenu label={`Opciones de «${t.title}»`} items={[
+      onFocus && !done && { label: "Empezar foco", icon: "focus", run: onFocus },
+      ...commonActions(t.path, go),
+      onDelete && { label: "Mover a la papelera", icon: "trash", danger: true, run: onDelete },
+    ]} />
+  );
+  if (stacked) return (
+    <li class={`task task-stack ${done ? "is-done" : ""} ${selected ? "is-open" : ""}`} onClick={rowClick(onEdit && (() => onEdit(t.path)))}>
+      <input type="checkbox" checked={t.status === "done"} aria-label={`Marcar «${t.title}» como hecha`}
+        onChange={(e) => void toggleTask(t, e.currentTarget.checked, guard)} />
+      <div class="tmain">
+        <a class="ttitle" href={`#/nota/${enc(t.path)}`} onClick={onEdit && ((e) => { if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onEdit(t.path); } })}>{t.title}</a>
+        {!hideProject && t.projectPath && <a class="tproject" href={`#/proyecto/${enc(t.projectPath)}`}>{t.projectTitle ?? t.projectPath}</a>}
+      </div>
+      <span class="tmeta">
+        {!hidePriority && t.priority && <span class={`tprio prio-${t.priority}`}>{priorityLabel(t.priority)}</span>}
+        <SeriesChips t={t} />
+        {(t.status === "doing" || t.status === "dropped") && <span class="tstatus">{taskStatusLabel(t.status)}</span>}
+        {t.due && !(compact && !overdue) && <span class={`tdue${overdue ? " bad-text" : ""}`}>{relDate(t.due, today)}</span>}
+        {canToday && <button type="button" class="mini tdo-today" disabled={todayBusy} onClick={(e) => { e.stopPropagation(); onToday?.(); }}>Hacer hoy</button>}
+        {menu}
+      </span>
+    </li>
+  );
   return (
     <li class={`task ${done ? "is-done" : ""} ${selected ? "is-open" : ""}`} onClick={rowClick(onEdit && (() => onEdit(t.path)))}>
       <input type="checkbox" checked={t.status === "done"} aria-label={`Marcar «${t.title}» como hecha`}
@@ -602,11 +632,7 @@ function TaskLine({ t, today, go, guard, onFocus, onEdit, onDelete, compact, sel
         {(t.status === "doing" || t.status === "dropped") && <span class="chip">{taskStatusLabel(t.status)}</span>}
         {t.due && !(compact && !overdue) && <span class={`chip ${overdue ? "bad" : ""}`}>{relDate(t.due, today)}</span>}
         {t.projectPath && <a class="chip link" href={`#/proyecto/${enc(t.projectPath)}`}>{t.projectTitle}</a>}
-        <RowMenu label={`Opciones de «${t.title}»`} items={[
-          onFocus && !done && { label: "Empezar foco", icon: "focus", run: onFocus },
-          ...commonActions(t.path, go),
-          onDelete && { label: "Mover a la papelera", icon: "trash", danger: true, run: onDelete },
-        ]} />
+        {menu}
       </span>
     </li>
   );
@@ -919,11 +945,33 @@ function TasksView({ rev, go, guard, say, today, openItem, item, onFocus }: { op
   const [storedMode, setModeRaw] = useState<"lista" | "tabla" | "tablero">(() => { const m = lsGet("tasks.mode"); return m === "tabla" || m === "tablero" ? m : "lista"; });
   const mode = mobile ? "lista" : storedMode;
   const setMode = (m: typeof mode) => { setModeRaw(m); lsSet("tasks.mode", m); };
-  const list = filterTasks(data ?? [], q);
+  const [filters, setFiltersState] = useState<TaskFilterSettings>(() => parseTaskFilters({
+    project: lsGet(TASK_FILTER_KEYS.project), date: lsGet(TASK_FILTER_KEYS.date),
+    priority: lsGet(TASK_FILTER_KEYS.priority), group: lsGet(TASK_FILTER_KEYS.group),
+  }));
+  const setFilters = (patch: Partial<TaskFilterSettings>) => setFiltersState((f) => {
+    const next = { ...f, ...patch };
+    lsSet(TASK_FILTER_KEYS.project, next.project); lsSet(TASK_FILTER_KEYS.date, next.date);
+    lsSet(TASK_FILTER_KEYS.priority, next.priority); lsSet(TASK_FILTER_KEYS.group, next.group);
+    return next;
+  });
+  useEffect(() => {
+    const project = data ? liveProject(filters.project, data) : filters.project;
+    if (project !== filters.project) setFilters({ project });
+  }, [data, filters.project]);
+  const { doToday, isBusy } = useDoToday(today, say);
+  const active = q.trim() !== "" || filters.project !== "all" || filters.date !== "all" || filters.priority !== "all";
+  const clearFilters = () => { setQ(""); setFilters({ project: "all", date: "all", priority: "all" }); };
+  const list = mobile
+    ? filterTasks(data ?? [], q)
+    : applyTaskFilters(data ?? [], { query: q, project: filters.project, date: filters.date, priority: filters.priority }, today);
   const closed = list.filter((t) => t.status === "done" || t.status === "dropped").sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? "")).slice(0, 50);
+  const openShown = list.filter(isOpenTask).length;
+  const openTotal = (data ?? []).filter(isOpenTask).length;
+  const noResults = !mobile && active && !!data?.length && (mode === "lista" ? openShown : list.length) === 0;
   // Función, no componente: un componente definido aquí se recrea en cada render y desmonta las filas (y el foco del título que abrió la ficha).
-  const group = (title: string, items: TaskRow[], compact = false) => items.length ? (
-    <section key={title}><h2 class="sec">{title} <span class="muted">{items.length}</span></h2><ul class="tasks">{items.map((t) => <TaskLine key={t.path} t={t} today={today} go={go} guard={guard} onEdit={openItem} selected={item === t.path} onFocus={onFocus && !mobile ? () => onFocus(t.path) : undefined} onDelete={() => remove(t.path, t.title)} compact={compact} />)}</ul></section>
+  const group = (key: string, title: string, items: TaskRow[], compact = false, hideProject = false, hidePriority = false) => items.length ? (
+    <section key={key}><h2 class="sec">{title} <span class="muted">{items.length}</span></h2><ul class="tasks">{items.map((t) => <TaskLine key={t.path} t={t} today={today} go={go} guard={guard} onEdit={openItem} selected={item === t.path} onFocus={onFocus && !mobile ? () => onFocus(t.path) : undefined} onDelete={() => remove(t.path, t.title)} compact={compact} stacked={!mobile} hideProject={hideProject} hidePriority={hidePriority} onToday={!mobile ? () => doToday(t) : undefined} todayBusy={!mobile && isBusy(t.path)} />)}</ul></section>
   ) : null;
   return (
     <div class="page wide">
@@ -931,16 +979,18 @@ function TasksView({ rev, go, guard, say, today, openItem, item, onFocus }: { op
         {!mobile && <div class="seg" role="tablist" aria-label="Vista">
           {(["lista", "tabla", "tablero"] as const).map((m) => <button key={m} role="tab" aria-selected={mode === m} class={mode === m ? "on" : ""} onClick={() => setMode(m)}>{m[0].toUpperCase() + m.slice(1)}</button>)}
         </div>}
-        <input class="search" placeholder="Filtrar…" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+        {mobile && <input class={`search ${q.trim() ? "is-active" : ""}`} aria-label="Filtrar tareas" placeholder="Filtrar…" value={q} onInput={(e) => setQ(e.currentTarget.value)} />}
       </div></header>
+      {!mobile && <TaskFilterBar query={q} onQuery={setQ} values={filters} onChange={setFilters} projects={projectOptions(data ?? [], filters.project)} showGroup={mode === "lista"} active={active} summary={data ? { shown: openShown, total: openTotal } : null} onClear={clearFilters} />}
       {data && data.length === 0 && <div class="empty">Sin tareas. Escribe en <b>Captura rápida</b> lo que tienes pendiente y Kio la creará.</div>}
-      {mode === "tabla" && <TaskTable tasks={list} today={today} fmt={relDate} onEdit={openItem} onDelete={remove} selected={item} />}
-      {mode === "tablero" && <TaskBoard tasks={list} today={today} fmt={relDate} onEdit={openItem} onDelete={remove} selected={item} />}
+      {noResults && <div class="empty">{mode === "lista" ? "Ninguna tarea abierta coincide con los filtros." : "Ninguna tarea coincide con los filtros."}</div>}
+      {!noResults && mode === "tabla" && <TaskTable tasks={list} today={today} fmt={relDate} onEdit={openItem} onDelete={remove} selected={item} onToday={!mobile ? doToday : undefined} busy={isBusy} />}
+      {!noResults && mode === "tablero" && <TaskBoard tasks={list} today={today} fmt={relDate} onEdit={openItem} onDelete={remove} selected={item} onToday={!mobile ? doToday : undefined} busy={isBusy} />}
       {mode === "lista" && <>
-        {groupOpenTasks(list, today).map((g) => group(g.title, g.tasks, g.compact))}
-        {data && data.length > 0 && !list.length && <div class="empty">Ninguna tarea tiene «{q}».</div>}
+        {groupOpenTasks(list, today, mobile ? "date" : filters.group).map((g) => group(g.id, g.title, g.tasks, g.compact, !!g.hideProject, !!g.hidePriority))}
+        {mobile && data && data.length > 0 && !list.length && <div class="empty">Ninguna tarea tiene «{q}».</div>}
         <div class="row"><button class={`chip btn ${showDone ? "on" : ""}`} onClick={() => setShowDone(!showDone)}>{showDone ? "Ocultar completadas" : "Mostrar completadas"}</button></div>
-        {showDone && group("Completadas", closed)}
+        {showDone && group("completed", "Completadas", closed)}
       </>}
     </div>
   );

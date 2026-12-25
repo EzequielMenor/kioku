@@ -34,7 +34,7 @@ test("tareas en navegador real: filtro, ficha de consulta, deshacer, Ver N más 
     await until(() => p.ev<boolean>(`[...document.querySelectorAll("a.ttitle")].some((a) => a.textContent === "Guía de tareas")`), "lista de tareas");
 
     // Filtro: espacios alrededor, mayúsculas y acentos; un filtro vacío no oculta nada.
-    const setSearch = (value: string) => p.ev(`(() => { const i = ${q(".page-head .search")}; i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    const setSearch = (value: string) => p.ev(`(() => { const i = ${q(".task-filters .search")}; i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
     await setSearch("  GUIA  ");
     await until(() => p.ev<boolean>(`document.querySelectorAll(".task").length === 1 && ${q(".task .ttitle")}.textContent === "Guía de tareas"`), "filtro sin tilde");
     await setSearch("   ");
