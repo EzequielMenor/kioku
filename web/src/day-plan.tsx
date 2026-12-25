@@ -1,16 +1,15 @@
-// Tarjeta de Hoy (escritorio) para repartir las tareas del día en los huecos de la agenda.
+// Tarjeta del Calendario (día de hoy, escritorio) para repartir las tareas del día en los huecos de la agenda.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api } from "./api.ts";
 import { useApi } from "./hooks.ts";
 import { draftWith } from "./kio-draft.ts";
 import { undoneText } from "./series.ts";
-import { planDraft, savedText, slotRange, todayPlanText, unplacedText } from "./day-plan-ui.ts";
+import { emptyPlanText, planDraft, savedText, slotRange, todayPlanText, unplacedText } from "./day-plan-ui.ts";
 import type { DayPlan } from "../../src/core/day-plan.ts";
 
 type Say = (t: string, e?: boolean, action?: { label: string; run(): void }) => void;
-type Go = (route: string) => void;
 
-export function DayPlanCard({ rev, go, say }: { rev: number; go: Go; say: Say }) {
+export function DayPlanCard({ rev, say }: { rev: number; say: Say }) {
   const { data: plan, reload } = useApi<DayPlan>("/api/day-plan", rev);
   const [open, setOpen] = useState(false);
   const [unchecked, setUnchecked] = useState<Set<string>>(() => new Set());
@@ -26,7 +25,8 @@ export function DayPlanCard({ rev, go, say }: { rev: number; go: Go; say: Say })
     wasOpen.current = open;
   }, [open]);
 
-  if (!plan || !Array.isArray(plan.slots) || plan.slots.length === 0) return null;
+  if (!plan || !Array.isArray(plan.slots)) return null;
+  if (!plan.slots.length) return <p class="cal-note" role="status">{emptyPlanText(plan.unplaced)}</p>;
 
   const marked = plan.slots.filter((s) => !unchecked.has(s.taskPath));
 
@@ -76,7 +76,7 @@ export function DayPlanCard({ rev, go, say }: { rev: number; go: Go; say: Say })
 
   const adjust = () => {
     draftWith(planDraft(marked));
-    go("/asistente");
+    location.hash = "/asistente";
   };
 
   const unplaced = unplacedText(plan.unplaced);

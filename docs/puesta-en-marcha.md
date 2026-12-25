@@ -70,12 +70,12 @@ aparece. Después, en Safari: Compartir → «Añadir a pantalla de inicio».
 
 ## 6. Comprobación (la haces tú, a mano)
 
-- [ ] En Hoy, escribe «comprar pan mañana». Kio crea la tarea y aparece «Deshacer».
+- [ ] En Captura rápida, escribe «comprar pan mañana». Kio crea la tarea y aparece «Deshacer».
 - [ ] Escribe una idea suelta. Se guarda como nota con título y etiquetas.
 - [ ] Pregunta «¿qué tengo esta semana?». Kio responde.
 - [ ] Desconecta Ollama (sal de su app) y escribe algo. Se guarda en «Sin organizar». Vuelve a abrir Ollama: en
-  menos de un par de minutos, Kio lo ordena solo y aparece en «Lo último que ha hecho Kio».
-- [ ] En Bases, crea una base con la plantilla «Hábitos». Marca hoy con un toque, en Hoy o en la base.
+  menos de un par de minutos, Kio lo ordena solo y aparece en Kio → Actividad.
+- [ ] En Bases, crea una base con la plantilla «Hábitos». Marca hoy con un toque en la base: Inicio cuenta los que llevas.
 - [ ] Crea otra con la plantilla «Lectura de la Biblia». Dile a Kio «he leído Juan 3».
 - [ ] Desde Omarchy y desde el iPhone ves las mismas notas y tareas.
 

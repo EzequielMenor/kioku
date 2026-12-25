@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planDraft, savedText, slotRange, todayPlanText, unplacedText } from "../web/src/day-plan-ui.ts";
+import { emptyPlanText, planDraft, savedText, slotRange, todayPlanText, unplacedText } from "../web/src/day-plan-ui.ts";
 import { draftWith, takeDraft } from "../web/src/kio-draft.ts";
 
 const slot = (title: string, start = "09:00", end = "09:30") => ({
@@ -18,6 +18,11 @@ test("plan del día: textos de la tarjeta con singular, plural y resumen de no c
   assert.equal(unplacedText([]), null);
   assert.equal(unplacedText([item("A"), item("B")]), "No entran hoy: A, B");
   assert.equal(unplacedText(["A", "B", "C", "D", "E"].map(item)), "No entran hoy: A, B, C y 2 más");
+  const extra = { ...item("Z"), reason: "limit" as const };
+  assert.equal(unplacedText([extra]), "Para no llenar el día quedan fuera: Z", "el máximo de cinco no es falta de hueco");
+  assert.equal(unplacedText([item("A"), extra]), "No entran hoy: A. Para no llenar el día quedan fuera: Z");
+  assert.match(emptyPlanText([]), /^Nada que planificar/);
+  assert.equal(emptyPlanText([item("A")]), "El plan reparte entre las 9:00 y las 21:00, y ya no queda un hueco suficiente. No entran hoy: A.");
 });
 
 test("plan del día: el borrador de Kio lleva las filas marcadas y la línea para escribir, sin enviarse", () => {

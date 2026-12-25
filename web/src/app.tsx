@@ -34,12 +34,13 @@ import {
   TASK_FILTER_KEYS, applyTaskFilters, canDoToday, filterTasks, groupOpenTasks, isOpenTask, liveProject, parseTaskFilters, projectOptions,
   type TaskFilterSettings,
 } from "./task-groups.ts";
+import { pinAction } from "./pins.tsx";
 import { nextToast, pushToast, type ToastTurn } from "./toasts.ts";
 import { TaskFilterBar, useDoToday } from "./tasks-view.tsx";
 import { ItemPanel } from "./item-panel.tsx";
 import { RowMenu } from "./row-menu.tsx";
 import { LineIcon, type IconName } from "./icons.tsx";
-import { draftAbout } from "./kio-draft.ts";
+import { draftAbout, draftWith } from "./kio-draft.ts";
 import { SectionTabs } from "./section-tabs.tsx";
 import { TemplatePicker } from "./template-picker.tsx";
 import { afterLoad, lazyNamed } from "./lazy.tsx";
@@ -68,6 +69,7 @@ type Say = (t: string, e?: boolean, action?: Toast["action"]) => void;
 type Guard = <T>(fn: () => Promise<T>) => Promise<T | undefined>;
 
 // Vistas perezosas: cada ruta descarga su fragmento (con hash) al entrar por primera vez.
+const HomeView = lazyNamed<{ rev: number; say: Say; onSearch(): void; title(day: string): string; Icon: typeof Icon }>(() => import("./home-view.tsx"), "HomeView");
 const CalendarView = lazyNamed<{ rev: number; guard?: unknown; say?: unknown }>(() => import("./calendar.tsx"), "CalendarView");
 const DatabasesList = lazyNamed<{ rev: number; go?: unknown; guard?: unknown }>(() => import("./databases.tsx"), "DatabasesList");
 const DatabaseView = lazyNamed<{ path: string; rev: number; go?: unknown; guard?: unknown; say?: unknown }>(() => import("./databases.tsx"), "DatabaseView");
@@ -86,7 +88,6 @@ const LandingView = lazyNamed<{ theme: string; setTheme(t: string): void; onStar
 const TrashView = lazyNamed<{ rev: number; guard: Guard; say: Say }>(() => import("./trash-view.tsx"), "TrashView");
 const MeetingsView = lazyNamed<{ rev: number; go: Go; guard: Guard }>(() => import("./meetings.tsx"), "MeetingsView");
 const DecisionsView = lazyNamed<{ rev: number; go: Go }>(() => import("./decisions.tsx"), "DecisionsView");
-const DayPlanCard = lazyNamed<{ rev: number; go: Go; say: Say }>(() => import("./day-plan.tsx"), "DayPlanCard", true);
 
 let demoEnginePending: Promise<typeof import("./demo/engine.ts")> | null = null;
 function loadDemoEngine(): Promise<typeof import("./demo/engine.ts")> {
@@ -98,6 +99,7 @@ function loadDemoEngine(): Promise<typeof import("./demo/engine.ts")> {
 }
 
 const ICONS: Record<string, string> = {
+  inicio: '<path d="M4 11.5 12 4l8 7.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path d="M9.5 20.5V14h5v6.5"/>',
   hoy: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   bandeja: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/>',
   proyectos: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2z"/>',
@@ -139,7 +141,7 @@ const SECONDARY: { route: string; label: string; key: string }[] = [
 const SECTION_OF: Record<string, string> = { bandeja: "/notas", reuniones: "/notas", nota: "/notas", grafo: "/notas", papelera: "/notas", proyecto: "/proyectos", propuestas: "/asistente", conexiones: "/ajustes" };
 
 /** Entradas de navegación que ve quien usa la interfaz (`MOBILE_HIDDEN` lista las que el móvil no tiene). */
-const visibleNav = () => NAV.filter((n) => !(isMobile() && MOBILE_HIDDEN.has(n.route)));
+const visibleNav = () => NAV.filter((n) => !(isMobile() && MOBILE_HIDDEN.has(n.route))).map((n) => n.route === "/hoy" && !isMobile() ? { ...n, label: "Inicio", icon: "inicio" } : n);
 const visibleSecondary = () => SECONDARY.filter((n) => !(isMobile() && (MOBILE_HIDDEN.has(n.route) || n.route === "/papelera")));
 
 const enc = (p: string) => encodeRoute(p);
@@ -425,6 +427,9 @@ function App() {
       <LineIcon name="edit" /><span>Captura rápida</span>{wide && <kbd aria-hidden="true">c</kbd>}
     </button>
   );
+  const home = mobile
+    ? <TodayScreen demo={demo} rev={rev} go={setRoute} guard={guard} say={say} />
+    : <HomeView rev={rev} say={say} onSearch={() => setOverlay("palette")} title={(day) => capitalize(humanDay(day))} Icon={Icon} />;
   let view;
   const [head, ...rest] = route.split("/").filter(Boolean);
   const arg = rest.join("/");
@@ -443,11 +448,11 @@ function App() {
     case "propuestas": view = <ProposalsView rev={rev} say={say} guard={guard} />; break;
     case "conexiones": case "ajustes": view = <SettingsView mobile={mobile} demo={demo} theme={theme} setTheme={setTheme} onManageKio={() => setOverlay("assistant-management")} route={head === "conexiones" ? "/ajustes/conexiones" : route} off={off} />; break;
     case "nota": view = <NoteView key={arg} path={arg} rev={rev} go={setRoute} say={say} guard={guard} />; break;
-    case "hoy": view = <TodayScreen demo={demo} rev={rev} go={setRoute} guard={guard} say={say} openItem={openItem} item={item} />; break;
+    case "hoy": view = home; break;
     default:
       view = !head || head === "demo"
-        ? <TodayScreen demo={demo} rev={rev} go={setRoute} guard={guard} say={say} openItem={openItem} item={item} />
-        : <div class="page narrow"><div class="empty"><h1>Esta página no existe</h1><p class="muted">No hay ninguna sección en esa dirección.</p><a class="pill" href="#/hoy">Ir a Hoy</a></div></div>;
+        ? home
+        : <div class="page narrow"><div class="empty"><h1>Esta página no existe</h1><p class="muted">No hay ninguna sección en esa dirección.</p><a class="pill" href="#/hoy">{mobile ? "Ir a Hoy" : "Ir a Inicio"}</a></div></div>;
   }
   const activeRoute = head ? SECTION_OF[head] ?? `/${head}` : "/hoy";
   const inbox = counts?.inbox.count ?? 0;
@@ -671,16 +676,16 @@ function TaskLine({ t, today, go, guard, onFocus, onEdit, onDelete, compact, sel
 }
 
 /** Lo que hay hoy en el calendario, para ver el día de un vistazo sin abrir Calendario. Sin actividades no ocupa sitio, salvo con `quiet`, que lo dice. */
-function TodayAgenda({ date, rev, quiet }: { date: string; rev: number; quiet?: boolean }) {
+function TodayAgenda({ date, rev }: { date: string; rev: number }) {
   const { data } = useApi<CalendarResponse>(`/api/calendar?from=${date}&to=${date}`, rev);
   const items = (data?.items ?? []).filter((i) => i.all_day
     ? i.start.slice(0, 10) <= date && i.end.slice(0, 10) > date
     : i.start.slice(0, 10) <= date && i.end.slice(0, 10) >= date).sort((a, b) => a.start.localeCompare(b.start));
-  if (!items.length) return quiet && data ? <section><h2 class="sec">Agenda de hoy <a class="small" href="#/calendario">Abrir</a></h2><p class="side-empty">Día tranquilo: no hay nada en el calendario.</p></section> : null;
+  if (!items.length) return null;
   const when = (i: CalendarEntry) => (i.all_day ? "Todo el día" : i.start.slice(0, 10) < date ? "desde ayer" : i.start.slice(11));
   return (
     <section>
-      <h2 class="sec">Agenda de hoy{quiet && <a class="small" href="#/calendario">Abrir</a>}</h2>
+      <h2 class="sec">Agenda de hoy</h2>
       <ul class="agenda">
         {items.map((i) => (
           <li key={i.path} class={`st-${i.state}${i.external ? " external" : ""}`}>
@@ -692,39 +697,30 @@ function TodayAgenda({ date, rev, quiet }: { date: string; rev: number; quiet?: 
   );
 }
 
-function TodayScreen({ demo, rev, go, guard, say, openItem, item }: { demo: boolean; rev: number; go: Go; guard: Guard; say: Say; openItem?: (path: string) => void; item: string | null }) {
+/** Hoy, en el móvil. En el ordenador su sitio lo ocupa Inicio (home-view.tsx). */
+function TodayScreen({ demo, rev, go, guard, say }: { demo: boolean; rev: number; go: Go; guard: Guard; say: Say }) {
   const { data: t, error } = useApi<TodayView>("/api/today", rev);
   if (error) return <div class="empty">No se pudo cargar: {error}</div>;
   if (!t) return <div class="empty muted">Cargando…</div>;
-  const start = (path: string) => guard(async () => { await api("POST", "/api/focus/start", { taskPath: path }); say("Foco iniciado."); });
   const nothing = !t.suggestion && t.resume.length === 0 && t.inbox.count === 0;
-  const mobile = isMobile();
   const next = t.suggestion?.task;
   const nudge = !demo && getRole() === "full" ? <KioNudge rev={rev} /> : null;
   const nextStep = next ? (
     <section class="card next">
       <div class="eyebrow">Siguiente paso</div>
-      <h2><a href={`#/nota/${enc(next.path)}`} onClick={openItem && ((e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); openItem(next.path); })}>{next.title}</a></h2>
-      {mobile ? (
-        <div class="meta">
-          {next.projectTitle && <a class="chip link" href={`#/proyecto/${enc(next.projectPath!)}`}>{next.projectTitle}</a>}
-          {t.suggestion!.reasons.map((r) => <span class="chip" key={r}>{r}</span>)}
-        </div>
-      ) : (
-        <p class="next-why">
-          {next.projectTitle && <a href={`#/proyecto/${enc(next.projectPath!)}`}>{next.projectTitle}</a>}
-          {t.suggestion!.reasons.length > 0 && <span>{capitalize(t.suggestion!.reasons.join(" · "))}</span>}
-        </p>
-      )}
+      <h2><a href={`#/nota/${enc(next.path)}`}>{next.title}</a></h2>
+      <div class="meta">
+        {next.projectTitle && <a class="chip link" href={`#/proyecto/${enc(next.projectPath!)}`}>{next.projectTitle}</a>}
+        {t.suggestion!.reasons.map((r) => <span class="chip" key={r}>{r}</span>)}
+      </div>
       <div class="row">
-        {!t.focus.active && !mobile && <button class="primary" onClick={() => void start(next.path)}>Empezar foco</button>}
         <button onClick={() => void completeTask(next, guard)}>Ya está hecha</button>
       </div>
       {t.alternatives.length > 0 && (
         <details>
           <summary>Otras opciones ({t.alternatives.length})</summary>
           <ul class="tasks">
-            {t.alternatives.map((a) => <TaskLine key={a.task.path} t={a.task} today={t.date} go={go} guard={guard} onEdit={openItem} selected={item === a.task.path} onFocus={t.focus.active || mobile ? undefined : () => void start(a.task.path)} onDelete={() => void trashNote(a.task.path, a.task.title, guard, say)} />)}
+            {t.alternatives.map((a) => <TaskLine key={a.task.path} t={a.task} today={t.date} go={go} guard={guard} onDelete={() => void trashNote(a.task.path, a.task.title, guard, say)} />)}
           </ul>
         </details>
       )}
@@ -746,43 +742,6 @@ function TodayScreen({ demo, rev, go, guard, say, openItem, item }: { demo: bool
     </section>
   );
 
-  // Escritorio: a la izquierda lo que toca hacer; a la derecha el resto del día de un vistazo. En ventanas estrechas, una columna.
-  if (!mobile) return (
-    <div class="page today">
-      <h1><time dateTime={t.date}>{capitalize(humanDay(t.date))}</time></h1>
-      <div class="today-cols">
-        <div class="today-main">
-          {nudge}
-          {nextStep}
-          {!mobile && <DayPlanCard rev={rev} go={go} say={say} />}
-          {resume}
-          <KioRecent rev={rev} say={say} />
-        </div>
-        <aside class="today-side" aria-label="El resto del día">
-          <TodayAgenda date={t.date} rev={rev} quiet />
-          {(t.overdue > 0 || t.proposals > 0) && (
-            <section>
-              <h2 class="sec">Pendiente</h2>
-              <ul class="side-list">
-                {t.overdue > 0 && <SideRow href="#/tareas" icon="alert" bad text={plural(t.overdue, "tarea vencida", "tareas vencidas")} />}
-                {t.proposals > 0 && <SideRow href="#/propuestas" icon="spark" text={plural(t.proposals, "propuesta por revisar", "propuestas por revisar")} />}
-              </ul>
-            </section>
-          )}
-          {t.inbox.count > 0 && (
-            <section>
-              <h2 class="sec">Sin organizar <a class="small" href="#/bandeja">{t.inbox.count > t.inbox.items.length ? `Ver las ${t.inbox.count}` : "Ver todo"}</a></h2>
-              <ul class="side-list">
-                {t.inbox.items.map((i) => <SideRow key={i.path} href={`#/nota/${enc(i.path)}`} icon="inbox" text={i.title} on={item === i.path} open={openItem && (() => openItem(i.path))} />)}
-              </ul>
-            </section>
-          )}
-          <HabitsToday rev={rev} />
-        </aside>
-      </div>
-    </div>
-  );
-
   return (
     <div class="page narrow">
       <h1>Hoy <span class="muted date"><time dateTime={t.date}>{humanDay(t.date)}</time></span></h1>
@@ -802,15 +761,6 @@ function TodayScreen({ demo, rev, go, guard, say, openItem, item }: { demo: bool
       <KioRecent rev={rev} say={say} />
       {resume}
     </div>
-  );
-}
-
-/** Fila de la columna derecha de Hoy: icono, texto y a dónde lleva. Con `open`, abre la ficha en vez de navegar. */
-function SideRow({ href, icon, text, bad, on, open }: { href: string; icon: IconName; text: string; bad?: boolean; on?: boolean; open?: () => void }) {
-  return (
-    <li><a href={href} class={`${bad ? "bad" : ""} ${on ? "is-open" : ""}`} onClick={open && ((e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); open(); })}>
-      <LineIcon name={icon} /><span>{text}</span><LineIcon name="chevron" />
-    </a></li>
   );
 }
 
@@ -929,6 +879,7 @@ function ProjectView({ path, rev, go, say, guard, focus, onContext, openItem, it
           {!isMobile() && !focus?.active && <button class="primary" onClick={() => void guard(async () => { await api("POST", "/api/focus/start", { projectPath: path }); say("Foco iniciado."); })}>Foco en este proyecto</button>}
           <RowMenu label={`Opciones de «${r.project.title}»`} items={[
             { label: "Preguntar a Kio", icon: "kio", run: () => { draftAbout(path); go("/asistente"); } },
+            !isMobile() && pinAction(r.project, say),
             !isMobile() && { label: "Ver qué leería la IA", icon: "spark", run: () => onContext(path) },
             { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trashNote(path, r.project.title, guard, say).then((ok) => { if (ok) go("/proyectos"); }) },
           ]} />
@@ -1154,6 +1105,7 @@ function NotesView({ rev, go, onNew, onJournal, guard, say }: { rev: number; go:
                 {folders.length > 1 && <button type="button" class="link small folder-chip" onClick={() => setFolder(fld === activeFolder ? "all" : fld)} title="Filtrar por carpeta">{fld}</button>}
                 <RowMenu label={`Opciones de «${n.title}»`} items={[
                   ...commonActions(n.path, go),
+                  !isMobile() && pinAction(n, say),
                   { label: "Ver en el grafo", icon: "graph", run: () => go(`/grafo/${n.path}`) },
                   { label: "Mover a la papelera", icon: "trash", danger: true, run: () => void trashNote(n.path, n.title, guard, say) },
                 ]} />
@@ -1394,6 +1346,8 @@ function Palette(p: { go(r: string): void; onClose(): void; newNote(): void; cap
       snippet: h.snippet,
     })),
     ...shownCmds.filter((c) => !leading.includes(c)),
+    // Deja la pregunta escrita en el chat; enviarla es cosa tuya.
+    ...(query.length >= 2 && !parsed.filters.length && !isMobile() ? [{ label: `Preguntar a Kio: «${query}»`, run: () => { draftWith(query); p.go("/asistente"); } }] : []),
   ];
   useEffect(() => setSel(0), [q, hits.length]);
 

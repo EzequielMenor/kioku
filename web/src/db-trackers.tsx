@@ -76,10 +76,9 @@ export function Progress({ res, view }: { res: Result; view: View }) {
   );
 }
 
-/** Hoy: los hábitos del día como fichas de consulta. Sin base de hábitos no ocupa sitio. */
-export function HabitsToday({ rev }: { rev: number }) {
+/** Los hábitos de hoy de la primera base que los tenga; `null` mientras carga o si no hay ninguno. */
+export function useHabitsToday(rev: number): { path: string; rows: { path: string; title: string; on: boolean }[]; done: number; total: number } | null {
   const [data, setData] = useState<{ res: Result; track: string } | null>(null);
-  const now = today();
   useEffect(() => {
     let dead = false;
     void (async () => {
@@ -93,19 +92,24 @@ export function HabitsToday({ rev }: { rev: number }) {
     return () => { dead = true; };
   }, [rev]);
   if (!data?.res.rows.length) return null;
-  const { res, track } = data;
+  const now = today();
+  const rows = data.res.rows.map((r) => ({ path: r.path, title: r.title, on: daysOf(r.cells[data.track]).includes(now) }));
+  return { path: data.res.database.path, rows, done: rows.filter((r) => r.on).length, total: rows.length };
+}
+
+/** Hoy (móvil): los hábitos del día como fichas de consulta. Sin base de hábitos no ocupa sitio. */
+export function HabitsToday({ rev }: { rev: number }) {
+  const habits = useHabitsToday(rev);
+  if (!habits) return null;
   return (
     <section>
-      <h2 class="sec">Hábitos de hoy <a class="muted small" href={`#/bases/${enc(res.database.path)}`}>ver semana</a></h2>
+      <h2 class="sec">Hábitos de hoy <a class="muted small" href={`#/bases/${enc(habits.path)}`}>ver semana</a></h2>
       <div class="habit-chips">
-        {res.rows.map((r) => {
-          const on = daysOf(r.cells[track]).includes(now);
-          return (
-            <span key={r.path} class={`habit-chip ${on ? "on" : ""}`} role="status" aria-label={`${r.title}: ${on ? "hecho hoy" : "sin hacer hoy"}`}>
-              {on ? "✓ " : ""}{r.title}
-            </span>
-          );
-        })}
+        {habits.rows.map((r) => (
+          <span key={r.path} class={`habit-chip ${r.on ? "on" : ""}`} role="status" aria-label={`${r.title}: ${r.on ? "hecho hoy" : "sin hacer hoy"}`}>
+            {r.on ? "✓ " : ""}{r.title}
+          </span>
+        ))}
       </div>
     </section>
   );

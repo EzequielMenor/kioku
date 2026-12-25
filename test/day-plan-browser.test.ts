@@ -1,4 +1,4 @@
-// Recorre la tarjeta «Planificar mi día» en Hoy (escritorio) contra el servidor real, con el reloj fijo.
+// Recorre la tarjeta «Planificar mi día» en el Calendario (escritorio) contra el servidor real, con el reloj fijo.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -13,7 +13,7 @@ const KEY = "e".repeat(64);
 const DAY = "2026-12-23";
 const q = (sel: string) => `document.querySelector(${JSON.stringify(sel)})`;
 
-test("planificar el día en Hoy: abrir, desmarcar, guardar en el calendario y deshacer", { skip: browserSkip, timeout: 120_000 }, async () => {
+test("planificar el día en el Calendario: abrir, desmarcar, guardar en el calendario y deshacer", { skip: browserSkip, timeout: 120_000 }, async () => {
   const { root, cleanup } = tmpVault();
   const clock = () => new Date(2026, 11, 23, 10, 0, 0);
   const j = await Kioku.open({ root, now: clock });
@@ -29,8 +29,8 @@ test("planificar el día en Hoy: abrir, desmarcar, guardar en el calendario y de
   try {
     page = await launch(profile);
     const p = page;
-    await p.send("Page.navigate", { url: `${srv.url}/?k=${KEY}#/hoy` });
-    await until(() => p.ev<boolean>(`!!${q(".day-plan")} && ${q(".day-plan")}.textContent.includes("Planificar mi día")`), "tarjeta cerrada en Hoy");
+    await p.send("Page.navigate", { url: `${srv.url}/?k=${KEY}#/calendario` });
+    await until(() => p.ev<boolean>(`!!${q(".day-plan")} && ${q(".day-plan")}.textContent.includes("Planificar mi día")`), "tarjeta cerrada en el Calendario");
     assert.match(await p.ev<string>(`${q(".day-plan")}.textContent`), /Tienes 3 tareas para hoy y hueco en la agenda\./);
 
     // Abrir: foco en la primera casilla y Cancelar devuelve el foco al botón.

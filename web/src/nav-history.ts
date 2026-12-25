@@ -1,6 +1,8 @@
 // Historial propio de la app (JARV-2): cada entrada del historial del navegador lleva su número en `history.state`, así
 // se sabe si «Atrás» vuelve a una pantalla de Kioku (y a cuál) y con qué scroll estaba. La navegación sigue siendo por hash.
 
+import { isMobile } from "./role.ts";
+
 export interface Nav {
   /** Posición actual en `routes`. */
   idx: number;
@@ -65,7 +67,7 @@ export function backFallback(type: string | undefined): string {
 }
 
 const SECTION_LABEL: Record<string, string> = {
-  hoy: "Hoy", notas: "Notas", proyectos: "Proyectos", tareas: "Tareas", calendario: "Calendario", bandeja: "Sin organizar", reuniones: "Reuniones",
+  hoy: "Inicio", notas: "Notas", proyectos: "Proyectos", tareas: "Tareas", calendario: "Calendario", bandeja: "Sin organizar", reuniones: "Reuniones",
   grafo: "Grafo", bases: "Bases", asistente: "Kio", propuestas: "Propuestas", papelera: "Papelera", ajustes: "Ajustes", conexiones: "Ajustes",
 };
 
@@ -73,6 +75,7 @@ const SECTION_LABEL: Record<string, string> = {
 export function routeLabel(route: string): string {
   const [head, ...rest] = route.split("/").filter(Boolean);
   if ((head === "nota" || head === "proyecto" || head === "bases") && rest.length) return rest.at(-1)!.replace(/\.md$/i, "");
+  if (head === "hoy" && isMobile()) return "Hoy"; // el móvil conserva su pantalla Hoy
   return (head && SECTION_LABEL[head]) || "la pantalla anterior";
 }
 

@@ -41,7 +41,7 @@ export function AssistantRoutines({ rev, say, go }: { rev: number; say: Say; go(
       {isAdmin() ? <>
         <KioInitiativeSetting rev={rev} />
         <h2 class="sec">Rutinas listas para activar</h2>
-        <p class="muted">Propuestas que puedes activar o pausar cuando quieras. Te escriben en Hoy y en la conversación de Kio, con los mismos límites que «Dejar que Kio me escriba»: de 8:00 a 21:00, como máximo dos mensajes al día y nunca durante el foco. No cambian nada sin tu aprobación; si usas un modelo remoto, recibe títulos, fechas y recuentos, nunca carpetas excluidas o privadas.</p>
+        <p class="muted">Propuestas que puedes activar o pausar cuando quieras. Te escriben en Inicio y en la conversación de Kio, con los mismos límites que «Dejar que Kio me escriba»: de 8:00 a 21:00, como máximo dos mensajes al día y nunca durante el foco. No cambian nada sin tu aprobación; si usas un modelo remoto, recibe títulos, fechas y recuentos, nunca carpetas excluidas o privadas.</p>
         {presets.error && <p role="alert" class="bad-text">{presets.error}</p>}
         <ul class="cards">
           {(presets.data ?? []).map((p) => {

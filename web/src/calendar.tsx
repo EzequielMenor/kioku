@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import "./calendar.css";
 import { DayGrid } from "./calendar-grid.tsx";
 import { lsGet, lsSet } from "./api.ts";
-import { getRole } from "./role.ts";
+import { getRole, isMobile } from "./role.ts";
+import { DayPlanCard } from "./day-plan.tsx";
 import { finishOccurrence, moveOccurrence, removeOccurrence, type OccurrenceScope } from "./calendar-occurrence.ts";
 import type { TrashGuard, TrashSay } from "./trash.ts";
 import { useApi } from "./hooks.ts";
@@ -244,6 +245,7 @@ export function CalendarView({ rev, guard, say }: { rev: number; guard?: TrashGu
               {upcoming.freeBefore !== null && <span class="muted">Antes tienes {formatDuration(upcoming.freeBefore)} libres.</span>}
             </p>
           )}
+          {scope === "dia" && day === today && !isMobile() && say && <DayPlanCard rev={rev} say={say} />}
           {areas.length > 0 && <div class="chips" role="group" aria-label="Filtrar por área">
             <button class={`chip btn ${areaFilter === null ? "on" : ""}`} aria-pressed={areaFilter === null} onClick={() => setAreaFilter(null)}>Todos</button>
             {areas.map((a) => (

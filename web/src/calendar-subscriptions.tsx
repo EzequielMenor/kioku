@@ -46,7 +46,7 @@ export function CalendarSubscriptions() {
     if (!url.trim()) { setMessage({ text: "Pega primero el enlace secreto del calendario.", bad: true }); return; }
     await api<ExternalCalendarSummary>("POST", "/api/calendar/subscriptions", { url, name, color, mobile, notify });
     setUrl(""); setName(""); setMobile(false); setNotify(false); setProbe(null);
-    setMessage({ text: "Calendario añadido. Sus eventos aparecen en Calendario y en Hoy; el enlace ya no se vuelve a mostrar." });
+    setMessage({ text: "Calendario añadido. Sus eventos aparecen en Calendario y en Inicio; el enlace ya no se vuelve a mostrar." });
     reload();
   });
 
@@ -82,7 +82,7 @@ export function CalendarSubscriptions() {
       <section class="card">
         <div class="eyebrow">Calendarios externos</div>
         <h2>Ver Google, iCloud u Outlook (solo lectura)</h2>
-        <p class="muted">Suscribe el enlace ICS privado de un calendario para ver sus citas en Calendario, en Hoy y, si lo activas, en la agenda del móvil. Kioku solo lo lee: no escribe en Google, iCloud ni Outlook. El enlace es una credencial: se guarda en el almacén de secretos de tu Mac, fuera de la bóveda, y después la interfaz solo muestra el nombre y el dominio.</p>
+        <p class="muted">Suscribe el enlace ICS privado de un calendario para ver sus citas en Calendario, en Inicio y, si lo activas, en la agenda del móvil. Kioku solo lo lee: no escribe en Google, iCloud ni Outlook. El enlace es una credencial: se guarda en el almacén de secretos de tu Mac, fuera de la bóveda, y después la interfaz solo muestra el nombre y el dominio.</p>
         <details>
           <summary>¿Dónde encuentro el enlace secreto?</summary>
           <ul class="small">

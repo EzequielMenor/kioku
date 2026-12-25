@@ -11,7 +11,7 @@ Notas en Markdown, tareas, proyectos y bases de datos al estilo Notion, con un a
 [![Local-first](https://img.shields.io/badge/local--first-sin%20nube-2f6f4f)](#privacidad-y-seguridad)
 [![Tests](https://img.shields.io/badge/tests-1053%20OK-brightgreen)](#desarrollo)
 
-<img src="docs/img/hoy.png" alt="Pantalla Hoy: captura rápida, siguiente paso con sus razones, lo último que ha hecho Kio y proyectos para retomar" width="860">
+<img src="docs/img/hoy.png" alt="Pantalla Inicio: buscador, notas fijadas, la agenda del día y cada sección con su estado" width="860">
 
 </div>
 
@@ -21,7 +21,7 @@ Kioku está pensado para quien ya tiene (o quiere tener) sus notas en ficheros y
 
 | Problema | Cómo lo resuelve |
 |---|---|
-| *«Empiezo el día y hay demasiadas opciones.»* | La pantalla **Hoy** te dice por dónde empezar, con las razones (vence hoy, prioridad alta, proyecto activo…). |
+| *«Empiezo el día y hay demasiadas opciones.»* | **Inicio** te enseña tu día y cómo está cada sección. En el Calendario, **Planificar mi día** reparte tus tareas entre los huecos. |
 | *«Trabajando, me desvío.»* | Las **sesiones de foco** fijan lo que haces; lo que se te ocurre va a la **Bandeja** sin cambiar de contexto. |
 | *«Vuelvo tras unos días y no recuerdo dónde iba.»* | La tarjeta **Retomar** de cada proyecto: dónde lo dejaste, qué decidiste y qué falta. |
 
@@ -216,7 +216,7 @@ Si Kio no está disponible antes de empezar, el texto queda en **Sin organizar**
 
 ### El flujo diario
 
-1. **Hoy** (`g h`): la tarjeta *Siguiente paso* sugiere una tarea y explica por qué. `Empezar foco` la activa.
+1. **Inicio** (`g h`): tu agenda de hoy, las notas, proyectos y bases que hayas fijado y el estado de cada sección. En el móvil, **Hoy** sugiere además el siguiente paso.
 2. **Foco**: mientras dura, lo que captures queda aparcado en la Bandeja para después. Termina con `kioku focus end -m "dónde lo dejas"` (o `--done`).
 3. **Retomar**: al volver a un proyecto verás *Lo dejaste en / Decidiste / Falta*.
 4. **Sin organizar** (`g b`): consulta las capturas pendientes. Con el organizador activo y un modelo disponible, Kio las clasifica cuando está libre.
@@ -243,7 +243,7 @@ views:
 |---|---|
 | `Ctrl+K` | Paleta: buscar y ejecutar comandos |
 | `c` | Capturar |
-| `g h` · `g b` · `g p` · `g t` · `g n` · `g d` · `g g` · `g a` · `g r` | Ir a Hoy · Bandeja · Proyectos · Tareas · Notas · Bases · Grafo · Asistente · Propuestas |
+| `g h` · `g b` · `g p` · `g t` · `g n` · `g d` · `g g` · `g a` · `g r` | Ir a Inicio · Bandeja · Proyectos · Tareas · Notas · Bases · Grafo · Asistente · Propuestas |
 | `?` | Ayuda de atajos |
 
 ### Importar desde Obsidian
@@ -282,7 +282,7 @@ Kio organiza el espacio desde Captura rápida. Para conversar más despacio, abr
 
 En el ordenador principal, activa **Kio → Rutinas → Dejar que Kio me escriba**. Con el servicio de Kioku y el modelo disponibles, Kio puede sugerirte cómo preparar una cita que empieza en 15–60 minutos o retomar un objetivo o interés de los últimos 14 días. Usa el modelo configurado, que puede ser remoto. No ejecuta acciones al redactar la sugerencia.
 
-El mensaje aparece en **Hoy**. Puedes responder o descartarlo. El aviso de escritorio no muestra el contenido. Kio deja al menos cuatro horas entre intentos, con un máximo de dos al día entre las 8:00 y las 21:00, y respeta el foco y el modo concentración. Los avisos de tareas y eventos se configuran aparte.
+El mensaje aparece en **Inicio** (en el móvil, en Hoy). Puedes responder o descartarlo. El aviso de escritorio no muestra el contenido. Kio deja al menos cuatro horas entre intentos, con un máximo de dos al día entre las 8:00 y las 21:00, y respeta el foco y el modo concentración. Los avisos de tareas y eventos se configuran aparte.
 
 > El texto de las notas que el asistente lee **se envía al proveedor del modelo**. Cada consulta queda registrada con las notas leídas. Si no quieres eso, no lo actives: el resto de Kioku funciona sin él.
 

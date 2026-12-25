@@ -28,14 +28,18 @@ function useSuggestions(rev: number, settings = false) {
   return { data: allowed ? data : null, act, open, busy, error };
 }
 
-export function KioNudge({ rev }: { rev: number }) {
+/** `compact`: una línea en Inicio; un mensaje largo se despliega a petición. */
+export function KioNudge({ rev, compact }: { rev: number; compact?: boolean }) {
   const { data, act, open, busy, error } = useSuggestions(rev);
+  const [whole, setWhole] = useState(false);
   if (!data?.text) return null;
+  const long = data.text.length > 90 || data.text.includes("\n");
   return (
-    <section class="card kio-nudge" aria-label="Mensaje de Kio">
+    <section class={`card kio-nudge ${compact ? "one-line" : ""} ${whole ? "whole" : ""}`} aria-label="Mensaje de Kio">
       <strong>Kio</strong>
       <div class="kio-nudge-text" role="status"><ChatText text={data.text} markdown /></div>
       <div class="row">
+        {compact && long && <button class="mini ghost" aria-expanded={whole} onClick={() => setWhole(!whole)}>{whole ? "Ver menos" : "Leer"}</button>}
         <button class="mini" disabled={busy} onClick={open}>Responder a Kio</button>
         <button class="mini ghost" disabled={busy} onClick={() => act(() => api("POST", endpoint, { dismiss: data.id }))}>Descartar</button>
       </div>
@@ -55,7 +59,7 @@ export function KioInitiativeSetting({ rev }: { rev: number }) {
         <strong>Dejar que Kio me escriba</strong>
       </label>
       <p class="muted small">Kio usa datos de tu agenda, recuerdos e intereses de chats recientes para sugerirte un siguiente paso. Si usas un modelo remoto, su proveedor recibe esos datos. Kio solo te escribe, sin cambiar nada.</p>
-      <p class="muted small">Verás el mensaje en Hoy y un aviso de escritorio si está habilitado. Como máximo dos al día, de 8:00 a 21:00 y fuera de tus sesiones de foco.</p>
+      <p class="muted small">Verás el mensaje en Inicio y un aviso de escritorio si está habilitado. Como máximo dos al día, de 8:00 a 21:00 y fuera de tus sesiones de foco.</p>
       {!data.available && <p class="muted small">Necesitas tener Kio y el servicio de rutinas disponibles en el ordenador principal.</p>}
       {data.enabled && <button class="ghost mini" disabled={busy} onClick={open}>Ver sugerencias de Kio</button>}
       {!data.enabled && data.text && <button class="ghost mini" disabled={busy} onClick={open}>Ver el mensaje de Kio</button>}

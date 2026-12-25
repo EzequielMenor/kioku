@@ -192,7 +192,7 @@ export function viewContext(route: string): { route: string; path?: string; labe
   if ((head === "nota" || head === "proyecto" || head === "bases") && arg.toLowerCase().endsWith(".md")) {
     return { route, path: arg, label: arg.slice(arg.lastIndexOf("/") + 1).replace(/\.md$/i, "") };
   }
-  const names: Record<string, string> = { hoy: "Hoy", bandeja: "Bandeja", proyectos: "Proyectos", tareas: "Tareas", calendario: "Calendario", notas: "Notas", bases: "Bases", grafo: "Grafo", propuestas: "Propuestas", asistente: "Asistente" };
+  const names: Record<string, string> = { hoy: "Inicio", bandeja: "Bandeja", proyectos: "Proyectos", tareas: "Tareas", calendario: "Calendario", notas: "Notas", bases: "Bases", grafo: "Grafo", propuestas: "Propuestas", asistente: "Asistente" };
   return { route, label: names[head ?? "hoy"] ?? "Kioku" };
 }
 

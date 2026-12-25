@@ -50,7 +50,7 @@ test("historial: el botón dice adónde vuelve", () => {
   assert.equal(routeLabel("/nota/Notas/Diseño/Tinta.md"), "Tinta");
   assert.equal(routeLabel("/bases/Bases/Libros.md"), "Libros");
   assert.equal(routeLabel("/proyectos"), "Proyectos");
-  assert.equal(routeLabel("/hoy"), "Hoy");
+  assert.equal(routeLabel("/hoy"), "Inicio");
   assert.equal(routeLabel("/bandeja"), "Sin organizar");
   assert.equal(routeLabel("/grafo/Notas/x.md"), "Grafo");
   assert.equal(routeLabel("/rara"), "la pantalla anterior");

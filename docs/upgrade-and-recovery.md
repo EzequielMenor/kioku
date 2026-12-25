@@ -91,7 +91,7 @@ curl -s http://127.0.0.1:47800/api/health                 # {"ok":true}
 ~/Proyectos/Kioku-release/bin/kioku assistant status      # motor, proveedor y destino reales
 ```
 
-En el navegador: abre Kioku (`kioku open`), comprueba que ves tus notas, que Hoy y el calendario cargan, y que la pestaña Asistente contesta con el proveedor elegido.
+En el navegador: abre Kioku (`kioku open`), comprueba que ves tus notas, que Inicio y el calendario cargan, y que la pestaña Asistente contesta con el proveedor elegido.
 
 ## 5. Kio en el escritorio (manual: toca tu pantalla)
 

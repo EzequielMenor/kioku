@@ -8,6 +8,9 @@ Escritorio `0.15.0` (previsto).
 
 ### Escritorio
 
+- **Inicio sustituye a Hoy en el ordenador:** ves tu agenda de hoy, un adelanto de mañana y cada sección con su estado, como las tareas vencidas, los hábitos del día o la última nota. Ya no salen «Siguiente paso», «Retomar» ni lo último que hizo Kio. En el móvil, Hoy sigue igual.
+- **Fijar en Inicio:** ten a mano las notas, los proyectos y las bases que más usas, con «+ Fijar» o desde su menú. Se guarda en la propia nota (`pinned: true`), así que sigue fijada aunque la muevas o la renombres.
+- **Preguntar a Kio desde el buscador:** escribe la pregunta en ⌘K y elige «Preguntar a Kio». Queda escrita en el chat para que la envíes.
 - **Captura rápida sin esperas:** al enviar, tu texto se guarda, la ventana se cierra y sigues con lo tuyo. Kio atiende las capturas en orden, también las órdenes como «mueve el dentista al martes», y te avisa al terminar, con Abrir y Deshacer. Si Kioku no está delante, sale una notificación.
 - **Si Kio duda o no puede:** cuando necesita preguntarte algo, el aviso lleva al chat. Si no está disponible, tu texto queda en «Sin organizar». Si se corta después de haber cambiado algo, no lo repite: te avisa para que lo revises. En el móvil, la captura funciona como antes.
 - **Filtrar y agrupar tareas:** filtra por proyecto, fecha y prioridad, y agrupa por cualquiera de los tres. Kioku recuerda tu elección. La lista separa «Esta semana» de «Más adelante» y muestra el proyecto debajo de cada título.
@@ -15,7 +18,7 @@ Escritorio `0.15.0` (previsto).
 - **Horas visibles en el calendario:** en las actividades de menos de 45 minutos, la hora sale junto al título. La línea de la hora actual ya no tapa el texto de la actividad en curso.
 - **Notas antiguas a salvo:** si una nota no está guardada en UTF-8 (pasa con algunas de Windows), Kioku ya no la reescribe, porque perdería los acentos. Te avisa y la deja como estaba, también al renombrar otra nota a la que enlaza.
 - **Proyectos privados en el móvil:** una tarea ligada a un proyecto o un área privados ya no se puede abrir, editar ni completar desde el móvil, aunque la tarea esté en otra carpeta.
-- **Planificar mi día:** en Hoy, un botón propone una hora para tus tareas en curso, vencidas o de hoy, entre los huecos de la agenda. Quitas las que no quieras y las guardas en el calendario de una vez, con un solo Deshacer. Funciona aunque Kio no esté disponible, y nada se guarda sin que lo pulses. De momento, solo en el ordenador.
+- **Planificar mi día:** en el Calendario, en el día de hoy, un botón propone una hora para tus tareas en curso, vencidas o de hoy, entre los huecos de la agenda. Quitas las que no quieras y las guardas en el calendario de una vez, con un solo Deshacer. Funciona aunque Kio no esté disponible, y nada se guarda sin que lo pulses. De momento, solo en el ordenador.
 - **Ajustar el plan con Kio:** lleva la propuesta al chat y dile qué cambiar, o pídele directamente «planifica mi día». Los bloques que crea quedan enlazados a su tarea.
 - **Kio encuentra lo que ya hablasteis:** pregúntale «¿qué hablamos de la mudanza?» y buscará en vuestras conversaciones anteriores, con la fecha y un enlace para abrirlas. Busca por palabras. Si tu modelo es remoto, recibe los fragmentos encontrados.
 - **Conversaciones y privacidad:** no salen las borradas ni nada de lo hablado después de leer o nombrar una carpeta excluida de Kio. El móvil solo busca en las suyas.
