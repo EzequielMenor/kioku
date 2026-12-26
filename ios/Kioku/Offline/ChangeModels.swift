@@ -45,7 +45,7 @@ struct ChangeReceipt: Codable, Equatable, Sendable {
 /// Es lo que se guarda en la cola: la intención se persiste antes de enviar nada, y el cuerpo exacto se congela
 /// (`attempted`) antes del primer envío para que un reintento mande el mismo contenido con el mismo `opId`.
 struct PendingChange: Codable, Equatable, Identifiable, Sendable, CustomStringConvertible {
-    enum Kind: String, Codable, Sendable { case capture, task, edit, delete }
+    enum Kind: String, Codable, Sendable { case capture, create, task, edit, delete }
     /// `conflict`: el Mac devolvió 409 y guardó tu versión como copia de conflicto. `stale`: la cola vio, antes de enviar, que la nota había
     /// cambiado en el Mac y no envió nada (no existe copia en el Mac).
     enum State: String, Codable, Sendable { case pending, applied, conflict, failed, stale }
@@ -77,6 +77,8 @@ struct PendingChange: Codable, Equatable, Identifiable, Sendable, CustomStringCo
     var verifiedBase: Bool? = nil
     /// La captura nueva usa el endpoint protegido; las operaciones antiguas reintentan por su ruta original.
     var quickCapture: Bool? = nil
+    /// La misma sesión de escritura puede publicar varias revisiones sobre su propia base.
+    var noteWriter: String? = nil
 
     var id: String { opId }
 
@@ -127,10 +129,28 @@ protocol ChangeTransport: Sendable {
     /// `POST /api/capture` con `x-kioku-op`: reenviar el mismo `opId` devuelve el mismo resultado sin duplicar.
     func capture(text: String, opId: String) async throws
     func quickCapture(text: String, opId: String) async throws
+    func createNote(title: String, body: String, opId: String) async throws -> ChangeReceipt
     /// Texto y hash actuales de una nota (base de un cambio sin instantánea previa).
     func fetchNote(path: String) async throws -> NoteSnapshot
     /// `POST /api/mobile/operation`.
     func send(_ body: MobileOperationBody) async throws -> ChangeOutcome
+}
+
+extension ChangeTransport {
+    func createNote(title: String, body: String, opId: String) async throws -> ChangeReceipt {
+        throw ChangeFailure.retryLater
+    }
+}
+
+/// Último texto guardado en el dispositivo, antes de que la cola lo prepare para el Mac.
+struct NoteWrite: Equatable, Identifiable, Sendable {
+    let id: String
+    let path: String?
+    let title: String
+    let text: String
+    let baseHash: String?
+    let pendingID: String?
+    let revision: String
 }
 
 extension ChangeFailure {

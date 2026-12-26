@@ -147,6 +147,12 @@ final class NoteModel: RemoteResource<NoteData, NoteContent> {
         }
     }
 
+    func loadLocal() async {
+        guard output == nil, let reader = noteReader as? SyncedReader,
+              let snapshot = await reader.cachedNote(path: route.path) else { return }
+        await showLocal(snapshot)
+    }
+
     /// Resuelve el destino de un `[[wikilink]]`: primero con los enlaces que ya trajo la nota, y si no, preguntando al Mac.
     func resolve(target: String) async -> Resolution {
         let key = Self.fold(target)

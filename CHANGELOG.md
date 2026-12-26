@@ -4,7 +4,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
-Escritorio `0.15.0` (previsto).
+## [0.15.0] — 2026-12-26
 
 ### Escritorio
 
@@ -27,6 +27,16 @@ Escritorio `0.15.0` (previsto).
 - **Avisos en las copias:** si de un día para otro desaparece más de la mitad de tus notas, la copia queda marcada para que lo revises y no sustituye a las buenas. También te avisa de los archivos que no pudo leer.
 - **Lo que no va en la copia:** claves, móviles vinculados y calendarios externos. Tras restaurar tendrás que volver a añadirlos.
 - **Bóvedas de versiones más nuevas:** si una versión posterior de Kioku ya cambió el formato de tus datos, esta avisa y no escribe nada.
+- **Sincronizar notas nuevas del iPhone y el iPad:** el Mac recibe las notas creadas sin conexión, sin duplicarlas si se interrumpe el envío. Actualiza el Mac antes de actualizar la app móvil a `0.6.0`.
+
+## [iOS 0.6.0 (5)] — 2026-12-26
+
+Actualiza primero Kioku en el Mac a `0.15.0` para sincronizar las notas nuevas.
+
+- **Escribe sin guardar a mano:** crea varias notas sin conexión y sigue editando las que estén en el dispositivo. Kioku guarda mientras escribes y sincroniza cuando el Mac vuelve a estar disponible. El primer envío de una nota nueva necesita Kioku `0.15.0` en el Mac; hasta entonces se conserva en el móvil.
+- **Más sitio para escribir en el iPad:** amplía la nota para ocultar las columnas, también mientras editas. La app conserva el texto y la selección cuando cambias el tamaño de la ventana.
+- **Privacidad opcional:** puedes desactivar en Ajustes la cubierta que oculta el contenido al salir de Kioku.
+- **Deshacer sin cerrar la app:** puedes pegar texto, deshacer y rehacer.
 
 ## [iOS 0.5.0 (4)] — 2026-12-25
 

@@ -37,6 +37,7 @@ final class OutboxModel: ObservableObject {
 
     private let queue: ChangeQueue
     private let replica: ReplicaStore?
+    private let drafts: DraftStore?
     private let monitor: any NetworkMonitoring
     private let onUnauthorized: @MainActor () -> Void
     private let retryDelay: (Int) -> Duration
@@ -49,6 +50,11 @@ final class OutboxModel: ObservableObject {
     private let settleWindow: TimeInterval
     private var retryTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var noteSendTask: Task<Void, Never>?
+    private var drainingNotes = false
+    private var noteWriteFailures: Set<String> = []
+    private let editors = NSMapTable<NSString, NoteEditSession>.strongToWeakObjects()
+    private let newEditors = NSMapTable<NSString, MarkdownEditorController>.strongToWeakObjects()
     private var attempt = 0
     private var lastHandledRun = 0
     private var started = false
@@ -66,7 +72,8 @@ final class OutboxModel: ObservableObject {
         let action: (@MainActor () -> Void)?
     }
 
-    init(queue: ChangeQueue, replica: ReplicaStore? = nil, monitor: any NetworkMonitoring = PathNetworkMonitor(),
+    init(queue: ChangeQueue, replica: ReplicaStore? = nil, drafts: DraftStore? = nil,
+         monitor: any NetworkMonitoring = PathNetworkMonitor(),
          settleWindow: TimeInterval = 60,
          retryDelay: @escaping (Int) -> Duration = { .seconds(min(30, 1 << min($0, 5))) },
          session: SessionToken = SessionToken(),
@@ -76,6 +83,7 @@ final class OutboxModel: ObservableObject {
         self.noteBase = noteBase
         self.session = session
         self.replica = replica
+        self.drafts = drafts
         self.monitor = monitor
         self.settleWindow = settleWindow
         self.retryDelay = retryDelay
@@ -97,6 +105,7 @@ final class OutboxModel: ObservableObject {
             Task { @MainActor in self?.networkChanged(online) }
         }
         await refresh(announce: false)
+        await updateReplicaFromReceipts()
         restored = true
         await flush()
     }
@@ -108,6 +117,7 @@ final class OutboxModel: ObservableObject {
         stopped = true
         retryTask?.cancel()
         toastTask?.cancel()
+        noteSendTask?.cancel()
         monitor.stop()
         Task { await queue.retire() }
     }
@@ -126,7 +136,11 @@ final class OutboxModel: ObservableObject {
 
     // MARK: derivados
 
-    var unsentCount: Int { changes.filter(\.isUnsent).count }
+    var unsentCount: Int {
+        let queued = changes.filter(\.isUnsent)
+        let writers = Set(queued.compactMap(\.noteWriter))
+        return queued.count + (drafts?.noteWrites.filter { !writers.contains($0.id) }.count ?? 0)
+    }
     /// Conflictos y rechazos: lo que el usuario debe mirar.
     var attentionCount: Int { changes.filter { $0.state == .failed || $0.state == .conflict || $0.state == .stale }.count }
     var hasPending: Bool { changes.contains { $0.state == .pending } }
@@ -136,6 +150,86 @@ final class OutboxModel: ObservableObject {
     var pendingDeletePaths: Set<String> { Set(changes.compactMap { $0.kind == .delete && $0.state == .pending ? $0.path : nil }) }
     var pendingCaptures: [PendingChange] { changes.filter { $0.kind == .capture && $0.isUnsent } }
     var visibleChanges: [PendingChange] { changes.reversed() }
+
+    var newNotes: [NoteWrite] { drafts?.noteWrites.filter { $0.path == nil } ?? [] }
+
+    func stagedNote(path: String) -> NoteWrite? {
+        drafts?.noteWrites.first { $0.path == path }
+    }
+
+    func isEditingNote(_ path: String) -> Bool { editors.object(forKey: path as NSString) != nil }
+
+    func registerEditor(_ editor: NoteEditSession) {
+        editors.setObject(editor, forKey: editor.path as NSString)
+    }
+
+    func releaseEditor(_ editor: NoteEditSession) {
+        guard editors.object(forKey: editor.path as NSString) === editor else { return }
+        editors.removeObject(forKey: editor.path as NSString)
+    }
+
+    func claimNewEditor(_ id: String, editor: MarkdownEditorController) -> Bool {
+        if let owner = newEditors.object(forKey: id as NSString), owner !== editor { return false }
+        newEditors.setObject(editor, forKey: id as NSString)
+        return true
+    }
+
+    func releaseNewEditor(_ id: String, editor: MarkdownEditorController) {
+        guard newEditors.object(forKey: id as NSString) === editor else { return }
+        newEditors.removeObject(forKey: id as NSString)
+    }
+
+    func createdNote(_ id: String) -> ChangeReceipt? {
+        changes.first { $0.kind == .create && $0.opId == id && $0.state == .applied }?.receipt
+    }
+
+    func noteCreationFailure(_ id: String) -> String? {
+        changes.first { $0.kind == .create && $0.opId == id && $0.state == .failed }?.failure
+    }
+
+    /// La escritura local termina antes de volver al editor. Solo se retrasa el envío.
+    func stageNote(_ write: NoteWrite, replacing legacyKey: String? = nil) throws {
+        guard session.isValid, !stopped, let drafts else { throw ChangeQueue.QueueError.storage }
+        let isFirstWrite = !drafts.hasNoteWrite(write.id)
+        try drafts.saveNote(write, replacing: legacyKey)
+        if isFirstWrite { objectWillChange.send() }
+        noteSendTask?.cancel()
+        noteSendTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            await self?.flush()
+        }
+    }
+
+    func sendNotesSoon() {
+        noteSendTask?.cancel()
+        noteSendTask = nil
+        Task { await flush() }
+    }
+
+    @discardableResult
+    private func drainNoteWrites() async -> Bool {
+        guard !drainingNotes, let drafts, !stopped else { return false }
+        drainingNotes = true
+        defer { drainingNotes = false }
+        var handedOff = false
+        for write in drafts.noteWrites.reversed() {
+            guard !stopped else { break }
+            do {
+                if try await queue.enqueueNoteWrite(write) {
+                    try drafts.finishNote(write)
+                    handedOff = true
+                    objectWillChange.send()
+                }
+                noteWriteFailures.remove(write.id)
+            } catch {
+                if !stopped, noteWriteFailures.insert(write.id).inserted {
+                    show("Tu texto está guardado en este dispositivo. Aún no se ha podido enviar.", isProblem: true)
+                }
+            }
+        }
+        if handedOff { await refresh(announce: false) }
+        return handedOff
+    }
 
     /// El estado que debe verse para cada tarea con un cambio en camino. Un conflicto o un rechazo lo quita: la pantalla vuelve a lo que dice el Mac.
     func statusOverrides(now: Date = Date()) -> [String: TaskStatus] {
@@ -320,6 +414,8 @@ final class OutboxModel: ObservableObject {
 
     func flush() async {
         guard started, !stopped else { return }
+        await drainNoteWrites()
+        guard !stopped else { return }
         sendingCount += 1
         isSending = true
         let report = await queue.flush()
@@ -336,6 +432,8 @@ final class OutboxModel: ObservableObject {
             return
         }
         if report.applied > 0 {
+            await updateReplicaFromReceipts()
+            if await drainNoteWrites() { Task { await flush() } }
             appliedCount += 1
             attempt = 0
             let window = settleWindow
@@ -354,6 +452,14 @@ final class OutboxModel: ObservableObject {
         } else {
             retryTask?.cancel()
             attempt = 0
+        }
+    }
+
+    private func updateReplicaFromReceipts() async {
+        guard let replica else { return }
+        for change in changes where change.state == .applied && change.kind == .edit {
+            guard !stopped, let receipt = change.receipt else { continue }
+            await replica.storeEditedNote(receipt, replacing: change.baseHash, at: change.updatedAt)
         }
     }
 
@@ -462,6 +568,7 @@ extension PendingChange {
     var summary: String {
         switch kind {
         case .capture: return "Captura: «\(title)»"
+        case .create: return "Nueva nota: «\(title)»"
         case .edit: return "Cambios en «\(title)»"
         case .delete: return "Mover a la papelera: «\(title)»"
         case .task:

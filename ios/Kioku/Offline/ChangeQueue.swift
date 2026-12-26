@@ -70,6 +70,7 @@ actor ChangeQueue {
     private let now: @Sendable () -> Date
     /// Guarda en la réplica la versión del Mac que se acaba de leer (para que la próxima vez sin red parta de ella).
     private let noteStore: (@Sendable (String, NoteSnapshot) async -> Void)?
+    private let createdNoteStore: (@Sendable (ChangeReceipt, String, Date) async -> Void)?
 
     private var changes: [PendingChange] = []
     private var loaded = false
@@ -82,13 +83,15 @@ actor ChangeQueue {
     init(files: SecureFiles, transport: any ChangeTransport, session: SessionToken? = nil,
          newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
          now: @escaping @Sendable () -> Date = { Date() },
-         noteStore: (@Sendable (String, NoteSnapshot) async -> Void)? = nil) {
+         noteStore: (@Sendable (String, NoteSnapshot) async -> Void)? = nil,
+         createdNoteStore: (@Sendable (ChangeReceipt, String, Date) async -> Void)? = nil) {
         self.files = files
         self.session = session
         self.transport = transport
         self.newID = newID
         self.now = now
         self.noteStore = noteStore
+        self.createdNoteStore = createdNoteStore
     }
 
     // MARK: lectura
@@ -161,7 +164,7 @@ actor ChangeQueue {
     /// La edición debe partir de la misma versión que estaba visible al abrir el editor.
     @discardableResult
     func enqueueEdit(path: String, title: String, text: String, baseHash: String,
-                     expectedPendingID: String? = nil) throws -> PendingChange {
+                     expectedPendingID: String? = nil, revision: String? = nil, writer: String? = nil) throws -> PendingChange {
         guard KiokuEndpoint.isValidNotePath(path), Self.isHash(baseHash) else { throw QueueError.invalid }
         try requireWritable()
         let predecessor = chainablePredecessor(at: path)
@@ -185,9 +188,67 @@ actor ChangeQueue {
                 throw QueueError.refused("La nota cambió desde que abriste el editor. Recárgala antes de guardar.")
             }
         }
-        return try append(PendingChange(opId: newID(), kind: .edit, createdAt: now(), path: path, title: title, status: nil,
+        return try append(PendingChange(opId: revision ?? newID(), kind: .edit, createdAt: now(), path: path, title: title, status: nil,
                                         text: text, baseHash: hash, predecessor: predecessor?.opId, attempted: false,
-                                        state: .pending, receipt: nil, failure: nil, updatedAt: now()))
+                                        state: .pending, receipt: nil, failure: nil, updatedAt: now(), noteWriter: writer))
+    }
+
+    /// Devuelve si la cola ya conserva todo el texto de esta revisión.
+    func enqueueNoteWrite(_ write: NoteWrite) throws -> Bool {
+        try requireWritable()
+        if let path = write.path, let hash = write.baseHash {
+            return try enqueueNoteRevision(write, path: path, hash: hash, text: write.text, from: write.pendingID)
+        }
+        guard write.path == nil, UUID(uuidString: write.id) != nil else { throw QueueError.invalid }
+
+        guard let creation = changes.first(where: { $0.opId == write.id && $0.kind == .create }) else {
+            _ = try append(PendingChange(opId: write.id, kind: .create, createdAt: now(), path: nil, title: write.title,
+                                     status: nil, text: write.text, baseHash: nil, predecessor: nil, attempted: false,
+                                     state: .pending, receipt: nil, failure: nil, updatedAt: now(), noteWriter: write.id))
+            return false
+        }
+        if creation.state == .pending, !creation.attempted, creation.opId != inFlight,
+           creation.text != write.text || creation.title != write.title {
+            var updated = creation
+            updated.text = write.text
+            updated.title = write.title
+            updated.updatedAt = now()
+            let before = changes
+            replace(updated)
+            try persistOrThrow(restoring: before)
+        }
+        guard creation.state == .applied, let receipt = creation.receipt, let canonical = receipt.text else { return false }
+        let hasRevisions = changes.contains { $0.kind == .edit && $0.noteWriter == write.id }
+        if !hasRevisions, NoteEditor.body(of: canonical) == write.text || creation.text == write.text { return true }
+        let text = NoteEditor.completeText(original: canonical, body: write.text)
+        return try enqueueNoteRevision(write, path: receipt.path, hash: receipt.hash, text: text, from: nil)
+    }
+
+    private func enqueueNoteRevision(_ write: NoteWrite, path: String, hash: String, text: String,
+                                     from pendingID: String?) throws -> Bool {
+        guard KiokuEndpoint.isValidNotePath(path), Self.isHash(hash) else { throw QueueError.invalid }
+        if changes.contains(where: { $0.opId == write.revision }) { return true }
+        let latest = changes.last { $0.path == path && $0.kind != .create }
+        if latest?.kind == .delete, latest?.state == .pending {
+            throw QueueError.refused("La nota está pendiente de moverse a la papelera. Tu texto sigue en este dispositivo.")
+        }
+        if let latest, latest.noteWriter == write.id {
+            if latest.text == text || (latest.state == .applied && latest.receipt?.text == text) { return true }
+            if ChangeChain.blocked(containing: latest.opId, in: changes) != nil { return false }
+            if latest.state == .pending, !latest.attempted, latest.opId != inFlight {
+                var updated = latest
+                updated.text = text
+                updated.updatedAt = now()
+                let before = changes
+                replace(updated)
+                try persistOrThrow(restoring: before)
+                return true
+            }
+        }
+        let own = latest.flatMap { $0.noteWriter == write.id && [.pending, .applied].contains($0.state) ? $0 : nil }
+        try enqueueEdit(path: path, title: write.title, text: text, baseHash: own?.baseHash ?? hash,
+                        expectedPendingID: own?.opId ?? pendingID, revision: write.revision, writer: write.id)
+        return true
     }
 
     private func requireWritable() throws {
@@ -405,6 +466,13 @@ actor ChangeQueue {
                 }
                 change.state = .applied
                 change.text = nil
+                report.applied += 1
+            case .create:
+                let receipt = try await transport.createNote(title: change.title, body: change.text ?? "", opId: change.opId)
+                guard live else { return nil }
+                await createdNoteStore?(receipt, change.title, now())
+                change.state = .applied
+                change.receipt = receipt
                 report.applied += 1
             case .task, .edit, .delete:
                 let body = MobileOperationBody(opId: change.opId, kind: change.kind.rawValue, path: change.path ?? "",
@@ -642,7 +710,8 @@ actor ChangeQueue {
             if kept > Self.keptApplied { drop.insert(change.opId) }
         }
         changes.removeAll { drop.contains($0.opId) }
-        for index in changes.indices where changes[index].state == .applied && !needed.contains(changes[index].opId) {
+        for index in changes.indices where changes[index].state == .applied && changes[index].kind != .create
+            && !needed.contains(changes[index].opId) {
             changes[index].text = nil              // ya no hace falta el contenido, solo el aviso de que se envió
             if !latestPerNote.contains(changes[index].opId) { changes[index].receipt?.text = nil }
         }

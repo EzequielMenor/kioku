@@ -42,6 +42,7 @@ import type { PushStore } from "./webpush.ts";
 import { assertMobileItem, calendarDto, calendarRange, hiddenCalendarPaths, hiddenForMobile, mobileAreaCreateDenied, mobileCreateDenied } from "./calendar.ts";
 import { OpsLedger, validOp } from "./ops.ts";
 import { MobileOperations, operationErrorStatus } from "./mobile-operations.ts";
+import { MobileNoteCreates, mobileNoteCreateErrorStatus, MOBILE_NOTE_TITLE_MAX, validMobileNoteOp } from "./mobile-note-create.ts";
 import { mobileActions, mobileJobAllowed, mobileRestore, mobileTrash } from "./mobile-recovery.ts";
 import { ASSISTANT_STREAM_TYPE, mobileAssistantStream } from "./mobile-assistant-stream.ts";
 import { allowedCaptureModel, captureModelID, mobileCaptureID, mobileCaptureOwner, savedCaptureConsent, setCaptureConsent, signMobileCapture } from "./mobile-capture.ts";
@@ -355,6 +356,7 @@ export async function startServer(
   }) : null;
   const ops = new OpsLedger(j.vault);
   const mobileOps = new MobileOperations(j);
+  const mobileNoteCreates = new MobileNoteCreates(j);
   const exclude: string[] = []; // misma referencia que usa AssistantTools; se refresca desde .kioku/assistant.json
   const routines = new RoutineStore(j.vault);
   const journal = new KioJournal(j, undo);
@@ -1655,6 +1657,27 @@ export async function startServer(
             }
             return { ok: true };
           }));
+        }
+        case "/api/mobile/note/create": {
+          if (role !== "mobile") throw new HttpError(403, "El alta de notas necesita un iPhone vinculado");
+          let operation: string;
+          try { operation = validMobileNoteOp(req.headers["x-kioku-op"]); }
+          catch (e) { throw new HttpError(400, (e as Error).message); }
+          const title = str(body.title, "title").trim();
+          if (!title) throw new HttpError(400, "Falta «title»");
+          if (title.length > MOBILE_NOTE_TITLE_MAX) throw new HttpError(400, `El título admite hasta ${MOBILE_NOTE_TITLE_MAX} caracteres`);
+          if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(title)) throw new HttpError(400, "El título no puede llevar caracteres de control");
+          const text = str(body.body, "body");
+          const owner = credentialDigest(presentedKey(req.headers)!);
+          try {
+            const result = await mobileNoteCreates.create({ owner, opId: operation, title, body: text },
+              (target) => !isPrivate(target, mobileExclude), () => ownerPaired(owner));
+            return send(res, 200, result);
+          } catch (e) {
+            const status = mobileNoteCreateErrorStatus(e);
+            if (status) throw new HttpError(status, (e as Error).message);
+            throw e;
+          }
         }
         case "/api/note/create": {
           let folder: string | undefined;

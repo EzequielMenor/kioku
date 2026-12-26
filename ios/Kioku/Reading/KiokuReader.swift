@@ -52,6 +52,14 @@ class RemoteResource<Value: Decodable, Output>: ObservableObject {
         self.transform = transform
     }
 
+    func showLocal(_ snapshot: ReadSnapshot<Value>) async {
+        guard output == nil, !isLoading else { return }
+        let mine = generation
+        let result = await transform(snapshot.value)
+        guard mine == generation, output == nil else { return }
+        output = result
+    }
+
     func load() async {
         generation += 1
         let mine = generation

@@ -94,6 +94,27 @@ actor ReplicaStore {
         store(key: Self.basePrefix + path, body: body, at: date)
     }
 
+    func storeCreatedNote(_ receipt: ChangeReceipt, title: String, at date: Date) {
+        guard let text = receipt.text, KiokuEndpoint.isValidNotePath(receipt.path),
+              ChangeQueue.isHash(receipt.hash), entry(for: Self.notePrefix + receipt.path) == nil,
+              let body = try? JSONSerialization.data(withJSONObject: [
+                "path": receipt.path, "text": text, "hash": receipt.hash, "note": ["title": title, "type": "note"]
+              ]) else { return }
+        store(key: Self.notePrefix + receipt.path, body: body, at: date)
+    }
+
+    func storeEditedNote(_ receipt: ChangeReceipt, replacing baseHash: String?, at date: Date) {
+        let key = Self.notePrefix + receipt.path
+        guard let text = receipt.text, let current = entry(for: key),
+              var payload = (try? JSONSerialization.jsonObject(with: current.body)) as? [String: Any],
+              payload["hash"] as? String == baseHash else { return }
+        payload["hash"] = receipt.hash
+        payload["text"] = text
+        if let data = try? JSONSerialization.data(withJSONObject: payload) {
+            store(key: key, body: data, at: date)
+        }
+    }
+
     /// La biblioteca sin red comparte las mismas garantías de retirada y tamaño que el lector.
     func recentNotes() -> [NoteData] {
         guard !retired, files.isCurrent else { return [] }

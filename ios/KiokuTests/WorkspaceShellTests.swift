@@ -137,8 +137,7 @@ final class WorkspaceShellTests: XCTestCase {
         // El editor es de la nota que se ve.
         shell.workspace.todayNav.path = [.note(NoteRoute(path: "Notas/Idea.md"))]
         shell.workspace.editing = NoteEditSession(path: "Notas/Idea.md", title: "Idea", text: "Hola\n",
-                                                  baseHash: String(repeating: "a", count: 64), pendingID: nil,
-                                                  save: { _, _ in })
+                                                  baseHash: String(repeating: "a", count: 40), pendingID: nil)
         await eventually("editor abierto") { self.editor() != nil }
         let textView = try XCTUnwrap(editor())
         textView.selectedRange = NSRange(location: (textView.text as NSString).length, length: 0)
@@ -152,7 +151,9 @@ final class WorkspaceShellTests: XCTestCase {
             XCTAssertTrue(editor() === textView, "el editor no se vuelve a crear")
             XCTAssertEqual(textView.text, "Hola\na medias")
         }
-        XCTAssertEqual(shell.services.drafts.draft(DraftStore.Key.edit("Notas/Idea.md"))?.text, "Hola\na medias")
+        let local = shell.services.drafts.noteWrites.first { $0.path == "Notas/Idea.md" }?.text
+        let queued = shell.services.outbox.changes.last { $0.path == "Notas/Idea.md" }?.text
+        XCTAssertEqual(local ?? queued, "Hola\na medias")
     }
 
     func testCaptureAndSettingsStayOpenAcrossAResize() async throws {
@@ -304,8 +305,7 @@ final class WorkspaceShellTests: XCTestCase {
         shell.workspace.kioNav.path = [.note(idea)]
         await settle()
         shell.workspace.editing = NoteEditSession(path: idea.path, title: "Idea", text: "Hola\n",
-                                                  baseHash: String(repeating: "a", count: 40), pendingID: nil,
-                                                  save: { _, _ in })
+                                                  baseHash: String(repeating: "a", count: 40), pendingID: nil)
         await eventually("editor en el panel") { self.noteEditors().count == 1 }
         let inPanel = try XCTUnwrap(noteEditors().first)
         XCTAssertGreaterThan(frame(inPanel).minX, 605)

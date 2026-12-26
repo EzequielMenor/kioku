@@ -5,11 +5,12 @@ import SwiftUI
 struct MarkdownView: View {
     let blocks: [MarkdownBlock]
     var onToggleTask: ((Int) -> Void)? = nil
+    var onEditBody: ((String) -> Void)? = nil
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block, onToggleTask: onToggleTask)
+                MarkdownBlockView(block: block, onToggleTask: onToggleTask, onEditBody: onEditBody)
             }
         }
     }
@@ -18,6 +19,7 @@ struct MarkdownView: View {
 private struct MarkdownBlockView: View {
     let block: MarkdownBlock
     let onToggleTask: ((Int) -> Void)?
+    var onEditBody: ((String) -> Void)? = nil
     @ScaledMetric(relativeTo: .body) private var markerWidth: CGFloat = 22
 
     var body: some View {
@@ -30,8 +32,13 @@ private struct MarkdownBlockView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityHeading(level == 1 ? .h1 : level == 2 ? .h2 : level == 3 ? .h3 : level == 4 ? .h4 : level == 5 ? .h5 : .h6)
         case .paragraph(let text):
-            Text(InlineText.attributed(text))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            let attributed = InlineText.attributed(text)
+            let paragraph = Text(attributed).frame(maxWidth: .infinity, alignment: .leading)
+            if let onEditBody, !attributed.runs.contains(where: { $0.link != nil }) {
+                paragraph.contentShape(Rectangle()).onTapGesture { onEditBody(InlineParser.plain(text)) }
+            } else {
+                paragraph
+            }
         case .list(let ordered, let start, let items):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in

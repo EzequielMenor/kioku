@@ -94,6 +94,16 @@ final class NotesColumnsTests: XCTestCase {
         textView.selectedRange = NSRange(location: 2, length: 3)
         await settle()
 
+        let columnWidth = frame(textView).width
+        shell.workspace.noteExpanded = true
+        await eventually("la nota gana el ancho de la lista") {
+            self.editor().map { self.frame($0).width > columnWidth + 100 } == true
+        }
+        XCTAssertEqual(editor()?.text, "Hola\na medias")
+        XCTAssertEqual(editor()?.selectedRange, NSRange(location: 2, length: 3))
+        shell.workspace.noteExpanded = false
+        await settle()
+
         // Cambiar de nota en la lista y volver.
         shell.workspace.notesNav.open(second.path, replacing: true)
         await eventually("la otra nota se lee") { self.editor() == nil }
@@ -102,9 +112,16 @@ final class NotesColumnsTests: XCTestCase {
         XCTAssertEqual(editor()?.text, "Hola\na medias")
         XCTAssertEqual(editor()?.selectedRange, NSRange(location: 2, length: 3))
 
-        // A compacto: el mismo trabajo, ahora en la hoja de siempre.
+        let reopened = try XCTUnwrap(editor())
+        await eventually("se puede deshacer al volver") { reopened.undoManager?.canUndo == true }
+        reopened.undoManager?.undo()
+        XCTAssertEqual(reopened.text, "Hola\n")
+        reopened.undoManager?.redo()
+        XCTAssertEqual(reopened.text, "Hola\na medias")
+
+        // A compacto: el mismo trabajo, ahora en la nota a una sola columna.
         resize(width: 390, .compact)
-        await eventually("hoja en compacto") { self.presented != nil && self.editor() != nil }
+        await eventually("nota en compacto") { self.presented == nil && self.editor() != nil }
         await settle()
         XCTAssertEqual(editor()?.text, "Hola\na medias")
         XCTAssertEqual(editor()?.selectedRange, NSRange(location: 2, length: 3))
@@ -114,10 +131,12 @@ final class NotesColumnsTests: XCTestCase {
         resize(width: 1366, .regular)
         await eventually("editor en el detalle otra vez") { self.presented == nil && self.editor() != nil }
         await settle()
-        XCTAssertNotNil(shell.workspace.editor(for: first.path), "cerrar la hoja al ensanchar no termina la edición")
+        XCTAssertNotNil(shell.workspace.editor(for: first.path))
         XCTAssertEqual(editor()?.text, "Hola\na medias")
         XCTAssertEqual(editor()?.selectedRange, NSRange(location: 2, length: 3))
-        XCTAssertEqual(shell.services.drafts.draft(DraftStore.Key.edit(first.path))?.text, "Hola\na medias")
+        let local = shell.services.drafts.noteWrites.first { $0.path == first.path }?.text
+        let queued = shell.services.outbox.changes.last { $0.path == first.path }?.text
+        XCTAssertEqual(local ?? queued, "Hola\na medias")
     }
 
     /// En columnas, lo apilado no heredaba el `NoteNavigator` de su pila: pulsar un enlace cerraba la app.
@@ -174,8 +193,8 @@ final class NotesColumnsTests: XCTestCase {
     }
 
     private func session(_ path: String) -> NoteEditSession {
-        NoteEditSession(path: path, title: "Idea", text: "Hola\n", baseHash: String(repeating: "a", count: 64),
-                        pendingID: nil, save: { _, _ in })
+        NoteEditSession(path: path, title: "Idea", text: "Hola\n", baseHash: String(repeating: "a", count: 40),
+                        pendingID: nil)
     }
 
     private func connectedModel() -> ConnectionModel {

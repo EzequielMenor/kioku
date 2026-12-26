@@ -19,6 +19,7 @@ final class WorkspaceRouter: ObservableObject {
     /// La base con la que se abre el panel de Bases.
     private(set) var databasePath: String?
     @Published var capture: CaptureRoute?
+    @Published var localNoteID: String?
     @Published var librarySection: LibraryModel.Section = .recent
     @Published var searchText = ""
     /// Sube cuando Inicio, Tareas y Agenda deben volver a leer (vuelve la app, vuelve la conexión o se confirma un cambio).
@@ -30,6 +31,7 @@ final class WorkspaceRouter: ObservableObject {
     /// El panel de Kio, al lado de la sección (solo en ancho regular).
     @Published var kioPanel = false
     @Published var kioWantsFocus = false
+    @Published var noteExpanded = false
     /// Si la ventana enseña Kio al lado en vez de ir a su sección. Lo fija la vista según el ancho.
     var usesKioPanel = false
     var showsKioPanel: Bool { kioPanel && selection != .kio }
@@ -145,9 +147,11 @@ struct MainTabView: View {
 
     private var layout: ShellLayout { ShellLayout(widthClass) }
     @State private var windowWidth: CGFloat = 0
+    @State private var columns: NavigationSplitViewVisibility = .doubleColumn
 
     var body: some View {
-        workspace.usesKioPanel = layout == .sidebar
+        let expandedNote = workspace.selection == .notes && workspace.noteExpanded && workspace.notesNav.visibleNotePath != nil
+        workspace.usesKioPanel = layout == .sidebar && (windowWidth == 0 || windowWidth >= 1000) && !expandedNote
         // Un ZStack y no un Group: las hojas y tareas de abajo deben colgar de una vista que no cambia con el ancho.
         return ZStack {
             switch layout {
@@ -168,16 +172,21 @@ struct MainTabView: View {
                              set: { workspace.capture = $0 })) { _ in
             CaptureSheet().privacyShield()
         }
-        .fullScreenCover(item: Binding(get: { workspace.capture == .newNote ? workspace.capture : nil },
-                                       set: { workspace.capture = $0 })) { _ in
-            NoteCreateSheet(creator: model.makeCreator(for: connection)) { path in
+        .onChange(of: workspace.capture) { _, route in
+            if route == .newNote {
+                workspace.capture = nil
+                workspace.localNoteID = UUID().uuidString.lowercased()
+            }
+        }
+        .fullScreenCover(item: Binding(get: { workspace.localNoteID.map(LocalNotePresentation.init(id:)) },
+                                       set: { workspace.localNoteID = $0?.id })) { presentation in
+            NoteCreateSheet(id: presentation.id, local: outbox.newNotes.first { $0.id == presentation.id }) { path in
                 workspace.searchText = ""
                 workspace.librarySection = .recent
-                workspace.notesNav.path = [.note(NoteRoute(path: path))]
                 workspace.selection = .notes
+                workspace.notesNav.path = path.map { [.note(NoteRoute(path: $0))] } ?? []
                 reload()
-            }
-            .privacyShield()
+            }.privacyShield()
         }
         .sheet(item: $workspace.panel, onDismiss: { workspace.panelEditing = nil; workspace.panelItemSheet = nil }) { panel in
             Group {
@@ -206,7 +215,7 @@ struct MainTabView: View {
             .privacyShield()
         }
         .modifier(WindowNoteEditor(workspace: workspace, navigator: workspace.navigator(for: workspace.selection),
-                                   inline: layout == .sidebar && workspace.selection == .notes))
+                                    inline: workspace.selection == .notes))
         .itemSheet($workspace.itemSheet)
         .environmentObject(outbox)
         .environmentObject(workspace)
@@ -262,11 +271,27 @@ struct MainTabView: View {
     }
 
     private var split: some View {
-        HStack(spacing: 0) {
-            sections
-            if workspace.showsKioPanel {
-                Divider().ignoresSafeArea()
-                kioPanel.frame(width: KioPanelLayout.width(in: windowWidth))
+        VisibleNote(navigator: workspace.navigator(for: workspace.selection)) { notePath in
+            let narrow = windowWidth > 0 && windowWidth < 760
+            let inNotes = workspace.selection == .notes && notePath != nil
+            let focused = inNotes && (narrow || workspace.noteExpanded)
+            HStack(spacing: 0) {
+                sections(visibility: Binding(get: { focused ? .detailOnly : columns }, set: { newValue in
+                    guard newValue != .detailOnly, !narrow else { return }
+                    if workspace.noteExpanded { workspace.noteExpanded = false }
+                    let visible: NavigationSplitViewVisibility = newValue == .all ? .all : .doubleColumn
+                    if columns != visible { columns = visible }
+                }), action: inNotes ? NoteFocusAction(active: focused, narrow: narrow, toggle: {
+                    if narrow {
+                        workspace.notesNav.path = []
+                    } else {
+                        workspace.noteExpanded.toggle()
+                    }
+                }) : nil)
+                if workspace.showsKioPanel && !focused && (windowWidth == 0 || windowWidth >= 1000) {
+                    Divider().ignoresSafeArea()
+                    kioPanel.frame(width: KioPanelLayout.width(in: windowWidth))
+                }
             }
         }
         .background(GeometryReader { space in
@@ -274,12 +299,12 @@ struct MainTabView: View {
         })
     }
 
-    private var sections: some View {
+    private func sections(visibility: Binding<NavigationSplitViewVisibility>, action: NoteFocusAction?) -> some View {
         ZStack {
             // Notas pone la lista entre la barra lateral y la nota. Qué columnas caben a cada ancho lo decide el sistema.
             // La nota va en su propia columna porque NavigationSplitView se apropia de la pila que haya en el detalle.
             if workspace.selection == .notes {
-                NavigationSplitView {
+                NavigationSplitView(columnVisibility: visibility) {
                     sidebar
                 } content: {
                     notesList
@@ -288,7 +313,7 @@ struct MainTabView: View {
                         // Por debajo de esto, el título y los filtros de la lista se cortan.
                         .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
                 } detail: {
-                    stack(workspace.notesNav, editsInline: true, hidesFirstBack: true) { NotePlaceholder() }
+                    stack(workspace.notesNav, editsInline: true, hidesFirstBack: true, focusAction: action) { NotePlaceholder() }
                 }
             } else {
                 NavigationSplitView {
@@ -328,7 +353,7 @@ struct MainTabView: View {
         case .today:
             stack(workspace.todayNav) { TodayView(model: today) }
         case .notes:
-            stack(workspace.notesNav) { notesList }
+            stack(workspace.notesNav, editsInline: true) { notesList }
         case .kio:
             stack(workspace.kioNav) { KioView(model: kio) }
         case .tasks:
@@ -379,10 +404,15 @@ struct MainTabView: View {
     }
 
     private func stack<Root: View>(_ navigator: NoteNavigator, editsInline: Bool = false, hidesFirstBack: Bool = false,
+                                   focusAction: NoteFocusAction? = nil,
                                    @ViewBuilder root: () -> Root) -> some View {
         NoteStack(navigator: navigator, reader: synced, tasks: tasks, editsInline: editsInline,
-                  hidesFirstBack: hidesFirstBack, root: root())
+                   hidesFirstBack: hidesFirstBack, focusAction: focusAction, root: root())
     }
+}
+
+private struct LocalNotePresentation: Identifiable {
+    let id: String
 }
 
 private struct NoteStack<Root: View>: View {
@@ -393,6 +423,7 @@ private struct NoteStack<Root: View>: View {
     let editsInline: Bool
     /// La pila está al lado de su lista: «atrás» desde la primera nota solo llevaría a un hueco vacío.
     let hidesFirstBack: Bool
+    let focusAction: NoteFocusAction?
     let root: Root
 
     var body: some View {
@@ -406,6 +437,7 @@ private struct NoteStack<Root: View>: View {
                         case .note(let route):
                             NoteView(route: route, reader: reader).id(route.path)
                                 .environment(\.editsInline, editsInline)
+                                .environment(\.noteFocusAction, focusAction)
                                 .navigationBarBackButtonHidden(hidesFirstBack && navigator.path.count <= 1)
                         case .graph: NoteGraphView(reader: reader)
                         case .projects: TaskProjectsView(reader: reader)
