@@ -21,8 +21,28 @@ test("plan del día: textos de la tarjeta con singular, plural y resumen de no c
   const extra = { ...item("Z"), reason: "limit" as const };
   assert.equal(unplacedText([extra]), "Para no llenar el día quedan fuera: Z", "el máximo de cinco no es falta de hueco");
   assert.equal(unplacedText([item("A"), extra]), "No entran hoy: A. Para no llenar el día quedan fuera: Z");
-  assert.match(emptyPlanText([]), /^Nada que planificar/);
-  assert.equal(emptyPlanText([item("A")]), "El plan reparte entre las 9:00 y las 21:00, y ya no queda un hueco suficiente. No entran hoy: A.");
+  assert.match(emptyPlanText({ unplaced: [] }), /^Nada que planificar/);
+  assert.equal(
+    emptyPlanText({ unplaced: [item("A")], window: { start: "09:00", end: "21:00" } }),
+    "El plan reparte entre las 9:00 y las 21:00, y ya no queda un hueco suficiente. No entran hoy: A.",
+  );
+  assert.equal(
+    emptyPlanText({ unplaced: [item("A")], window: { start: "16:00", end: "20:00" } }),
+    "El plan reparte entre las 16:00 y las 20:00, y ya no queda un hueco suficiente. No entran hoy: A.",
+  );
+  assert.equal(
+    emptyPlanText({ unplaced: [item("A")] }),
+    "El plan reparte entre las 9:00 y las 21:00, y ya no queda un hueco suficiente. No entran hoy: A.",
+    "una respuesta antigua sin window vuelve a las horas de siempre",
+  );
+  assert.equal(
+    emptyPlanText({ unplaced: [], dayOff: true }),
+    "Hoy no es un día de los que planificas. Si quieres un plan para hoy, pídeselo a Kio.",
+  );
+  assert.equal(
+    emptyPlanText({ unplaced: [], window: { start: "16:00", end: "20:00" }, dayOff: true }),
+    "Hoy no es un día de los que planificas. Si quieres un plan para hoy, pídeselo a Kio.",
+  );
 });
 
 test("plan del día: el borrador de Kio lleva las filas marcadas y la línea para escribir, sin enviarse", () => {

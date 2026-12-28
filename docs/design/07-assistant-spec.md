@@ -125,3 +125,12 @@ Diseño completo: `docs/superpowers/specs/2026-12-16-kio-internet-transparente-d
 - **Transparencia**: cada respuesta guarda pasos, razonamiento (si el proveedor lo envía), tokens, modelo y duración. El porcentaje de contexto solo aparece si se conoce la ventana del modelo. Hermes da pasos, pero no razonamiento ni tokens.
 - **Modelo desde el chat**: la credencial limitada del compañero elige entre proveedores ya configurados, sin claves ni direcciones nuevas; pasar de local a remoto pide confirmación.
 - **Adjuntos** (`src/assistant/attachments.ts`): texto, PDF e imágenes de hasta 20 MB en `.kioku/attachments/`, 30 días (24 h si no se envían). PDF y OCR los resuelve el binario de la app (`--extract-text`), en local.
+
+## 16. Entrevista y perfil (2026-12-28, JARV-102)
+- **Perfil** (`src/core/profile.ts`, `.kioku/profile.json`): uso, áreas, horario, tareas al día, capturas y dudas. Lo cumple el código (plan del día, sugerencias, ordenado de capturas), no la memoria del modelo. Un campo ausente es «no lo sé» y deja el comportamiento de siempre. No es un cambio de formato: sin archivo, todo sigue igual.
+- **Entrevista** (`src/assistant/interview.ts`, `.kioku/interview.json`): preguntas fijas en una conversación normal. En ella el servidor solo permite `note_answer`, que exige una cita literal de un mensaje del usuario; no llegan ni recuerdos ni perfil. Nada pasa al perfil ni a la memoria hasta `POST /api/assistant/interview/save`.
+- **El hilo lo lleva el servidor:** si el modelo no hace ninguna pregunta, añade la que falta. Las instrucciones son propias y cortas (`INTERVIEW_ROLE`) y el motor nativo no razona: con un modelo local de 9B, las generales tardaban más de un minuto por respuesta y no apuntaban nada.
+- **En el chat** el perfil va entero en cada mensaje de escritorio, sin depender de coincidencias de palabras. Al móvil no llega; solo respeta si las capturas se ordenan solas.
+- **Datos personales:** se suman durante la entrevista; «nada más» no borra los anteriores, y contarlos antes de tiempo no quita la pregunta final.
+- **Validación (2026-12-28):** tres guiones completos con `deepseek/deepseek-v4.1-flash`, 2–9 s por respuesta. La versión corregida no se ha probado con qwen3.5:9b.
+- **Límite conocido:** la cita prueba que el usuario dijo algo, no que el valor esté bien interpretado. Por eso el resumen final es editable y obligatorio.

@@ -276,6 +276,24 @@ test("límites: horario, foco, 4 h entre mensajes, máximo diario y no repetir",
   } finally { j.close(); cleanup(); }
 });
 
+test("rutinas: el horario del perfil no cambia el suyo, de 8:00 a 21:00", async () => {
+  const { root, cleanup } = tmpVault();
+  const c = clock("2026-12-21T09:00");
+  const j = await Kioku.open({ root, now: c.now });
+  try {
+    await j.setProfile({ schedule: { days: [7], start: "16:00", end: "20:00" } });
+    const initiative = new Initiative({
+      j, chats: new ConversationStore(j.vault), now: c.now, idle: () => true, quiet: async () => false, excluded: async () => [], ready: async () => false,
+      compose: async () => "", notify: async () => undefined,
+    });
+    assert.equal(await initiative.waitReason(), null, "fuera del horario del perfil, las 9:00 siguen valiendo para una rutina");
+    const publish = (key: string) => initiative.publish({ key, currentKey: async () => key, draft: async () => `Mensaje ${key}` });
+    assert.equal(await publish("r1"), true);
+    c.set("2026-12-21T21:00");
+    assert.equal(await publish("r2"), false, "a las 21:00 sigue cerrado");
+  } finally { j.close(); cleanup(); }
+});
+
 test("una rutina lista que cae en mal momento se reintenta y no se da por hecha; las demás siguen", async () => {
   const { root, cleanup } = tmpVault();
   const c = clock("2026-12-20T10:00");

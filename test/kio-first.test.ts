@@ -120,6 +120,29 @@ test("iniciativa: retoma un interés del chat, omite móvil, carpetas excluidas 
   } finally { await s.close(); }
 });
 
+test("iniciativa: con horario en el perfil solo sugiere en sus días y horas, al minuto", async () => {
+  let now = new Date("2026-12-17T15:59");
+  const calls: string[] = [];
+  const s = await setup({
+    available: async () => ({ ok: true }),
+    ask: async (i) => { calls.push(i.message); return { answer: "¿Preparamos la clase?" }; },
+  }, () => now);
+  try {
+    await s.call("assistant/initiative", { enabled: true });
+    await s.j.setProfile({ schedule: { days: [4], start: "16:00", end: "20:00" } });
+    await s.j.calendar.create({ id: randomUUID(), title: "Clase", kind: "event", start: "2026-12-17T16:45", end: "2026-12-17T17:30" });
+    await s.server.initiative.tick();
+    assert.equal(calls.length, 0, "un minuto antes de las 16:00 no sugiere");
+    now = new Date("2026-12-18T16:30");
+    await s.j.calendar.create({ id: randomUUID(), title: "Clase del viernes", kind: "event", start: "2026-12-18T16:45", end: "2026-12-18T17:30" });
+    await s.server.initiative.tick();
+    assert.equal(calls.length, 0, "en un día no elegido no sugiere aunque esté dentro de las horas");
+    now = new Date("2026-12-17T16:00");
+    await s.server.initiative.tick();
+    assert.equal(calls.length, 1, "a las 16:00 en su día sí sugiere");
+  } finally { await s.close(); }
+});
+
 test("iniciativa: incluso si decide guardar silencio, limita los intentos a dos por día separados por cuatro horas", async () => {
   let now = new Date("2026-12-17T08:00");
   const calls: string[] = [];

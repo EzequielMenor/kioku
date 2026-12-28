@@ -221,6 +221,22 @@ export class ConversationStore {
     return run;
   }
 
+  /** Crea una conversación con un título fijo y su primer mensaje del asistente (sin mensaje del usuario). */
+  create(id: string, title: string, m: Omit<StoredMessage, "id" | "ts"> & { ts?: string }): Promise<StoredMessage> {
+    const run = (this.queues.get(id) ?? Promise.resolve()).then(async () => {
+      const now = new Date();
+      const cur = (await this.get(id)) ?? { id, title, createdAt: now.toISOString(), updatedAt: now.toISOString(), messages: [] };
+      if (!cur.title) cur.title = title;
+      const msg: StoredMessage = { ...m, id: ulid(Math.max(now.getTime(), 0)), ts: m.ts ?? now.toISOString() };
+      cur.messages = [...cur.messages, msg].slice(-MAX_MESSAGES);
+      cur.updatedAt = msg.ts;
+      await this.vault.writeInternal(conversationFile(id), JSON.stringify(cur, null, 2) + "\n");
+      return msg;
+    });
+    this.queues.set(id, run.catch(() => undefined));
+    return run;
+  }
+
   /** Marca o desmarca que la conversación está en modo borrador (no cambia su fecha de actualización). */
   setPlanning(id: string, planning: boolean): Promise<void> {
     const run = (this.queues.get(id) ?? Promise.resolve()).then(async () => {

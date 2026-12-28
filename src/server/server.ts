@@ -35,6 +35,7 @@ import { WebAccess, urlsIn } from "../assistant/web.ts";
 import { ExternalCalendarError, ExternalCalendars } from "./external-calendars.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
 import { RoutineRunner, RoutineStore, ROUTINE_PRESETS, describeSchedule, routinePrompt, routineLinks, type Routine } from "../assistant/routines.ts";
+import { InterviewStore, INTERVIEW_SAVED, INTERVIEW_TITLE, interviewAnswer, interviewContext, interviewGreeting, interviewView, parseInterviewFacts } from "../assistant/interview.ts";
 import { buildDigest, digestPrompt, validateDigestText } from "../assistant/digests.ts";
 import { JOURNAL_FOLDER, KioJournal } from "../assistant/journal.ts";
 import type { SchemaOp } from "../core/database-schema.ts";
@@ -53,6 +54,8 @@ import { CompanionHub, companionAllowed, type MessageView } from "./companion.ts
 import { AssistantError } from "../assistant/policy.ts";
 import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText, type Choice, type WriteMode } from "../assistant/confirmation.ts";
 import type { Proposal } from "../core/proposals.ts";
+import { profileText, validateProfile } from "../core/profile.ts";
+import { newConversationId } from "../assistant/conversations.ts";
 import type { AgentStateOptions } from "../assistant/agent-state.ts";
 import { seedBuiltinSkills } from "../assistant/skills.ts";
 import { exclusionScope, hiddenRelation, isOwnMobileConversation, mobileAction, mobileAllowed, mobileConversation, mobileEvent, mobileLibraryFilters, mobileLibraryPaths, mobileProposalVisible, mobileStoredMessage, mobileToolText, mobileView, mobileVisiblePaths, parseMobileConfig, touchesPrivate, isPrivate, type Role } from "./mobile.ts";
@@ -273,7 +276,7 @@ export interface ServerHandle {
 export function adminRoute(p: string, q: URLSearchParams): boolean {
   const under = (base: string) => p === base || p.startsWith(base + "/");
   return under("/api/devices") || under("/api/connections") || under("/api/update") || under("/api/assistant/model") || under("/api/assistant/web") || under("/api/desktop") || under("/api/assistant/routines")
-    || under("/api/assistant/initiative") || under("/api/backups") || (p === "/api/assistant/models" && q.has("provider"));
+    || under("/api/assistant/initiative") || under("/api/assistant/profile") || under("/api/assistant/interview") || under("/api/backups") || (p === "/api/assistant/models" && q.has("provider"));
 }
 
 export async function startServer(
@@ -338,17 +341,19 @@ export async function startServer(
     const agent = hub.agent.snapshot();
     return !agent.busy && agent.state !== "listening";
   };
+  const capturesAuto = async () => (await j.profile()).captures !== "off";
   const organizer = opts.assistant && opts.organize ? new Organizer({
     pending: () => j.inbox().filter((n) => n.fm.mobile_capture === undefined && !isExcludedPath(n.path, exclude)),
     ready: async () => (await opts.assistant!.engine.available().catch(() => ({ ok: false }))).ok,
     idle: organizerIdle,
+    auto: capturesAuto,
     organize: async (paths) => {
       await loadExclude();
       const sess = sessions.open("full", "", "organize"); // ordenar capturas no es programar rutinas: solo ve sus 8 herramientas
       sess.internet = false; // ni sacar nada fuera: ordenar capturas no lo necesita
       try {
         await j.log.record("ai.organize", null, { sessionId: sess.id, count: paths.length });
-        await opts.assistant!.engine.ask({ message: organizePrompt(paths, (await j.today()).date as string), conversation: "kio-ordena", session: sess, daemonUrl: `http://127.0.0.1:${boundPort}` });
+        await opts.assistant!.engine.ask({ message: organizePrompt(paths, (await j.today()).date as string, await j.profile()), conversation: "kio-ordena", session: sess, daemonUrl: `http://127.0.0.1:${boundPort}` });
       } finally { sessions.close(sess.id); }
     },
     now: () => Date.now(),
@@ -357,6 +362,7 @@ export async function startServer(
   const mobileOps = new MobileOperations(j);
   const exclude: string[] = []; // misma referencia que usa AssistantTools; se refresca desde .kioku/assistant.json
   const routines = new RoutineStore(j.vault);
+  const interviews = new InterviewStore(j.vault);
   const journal = new KioJournal(j, undo);
   const web = opts.web ?? new WebAccess({ homeDir: j.vault.root, userHome: os.homedir() });
   const externalCalendars = opts.externalCalendars
@@ -372,7 +378,7 @@ export async function startServer(
   const openUrls = (sess: AssistantSession, conversation: string, urls: string[]) => { sess.urls = web.urlsFor(conversation); WebAccess.allow(sess.urls, urls); };
   const attachments = opts.attachments ?? new AttachmentStore(j.vault.root);
   void attachments.sweep().catch(() => undefined);
-  const assistantTools = new AssistantTools(j, undo, { exclude, routines, web, attachments, conversations: hub.conversations });
+  const assistantTools = new AssistantTools(j, undo, { exclude, routines, web, attachments, conversations: hub.conversations, interviews });
   /** Lo que el diario de Kio no debe mencionar: carpetas excluidas del asistente y privadas del móvil (el móvil sí lee el diario). */
   const journalHidden = async (): Promise<(path: string) => boolean> => {
     let mobile: string[] = [];
@@ -537,6 +543,7 @@ export async function startServer(
     },
     ready: async () => (await opts.assistant!.engine.available()).ok,
     idle: () => organizerIdle() && mobileTurns.size === 0,
+    auto: capturesAuto,
     organize: async (paths) => {
       for (const target of paths) {
         const note = j.index.getNote(target);
@@ -666,6 +673,12 @@ export async function startServer(
     return planDeadlines([...said.slice(start), message], j.today_());
   };
 
+  const profilePayload = async () => {
+    const profile = await j.profile();
+    const state = await interviews.read();
+    return { profile, interview: state ? interviewView(state, profile) : null };
+  };
+
   /** Turno de escritorio compartido por /api/assistant/ask y la cola de capturas. */
   const desktopTurn = async (i: {
     message: string;
@@ -693,24 +706,37 @@ export async function startServer(
       });
       sess.conversation = turn.conversation;
       openUrls(sess, turn.conversation, urlsIn([i.message, ...(i.attachments ?? []).map((f) => f.head)].join("\n")));
+      const openInterview = i.origin === "user" && !i.capture ? await interviews.read() : null;
+      const inInterview = !!openInterview && openInterview.conversation === turn.conversation;
+      if (inInterview) {
+        sess.interview = true;
+        sess.internet = false;
+      }
       await i.onBegin?.(turn.conversation);
       try {
         await j.log.record("ai.request", null, { sessionId: sess.id, chars: i.message.length });
-        const oldDraft = await supersedeStagedIfRevision(turn.conversation, i.message);
-        sess.writeMode = await conversationWriteMode(turn.conversation, i.message, i.capture, !!oldDraft);
-        if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(turn.conversation, i.message, !!oldDraft);
-        await hub.conversations.setPlanning(turn.conversation, sess.writeMode === "confirm");
+        if (inInterview) {
+          sess.writeMode = "direct";
+        } else {
+          const oldDraft = await supersedeStagedIfRevision(turn.conversation, i.message);
+          sess.writeMode = await conversationWriteMode(turn.conversation, i.message, i.capture, !!oldDraft);
+          if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(turn.conversation, i.message, !!oldDraft);
+        }
+        await hub.conversations.setPlanning(turn.conversation, !inInterview && sess.writeMode === "confirm");
         const prior = turn.conversation === INITIATIVE_CHAT ? (await hub.conversations.get(INITIATIVE_CHAT))?.messages.at(-2) : null;
         const suggestion = prior?.surface === "initiative" && prior.role === "assistant"
           ? `[Tu sugerencia anterior, solo como contexto] ${prior.text}` : undefined;
+        const context = [inInterview ? interviewContext(openInterview!) : "", i.capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(i.context, exclude)].filter(Boolean).join("\n") || undefined;
         const { answer: rawAnswer } = await opts.assistant!.engine.ask({
           message: i.message, conversation: turn.conversation, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
-          context: [i.capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(i.context, exclude)].filter(Boolean).join("\n") || undefined,
+          context,
           attachments: i.attachments, onEvent: turn.onEvent, signal: turn.signal,
         });
         const citationRules = matchingSourceRules(parseSourceRules(j.memory.sharedPreferences().map((m) => m.text)), [i.message]);
         let answer = filterCitationsInAnswer(rawAnswer, citationRules);
         answer = await withStagedPreview(answer, sess);
+        const after = inInterview ? await interviews.read() : null;
+        if (after) answer = interviewAnswer(answer, after);
         const choices = extractChoices(answer);
         const { message: stored } = await turn.done(answer, choices);
         await journal.record({ sessionId: sess.id, request: i.message, hidden: await journalHidden() }).catch(() => undefined);
@@ -979,6 +1005,7 @@ export async function startServer(
     // Un segundo ordenador lo hace todo con tu conocimiento, pero no administra el equipo principal (dispositivos, conexión,
     // actualizaciones, modelo y claves de Kio, su escritorio): así, si se pierde, basta con desconectarlo.
     if (!admin && adminRoute(p, q)) throw new HttpError(403, "Esto solo se gestiona en el ordenador principal de Kioku");
+    if (role === "mobile" && (p === "/api/assistant/profile" || p.startsWith("/api/assistant/interview"))) throw new HttpError(404, "No existe");
     if (companion && !companionAllowed(m, p)) throw new HttpError(403, "Eso no se puede hacer desde el compañero de escritorio: hazlo en Kioku");
     if (role === "mobile" && !mobileAllowed(m, p)) throw new HttpError(403, "Eso no se puede hacer desde el móvil: hazlo en el portátil");
     if (role === "mobile") {
@@ -1286,6 +1313,7 @@ export async function startServer(
           return send(res, 200, await mobileActions(j, undo, (await undo.list(200)).filter((a) => mobileAction(a, ex)).slice(0, 50), deviceOf(req), ex));
         }
         case "/api/assistant/memory": return send(res, 200, await listMemory(j));
+        case "/api/assistant/profile": return send(res, 200, await profilePayload());
         case "/api/assistant/memories": {
           const query = q.get("q") ?? undefined;
           const section = q.get("section") ?? undefined;
@@ -1328,6 +1356,7 @@ export async function startServer(
           const sess = bearer(req);
           if (sess.origin === "initiative") return send(res, 200, []);
           if (sess.role === "mobile" && !captureSessions.has(sess) && askedWith.has(sess) && !stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
+          if (sess.interview && sess.role === "full") return send(res, 200, assistantTools.specs(sess.role, true));
           const online = sess.internet && await web.enabled();
           return send(res, 200, assistantTools.specs(sess.role).filter((t) => (online || !WEB_TOOLS.has(t.name)) && (sess.origin !== "organize" || ORGANIZE_TOOLS.has(t.name))));
         }
@@ -1596,7 +1625,7 @@ export async function startServer(
             context = { route: raw.route.slice(0, 500), ...(raw.path ? { path: raw.path.slice(0, 1000) } : {}) };
           }
           const run = async () => {
-            if (!opts.assistant || j.focusState().active) {
+            if (!opts.assistant || j.focusState().active || (await j.profile()).captures === "off") {
               const result = await j.capture(text, { natural: true });
               return { queued: false as const, result };
             }
@@ -2000,14 +2029,19 @@ export async function startServer(
         }
         case "/api/assistant/memory/context": {
           const sess = bearer(req);
-          if (sess.origin === "initiative") return send(res, 200, { text: "" });
+          if (sess.origin === "initiative" || sess.interview) return send(res, 200, { text: "" });
           if (sess.role === "mobile") {
             if (!captureSessions.has(sess) && askedWith.has(sess) && !stillPaired(sess)) throw new HttpError(401, "El móvil ya no está emparejado");
             const current = await mobileScope();
             if (current.scope !== sess.scope) throw new HttpError(409, "La privacidad cambió durante la consulta: vuelve a preguntar.");
           }
           const query = typeof body.query === "string" ? body.query : "";
-          return send(res, 200, { text: j.memory.contextFor(query, { scope: sess.role === "mobile" ? "shared" : "all" }).text });
+          const memories = j.memory.contextFor(query, { scope: sess.role === "mobile" ? "shared" : "all" }).text;
+          const profile = sess.role === "full" && sess.origin !== "organize" ? profileText(await j.profile()) : "";
+          const text = profile
+            ? `Cómo se organiza (lo eligió él: respétalo, también por encima de tus reglas generales sobre qué hacer si dudas):\n${profile}${memories ? `\n${memories}` : ""}`
+            : memories;
+          return send(res, 200, { text });
         }
         case "/api/assistant/memories/update": {
           const id = str(body.id, "id");
@@ -2053,6 +2087,67 @@ export async function startServer(
           if (typeof body.enabled === "boolean") await initiative.configure({ enabled: body.enabled });
           else await initiative.configure({ dismiss: str(body.dismiss, "dismiss") });
           return send(res, 200, await initiative.view());
+        }
+        case "/api/assistant/profile": {
+          const profile = await j.setProfile(body.profile);
+          j.bus.emit("change", { kind: "assistant.interview" });
+          const state = await interviews.read();
+          return send(res, 200, { profile, interview: state ? interviewView(state, profile) : null });
+        }
+        case "/api/assistant/interview": {
+          const action = str(body.action, "action");
+          if (action !== "start" && action !== "cancel") throw new HttpError(400, "«action» debe ser start o cancel");
+          if (action === "cancel") {
+            await interviews.clear();
+            j.bus.emit("change", { kind: "assistant.interview" });
+            return send(res, 200, await profilePayload());
+          }
+          if (!opts.assistant) throw new HttpError(503, "El asistente no está configurado");
+          const existing = await interviews.read();
+          if (existing && await hub.conversations.get(existing.conversation)) {
+            await hub.update({ conversation: existing.conversation });
+            return send(res, 200, await profilePayload());
+          }
+          // Si borró ese chat, se abre otra vez con lo que ya había contestado.
+          const state = existing ?? await interviews.start(newConversationId());
+          const id = state.conversation;
+          const first = await hub.conversations.create(id, INTERVIEW_TITLE, { role: "assistant", text: interviewGreeting(state) });
+          await hub.update({ conversation: id });
+          j.bus.emit("change", { kind: "assistant.message", conversation: id, message: { ...first, actions: [], proposals: [] } });
+          j.bus.emit("change", { kind: "assistant.interview" });
+          return send(res, 200, await profilePayload());
+        }
+        case "/api/assistant/interview/save": {
+          const state = await interviews.read();
+          if (!state) throw new HttpError(409, "No hay ninguna entrevista abierta");
+          const profile = validateProfile(body.profile);
+          const facts = parseInterviewFacts(body.facts);
+          if (facts.length && !j.memory.isAvailable()) {
+            throw new MemoryError("unavailable", j.memory.unavailableReason ?? "La memoria persistente no está disponible.");
+          }
+          const toSave: string[] = [];
+          for (const fact of facts) {
+            try {
+              j.memory.planRemember({ text: fact, section: "Sobre ti", scope: "private" });
+              toSave.push(fact);
+            } catch (e) {
+              if (e instanceof MemoryError && e.code === "invalid" && /Ya lo recordabas/.test(e.message)) continue;
+              throw e;
+            }
+          }
+          const saved = await j.setProfile(profile);
+          for (const fact of toSave) {
+            try { j.memory.remember({ text: fact, section: "Sobre ti", scope: "private" }); }
+            catch (e) {
+              if (!(e instanceof MemoryError && e.code === "invalid" && /Ya lo recordabas/.test(e.message))) throw e;
+            }
+          }
+          j.bus.emit("change", { kind: "assistant.memory" });
+          await interviews.clear();
+          const msg = await hub.conversations.append(state.conversation, { role: "assistant", text: INTERVIEW_SAVED });
+          j.bus.emit("change", { kind: "assistant.message", conversation: state.conversation, message: { ...msg, actions: [], proposals: [] } });
+          j.bus.emit("change", { kind: "assistant.interview" });
+          return send(res, 200, { profile: saved, interview: null });
         }
         case "/api/assistant/routines/presets": {
           if (role === "mobile") throw new HttpError(404, "No existe");

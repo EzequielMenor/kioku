@@ -28,6 +28,14 @@ Escritorio `0.15.0` (previsto).
 - **Lo que no va en la copia:** claves, móviles vinculados y calendarios externos. Tras restaurar tendrás que volver a añadirlos.
 - **Bóvedas de versiones más nuevas:** si una versión posterior de Kioku ya cambió el formato de tus datos, esta avisa y no escribe nada.
 
+### Escritorio `0.16.0` (previsto)
+
+- **Que Kio te conozca:** en el chat, Kio te hace siete preguntas para saber cómo te organizas: para qué usas Kioku, tus áreas, tus días y horas, cuántas tareas te caben, qué hacer con las capturas, qué hacer si duda y lo que quieras añadir. Puedes saltar las que quieras, dejarlo a medias y seguir otro día.
+- **Sin inventarse nada:** cada respuesta tiene que apoyarse en tus propias palabras. Al final ves lo que ha entendido, lo corriges y solo se guarda si pulsas «Guardar». Lo que no contestes queda como «no lo sé».
+- **El plan del día sigue tu horario:** reparte las tareas en tus días y horas, con tu máximo. Sin contestar, sigue siendo de 9:00 a 21:00 y cinco tareas. En un día que no planificas, puedes pedirle un plan a Kio. Sus sugerencias espontáneas también respetan ese horario; las rutinas que actives, no.
+- **Tus capturas, a tu manera:** Kio usa tus áreas como etiquetas cuando encajan y deja sin tocar lo que no tenga claro. Si prefieres que no las ordene, la captura rápida se guarda sin pasar por él; «Ordenar ahora» sigue disponible.
+- **Todo a la vista:** cámbialo cuando quieras en «Lo que Kio sabe de ti», o repite la entrevista. Es privado del ordenador: al chat del móvil no llega.
+
 ## [iOS 0.5.0 (4)] — 2026-12-25
 
 Actualiza primero Kioku en el Mac a `0.15.0`. Con una versión anterior, Inicio solo muestra lo que pide atención.

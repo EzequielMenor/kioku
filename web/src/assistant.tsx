@@ -21,6 +21,13 @@ import { kioSizePx } from "../../src/assistant/kio-appearance.ts";
 import type { FaceState } from "./companion-face.ts";
 import { faceState } from "./companion-store.ts";
 import { takeDraft } from "./kio-draft.ts";
+import type { InterviewView } from "../../src/assistant/interview.ts";
+import type { Profile } from "../../src/core/profile.ts";
+import { ProfileForm } from "./profile-form.tsx";
+import {
+  PROFILE_TEXT, buildProfile, cleanFacts, draftFromProfile, emptyDraft, mergeDraft, profileIsEmpty, remainingQuestionsText,
+  type DraftField, type ProfileDraft,
+} from "./profile-model.ts";
 import "./assistant-layered.css";
 
 import { MANAGE_KIO_EVENT } from "./kio-events.ts";
@@ -146,6 +153,50 @@ export function AssistantView({ rev, say, go, demo = false, open }: { rev: numbe
   useEffect(() => bottom.current?.scrollIntoView({ block: "end" }), [msgs, live, streaming]);
   useEffect(() => { input.current?.focus(); }, [ack]);
 
+  const canProfile = !local && isAdmin();
+  const profileReq = useApi<ProfileResponse>(canProfile ? "/api/assistant/profile" : null, rev);
+  const profileData = profileReq.data;
+  const interview = profileData?.interview ?? null;
+  const [startingInterview, setStartingInterview] = useState(false);
+  const [forceSummary, setForceSummary] = useState<string | null>(null);
+
+  const startInterview = async () => {
+    if (startingInterview) return;
+    setStartingInterview(true);
+    try {
+      const res = await api<ProfileResponse>("POST", "/api/assistant/interview", { action: "start" });
+      setForceSummary(null);
+      if (res.interview) await companion.selectConversation(res.interview.conversation);
+      profileReq.reload();
+    } catch (e) {
+      say((e as Error).message, true);
+    } finally {
+      setStartingInterview(false);
+    }
+  };
+  const leaveInterview = async () => {
+    if (!(await askConfirm({ title: PROFILE_TEXT.leaveTitle, body: PROFILE_TEXT.leaveBody, confirm: PROFILE_TEXT.leaveInterview, danger: true }))) return;
+    try {
+      await api<ProfileResponse>("POST", "/api/assistant/interview", { action: "cancel" });
+      setForceSummary(null);
+      profileReq.reload();
+      say("Entrevista dejada. No se ha guardado nada nuevo.");
+    } catch (e) {
+      say((e as Error).message, true);
+    }
+  };
+
+  const statusOk = status?.ok === true;
+  const inviteMode = canProfile && statusOk && profileData && msgs.length === 0 && ack
+    ? interview && interview.conversation !== shared.conversation
+      ? "resume"
+      : !interview && profileIsEmpty(profileData.profile)
+        ? "start"
+        : null
+    : null;
+  const interviewHere = !!interview && canProfile && shared.conversation === interview.conversation;
+  const showSummary = !!interview && interviewHere && (interview.ready || forceSummary === interview.conversation);
+
   const send = (message: string) => {
     if ((!message.trim() && (local || !shared.pending.length)) || busy || offline) return Promise.resolve();
     setText("");
@@ -188,6 +239,14 @@ export function AssistantView({ rev, say, go, demo = false, open }: { rev: numbe
             <p class="muted">Cuéntame qué tienes en mente. Puedo organizar tus tareas, proyectos y citas o buscar algo en tus notas. Puedes deshacer los cambios y siempre te preguntaré antes de borrar.</p>
             {!local && isAdmin() && <p class="small"><a href="#/asistente/rutinas">Activa mis sugerencias</a> si quieres que te escriba antes de una cita o para retomar un interés.</p>}
             <div class="pills">{SUGGESTIONS.map((s) => <button key={s} class="pill" onClick={() => void send(s)}>{s.length > 40 ? "Revisar mi espacio" : s}</button>)}</div>
+            {inviteMode && (
+              <div class="card profile-invite">
+                <p>{PROFILE_TEXT.intro}</p>
+                <button class="primary" disabled={startingInterview} onClick={() => void startInterview()}>
+                  {inviteMode === "resume" ? PROFILE_TEXT.resume : PROFILE_TEXT.start}
+                </button>
+              </div>
+            )}
           </div>
         )}
         {msgs.map((m, i) => <Bubble key={i} m={m} say={say} busy={busy} onChoose={(t) => void send(t)} />)}
@@ -196,11 +255,29 @@ export function AssistantView({ rev, say, go, demo = false, open }: { rev: numbe
           ? <div class="bubble assistant"><div class="btext">{streaming}</div></div>
           : <div class="bubble assistant live"><span class="dots" aria-hidden="true" /> {live}</div>)}
         {!local && shared.problem && <div class="notice bad" role="alert">{shared.problem}</div>}
+        {showSummary && interview && (
+          <InterviewSummary
+            key={interview.conversation}
+            interview={interview}
+            busy={busy}
+            say={say}
+            onSaved={() => { setForceSummary(null); profileReq.reload(); }}
+          />
+        )}
         <div ref={bottom} />
       </div>
 
       <div class="assistant-input-area">
       <AssistantProposals rev={rev} busy={busy} offline={offline} />
+      {interviewHere && interview && !interview.ready && (
+        <div class="profile-interview-bar">
+          <span>{remainingQuestionsText(interview.missing.length)}</span>
+          {forceSummary !== interview.conversation && (
+            <button class="link" type="button" onClick={() => setForceSummary(interview.conversation)}>{PROFILE_TEXT.viewSummary}</button>
+          )}
+          <button class="link" type="button" onClick={() => void leaveInterview()}>{PROFILE_TEXT.leaveInterview}</button>
+        </div>
+      )}
       {!local ? <KioComposer s={shared} enabled={ack} say={say} onSend={(t) => void send(t)} value={text} onValue={setText} focusKey={shared.conversation} /> :
       <form class="composer" onSubmit={(e) => { e.preventDefault(); void send(text); }}>
         <textarea ref={input} rows={2} value={text} disabled={!ack || offline} aria-label="Mensaje para Kio" placeholder={!ack ? "Acepta el aviso para empezar" : offline ? "Sin conexión con tu ordenador" : "Escribe a Kio…"}
@@ -210,6 +287,85 @@ export function AssistantView({ rev, say, go, demo = false, open }: { rev: numbe
         <button class="primary" type="submit" disabled={!ack || offline || busy || !text.trim()}>Enviar</button>
       </form>}
       </div>
+    </div>
+  );
+}
+
+type ProfileResponse = { profile: Profile; interview: InterviewView | null };
+
+function InterviewSummary({ interview, busy, say, onSaved }: { interview: InterviewView; busy: boolean; say: Say; onSaved(): void }) {
+  const [draft, setDraft] = useState<ProfileDraft>(() => draftFromProfile(interview.draft));
+  const touched = useRef<Set<DraftField>>(new Set());
+  const [facts, setFacts] = useState<string[]>(() => [...interview.facts]);
+  const factsEdited = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const incoming = draftFromProfile(interview.draft);
+    setDraft((prev) => mergeDraft(prev, incoming, touched.current));
+  }, [interview.draft]);
+
+  const factsKey = interview.facts.join("\n");
+  useEffect(() => {
+    if (!factsEdited.current) setFacts([...interview.facts]);
+  }, [factsKey]);
+
+  const edit = (next: ProfileDraft, field: DraftField) => {
+    touched.current.add(field);
+    setDraft(next);
+    setError(null);
+  };
+  const editFact = (i: number, value: string) => {
+    factsEdited.current = true;
+    setFacts((list) => list.map((f, j) => (j === i ? value : f)));
+  };
+  const removeFact = (i: number) => {
+    factsEdited.current = true;
+    setFacts((list) => list.filter((_, j) => j !== i));
+  };
+
+  const save = async () => {
+    if (saving || busy) return;
+    const built = buildProfile(draft);
+    if (built.error) { setError(built.error); return; }
+    setSaving(true);
+    setError(null);
+    try {
+      await api("POST", "/api/assistant/interview/save", { profile: built.payload, facts: cleanFacts(facts) });
+      touched.current.clear();
+      factsEdited.current = false;
+      say("Guardado lo que Kio sabe de ti.");
+      onSaved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div class="card profile-summary">
+      <h2>{PROFILE_TEXT.summaryTitle}</h2>
+      <p class="muted small">{PROFILE_TEXT.summaryNotice}</p>
+      <ProfileForm draft={draft} onChange={edit} idPrefix="interview-profile" />
+      {facts.length > 0 && (
+        <div>
+          <p class="muted small">{PROFILE_TEXT.factsNote}</p>
+          <ul class="profile-facts">
+            {facts.map((f, i) => (
+              <li key={i}>
+                <input type="text" maxLength={300} aria-label={`Dato ${i + 1}`} value={f} onInput={(e) => editFact(i, e.currentTarget.value)} />
+                <button type="button" class="mini" aria-label={`Quitar dato ${i + 1}`} onClick={() => removeFact(i)}>Quitar</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div class="row">
+        <button type="button" class="primary" disabled={saving || busy} onClick={() => void save()}>{saving ? PROFILE_TEXT.saving : PROFILE_TEXT.save}</button>
+      </div>
+      {error && <p class="notice bad profile-error" role="alert">{error}</p>}
     </div>
   );
 }
@@ -456,6 +612,74 @@ function KioKnows({ rev, say }: { rev: number; say: Say }) {
   );
 }
 
+/** «Cómo te organizas»: perfil editable a mano y botón para empezar o repetir la entrevista. */
+function ProfileSection({ rev, say }: { rev: number; say: Say }) {
+  const { data, reload } = useApi<ProfileResponse>("/api/assistant/profile", rev);
+  const [draft, setDraft] = useState<ProfileDraft>(emptyDraft);
+  const touched = useRef<Set<DraftField>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!data) return;
+    setDraft((prev) => mergeDraft(prev, draftFromProfile(data.profile), touched.current));
+  }, [data]);
+
+  const edit = (next: ProfileDraft, field: DraftField) => {
+    touched.current.add(field);
+    setDraft(next);
+    setError(null);
+  };
+
+  const save = async () => {
+    if (busy) return;
+    const built = buildProfile(draft);
+    if (built.error) { setError(built.error); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<ProfileResponse>("POST", "/api/assistant/profile", { profile: built.payload });
+      touched.current.clear();
+      setDraft(draftFromProfile(res.profile));
+      reload();
+      say("Guardado lo que Kio sabe de ti.");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startInterview = async () => {
+    if (starting) return;
+    setStarting(true);
+    setError(null);
+    try {
+      const res = await api<ProfileResponse>("POST", "/api/assistant/interview", { action: "start" });
+      if (res.interview) await companion.selectConversation(res.interview.conversation);
+      location.hash = "#/asistente";
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const hasProfile = !!data && !profileIsEmpty(data.profile);
+  return (
+    <section class="kio-knows profile-section" aria-labelledby="profile-section-title">
+      <h2 id="profile-section-title">{PROFILE_TEXT.sectionTitle}</h2>
+      <ProfileForm draft={draft} onChange={edit} idPrefix="memory-profile" />
+      <div class="profile-actions">
+        <button class="primary" type="button" disabled={busy || !data} onClick={() => void save()}>{busy ? PROFILE_TEXT.saving : PROFILE_TEXT.save}</button>
+        <button type="button" disabled={starting || !data} onClick={() => void startInterview()}>{hasProfile ? PROFILE_TEXT.repeatInterview : PROFILE_TEXT.doInterview}</button>
+      </div>
+      {error && <p class="notice bad profile-error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
 /** Lo que Kio recuerda entre conversaciones. La memoria antigua solo aparece si queda algo no convertible. */
 export function AssistantMemory({ rev, say }: { rev: number; say: Say }) {
   const { data, reload } = useApi<MemoriesResponse>("/api/assistant/memories?limit=1", rev);
@@ -469,6 +693,7 @@ export function AssistantMemory({ rev, say }: { rev: number; say: Say }) {
     <div class="page narrow">
       <header class="page-head"><h1>Lo que Kio sabe de ti</h1><a class="pill" href="#/asistente/actividad">Volver</a></header>
       <p class="muted">En cada mensaje solo viajan los esenciales (máximo 10) y los pocos recuerdos relacionados con tu pregunta. Los recuerdos privados se quedan en este Mac. Las preferencias marcadas «Compartida» se usan también en el chat del iPhone vinculado y en otras conversaciones; aquí puedes revisarlas, corregirlas, dejar de compartirlas u olvidarlas.</p>
+      {!isMobile() && isAdmin() && <ProfileSection rev={rev} say={say} />}
       <KioKnows rev={rev} say={say} />
       {!!legacy.length && <h2>Memoria antigua del motor</h2>}
       <ul class="cards">

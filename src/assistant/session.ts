@@ -60,6 +60,8 @@ export interface AssistantSession {
   directWrites?: number;
   /** Captura rápida: se mantiene directa como hasta ahora, aunque el modelo prepare varias cosas. */
   capture?: boolean;
+  /** Entrevista «Que Kio te conozca»: solo existe la herramienta note_answer y no se toca nada más. */
+  interview?: boolean;
   openedAt: number;
 }
 

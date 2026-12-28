@@ -17,6 +17,7 @@ import { Areas } from "./areas.ts";
 import { Calendar } from "./calendar-store.ts";
 import { parseLocal, taskEstimate } from "./calendar.ts";
 import { planDay, slotConflicts, type DayPlan } from "./day-plan.ts";
+import { PROFILE_FILE, parseProfile, validateProfile, type Profile } from "./profile.ts";
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, renameFrontmatterKey, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter, type RenameOpts } from "./markdown.ts";
 import { ProposalStore, type Op, type Proposal, type ProposalDraft } from "./proposals.ts";
 import { hashText, sanitizeFileName, Vault, VaultError, notUtf8 } from "./vault.ts";
@@ -1980,13 +1981,32 @@ export class Kioku {
     return { date, focus, projects, touch, open, ranked };
   }
 
+  /** Cómo se organiza el usuario. Se lee en cada uso: es un fichero pequeño y puede cambiar en cualquier momento. */
+  async profile(): Promise<Profile> {
+    return parseProfile(await this.vault.readInternal(PROFILE_FILE));
+  }
+
+  /** Sustituye el perfil entero; lo que no venga queda como «no lo sé». */
+  async setProfile(raw: unknown): Promise<Profile> {
+    const profile = validateProfile(raw);
+    await this.vault.writeInternal(PROFILE_FILE, JSON.stringify(profile, null, 2) + "\n");
+    this.changed("profile", null);
+    return profile;
+  }
+
   /** Propuesta para repartir las tareas de hoy en los huecos de la agenda. No escribe nada. */
-  async dayPlan(o: { skip?: (path: string) => boolean } = {}): Promise<DayPlan> {
+  async dayPlan(o: { skip?: (path: string) => boolean; anyDay?: boolean } = {}): Promise<DayPlan> {
+    const profile = await this.profile();
     const { date, ranked } = await this.rankedToday({ doing: true });
     const tasks = ranked.map((r) => r.task)
       .filter((t) => !o.skip?.(t.path) && !(t.projectPath && o.skip?.(t.projectPath)))
       .map((t) => ({ ...t, estimate: taskEstimate(this.index.getNote(t.path)?.fm.estimate) }));
-    return planDay({ tasks, items: this.calendar.range(date, date).items, now: this.now() });
+    const schedule = profile.schedule && o.anyDay ? { ...profile.schedule, days: [1, 2, 3, 4, 5, 6, 7] } : profile.schedule;
+    return planDay({
+      tasks, items: this.calendar.range(date, date).items, now: this.now(),
+      ...(schedule ? { schedule } : {}),
+      ...(profile.maxTasks !== undefined ? { maxTasks: profile.maxTasks } : {}),
+    });
   }
 
   /** Guarda en el calendario los bloques elegidos del plan, con un solo Deshacer. Si algo cambió desde que se propuso, no escribe nada. */

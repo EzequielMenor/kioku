@@ -122,10 +122,25 @@ export class Initiative {
     }
   }
 
+  /** Las sugerencias espontáneas siguen los días y horas del perfil, al minuto; sin él, de 8:00 a 21:00. */
+  private async suggestionAllowed(now: Date): Promise<boolean> {
+    const { schedule } = await this.d.j.profile();
+    if (!schedule) return now.getHours() >= 8 && now.getHours() < 21;
+    const weekday = (now.getDay() + 6) % 7 + 1;
+    if (!schedule.days.includes(weekday)) return false;
+    const toMin = (time: string) => {
+      const [h, m] = time.split(":").map(Number);
+      return (h ?? 0) * 60 + (m ?? 0);
+    };
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    return minutes >= toMin(schedule.start) && minutes < toMin(schedule.end);
+  }
+
   async tick(): Promise<void> {
     const d = this.d;
     const now = d.now();
-    if (this.active || now.getHours() < 8 || now.getHours() >= 21 || !d.idle()) return;
+    const allowed = await this.suggestionAllowed(now);
+    if (this.active || !allowed || !d.idle()) return;
     const controller = new AbortController();
     this.active = controller;
     this.activeKind = "initiative";
@@ -149,7 +164,7 @@ export class Initiative {
       ].join("\n");
       const text = (await d.compose(prompt, controller.signal)).trim();
       if (!text || /^SILENCIO\b/i.test(text) || text.length > 500 || /https?:|<|!\[/.test(text)) return;
-      if (controller.signal.aborted || !d.idle() || await d.quiet() || d.now().getHours() >= 21 || d.now().getHours() < 8) return;
+      if (controller.signal.aborted || !d.idle() || await d.quiet() || !(await this.suggestionAllowed(d.now()))) return;
       // Revalida si cambió la privacidad, se movió la cita o se olvidó el objetivo durante la consulta.
       const current = await this.topic(d.now(), seen, true);
       if (current?.key !== topic.key || JSON.stringify(current.data) !== JSON.stringify(topic.data) || controller.signal.aborted) return;

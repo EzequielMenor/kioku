@@ -1,6 +1,7 @@
 // Reparte las tareas de hoy en los huecos libres de la agenda. Puro: sin disco, red ni reloj propio.
 import { localMinute, parseLocal, type BlockData } from "./calendar.ts";
 import { localDate } from "./dates.ts";
+import type { ProfileSchedule } from "./profile.ts";
 
 export interface PlanTask {
   path: string;
@@ -22,6 +23,9 @@ export interface PlanSlot {
 }
 export interface DayPlan {
   date: string;
+  window: { start: string; end: string };
+  limit: number;
+  dayOff?: true;
   slots: PlanSlot[];
   unplaced: { taskPath: string; title: string; minutes: number; reason: "no-gap" | "limit" }[];
 }
@@ -30,8 +34,7 @@ export interface PlanItem extends BlockData {
   taskPath?: string | null;
 }
 
-const DAY_START = 9 * 60;
-const DAY_END = 21 * 60;
+const DEFAULT_WINDOW = { start: "09:00", end: "21:00" };
 const DEFAULT_MINUTES = 30;
 const MARGIN = 10;
 const MAX_SLOTS = 5;
@@ -50,13 +53,20 @@ function clashes(start: number, end: number, busy: { start: number; end: number 
   return busy.some((b) => end > b.start - MARGIN && start < b.end + MARGIN);
 }
 
-export function planDay(o: { tasks: PlanTask[]; items: PlanItem[]; now: Date }): DayPlan {
+export function planDay(o: { tasks: PlanTask[]; items: PlanItem[]; now: Date; schedule?: ProfileSchedule; maxTasks?: number }): DayPlan {
   const day = localDate(o.now);
   const here = localMinute(o.now);
   const nowMin = Number(here.slice(11, 13)) * 60 + Number(here.slice(14, 16));
   const ceilQuarter = Math.ceil((nowMin * 60 + o.now.getSeconds()) / 900) * 15;
-  const windowStart = Math.max(DAY_START, ceilQuarter);
-  const windowEnd = DAY_END;
+  const window = o.schedule ? { start: o.schedule.start, end: o.schedule.end } : { ...DEFAULT_WINDOW };
+  const limit = o.maxTasks ?? MAX_SLOTS;
+  const weekday = (o.now.getDay() + 6) % 7 + 1;
+  if (o.schedule && !o.schedule.days.includes(weekday)) {
+    return { date: day, window, limit, dayOff: true, slots: [], unplaced: [] };
+  }
+  const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+  const windowStart = Math.max(minutesOf(window.start), ceilQuarter);
+  const windowEnd = minutesOf(window.end);
 
   const pad = (n: number) => String(n).padStart(2, "0");
   const minuteText = (mins: number) => {
@@ -96,7 +106,7 @@ export function planDay(o: { tasks: PlanTask[]; items: PlanItem[]; now: Date }):
     const minutes = valid ? task.estimate! : DEFAULT_MINUTES;
     const base = { taskPath: task.path, title: task.title, minutes };
 
-    if (slots.length >= MAX_SLOTS) {
+    if (slots.length >= limit) {
       unplaced.push({ ...base, reason: "limit" });
       continue;
     }
@@ -124,7 +134,7 @@ export function planDay(o: { tasks: PlanTask[]; items: PlanItem[]; now: Date }):
   }
 
   slots.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
-  return { date: day, slots, unplaced };
+  return { date: day, window, limit, slots, unplaced };
 }
 
 export function slotConflicts(slots: { start: string; end: string }[], items: PlanItem[]): boolean {

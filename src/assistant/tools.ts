@@ -25,6 +25,7 @@ import { LinkLedger, knownLinks } from "./links.ts";
 import { WebAccess, urlKey, urlsIn } from "./web.ts";
 import type { AttachmentStore } from "./attachments.ts";
 import type { ConversationStore } from "./conversations.ts";
+import { nextStep, TOPICS, type InterviewNote, type InterviewStore, type Topic } from "./interview.ts";
 import { MEMORY_SECTIONS, MemoryError, matchMemoryScope, type MemoryScope } from "./memory.ts";
 import { hasExplicitShareIndication, isDurableStylePreference, isExplicitSharedRequest, isPreferenceMemoryRequest, isStopSharingRequest, isTransientStyleAdjustment } from "./preferences.ts";
 import { skillById } from "./skills.ts";
@@ -417,7 +418,7 @@ const CALENDAR_DEFS: Def[] = [
   },
   {
     spec: { name: "plan_day", level: "read", description: "Propone cómo repartir las tareas de hoy (en curso, vencidas o de hoy) en los huecos libres de la agenda. No guarda nada. Úsala para «planifica mi día» y como base si pide ajustarlo. slots: bloques propuestos; estimated: true = 30 min por defecto; unplaced: las que no entran. Para guardarlos, un create_event por bloque con kind block y task = taskPath.", inputSchema: obj({}) },
-    run: (c) => c.j.dayPlan({ skip: (p) => isExcluded(p, c.exclude) }),
+    run: (c) => c.j.dayPlan({ anyDay: true, skip: (p) => isExcluded(p, c.exclude) }),
   },
 ];
 
@@ -1692,6 +1693,54 @@ function conversationDefs(store: ConversationStore | undefined): Def[] {
   }];
 }
 
+/** Un campo con su tipo por tema: un modelo pequeño no acierta con un `value` genérico. */
+function interviewDef(store: InterviewStore | undefined, conversations: ConversationStore | undefined): Def {
+  const list = (description: string) => ({ type: "array", items: S, description });
+  return {
+    spec: {
+      name: "note_answer",
+      level: "auto",
+      description: "Apunta lo que el usuario ha contestado en la entrevista. Rellena quote y solo los campos de los temas que haya contestado. Ejemplo: {\"quote\": \"de lunes a viernes de 9 a 14\", \"days\": [1,2,3,4,5], \"start\": \"09:00\", \"end\": \"14:00\"}.",
+      inputSchema: obj({
+        quote: { type: "string", description: "Palabras del usuario, copiadas tal cual de su mensaje" },
+        uses: { type: "string", description: "Para qué va a usar Kioku" },
+        areas: list("Partes de su vida que quiere separar, con sus palabras"),
+        days: { type: "array", items: { type: "integer" }, description: "Días en que quiere planificar: 1 lunes, 2 martes, 3 miércoles, 4 jueves, 5 viernes, 6 sábado, 7 domingo. Va con start y end" },
+        start: { type: "string", description: "Hora de inicio en formato de 24 horas, HH:MM (las 4 de la tarde es 16:00)" },
+        end: { type: "string", description: "Hora de fin en formato de 24 horas, HH:MM" },
+        maxTasks: { type: "integer", description: "Tareas que le caben en un día normal" },
+        captures: { type: "string", enum: ["auto", "off"], description: "auto: Kio ordena sus capturas; off: que no las toque" },
+        doubts: { type: "string", enum: ["ask", "leave"], description: "Si Kio duda. ask: que le pregunte; leave: que lo deje sin tocar" },
+        extra: list("Otros datos sobre él, una frase corta por dato, p. ej. «Es celíaco»"),
+        skip: { type: "array", items: { type: "string", enum: [...TOPICS] }, description: "Temas que no quiere o no sabe contestar" },
+      }, ["quote"]),
+    },
+    async run(c, a) {
+      if (!store) throw new AssistantError("invalid", "La entrevista no está disponible aquí");
+      const given = (v: unknown) => v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length);
+      const notes: [Topic, InterviewNote][] = [];
+      for (const t of ["uses", "areas", "maxTasks", "captures", "doubts", "extra"] as const) if (given(a[t])) notes.push([t, { value: a[t] }]);
+      if (given(a.days) || given(a.start) || given(a.end)) {
+        if (!given(a.days) || !given(a.start) || !given(a.end)) throw new AssistantError("invalid", "El horario necesita días, hora de inicio y hora de fin: pregúntale al usuario lo que falta");
+        notes.push(["schedule", { value: { days: a.days, start: a.start, end: a.end } }]);
+      }
+      for (const t of Array.isArray(a.skip) ? a.skip : []) if (TOPICS.includes(t as Topic) && !notes.some(([n]) => n === t)) notes.push([t as Topic, { skip: true }]);
+      notes.sort(([x], [y]) => TOPICS.indexOf(x) - TOPICS.indexOf(y)); // «extra» al final: así se sabe si queda algo por preguntar
+      if (!notes.length) throw new AssistantError("invalid", "Falta el dato: rellena el campo del tema que ha contestado (uses, areas, days con start y end, maxTasks, captures, doubts o extra) o usa skip");
+      const conv = c.s.conversation && conversations ? await conversations.get(c.s.conversation) : null;
+      const said = (conv?.messages ?? []).filter((m) => m.role === "user").map((m) => m.text);
+      const noted: Topic[] = [], rejected: string[] = [];
+      for (const [topic, note] of notes) {
+        try { await store.note(topic, { ...note, quote: a.quote }, said); noted.push(topic); }
+        catch (e) { if (!(e instanceof VaultError)) throw e; rejected.push(`${topic}: ${e.message}`); }
+      }
+      if (!noted.length) throw new AssistantError("invalid", rejected.join(". "));
+      const state = await store.read();
+      return { noted, ...(rejected.length ? { rejected } : {}), next: state ? nextStep(state) : "" };
+    },
+  };
+}
+
 /** Herramientas que solo existen en el escritorio: rutinas (su guard exige rol `full`) y adjuntos (el móvil no los recibe). */
 export const DESKTOP_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "list_routines", "create_routine", "update_routine", "delete_routine", "read_attachment",
@@ -1766,16 +1815,17 @@ export class AssistantTools {
   /** Las llamadas de una misma sesión se ejecutan de una en una: el límite y el Deshacer no admiten carreras. */
   private queues = new WeakMap<AssistantSession, Promise<unknown>>();
 
-  constructor(j: Kioku, undo: UndoStore, cfg: { exclude?: string[]; routines?: RoutineStore; web?: WebAccess; attachments?: AttachmentStore; conversations?: ConversationStore } = {}) {
+  constructor(j: Kioku, undo: UndoStore, cfg: { exclude?: string[]; routines?: RoutineStore; web?: WebAccess; attachments?: AttachmentStore; conversations?: ConversationStore; interviews?: InterviewStore } = {}) {
     this.j = j;
     this.undo = undo;
     this.ledger = new LinkLedger(j.vault);
     this.exclude = cfg.exclude ?? [];
-    for (const d of [...READ_DEFS, ...CALENDAR_DEFS, ...WRITE_DEFS, ...BULK_DEFS, ...MEMORY_DEFS, ...CALENDAR_WRITE_DEFS, ...routineDefs(cfg.routines), ...webDefs(cfg.web), ...attachmentDefs(cfg.attachments), ...conversationDefs(cfg.conversations), DELETE_DEF, PROPOSE_DEF]) this.defs.set(d.spec.name, d);
+    for (const d of [...READ_DEFS, ...CALENDAR_DEFS, ...WRITE_DEFS, ...BULK_DEFS, ...MEMORY_DEFS, ...CALENDAR_WRITE_DEFS, ...routineDefs(cfg.routines), ...webDefs(cfg.web), ...attachmentDefs(cfg.attachments), ...conversationDefs(cfg.conversations), interviewDef(cfg.interviews, cfg.conversations), DELETE_DEF, PROPOSE_DEF]) this.defs.set(d.spec.name, d);
   }
 
-  specs(role: AssistantRole = "full"): ToolSpec[] {
-    const specs = [...this.defs.values()].map((d) => d.spec).filter((spec) => role !== "mobile" || !DESKTOP_ONLY_TOOLS.has(spec.name));
+  specs(role: AssistantRole = "full", interview = false): ToolSpec[] {
+    if (interview) return this.defs.has("note_answer") ? [this.defs.get("note_answer")!.spec] : [];
+    const specs = [...this.defs.values()].map((d) => d.spec).filter((spec) => spec.name !== "note_answer" && (role !== "mobile" || !DESKTOP_ONLY_TOOLS.has(spec.name)));
     if (role !== "mobile") return specs;
     // El móvil solo ve las herramientas que puede usar: sin rutinas ni adjuntos, y con la memoria limitada a preferencias compartidas.
     return specs.map((spec) => {
@@ -1797,6 +1847,11 @@ export class AssistantTools {
   }
 
   private async callNow(s: AssistantSession, name: string, args: unknown, exclude: string[] | undefined, quiet: boolean): Promise<ToolResult> {
+    if (s.interview) {
+      if (name !== "note_answer") return { isError: true, text: "Estás en la entrevista con Kio: solo puedes usar note_answer para apuntar lo que ha dicho el usuario. No puedes tocar notas, tareas ni nada más." };
+    } else if (name === "note_answer") {
+      return { isError: true, text: "note_answer solo está disponible en la entrevista con Kio." };
+    }
     const def = this.defs.get(name);
     if (!def) return { isError: true, text: `Herramienta desconocida: ${name}` };
     if (s.role === "mobile" && !exclude) return { isError: true, text: "Sin las exclusiones de privacidad del móvil no se ejecuta ninguna herramienta" };

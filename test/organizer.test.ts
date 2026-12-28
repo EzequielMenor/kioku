@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Organizer, organizePrompt } from "../src/server/organizer.ts";
 
-function harness(o: { ready?: boolean; idle?: boolean; fail?: boolean } = {}) {
+function harness(o: { ready?: boolean; idle?: boolean; fail?: boolean; auto?: () => Promise<boolean> } = {}) {
   let now = 1_000_000;
   const captures = new Map<string, number>(); // path → mtime
   const runs: string[][] = [];
@@ -10,6 +10,7 @@ function harness(o: { ready?: boolean; idle?: boolean; fail?: boolean } = {}) {
     pending: () => [...captures].map(([path, mtime]) => ({ path, mtime })),
     ready: async () => o.ready ?? true,
     idle: () => o.idle ?? true,
+    ...(o.auto ? { auto: o.auto } : {}),
     organize: async (paths) => {
       runs.push(paths);
       if (o.fail) throw new Error("modelo caído");
@@ -74,6 +75,40 @@ test("organizador: el encargo a Kio nombra las rutas exactas, pide convert_captu
   assert.match(p, /title/);
   assert.match(p, /2026-11-16/);
   assert.match(p, /No borres/);
+});
+
+test("organizador: el encargo con perfil añade áreas, uso y dudas; sin perfil (o sin esos campos) es idéntico", () => {
+  const base = organizePrompt(["Bandeja/a.md"], "2026-11-16");
+  assert.equal(organizePrompt(["Bandeja/a.md"], "2026-11-16", {}), base, "un perfil vacío no cambia el encargo");
+  assert.equal(organizePrompt(["Bandeja/a.md"], "2026-11-16", { maxTasks: 3 }), base, "solo se añaden áreas, uso y dudas");
+  const p = organizePrompt(["Bandeja/a.md"], "2026-11-16", { areas: ["Trabajo", "Casa"], uses: "organizar mi trabajo", doubts: "leave" });
+  assert.match(p, /Trabajo, Casa/);
+  assert.match(p, /etiquetas/);
+  assert.match(p, /no inventes otras áreas ni crees notas de área/);
+  assert.match(p, /organizar mi trabajo/);
+  assert.match(p, /déjala como está, sin convertirla, y dilo/);
+  assert.match(organizePrompt(["Bandeja/a.md"], "2026-11-16", { doubts: "ask" }), /déjala como está, sin convertirla, y dilo/);
+});
+
+test("organizador: con captures off no ordena solo, pero «Ordenar ahora» sí, sin carreras entre pasadas", async () => {
+  let on = false;
+  const h = harness({ auto: async () => on });
+  h.captures.set("Bandeja/a.md", 0);
+  assert.deepEqual(await h.org.tick(), [], "apagado: la pasada automática no toca nada");
+  assert.equal(h.captures.size, 1);
+  assert.deepEqual(await h.org.tick({ now: true }), ["Bandeja/a.md"], "«Ordenar ahora» funciona aunque esté apagado");
+
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  let checks = 0;
+  const g = harness({ auto: async () => { checks++; await gate; return true; } });
+  g.captures.set("Bandeja/b.md", 0);
+  const first = g.org.tick();
+  const second = await g.org.tick();
+  assert.deepEqual(second, [], "la segunda pasada ve la primera en marcha aunque espere al perfil");
+  assert.equal(checks, 1);
+  release();
+  assert.deepEqual(await first, ["Bandeja/b.md"]);
 });
 
 // ───────── Integración: daemon real + motor de pruebas ─────────

@@ -17,6 +17,7 @@ import type { ModelPicker } from "./model-picker.ts";
 import { attachmentBlock, type AttachmentInput } from "./attachments.ts";
 import { buildDockerArgs, DOCKER_IMAGE } from "./docker-jail.ts";
 import { readSkills, skillsPrompt } from "./skills.ts";
+import { INTERVIEW_ROLE } from "./interview.ts";
 
 /** Lo que se enseña cuando el modelo responde vacío. */
 export const NO_TEXT = "(El modelo no devolvió texto.)";
@@ -386,10 +387,10 @@ export class HermesEngine implements AssistantEngine {
       : settings.baseUrl;
 
     const base = {
-      toolsets: proactive ? ["clarify"] : this.o.toolsets ?? ["clarify", "memory"], daemonUrl, bridgePath: JAIL_BRIDGE,
+      toolsets: proactive || i.session.interview ? ["clarify"] : this.o.toolsets ?? ["clarify", "memory"], daemonUrl, bridgePath: JAIL_BRIDGE,
       model: settings.model, provider: settings.provider, baseUrl, apiMode: settings.apiMode, docker: this.useDocker, proactive,
     };
-    await fs.writeFile(path.join(dir, "SOUL.md"), proactive ? INITIATIVE_ROLE : soulText({ role: i.session.role, skills }));
+    await fs.writeFile(path.join(dir, "SOUL.md"), proactive ? INITIATIVE_ROLE : i.session.interview ? INTERVIEW_ROLE : soulText({ role: i.session.role, skills }));
     await fs.writeFile(path.join(dir, "config.yaml"), hermesConfigYaml({ ...base, token: i.session.token }), { mode: 0o600 });
 
     const memory = proactive || ephemeral ? "" : await this.memoryContext(i.daemonUrl, i.session, i.message);

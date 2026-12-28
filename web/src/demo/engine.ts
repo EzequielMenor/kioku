@@ -1518,6 +1518,9 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
   if (route === "/api/assistant/status" && method === "GET") {
     return { ok: true } as T;
   }
+  if (route === "/api/assistant/profile" && method === "GET") {
+    return { profile: {}, interview: null } as T;
+  }
   if (route === "/api/assistant/organize" && method === "GET") {
     return { available: false } as T;
   }

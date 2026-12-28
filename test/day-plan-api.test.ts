@@ -93,6 +93,53 @@ test("API del plan: propone, guarda, avisa del conflicto con 409 y no está en e
   } finally { await srv.close(); f.done(); }
 });
 
+test("plan del día: usa el horario y el máximo del perfil; dayOff y anyDay", async () => {
+  const f = await fixture();
+  try {
+    await f.j.setProfile({ schedule: { days: [2], start: "16:00", end: "20:00" }, maxTasks: 2 });
+    const plan = await f.j.dayPlan();
+    assert.deepEqual(plan.window, { start: "16:00", end: "20:00" });
+    assert.equal(plan.limit, 2);
+    assert.equal(plan.dayOff, undefined);
+    assert.equal(plan.slots.length, 2);
+    assert.equal(plan.slots[0]!.start, "2026-11-10T16:00");
+    assert.equal(plan.unplaced[0]!.reason, "limit");
+
+    await f.j.setProfile({ schedule: { days: [4], start: "16:00", end: "20:00" }, maxTasks: 2 });
+    const off = await f.j.dayPlan();
+    assert.equal(off.dayOff, true);
+    assert.deepEqual(off.slots, []);
+    assert.deepEqual(off.unplaced, []);
+    const anyDay = await f.j.dayPlan({ anyDay: true });
+    assert.equal(anyDay.dayOff, undefined);
+    assert.equal(anyDay.slots.length, 2);
+    assert.equal(anyDay.slots[0]!.start, "2026-11-10T16:00");
+    assert.deepEqual(anyDay.window, { start: "16:00", end: "20:00" });
+  } finally { f.done(); }
+});
+
+test("API del plan: el perfil guardado llega a /api/day-plan", async () => {
+  const f = await fixture();
+  const key = "b".repeat(64);
+  const srv = await startServer(f.j, { port: 0, key, webDir: f.j.vault.root });
+  const headers = { authorization: `Bearer ${key}`, "x-kioku-key": key };
+  try {
+    await f.j.setProfile({ schedule: { days: [2], start: "16:00", end: "20:00" }, maxTasks: 2 });
+    const r = await fetch(srv.url + "/api/day-plan", { headers });
+    assert.equal(r.status, 200);
+    const plan = await r.json() as { window: { start: string; end: string }; limit: number; slots: unknown[]; dayOff?: true };
+    assert.deepEqual(plan.window, { start: "16:00", end: "20:00" });
+    assert.equal(plan.limit, 2);
+    assert.equal(plan.slots.length, 2);
+    assert.equal(plan.dayOff, undefined);
+
+    await f.j.setProfile({ schedule: { days: [4], start: "16:00", end: "20:00" } });
+    const off = await (await fetch(srv.url + "/api/day-plan", { headers })).json() as { dayOff?: true; slots: unknown[] };
+    assert.equal(off.dayOff, true);
+    assert.deepEqual(off.slots, []);
+  } finally { await srv.close(); f.done(); }
+});
+
 test("Kio: plan_day propone sin lo excluido y create_event enlaza la tarea del bloque", async () => {
   const f = await fixture();
   try {

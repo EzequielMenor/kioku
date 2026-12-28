@@ -2,6 +2,8 @@
 // enlaces. Lo capturado ya está a salvo en disco antes de que esto actúe, así que sin modelo no se pierde nada; cada
 // cambio lo aplican las herramientas de escritura del asistente y queda en Actividad con Deshacer.
 
+import type { Profile } from "../core/profile.ts";
+
 export interface OrganizerDeps {
   /** Capturas pendientes (sin las aparcadas por el foco). */
   pending(): { path: string; mtime: number }[] | Promise<{ path: string; mtime: number }[]>;
@@ -9,6 +11,8 @@ export interface OrganizerDeps {
   ready(): Promise<boolean>;
   /** ¿Kio está libre (sin una consulta del usuario en curso)? */
   idle(): boolean;
+  /** ¿Toca ordenar por tu cuenta? (con `captures: "off"` no; «Ordenar ahora» no pregunta). */
+  auto?(): Promise<boolean>;
   /** Encarga a Kio ordenar estas capturas. */
   organize(paths: string[]): Promise<void>;
   now(): number;
@@ -50,6 +54,7 @@ export class Organizer {
     if (!o.now && (t - this.lastUser < QUIET_MS || !this.d.idle())) return [];
     this.running = true;
     try {
+      if (!o.now && this.d.auto && !(await this.d.auto())) return [];
       const key = (c: { path: string; mtime: number }) => `${c.path}@${c.mtime}`;
       const due = (await this.d.pending())
         .filter((c) => (o.now || t - c.mtime >= SETTLE_MS) && (this.attempts.get(key(c)) ?? 0) < MAX_ATTEMPTS)
@@ -78,7 +83,12 @@ export class Organizer {
 }
 
 /** El encargo que recibe Kio. Rutas exactas, qué herramienta usar y qué no hacer nunca. */
-export function organizePrompt(paths: string[], today: string): string {
+export function organizePrompt(paths: string[], today: string, profile?: Profile): string {
+  const extra: string[] = profile ? [
+    profile.areas && `El usuario separa su vida en estas áreas: ${profile.areas.join(", ")}. Solo cuando encaje con claridad, usa ese nombre como una de las etiquetas; no inventes otras áreas ni crees notas de área.`,
+    profile.uses && `Contexto: usa Kioku para ${profile.uses}.`,
+    profile.doubts && "Si no está claro qué es una captura, déjala como está, sin convertirla, y dilo.",
+  ].filter((l): l is string => !!l) : [];
   return [
     "Ordena estas capturas de «Sin organizar» (rutas exactas):",
     ...paths.map((p) => `- ${p}`),
@@ -90,6 +100,7 @@ export function organizePrompt(paths: string[], today: string): string {
     "- title: corto y claro (será el nombre de la nota). tags: de 1 a 3 temas en minúsculas.",
     "- Si registra algo de una base (un hábito hecho, una lectura), actualiza también esa fila.",
     "- Si hay una nota existente claramente relacionada (búscala con search), añade al final de la nota nueva una línea «Relacionado: [[Título]]» con append_to_note.",
+    ...extra,
     "No borres, no muevas ni reescribas el texto del usuario. Al terminar, responde con una línea por captura diciendo qué hiciste.",
   ].join("\n");
 }

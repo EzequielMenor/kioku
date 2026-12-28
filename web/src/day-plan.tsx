@@ -26,7 +26,7 @@ export function DayPlanCard({ rev, say }: { rev: number; say: Say }) {
   }, [open]);
 
   if (!plan || !Array.isArray(plan.slots)) return null;
-  if (!plan.slots.length) return <p class="cal-note" role="status">{emptyPlanText(plan.unplaced)}</p>;
+  if (!plan.slots.length) return <p class="cal-note" role="status">{emptyPlanText(plan)}</p>;
 
   const marked = plan.slots.filter((s) => !unchecked.has(s.taskPath));
 

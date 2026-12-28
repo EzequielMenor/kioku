@@ -163,6 +163,55 @@ test("overdue y projectTitle se trasladan al slot", () => {
   assert.equal(today.slots[0]!.overdue, false);
 });
 
+test("sin perfil: ventana de 9:00 a 21:00 y máximo cinco, como antes", () => {
+  const tasks = Array.from({ length: 7 }, (_, i) => task(`t${i}.md`, 30));
+  const plan = planDay({ tasks, items: [], now: at(8) });
+  assert.deepEqual(plan.window, { start: "09:00", end: "21:00" });
+  assert.equal(plan.limit, 5);
+  assert.equal(plan.dayOff, undefined);
+  assert.equal(plan.slots.length, 5);
+});
+
+test("horario del perfil: solo propone dentro de su ventana", () => {
+  const schedule = { days: [1], start: "16:00", end: "20:00" };
+  const plan = planDay({ tasks: [task("a.md", 60)], items: [], now: at(8), schedule });
+  assert.deepEqual(plan.window, { start: "16:00", end: "20:00" });
+  assert.equal(plan.slots[0]!.start, l("16:00"));
+  assert.equal(plan.slots[0]!.end, l("17:00"));
+  const late = planDay({ tasks: [task("a.md", 60)], items: [], now: at(19, 30), schedule });
+  assert.deepEqual(late.slots, []);
+  assert.equal(late.unplaced[0]!.reason, "no-gap");
+  const atEnd = planDay({ tasks: [task("a.md", 30)], items: [], now: at(20), schedule });
+  assert.deepEqual(atEnd.slots, []);
+  const full = planDay({ tasks: [task("a.md", 30)], items: [item(l("16:00"), l("20:00"))], now: at(8), schedule });
+  assert.deepEqual(full.slots, []);
+});
+
+test("máximo del perfil: el resto queda como limit", () => {
+  const schedule = { days: [1], start: "16:00", end: "20:00" };
+  const tasks = Array.from({ length: 4 }, (_, i) => task(`t${i}.md`, 30));
+  const plan = planDay({ tasks, items: [], now: at(8), schedule, maxTasks: 2 });
+  assert.equal(plan.limit, 2);
+  assert.deepEqual(plan.slots.map((s) => s.taskPath), ["t0.md", "t1.md"]);
+  assert.deepEqual(plan.unplaced, [
+    { taskPath: "t2.md", title: "t2.md", minutes: 30, reason: "limit" },
+    { taskPath: "t3.md", title: "t3.md", minutes: 30, reason: "limit" },
+  ]);
+});
+
+test("día no elegido: dayOff sin huecos ni descartadas; el día elegido planifica", () => {
+  const schedule = { days: [2], start: "16:00", end: "20:00" };
+  const off = planDay({ tasks: [task("a.md", 30)], items: [], now: at(8), schedule });
+  assert.equal(off.dayOff, true);
+  assert.deepEqual(off.slots, []);
+  assert.deepEqual(off.unplaced, []);
+  assert.deepEqual(off.window, { start: "16:00", end: "20:00" });
+  assert.equal(off.limit, 5);
+  const on = planDay({ tasks: [task("a.md", 30)], items: [], now: at(8), schedule: { ...schedule, days: [1] } });
+  assert.equal(on.dayOff, undefined);
+  assert.equal(on.slots[0]!.start, l("16:00"));
+});
+
 test("slotConflicts en bordes y solapes", () => {
   const slot = (start: string, end: string) => ({ start: l(start), end: l(end) });
   const ev = (start: string, end: string, over: Partial<PlanItem> = {}) => item(l(start), l(end), over);
