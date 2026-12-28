@@ -518,10 +518,10 @@ test("captura/ask: otro ordenador desvinculado (o tras reinicio sin su clave en 
 
 test("captura/ask: aviso de escritorio inyectable, con preferencia y sin avisar si Kioku está en primer plano; un fallo no afecta", async () => {
   const sent: any[] = [];
-  let fail = false;
+  let fail = false, broken = 0;
   const s = await setup({
     engine: makeEngine(async (i) => i.message === "pregunta" ? "¿Elige una?" : "Hecho."),
-    capture: { notify: async (n) => { if (fail) throw new Error("sin avisos"); sent.push(n); } },
+    capture: { notify: async (n) => { if (fail) { broken++; throw new Error("sin avisos"); } sent.push(n); } },
   });
   try {
     await s.call("POST", "/api/capture/ask", { text: "pregunta" });
@@ -543,6 +543,7 @@ test("captura/ask: aviso de escritorio inyectable, con preferencia y sin avisar 
     await s.call("POST", "/api/capture/ask", { text: "aviso roto" });
     const out = await waitResult(s, 3);
     assert.equal(out.status, "reply");
+    await until(() => broken === 1); // el aviso sale después del resultado
 
     // Si Kioku está en primer plano no se avisa.
     fail = false;
