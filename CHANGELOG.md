@@ -4,7 +4,9 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
-### Escritorio `0.16.0` (previsto)
+## [0.16.0] — 2026-12-29
+
+### Escritorio
 
 - **Que Kio te conozca:** en el chat, Kio te hace siete preguntas para saber cómo te organizas: para qué usas Kioku, tus áreas, tus días y horas, cuántas tareas te caben, qué hacer con las capturas, qué hacer si duda y lo que quieras añadir. Puedes saltar las que quieras, dejarlo a medias y seguir otro día.
 - **Sin inventarse nada:** cada respuesta tiene que apoyarse en tus propias palabras. Al final ves lo que ha entendido, lo corriges y solo se guarda si pulsas «Guardar». Lo que no contestes queda como «no lo sé».
