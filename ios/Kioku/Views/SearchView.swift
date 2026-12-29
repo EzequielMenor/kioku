@@ -45,7 +45,7 @@ struct SearchView: View {
             ToolbarItem(placement: .topBarTrailing) { exploreMenu }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if section == .recent, !searchPresented {
+            if (section == .recent || localBrowsing), !searchPresented {
                 CaptureButton(title: "Nueva nota", systemImage: "square.and.pencil") {
                     workspace.capture = .newNote
                 }
@@ -166,13 +166,13 @@ struct SearchView: View {
 
     @ViewBuilder
     private var content: some View {
-        if let error = model.error, model.results.isEmpty {
+        if let error = model.error, model.results.isEmpty, visibleLocalNotes.isEmpty {
             ScrollView {
                 readFailure(error) { model.searchNow() }
                     .padding()
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-        } else if model.results.isEmpty, model.answeredQuery == model.trimmedQuery, !model.isSearching {
+        } else if model.results.isEmpty, model.answeredQuery == model.trimmedQuery, !model.isSearching, visibleLocalNotes.isEmpty {
             ContentUnavailableView {
                 Label("Sin resultados", systemImage: "magnifyingglass")
             } description: {
@@ -184,10 +184,11 @@ struct SearchView: View {
                     Button("Quitar filtros") { library.setNoteFilter(.init()) }
                 }
             }
-        } else if model.results.isEmpty {
+        } else if model.results.isEmpty, visibleLocalNotes.isEmpty {
             LoadingView(text: "Buscando…")
         } else {
             List {
+                localNoteRows
                 if let error = model.error { Section { LoadFailureView(error: error) { model.searchNow() } } }
                 Section {
                     ForEach(model.results.filter { !outbox.pendingDeletePaths.contains($0.path) }) { hit in
@@ -239,7 +240,9 @@ struct SearchView: View {
                 }
                 .listRowBackground(Color.kiokuPage)
             }
-            if localBrowsing {
+            if section == .recent || localBrowsing { localNoteRows }
+            if localBrowsing || (section == .recent && library.isLoading && library.noteFilter.isEmpty &&
+                library.notes(in: section).isEmpty && !visibleCopies.isEmpty) {
                 deviceCopies
             } else {
                 Section {
@@ -279,6 +282,28 @@ struct SearchView: View {
 
     private var visibleCopies: [NoteData] {
         library.filteredDeviceNotes.filter { !outbox.pendingDeletePaths.contains($0.path) }
+    }
+
+    private var visibleLocalNotes: [NoteWrite] {
+        let query = workspace.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return outbox.newNotes.filter { query.isEmpty || $0.text.localizedCaseInsensitiveContains(query) }
+    }
+
+    @ViewBuilder private var localNoteRows: some View {
+        if !visibleLocalNotes.isEmpty {
+            Section("Notas en este dispositivo") {
+                ForEach(visibleLocalNotes) { note in
+                    Button {
+                        searchPresented = false
+                        workspace.localNoteID = note.id
+                    } label: {
+                        LibraryRow(title: note.title, detail: outbox.noteCreationFailure(note.id)
+                                   ?? "Guardada aquí · pendiente de sincronizar", type: "note")
+                    }
+                }
+            }
+            .listRowBackground(Color.kiokuPage)
+        }
     }
 
     @ViewBuilder

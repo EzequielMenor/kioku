@@ -4,7 +4,27 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## Sin publicar
 
-Escritorio `0.15.0` (previsto).
+### Escritorio `0.16.0` (previsto)
+
+- **Que Kio te conozca:** en el chat, Kio te hace siete preguntas para saber cómo te organizas: para qué usas Kioku, tus áreas, tus días y horas, cuántas tareas te caben, qué hacer con las capturas, qué hacer si duda y lo que quieras añadir. Puedes saltar las que quieras, dejarlo a medias y seguir otro día.
+- **Sin inventarse nada:** cada respuesta tiene que apoyarse en tus propias palabras. Al final ves lo que ha entendido, lo corriges y solo se guarda si pulsas «Guardar». Lo que no contestes queda como «no lo sé».
+- **El plan del día sigue tu horario:** reparte las tareas en tus días y horas, con tu máximo. Sin contestar, sigue siendo de 9:00 a 21:00 y cinco tareas. En un día que no planificas, puedes pedirle un plan a Kio. Sus sugerencias espontáneas también respetan ese horario; las rutinas que actives, no.
+- **Tus capturas, a tu manera:** Kio usa tus áreas como etiquetas cuando encajan y deja sin tocar lo que no tenga claro. Si prefieres que no las ordene, la captura rápida se guarda sin pasar por él; «Ordenar ahora» sigue disponible.
+- **Todo a la vista:** cámbialo cuando quieras en «Lo que Kio sabe de ti», o repite la entrevista. Es privado del ordenador: al chat del móvil no llega.
+
+### Portada
+
+- **Probar Kioku:** el botón de la demo cambia de nombre y sigue abriéndose sin registro.
+- **Beta de iPhone y iPad:** la portada ya no enlaza a una beta que no admite gente nueva. El botón «Apuntarme a la beta» queda preparado y oculto hasta que exista el formulario.
+
+## [iOS 0.7.0 (6)] — 2026-12-29
+
+Actualiza primero Kioku en el Mac a `0.15.0`, como en la `0.6.0`. El tutorial funciona sin Mac.
+
+- **Tutorial rápido:** en menos de un minuto capturas algo, lo encuentras en Bandeja, lo conviertes en tarea y ves una propuesta simulada de Kio. Funciona sin Mac y sin conexión. Los ejemplos no se guardan ni se envían.
+- **Cuando tú quieras:** puedes omitirlo desde la bienvenida y repetirlo en Ajustes → Ayuda. Si ya tienes un Mac emparejado, Kioku se abre como siempre.
+
+## [0.15.0] — 2026-12-26
 
 ### Escritorio
 
@@ -27,24 +47,16 @@ Escritorio `0.15.0` (previsto).
 - **Avisos en las copias:** si de un día para otro desaparece más de la mitad de tus notas, la copia queda marcada para que lo revises y no sustituye a las buenas. También te avisa de los archivos que no pudo leer.
 - **Lo que no va en la copia:** claves, móviles vinculados y calendarios externos. Tras restaurar tendrás que volver a añadirlos.
 - **Bóvedas de versiones más nuevas:** si una versión posterior de Kioku ya cambió el formato de tus datos, esta avisa y no escribe nada.
+- **Sincronizar notas nuevas del iPhone y el iPad:** el Mac recibe las notas creadas sin conexión, sin duplicarlas si se interrumpe el envío. Actualiza el Mac antes de actualizar la app móvil a `0.6.0`.
 
-### Escritorio `0.16.0` (previsto)
+## [iOS 0.6.0 (5)] — 2026-12-26
 
-- **Que Kio te conozca:** en el chat, Kio te hace siete preguntas para saber cómo te organizas: para qué usas Kioku, tus áreas, tus días y horas, cuántas tareas te caben, qué hacer con las capturas, qué hacer si duda y lo que quieras añadir. Puedes saltar las que quieras, dejarlo a medias y seguir otro día.
-- **Sin inventarse nada:** cada respuesta tiene que apoyarse en tus propias palabras. Al final ves lo que ha entendido, lo corriges y solo se guarda si pulsas «Guardar». Lo que no contestes queda como «no lo sé».
-- **El plan del día sigue tu horario:** reparte las tareas en tus días y horas, con tu máximo. Sin contestar, sigue siendo de 9:00 a 21:00 y cinco tareas. En un día que no planificas, puedes pedirle un plan a Kio. Sus sugerencias espontáneas también respetan ese horario; las rutinas que actives, no.
-- **Tus capturas, a tu manera:** Kio usa tus áreas como etiquetas cuando encajan y deja sin tocar lo que no tenga claro. Si prefieres que no las ordene, la captura rápida se guarda sin pasar por él; «Ordenar ahora» sigue disponible.
-- **Todo a la vista:** cámbialo cuando quieras en «Lo que Kio sabe de ti», o repite la entrevista. Es privado del ordenador: al chat del móvil no llega.
+Actualiza primero Kioku en el Mac a `0.15.0` para sincronizar las notas nuevas.
 
-### iPhone y iPad `0.7.0` (previsto)
-
-- **Tutorial rápido:** en menos de un minuto capturas algo, lo encuentras en Bandeja, lo conviertes en tarea y ves una propuesta simulada de Kio. Funciona sin Mac y sin conexión. Los ejemplos no se guardan ni se envían.
-- **Cuando tú quieras:** puedes omitirlo desde la bienvenida y repetirlo en Ajustes → Ayuda. Si ya tienes un Mac emparejado, Kioku se abre como siempre.
-
-### Portada
-
-- **Probar Kioku:** el botón de la demo cambia de nombre y sigue abriéndose sin registro.
-- **Beta de iPhone y iPad:** la portada ya no enlaza a una beta que no admite gente nueva. El botón «Apuntarme a la beta» queda preparado y oculto hasta que exista el formulario.
+- **Escribe sin guardar a mano:** crea varias notas sin conexión y sigue editando las que estén en el dispositivo. Kioku guarda mientras escribes y sincroniza cuando el Mac vuelve a estar disponible. El primer envío de una nota nueva necesita Kioku `0.15.0` en el Mac; hasta entonces se conserva en el móvil.
+- **Más sitio para escribir en el iPad:** amplía la nota para ocultar las columnas, también mientras editas. La app conserva el texto y la selección cuando cambias el tamaño de la ventana.
+- **Privacidad opcional:** puedes desactivar en Ajustes la cubierta que oculta el contenido al salir de Kioku.
+- **Deshacer sin cerrar la app:** puedes pegar texto, deshacer y rehacer.
 
 ## [iOS 0.5.0 (4)] — 2026-12-25
 

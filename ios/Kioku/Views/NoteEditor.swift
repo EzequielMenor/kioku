@@ -3,11 +3,7 @@ import UIKit
 
 /// Edita el cuerpo Markdown y conserva sin cambios los bytes de las propiedades de la nota.
 struct NoteEditor: View {
-    let path: String
     let title: String
-    let text: String
-    let baseHash: String
-    let save: (String, String) async throws -> Void
     let dismiss: () -> Void
     private let session: NoteEditSession
     /// Dentro de una columna usa la barra de navegación de esa pila, sin la suya.
@@ -15,165 +11,105 @@ struct NoteEditor: View {
     /// Solo en columna: abre Kio al lado con esta nota de referencia.
     private let askKio: (() -> Void)?
 
-    @Environment(\.drafts) private var drafts
+    @EnvironmentObject private var outbox: OutboxModel
+    @Environment(\.noteFocusAction) private var noteFocusAction
     @State private var bodyText: String
     @State private var selection = NSRange(location: 0, length: 0)
-    @State private var isSaving = false
-    @State private var showDiscardConfirmation = false
-    @State private var errorMessage: String?
-    @State private var recoveredDraft = false
-    @State private var didRestoreDraft = false
+    @State private var couldNotSave = false
     @StateObject private var editor = MarkdownEditorController()
-
-    private var draftKey: String { DraftStore.Key.edit(path) }
-    private var originalBody: String { Self.body(of: text) }
 
     init(session: NoteEditSession, embedded: Bool = false, askKio: (() -> Void)? = nil, dismiss: @escaping () -> Void) {
         self.askKio = askKio
-        path = session.path
         title = session.title
-        text = session.text
-        baseHash = session.baseHash
-        save = session.save
         self.dismiss = dismiss
         self.session = session
         self.embedded = embedded
         _bodyText = State(initialValue: session.body ?? Self.body(of: session.text))
         _selection = State(initialValue: session.selection)
-        // Si ya se había escrito en esta edición, se continúa sin anunciar un borrador recuperado.
-        _didRestoreDraft = State(initialValue: session.body != nil)
+        _couldNotSave = State(initialValue: session.unsavedLocally)
     }
 
     var body: some View {
         if embedded {
-            content.navigationBarBackButtonHidden()
+            content
         } else {
             NavigationStack { content }
-                .interactiveDismissDisabled(isDirty || isSaving)
+                .interactiveDismissDisabled(couldNotSave)
                 .privacyShield()
         }
     }
 
     private var content: some View {
-            VStack(alignment: .leading, spacing: 8) {
-                if recoveredDraft {
-                    RecoveredDraftBanner { discardRecoveredDraft() }
-                }
-                MarkdownTextView(text: $bodyText, selection: $selection, isEditable: !isSaving, controller: editor)
-            }
+        MarkdownTextView(text: Binding(get: { bodyText }, set: updateText), selection: $selection,
+                         isEditable: true, controller: editor, initialOffset: session.scrollOffset,
+                         onScroll: { session.scrollOffset = $0 }, initialUndo: session.beforeLastEdit)
             .padding(.horizontal, 12)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                MarkdownFormatBar(apply: { apply($0) }, onHeading: { applyHeading(level: $0) })
+                VStack(spacing: 0) {
+                    if couldNotSave { NoteStorageWarning(retry: persist) }
+                    MarkdownFormatBar(editor: editor, apply: apply, onHeading: applyHeading)
+                }
             }
             .background(Color.kiokuPage.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancelar") { requestDismiss() }.disabled(isSaving)
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if let noteFocusAction { NoteFocusButton(action: noteFocusAction) }
+                    Button("Listo") {
+                        if couldNotSave { persist() }
+                        guard !couldNotSave else { return }
+                        editor.textView?.resignFirstResponder()
+                        outbox.releaseEditor(session)
+                        dismiss()
+                    }.fontWeight(.semibold)
                 }
                 if let askKio {
-                    ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .secondaryAction) {
                         Button("Preguntar a Kio", systemImage: "sparkles", action: askKio)
                     }
                 }
-                ToolbarItemGroup(placement: .confirmationAction) {
-                    Button { editor.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                        .disabled(!editor.canUndo || isSaving)
-                        .accessibilityLabel("Deshacer")
-                    Button { editor.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                        .disabled(!editor.canRedo || isSaving)
-                        .accessibilityLabel("Rehacer")
-                    Button("Guardar") { Task { await saveDraft() } }.disabled(isSaving || !isDirty)
-                }
             }
-            .alert("No se pudo guardar", isPresented: Binding(
-                get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("Seguir editando", role: .cancel) {}
-            } message: { Text(errorMessage ?? "") }
-            .confirmationDialog("¿Descartar los cambios?", isPresented: $showDiscardConfirmation, titleVisibility: .visible) {
-                Button("Descartar", role: .destructive) {
-                    drafts?.clear(draftKey)
-                    dismiss()
-                }
-                Button("Seguir editando", role: .cancel) {}
-            } message: { Text("El texto que has cambiado no se guardará.") }
-        .onAppear { restoreDraftIfNeeded() }
-        .onChange(of: bodyText) { _, value in
-            persistDraft(value)
-            if didRestoreDraft { session.body = value }
+        .onAppear {
+            if session.legacyDraftKey != nil || couldNotSave { persist() }
         }
+        .onDisappear { outbox.sendNotesSoon() }
         .onChange(of: selection) { _, value in session.selection = value }
     }
 
-    private var isDirty: Bool { bodyText != originalBody }
-
     private func apply(_ format: MarkdownFormat) {
-        guard !isSaving else { return }
         let edit = MarkdownFormatter.apply(format, to: bodyText, selection: selection)
-        bodyText = edit.text
+        updateText(edit.text)
         selection = edit.selection
     }
 
-    private func applyHeading(level: Int) {
-        guard !isSaving else { return }
+    private func applyHeading(_ level: Int) {
         let edit = MarkdownFormatter.applyHeading(level: level, to: bodyText, selection: selection)
-        bodyText = edit.text
+        updateText(edit.text)
         selection = edit.selection
     }
 
-    private func restoreDraftIfNeeded() {
-        guard !didRestoreDraft else { return }
-        didRestoreDraft = true
-        guard let draft = drafts?.draft(draftKey) else { return }
-        if draft.text != originalBody {
-            bodyText = draft.text
-            selection = NSRange(location: (draft.text as NSString).length, length: 0)
-            recoveredDraft = true
-        } else {
-            drafts?.clear(draftKey)
-        }
+    private func updateText(_ value: String) {
+        guard bodyText != value else { return }
+        session.beforeLastEdit = EditorSnapshot(text: bodyText, selection: selection)
+        bodyText = value
+        session.body = value
+        persist()
     }
 
-    private func persistDraft(_ value: String) {
-        guard didRestoreDraft else { return }
-        if value == originalBody {
-            drafts?.clear(draftKey)
-            if recoveredDraft { recoveredDraft = false }
-        } else {
-            drafts?.save(value, for: draftKey, context: ["hash": baseHash])
-        }
-    }
-
-    private func discardRecoveredDraft() {
-        bodyText = originalBody
-        selection = NSRange(location: 0, length: 0)
-        recoveredDraft = false
-        drafts?.clear(draftKey)
-    }
-
-    private func saveDraft() async {
-        guard !isSaving, isDirty else { return }
-        isSaving = true
-        defer { isSaving = false }
-        let completeText = Self.completeText(original: text, body: bodyText)
+    private func persist() {
+        let write = NoteWrite(id: session.writerID, path: session.path, title: title,
+                              text: Self.completeText(original: session.text, body: bodyText),
+                              baseHash: session.baseHash, pendingID: session.pendingID,
+                              revision: UUID().uuidString.lowercased())
         do {
-            try await save(completeText, baseHash)
-            drafts?.clear(draftKey)
-            dismiss()
-        } catch ChangeQueue.QueueError.refused(let reason) {
-            errorMessage = "\(reason) Copia tu texto antes de cerrar el editor."
+            try outbox.stageNote(write, replacing: session.legacyDraftKey)
+            session.legacyDraftKey = nil
+            couldNotSave = false
+            session.unsavedLocally = false
         } catch {
-            errorMessage = "Tu texto sigue aquí. Comprueba el almacenamiento del dispositivo e inténtalo de nuevo."
-        }
-    }
-
-    private func requestDismiss() {
-        if isDirty { showDiscardConfirmation = true }
-        else {
-            drafts?.clear(draftKey)
-            dismiss()
+            couldNotSave = true
+            session.unsavedLocally = true
         }
     }
 
@@ -230,6 +166,23 @@ struct NoteEditor: View {
         }
         let separator = prefix.last?.isNewline == true ? "" : (prefix.contains("\r\n") ? "\r\n" : "\n")
         return prefix + separator + body
+    }
+}
+
+struct NoteStorageWarning: View {
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("No se ha podido guardar el último texto en este dispositivo.")
+                .font(.footnote)
+            Button("Volver a intentar", action: retry)
+                .font(.subheadline)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal)
+        .padding(.vertical, 6)
+        .background(.bar)
     }
 }
 
@@ -633,6 +586,11 @@ enum MarkdownEnter {
 }
 
 /// Botones Deshacer/Rehacer del editor: actúan sobre el `undoManager` del `UITextView`.
+struct EditorSnapshot {
+    let text: String
+    let selection: NSRange
+}
+
 @MainActor
 final class MarkdownEditorController: ObservableObject {
     @Published private(set) var canUndo = false
@@ -640,8 +598,9 @@ final class MarkdownEditorController: ObservableObject {
     weak var textView: UITextView?
 
     func attach(_ view: UITextView) {
-        if textView !== view { textView = view }
-        refresh()
+        guard textView !== view else { return }
+        textView = view
+        DispatchQueue.main.async { [weak self] in self?.refresh() }
     }
 
     func refresh() {
@@ -666,9 +625,6 @@ final class MarkdownEditorController: ObservableObject {
         refresh()
     }
 
-    func focus() {
-        textView?.becomeFirstResponder()
-    }
 }
 
 /// Lo que necesita el `NSLayoutManager` para ocultar marcas y dibujar casillas, viñetas y citas.
@@ -808,6 +764,9 @@ struct MarkdownTextView: UIViewRepresentable {
     let isEditable: Bool
     var controller: MarkdownEditorController? = nil
     var autoFocus = true
+    var initialOffset: CGFloat? = nil
+    var onScroll: ((CGFloat) -> Void)? = nil
+    var initialUndo: EditorSnapshot? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -832,7 +791,19 @@ struct MarkdownTextView: UIViewRepresentable {
         view.textContainerInset = UIEdgeInsets(top: 12, left: 8, bottom: 12, right: 8)
         context.coordinator.attach(view: view, layout: layout)
         context.coordinator.assign(text, selection, isEditable, to: view)
-        if autoFocus { DispatchQueue.main.async { view.becomeFirstResponder() } }
+        DispatchQueue.main.async {
+            if autoFocus && isEditable { view.becomeFirstResponder() }
+            if let initialUndo, initialUndo.text != view.text {
+                context.coordinator.registerUndo(to: initialUndo)
+            }
+            if let initialOffset {
+                view.layoutIfNeeded()
+                let minY = -view.adjustedContentInset.top
+                let maxY = max(minY, view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
+                view.setContentOffset(CGPoint(x: 0, y: min(max(initialOffset, minY), maxY)), animated: false)
+            }
+            context.coordinator.didRestoreOffset = true
+        }
         return view
     }
 
@@ -849,6 +820,7 @@ struct MarkdownTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: MarkdownTextView
         var didFocus = false
+        var didRestoreOffset = false
         var styleStore = LiveStyleStore()
         private var isAssigning = false
         private var hasStyled = false
@@ -890,9 +862,12 @@ struct MarkdownTextView: UIViewRepresentable {
             let oldText = view.text ?? ""
             let offset = view.contentOffset
             if view.text != text {
-                replaceChanged(in: view, with: text)
+                // Cargar el contenido inicial no es una edición y no entra en Deshacer.
+                if hasStyled { replaceChanged(in: view, with: text) }
+                else { view.text = text }
                 view.setContentOffset(offset, animated: false)
             }
+            let selection = clamped(selection, to: view.textStorage.length)
             if view.selectedRange != selection { view.selectedRange = selection }
             if view.isEditable != isEditable { view.isEditable = isEditable }
             accentColor = view.tintColor
@@ -906,8 +881,22 @@ struct MarkdownTextView: UIViewRepresentable {
             }
             if let controller = parent.controller {
                 if controller.textView !== view { controller.attach(view) }
-                else if replaced { controller.refresh() }
+                else if replaced { DispatchQueue.main.async { [weak controller] in controller?.refresh() } }
             }
+        }
+
+        /// Si iPadOS reconstruye el editor, conserva como mínimo el último cambio de la sesión.
+        func registerUndo(to snapshot: EditorSnapshot) {
+            guard let view = textView, let manager = view.undoManager else { return }
+            manager.registerUndo(withTarget: self) { coordinator in
+                guard let view = coordinator.textView, let manager = view.undoManager else { return }
+                let current = EditorSnapshot(text: view.text ?? "", selection: view.selectedRange)
+                coordinator.registerUndo(to: current)
+                manager.disableUndoRegistration()
+                coordinator.applyEdit(in: view, text: snapshot.text, selection: snapshot.selection)
+                manager.enableUndoRegistration()
+            }
+            parent.controller?.refresh()
         }
 
         private func applyEdit(in view: UITextView, text: String, selection: NSRange) {
@@ -918,6 +907,7 @@ struct MarkdownTextView: UIViewRepresentable {
             let offset = view.contentOffset
             replaceChanged(in: view, with: text)
             view.setContentOffset(offset, animated: false)
+            let selection = clamped(selection, to: view.textStorage.length)
             view.selectedRange = selection
             let newText = view.text ?? ""
             refreshStyles(in: view, oldText: oldText, newText: newText, selection: selection, forceAll: !hasStyled)
@@ -927,11 +917,15 @@ struct MarkdownTextView: UIViewRepresentable {
             parent.controller?.refresh()
         }
 
+        private func clamped(_ selection: NSRange, to textLength: Int) -> NSRange {
+            let start = min(selection.location, textLength)
+            return NSRange(location: start, length: min(selection.length, textLength - start))
+        }
+
         /// Cambia solo el trozo distinto. Asignar `view.text` entero manda el cursor y la vista al final de la nota y borra
         /// el historial de deshacer.
         private func replaceChanged(in view: UITextView, with text: String) {
             let old = view.text as NSString, new = text as NSString
-            guard old.length > 0 else { view.text = text; return }
             let shortest = min(old.length, new.length)
             var prefix = 0
             while prefix < shortest, old.character(at: prefix) == new.character(at: prefix) { prefix += 1 }
@@ -1017,9 +1011,10 @@ struct MarkdownTextView: UIViewRepresentable {
 
         private func invalidateLines(_ indices: Set<Int>, in view: UITextView) {
             guard let manager = liveManager, !indices.isEmpty else { return }
-            let textLength = (lastText as NSString).length
+            let textLength = view.textStorage.length
             for index in indices where index >= 0 && index < lines.count {
                 let range = displayRange(of: lines[index], textLength: textLength)
+                guard range.length > 0, NSMaxRange(range) <= textLength else { continue }
                 manager.invalidateGlyphs(forCharacterRange: range, changeInLength: 0, actualCharacterRange: nil)
                 manager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
                 manager.invalidateDisplay(forCharacterRange: range)
@@ -1214,7 +1209,12 @@ struct MarkdownTextView: UIViewRepresentable {
             guard !isAssigning else { return }
             let range = textView.selectedRange
             if parent.selection != range { parent.selection = range }
-            updateRevealed(in: textView, selection: range)
+            // Al deshacer o pegar, UIKit puede mover el cursor antes de notificar el nuevo texto.
+            if textView.text == lastText { updateRevealed(in: textView, selection: range) }
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            if didRestoreOffset { parent.onScroll?(scrollView.contentOffset.y) }
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
@@ -1269,27 +1269,10 @@ struct MarkdownTextView: UIViewRepresentable {
     }
 }
 
-/// Aviso de borrador recuperado tras cerrar la app a mitad de escribir, con opción de descartarlo.
-struct RecoveredDraftBanner: View {
-    let discard: () -> Void
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Label("Recuperado el texto que no guardaste", systemImage: "arrow.uturn.backward.circle")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button("Descartar", action: discard)
-                .font(.footnote.weight(.semibold))
-        }
-        .padding(.vertical, 4)
-    }
-}
-
 /// Atajos de formato al pie del editor: cada botón lleva icono y nombre corto, con 44 pt de toque.
 /// El título abre un menú de niveles; «Más» guarda cursiva, código, cita y enlace.
 struct MarkdownFormatBar: View {
+    @ObservedObject var editor: MarkdownEditorController
     let apply: (MarkdownFormat) -> Void
     var onHeading: (Int) -> Void = { _ in }
 
@@ -1320,6 +1303,16 @@ struct MarkdownFormatBar: View {
                     FormatBarLabel(title: "Más", symbol: "ellipsis.circle")
                 }
                 .accessibilityLabel("Más formatos")
+
+                Divider().frame(height: 24).padding(.horizontal, 4)
+                Button("Deshacer", systemImage: "arrow.uturn.backward") { editor.undo() }
+                    .disabled(!editor.canUndo)
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+                Button("Rehacer", systemImage: "arrow.uturn.forward") { editor.redo() }
+                    .disabled(!editor.canRedo)
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
             }
             .padding(.horizontal, 6)
         }
@@ -1349,15 +1342,15 @@ private struct FormatBarLabel: View {
     var body: some View {
         VStack(spacing: 2) {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: .medium))
-                .frame(height: 24)
+                .font(.body.weight(.medium))
+                .frame(minHeight: 24)
             Text(title)
                 .font(.caption2)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
         .foregroundStyle(Color.primary)
-        .frame(minWidth: 58, minHeight: 48)
+        .frame(minWidth: 47, minHeight: 48)
         .contentShape(Rectangle())
     }
 }

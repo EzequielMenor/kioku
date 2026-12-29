@@ -27,6 +27,22 @@ extension KiokuClient {
         guard (try? JSONDecoder().decode(Ack.self, from: data))?.ok == true else { throw ChangeFailure.retryLater }
     }
 
+    func postNoteCreation(title: String, body: String, opId: String, connection: StoredConnection,
+                          token: SessionToken?) async throws -> ChangeReceipt {
+        var request = try jsonRequest(path: "/api/mobile/note/create", body: ["title": title, "body": body], connection: connection)
+        request.setValue(opId, forHTTPHeaderField: Self.operationHeader)
+        let (data, response) = try await performChange(request, token: token)
+        if response.statusCode == 404 || (response.statusCode == 403 &&
+            Self.serverMessage(in: data) == "Eso no se puede hacer desde el móvil: hazlo en el portátil") {
+            throw ChangeFailure.rejected("Actualiza Kioku en el Mac y luego pulsa «Reintentar» en Ajustes. Tu nota sigue en este dispositivo.")
+        }
+        guard response.statusCode == 200 else { throw Self.failure(status: response.statusCode, data: data) }
+        guard let receipt = Self.receipt(from: data, expecting: "applied"), receipt.text != nil else {
+            throw ChangeFailure.retryLater
+        }
+        return receipt
+    }
+
     /// `POST /api/mobile/operation`: `200 applied` o `409 mobile-conflict`.
     func postOperation(_ body: MobileOperationBody, connection: StoredConnection, token: SessionToken? = nil) async throws -> ChangeOutcome {
         guard let json = try? KiokuClientEncoding.encode(body) else { throw ChangeFailure.rejected("Este cambio no es válido.") }
@@ -161,6 +177,10 @@ struct KiokuChangeTransport: ChangeTransport, @unchecked Sendable {
 
     func quickCapture(text: String, opId: String) async throws {
         try await client.postQuickCapture(text: text, opId: opId, connection: connection, token: session)
+    }
+
+    func createNote(title: String, body: String, opId: String) async throws -> ChangeReceipt {
+        try await client.postNoteCreation(title: title, body: body, opId: opId, connection: connection, token: session)
     }
 
     func fetchNote(path: String) async throws -> NoteSnapshot {

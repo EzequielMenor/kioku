@@ -14,6 +14,7 @@ struct ConnectedView: View {
     @State private var verified = false
     @AppStorage(TutorialOffer.decidedKey) private var tutorialDecided = false
     @State private var showTutorial = false
+    @AppStorage(PrivacyPreference.hideAppPreview) private var hidesPreview = true
 
     var body: some View {
         List {
@@ -38,7 +39,7 @@ struct ConnectedView: View {
             } header: {
                 Text("Conexión")
             } footer: {
-                Text("Las ideas, ediciones y casillas de tareas se sincronizan al recuperar la conexión. Para crear una nota o tarea, consultar la agenda o hablar con Kio necesitas el Mac disponible.")
+                Text("Las notas, capturas y casillas de tareas se guardan en este dispositivo y se sincronizan cuando el Mac está disponible. Crear tareas, consultar la agenda y hablar con Kio necesitan conexión.")
             }
 
             pendingSection
@@ -62,6 +63,14 @@ struct ConnectedView: View {
                 }
             } header: {
                 Text("Ayuda")
+            }
+
+            Section {
+                Toggle("Ocultar la vista previa de Kioku", isOn: $hidesPreview)
+            } header: {
+                Text("Privacidad")
+            } footer: {
+                Text("Oculta el contenido al salir de la app. Si lo desactivas, tus notas pueden verse en el selector de apps.")
             }
 
             Section {

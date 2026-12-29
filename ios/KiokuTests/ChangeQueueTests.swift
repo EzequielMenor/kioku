@@ -11,6 +11,7 @@ final class FakeChangeTransport: ChangeTransport, @unchecked Sendable {
     private var _maxActive = 0
 
     var captureHandler: @Sendable (String, String) async throws -> Void = { _, _ in }
+    var creationHandler: @Sendable (String, String, String) async throws -> ChangeReceipt = { _, _, _ in throw ChangeFailure.retryLater }
     var fetchHandler: @Sendable (String) async throws -> NoteSnapshot = { _ in NoteSnapshot(text: Fixture.todoNote, hash: Fixture.hashA) }
     var sendHandler: @Sendable (MobileOperationBody) async throws -> ChangeOutcome = { _ in throw ChangeFailure.retryLater }
 
@@ -30,6 +31,10 @@ final class FakeChangeTransport: ChangeTransport, @unchecked Sendable {
 
     func quickCapture(text: String, opId: String) async throws {
         try await capture(text: text, opId: opId)
+    }
+
+    func createNote(title: String, body: String, opId: String) async throws -> ChangeReceipt {
+        try await creationHandler(title, body, opId)
     }
 
     func fetchNote(path: String) async throws -> NoteSnapshot {
@@ -122,6 +127,69 @@ final class ChangeQueueTests: XCTestCase {
         XCTAssertEqual(snapshot.changes.map(\.text), ["uno", "dos"])
         _ = await second.flush()
         XCTAssertEqual(transport.captures.map(\.text), ["uno", "dos"])
+    }
+
+    func testNewNoteReplaysFrozenCreationAndAppliesTextWrittenAfterwards() async throws {
+        let id = UUID().uuidString.lowercased()
+        let path = "Notas/Primera.md"
+        let header = "---\ntype: note\nid: mac\n---\n"
+        let original = NoteWrite(id: id, path: nil, title: "Primera", text: "Primera",
+                                 baseHash: nil, pendingID: nil, revision: UUID().uuidString.lowercased())
+        let updated = NoteWrite(id: id, path: nil, title: "Primera", text: "Primera\n- [x] Texto **nuevo**",
+                                baseHash: nil, pendingID: nil, revision: UUID().uuidString.lowercased())
+        transport.creationHandler = { title, body, opID in
+            XCTAssertEqual(opID, id)
+            XCTAssertEqual(body, original.text)
+            XCTAssertEqual(title, original.title)
+            throw ChangeFailure.retryLater
+        }
+        let queue = makeQueue()
+        let created = try await queue.enqueueNoteWrite(original)
+        XCTAssertFalse(created)
+        let lost = await queue.flush()
+        XCTAssertTrue(lost.stopped)
+        let restarted = makeQueue()
+        let waiting = try await restarted.enqueueNoteWrite(updated)
+        XCTAssertFalse(waiting)
+
+        transport.creationHandler = { _, body, opID in
+            XCTAssertEqual(opID, id)
+            XCTAssertEqual(body, original.text)
+            return ChangeReceipt(path: path, hash: Fixture.hashA, text: header + body)
+        }
+        transport.sendHandler = { body in
+            XCTAssertEqual(body.path, path)
+            XCTAssertEqual(body.baseHash, Fixture.hashA)
+            XCTAssertEqual(body.text, header + updated.text)
+            return .applied(ChangeReceipt(path: path, hash: Fixture.hashB, text: body.text))
+        }
+        let first = await restarted.flush()
+        XCTAssertEqual(first.applied, 1)
+        let saved = try await restarted.enqueueNoteWrite(updated)
+        XCTAssertTrue(saved)
+        let second = await restarted.flush()
+        XCTAssertEqual(second.applied, 1)
+        let replay = try await restarted.enqueueNoteWrite(updated)
+        XCTAssertTrue(replay)
+        XCTAssertEqual(transport.operations.count, 1)
+    }
+
+    func testAutosavingExistingNoteCoalescesOnlyUnsentText() async throws {
+        let queue = makeQueue()
+        let writer = UUID().uuidString.lowercased()
+        func revision(_ text: String) -> NoteWrite {
+            NoteWrite(id: writer, path: Fixture.path, title: "Idea", text: text,
+                      baseHash: Fixture.hashA, pendingID: nil, revision: UUID().uuidString.lowercased())
+        }
+        _ = try await queue.enqueueNoteWrite(revision("primero"))
+        _ = try await queue.enqueueNoteWrite(revision("segundo"))
+        let unsent = await queue.snapshot()
+        XCTAssertEqual(unsent.changes.map(\.text), ["segundo"])
+        _ = await queue.flush()
+        _ = try await queue.enqueueNoteWrite(revision("tercero"))
+        let frozen = await queue.snapshot()
+        XCTAssertEqual(frozen.changes.map(\.text), ["segundo", "tercero"])
+        XCTAssertEqual(frozen.changes.last?.predecessor, frozen.changes.first?.opId)
     }
 
     // MARK: reintentos

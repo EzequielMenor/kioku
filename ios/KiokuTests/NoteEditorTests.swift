@@ -245,6 +245,10 @@ final class NoteEditorTests: XCTestCase {
         selection = edit.selection
         coordinator.assign(edit.text, edit.selection, true, to: view)
         XCTAssertEqual(text, "**hola** mundo")
+        // El botón se actualiza en la siguiente vuelta del bucle principal, fuera del dibujado de SwiftUI.
+        let refreshed = expectation(description: "botones actualizados")
+        DispatchQueue.main.async { refreshed.fulfill() }
+        wait(for: [refreshed], timeout: 2)
         XCTAssertTrue(controller.canUndo)
         controller.undo()
         XCTAssertEqual(text, "hola mundo")
@@ -497,6 +501,24 @@ final class NoteEditorTests: XCTestCase {
     }
 
     // MARK: - borradores
+
+    @MainActor
+    func testAutosaveHandoffDoesNotClearTextWrittenSinceThePreviousRevision() throws {
+        let store = Fixture.tempStore()
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        let files = store.makeFiles()
+        let id = UUID().uuidString.lowercased()
+        let first = NoteWrite(id: id, path: nil, title: "Cruce", text: "Primero", baseHash: nil,
+                              pendingID: nil, revision: UUID().uuidString.lowercased())
+        let last = NoteWrite(id: id, path: nil, title: "Cruce", text: "Hasta la última frase", baseHash: nil,
+                             pendingID: nil, revision: UUID().uuidString.lowercased())
+        let drafts = DraftStore(files: files)
+        try drafts.saveNote(first, replacing: nil)
+        try drafts.saveNote(last, replacing: nil)
+        try drafts.finishNote(first)
+        let reopened = DraftStore(files: files)
+        XCTAssertEqual(reopened.noteWrites, [last])
+    }
 
     @MainActor
     func testEditorAndNewNoteDraftsSurviveRestartAndClearOnSaveOrDiscard() throws {

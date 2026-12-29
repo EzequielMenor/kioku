@@ -68,6 +68,25 @@ struct VisibleNote<Content: View>: View {
 private struct KioWantsFocusKey: EnvironmentKey { static let defaultValue: Binding<Bool> = .constant(false) }
 private struct NoteOpenElsewhereKey: EnvironmentKey { static let defaultValue: String? = nil }
 private struct HasSidebarKey: EnvironmentKey { static let defaultValue = false }
+private struct NoteFocusActionKey: EnvironmentKey { static let defaultValue: NoteFocusAction? = nil }
+
+struct NoteFocusAction {
+    let active: Bool
+    let narrow: Bool
+    let toggle: () -> Void
+}
+
+struct NoteFocusButton: View {
+    let action: NoteFocusAction
+
+    var body: some View {
+        let title = action.active ? "Mostrar columnas" : "Ampliar nota"
+        let symbol = action.active ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+        Button(action.narrow ? "Volver a notas" : title,
+               systemImage: action.narrow ? "chevron.left" : symbol, action: action.toggle)
+            .labelStyle(.iconOnly)
+    }
+}
 
 extension EnvironmentValues {
     /// «Preguntar a Kio» pide el cursor en su cuadro de texto; quien lo atiende baja la petición.
@@ -84,6 +103,10 @@ extension EnvironmentValues {
     var hasSidebar: Bool {
         get { self[HasSidebarKey.self] }
         set { self[HasSidebarKey.self] = newValue }
+    }
+    var noteFocusAction: NoteFocusAction? {
+        get { self[NoteFocusActionKey.self] }
+        set { self[NoteFocusActionKey.self] = newValue }
     }
 }
 
@@ -114,11 +137,13 @@ struct WorkspaceSidebar: View {
             Section {
                 Button("Captura rápida", systemImage: "square.and.pencil") { workspace.capture = .quickCapture }
                 Button("Nueva nota", systemImage: "doc.badge.plus") { workspace.capture = .newNote }
-                Button(workspace.showsKioPanel ? "Ocultar Kio al lado" : "Kio al lado", systemImage: "sidebar.trailing") {
-                    workspace.kioPanel.toggle()
+                if workspace.usesKioPanel {
+                    Button(workspace.showsKioPanel ? "Ocultar Kio al lado" : "Kio al lado", systemImage: "sidebar.trailing") {
+                        workspace.kioPanel.toggle()
+                    }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .disabled(workspace.selection == .kio)
                 }
-                .keyboardShortcut("k", modifiers: [.command, .shift])
-                .disabled(workspace.selection == .kio)
             }
             Section {
                 Button("Ajustes y conexión", systemImage: "gearshape") { workspace.panel = .settings }
@@ -142,24 +167,28 @@ struct WorkspaceSidebar: View {
 @MainActor
 final class NoteEditSession: Identifiable {
     nonisolated let id = UUID()
+    let writerID: String
     let path: String
     let title: String
     let text: String
     let baseHash: String
     let pendingID: String?
-    let save: (String, String) async throws -> Void
+    var legacyDraftKey: String?
+    var unsavedLocally = false
     /// Lo escrito y el cursor: pasan de la columna a la hoja (y al revés) sin tener que recuperar el borrador.
     var body: String?
     var selection = NSRange(location: 0, length: 0)
+    var scrollOffset: CGFloat?
+    var beforeLastEdit: EditorSnapshot?
 
     init(path: String, title: String, text: String, baseHash: String, pendingID: String?,
-         save: @escaping (String, String) async throws -> Void) {
+         writerID: String = UUID().uuidString.lowercased()) {
         self.path = path
         self.title = title
         self.text = text
         self.baseHash = baseHash
         self.pendingID = pendingID
-        self.save = save
+        self.writerID = writerID
     }
 }
 

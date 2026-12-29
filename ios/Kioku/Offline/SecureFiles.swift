@@ -141,17 +141,27 @@ final class LocalDataStore: LocalDataWiping, @unchecked Sendable {
     /// Si no se puede enumerar el directorio, `failed` pasa a `true`.
     private func unsentChangesOnDisk(failed: inout Bool) -> Set<String> {
         struct Probe: Decodable {
-            struct Change: Decodable { let opId: String; let state: String }
+            struct Change: Decodable { let opId: String; let state: String; let noteWriter: String? }
             let changes: [Change]
         }
+        struct DraftProbe: Decodable {}
         var total: Set<String> = []
         switch listing(root) {
         case .unreadable: failed = true
         case .items(let dirs):
             for dir in dirs {
-                guard let data = try? Data(contentsOf: dir.appendingPathComponent(ChangeQueue.fileName)),
-                      let probe = try? JSONDecoder().decode(Probe.self, from: data) else { continue }
-                total.formUnion(probe.changes.filter { $0.state == "pending" || $0.state == "failed" || $0.state == "stale" }.map { "\(dir.lastPathComponent)/\($0.opId)" })
+                let queueData = try? Data(contentsOf: dir.appendingPathComponent(ChangeQueue.fileName))
+                let queue = queueData.flatMap { try? JSONDecoder().decode(Probe.self, from: $0) }
+                let queued = queue?.changes.filter { $0.state == "pending" || $0.state == "failed" || $0.state == "stale" } ?? []
+                total.formUnion(queued.map { "\(dir.lastPathComponent)/\($0.opId)" })
+                let writers = Set(queued.compactMap(\.noteWriter))
+                if let data = try? Data(contentsOf: dir.appendingPathComponent(DraftStore.fileName)),
+                   let drafts = try? JSONDecoder().decode([String: DraftProbe].self, from: data) {
+                    for key in drafts.keys where key.hasPrefix(DraftStore.Key.noteWritePrefix) {
+                        let writer = String(key.dropFirst(DraftStore.Key.noteWritePrefix.count))
+                        if !writers.contains(writer) { total.insert("\(dir.lastPathComponent)/\(key)") }
+                    }
+                }
             }
         }
         return total

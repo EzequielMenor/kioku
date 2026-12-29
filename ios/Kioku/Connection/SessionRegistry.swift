@@ -23,8 +23,11 @@ final class SessionServices {
         kioLook = KioLookModel(connection: model, origin: connection.origin)
         let session = model.sessionToken
         let queue = ChangeQueue(files: files, transport: model.makeChangeTransport(for: connection), session: session,
-                                noteStore: { path, snapshot in await replica.storeBase(path: path, text: snapshot.text, hash: snapshot.hash) })
-        outbox = OutboxModel(queue: queue, replica: replica, monitor: monitor,
+                                noteStore: { path, snapshot in await replica.storeBase(path: path, text: snapshot.text, hash: snapshot.hash) },
+                                createdNoteStore: { receipt, title, date in
+                                    await replica.storeCreatedNote(receipt, title: title, at: date)
+                                })
+        outbox = OutboxModel(queue: queue, replica: replica, drafts: drafts, monitor: monitor,
                              session: session,
                              noteBase: { path in await replica.noteBase(path: path) },
                              onUnauthorized: { [weak model] in model?.accessRevoked(for: connection) })

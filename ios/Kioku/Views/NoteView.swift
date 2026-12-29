@@ -13,6 +13,8 @@ struct NoteView: View {
     @Environment(\.noteEditorSlot) private var editorSlot
     @Environment(\.editsInline) private var editsInline
     @Environment(\.noteOpenElsewhere) private var openElsewhere
+    @Environment(\.drafts) private var drafts
+    @Environment(\.noteFocusAction) private var noteFocusAction
     @State private var confirmTrash = false
     @State private var convertCapture = false
     @Environment(\.dismiss) private var dismiss
@@ -26,6 +28,16 @@ struct NoteView: View {
     }
     private var hasPendingDelete: Bool {
         outbox.changes.contains { $0.path == model.route.path && $0.kind == .delete && $0.state == .pending }
+    }
+    /// Una revisión rechazada sigue siendo la última versión escrita aquí.
+    private var blockedEdit: PendingChange? {
+        guard let last = outbox.changes.last(where: { $0.path == model.route.path && $0.kind == .edit }),
+              last.noteWriter != nil, last.state == .failed || last.state == .stale else { return nil }
+        return last
+    }
+    private var canEdit: Bool {
+        model.output?.writable == true && ChangeQueue.isHash(model.output?.hash ?? "") &&
+            pending?.kind != .task && !hasPendingDelete
     }
 
     init(route: NoteRoute, reader: any KiokuReader) {
@@ -55,6 +67,7 @@ struct NoteView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if let noteFocusAction { NoteFocusButton(action: noteFocusAction) }
                 Button("Preguntar a Kio", systemImage: "sparkles") {
                     workspace.ask(about: model.route.path)
                 }
@@ -64,7 +77,7 @@ struct NoteView: View {
                 }
                 if model.output?.writable == true {
                     Button("Editar", systemImage: "pencil") { beginEditing() }
-                        .disabled(!ChangeQueue.isHash(model.output?.hash ?? "") || pending?.kind == .task || hasPendingDelete)
+                        .disabled(!canEdit)
                 }
                 Menu("Más opciones", systemImage: "ellipsis.circle") {
                     Button(role: .destructive) { confirmTrash = true } label: {
@@ -100,7 +113,10 @@ struct NoteView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, model.output != nil { Task { await model.load() } }
         }
-        .task { await model.load() }
+        .task {
+            await model.loadLocal()
+            await model.load()
+        }
         // Mientras la nota está abierta sin editar, pregunta de vez en cuando para enterarse de cambios hechos en otro sitio.
         // Cada 15 s y solo con la app delante: suficiente para ver lo que cambies en el Mac sin gastar batería.
         .task(id: !isEditing && scenePhase == .active) {
@@ -145,8 +161,8 @@ struct NoteView: View {
 
     private func content(_ note: NoteContent) -> some View {
         let pending = self.pending
-        let visibleText = pending?.text ?? note.text
-        let visibleBlocks = pending == nil ? note.blocks : Markdown.parse(visibleText)
+        let visibleText = outbox.stagedNote(path: model.route.path)?.text ?? pending?.text ?? blockedEdit?.text ?? note.text
+        let visibleBlocks = visibleText == note.text ? note.blocks : Markdown.parse(visibleText)
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let cachedAt = model.cachedAt { OfflineBanner(cachedAt: cachedAt) }
@@ -173,7 +189,12 @@ struct NoteView: View {
                           systemImage: "clock")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .accessibilityAddTraits(.isStaticText)
+                         .accessibilityAddTraits(.isStaticText)
+                }
+                if let blockedEdit {
+                    Label(blockedEdit.stateText, systemImage: blockedEdit.stateSymbol)
+                        .font(.subheadline)
+                        .foregroundStyle(.orange)
                 }
                 if let error = model.error {
                     LoadFailureView(error: error) { Task { await model.load() } }
@@ -182,11 +203,12 @@ struct NoteView: View {
                 if visibleBlocks.isEmpty {
                     Text("Esta nota está vacía.").foregroundStyle(.secondary)
                 } else {
-                    let canToggle = note.writable && ChangeQueue.isHash(pending?.baseHash ?? note.hash ?? "")
+                    let canToggle = outbox.stagedNote(path: model.route.path) == nil &&
+                        note.writable && ChangeQueue.isHash(pending?.baseHash ?? note.hash ?? "")
                         && pending?.kind != .task && !hasPendingDelete
                     MarkdownView(blocks: visibleBlocks, onToggleTask: canToggle ? { ordinal in
                         toggleTask(ordinal, in: note, pending: pending)
-                    } : nil)
+                    } : nil, onEditBody: canEdit ? { beginEditing(at: $0) } : nil)
                 }
                 if !note.backlinks.isEmpty { backlinks(note.backlinks) }
             }
@@ -223,22 +245,38 @@ struct NoteView: View {
         }
     }
 
-    private func beginEditing() {
-        guard let note = model.output, let hash = note.hash, ChangeQueue.isHash(hash) else { return }
+    private func beginEditing(at paragraph: String? = nil) {
+        guard canEdit, let note = model.output, let hash = note.hash else { return }
         // Si ya se está editando en otro sitio de la ventana, esa edición sigue: no se empieza otra encima.
         if editorSlot == \WorkspaceRouter.editing, workspace.editor(for: model.route.path) != nil { return }
+        guard !outbox.isEditingNote(model.route.path) else {
+            outbox.showNotice("Esta nota ya está abierta para escribir en otra ventana.")
+            return
+        }
         let pending = self.pending
-        let path = model.route.path, title = note.title, pendingID = pending?.opId
-        workspace[keyPath: editorSlot] = NoteEditSession(
-            path: path, title: title, text: pending?.text ?? note.text,
-            baseHash: pending?.baseHash ?? hash, pendingID: pendingID,
-            save: { [model, outbox] text, baseHash in
-                guard model.output != nil else {
-                    throw ChangeQueue.QueueError.refused("La nota ya no está disponible.")
-                }
-                try await outbox.enqueueEdit(path: path, title: title, text: text,
-                                             baseHash: baseHash, expectedPendingID: pendingID)
-            })
+        let path = model.route.path
+        let staged = outbox.stagedNote(path: path)
+        let legacyKey = DraftStore.Key.edit(path)
+        let legacy = drafts?.draft(legacyKey)
+        let legacyHash = legacy.map { draft in
+            let saved = draft.context["hash"] ?? ""
+            return ChangeQueue.isHash(saved) ? saved : String(repeating: "0", count: 40)
+        }
+        let baseHash = staged?.baseHash ?? legacyHash ?? pending?.baseHash ?? blockedEdit?.baseHash ?? hash
+        let session = NoteEditSession(path: path, title: note.title, text: staged?.text ?? pending?.text ?? blockedEdit?.text ?? note.text,
+                                      baseHash: baseHash, pendingID: staged?.pendingID ?? pending?.opId,
+                                      writerID: staged?.id ?? blockedEdit?.noteWriter ?? UUID().uuidString.lowercased())
+        if let legacy, staged == nil {
+            session.body = legacy.text
+            session.selection = NSRange(location: (legacy.text as NSString).length, length: 0)
+            session.legacyDraftKey = legacyKey
+        } else if let paragraph {
+            let body = NoteEditor.body(of: session.text) as NSString
+            let range = body.range(of: paragraph)
+            if range.location != NSNotFound { session.selection = NSRange(location: NSMaxRange(range), length: 0) }
+        }
+        outbox.registerEditor(session)
+        workspace[keyPath: editorSlot] = session
     }
 
     @ViewBuilder

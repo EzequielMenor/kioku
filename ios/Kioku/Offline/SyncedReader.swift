@@ -16,6 +16,12 @@ final class SyncedReader: ObservableObject, KiokuReader {
 
     func recentNotes() async -> [NoteData] { await replica.recentNotes() }
 
+    func cachedNote(path: String) async -> ReadSnapshot<NoteData>? {
+        guard !connection.isRetiring, let entry = await replica.entry(for: ReplicaStore.notePrefix + path),
+              !connection.isRetiring, let note = try? JSONDecoder().decode(NoteData.self, from: entry.body) else { return nil }
+        return ReadSnapshot(value: note, cachedAt: entry.fetchedAt)
+    }
+
     /// Guarda en la réplica el texto y el hash de las notas de las tareas visibles (Tareas y Hoy) para poder marcarlas sin red
     /// aunque nunca se hayan abierto. `/api/tasks` no trae el cuerpo ni el hash: se piden una vez con `GET /api/note`.
     func cacheTaskNotes(paths: [String]) async {
