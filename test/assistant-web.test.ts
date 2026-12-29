@@ -260,7 +260,7 @@ test("ajustes por HTTP: la clave entra pero no se devuelve, y el compañero no l
   const srv = await startServer(t.j, { port: 0, webDir: dir, assistant: { engine: new FakeEngine() }, web: t.web });
   const req = async (key: string, method: string, body?: object) => { const r = await fetch(`${srv.url}/api/assistant/web`, { method, headers: { "x-kioku-key": key, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, text: await r.text() }; };
   try {
-    assert.deepEqual(JSON.parse((await req(srv.key, "GET")).text), { enabled: true, keys: [], engine: "Exa" });
+    assert.deepEqual(JSON.parse((await req(srv.key, "GET")).text), { enabled: true, browser: false, keys: [], engine: "Exa" });
     const put = await req(srv.key, "PUT", { provider: "tavily", value: "tvly-prueba" });
     assert.deepEqual(JSON.parse(put.text).keys, ["tavily"]);
     assert.ok(!put.text.includes("tvly-prueba"));

@@ -1233,6 +1233,7 @@ export async function startServer(
       // Internet para Kio: encender o apagar y la clave opcional del buscador (solo entra; nunca se devuelve).
       if (role !== "full") throw new HttpError(403, "Internet para Kio se gestiona solo desde el portátil");
       if (m === "PUT" && typeof body.enabled === "boolean" && Object.keys(body).length === 1) await web.setEnabled(body.enabled);
+      else if (m === "PUT" && typeof body.browser === "boolean" && Object.keys(body).length === 1) await web.setBrowser(body.browser);
       else if ((m === "PUT" || m === "DELETE") && (body.provider === "tavily" || body.provider === "brave")) {
         try { await (m === "PUT" ? web.saveKey(body.provider, body.value) : web.removeKey(body.provider)); }
         catch (e) { if (e instanceof ModelConfigError) throw new HttpError(400, e.message); throw e; }

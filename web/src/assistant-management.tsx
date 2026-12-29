@@ -388,7 +388,7 @@ function CredentialForm({ data, provider, label, onData }: { data: ModelResponse
   );
 }
 
-type WebState = { enabled: boolean; keys: string[]; engine: string };
+type WebState = { enabled: boolean; browser: boolean; keys: string[]; engine: string };
 const SEARCHERS: [string, string][] = [["tavily", "Tavily"], ["brave", "Brave"]];
 
 /** Internet para Kio: interruptor y clave opcional del buscador. La clave solo entra; aquí se ve si hay una guardada. */
@@ -408,9 +408,11 @@ function WebSection() {
     <div>
       <label class="row"><input type="checkbox" checked={state.enabled} onChange={(e) => { const enabled = e.currentTarget.checked; void run(() => api<WebState>("PUT", "/api/assistant/web", { enabled })); }} /> Kio puede usar internet</label>
       <p class="muted small">Busca y lee páginas públicas cuando hace falta. Las palabras que busca salen de este equipo hacia el buscador ({state.engine}) y siempre las ves en los pasos de la respuesta. Vale también para el iPhone y el iPad: quien busca es este equipo.</p>
+      <label class="row"><input type="checkbox" checked={state.browser} disabled={!state.enabled} onChange={(e) => { const browser = e.currentTarget.checked; void run(() => api<WebState>("PUT", "/api/assistant/web", { browser })); }} /> Buscar con el navegador de Kioku</label>
+      <p class="muted small">Solo en la app del Mac y si no hay clave. Kio abre DuckDuckGo en una ventana oculta y lee los resultados, sin cuenta. Es para uso personal: DuckDuckGo no ofrece este uso de forma oficial y puede pedir una comprobación o bloquearlo un tiempo.</p>
       <form class="am-form am-cred" onSubmit={(e) => { e.preventDefault(); if (value.trim()) void run(async () => { const r = await api<WebState>("PUT", "/api/assistant/web", { provider, value }); setValue(""); return r; }, "Clave guardada. Kio buscará con ella."); }}>
-        <h3>Clave propia (opcional)</h3>
-        <p class="am-keys">En el Mac, con Kioku abierta, Kio busca con su propio navegador y no hace falta clave. Si no puede, usa servicios gratuitos con límite. Si pones una clave, solo busca con ella.</p>
+        <h3>Clave propia</h3>
+        <p class="am-keys">Recomendada: sin clave, Kio usa servicios gratuitos que se agotan pronto. Tavily da una gratis al crear una cuenta en <a href="https://tavily.com" target="_blank" rel="noreferrer">tavily.com</a>. Con clave, Kio solo busca con ella.</p>
         <label>Buscador<select value={provider} onChange={(e) => { setProvider(e.currentTarget.value); setResult(null); }}>{SEARCHERS.map(([id, l]) => <option key={id} value={id}>{l}{state.keys.includes(id) ? " · guardada" : ""}</option>)}</select></label>
         <label>Clave de {label}<input type="password" value={value} autocomplete="off" spellcheck={false} maxLength={4096} placeholder={stored ? "Pega otra para reemplazar la guardada" : "Pega aquí la clave"} onInput={(e) => setValue(e.currentTarget.value)} /><span class="muted small">Se guarda solo en este Mac, fuera de tus notas. Kioku no la vuelve a mostrar.</span></label>
         <div class="row"><button type="submit" class="primary" disabled={!value.trim()}>Guardar clave</button>{stored && <button type="button" onClick={() => void run(() => api<WebState>("DELETE", "/api/assistant/web", { provider }), "Clave quitada de Kioku.")}>Quitar</button>}</div>

@@ -7,7 +7,7 @@ export interface BrowserHit { title?: unknown; url?: unknown; snippet?: unknown 
 export interface BrowserResult { engine: string; hits: BrowserHit[] }
 interface Job { id: string; query: string; settle(r: BrowserResult | null): void }
 
-const ENGINES = new Set(["DuckDuckGo", "Bing"]);
+export const BROWSER_ENGINE = "DuckDuckGo";
 
 export class BrowserSearch {
   private waiting: ((job: Job | null) => void)[] = [];
@@ -68,7 +68,7 @@ export class BrowserSearch {
     if (!r || typeof r !== "object" || typeof r.id !== "string") return;
     const job = this.active.get(r.id);
     if (!job) return;
-    const ok = typeof r.engine === "string" && ENGINES.has(r.engine) && Array.isArray(r.hits);
-    job.settle(ok ? { engine: r.engine as string, hits: (r.hits as unknown[]).filter((h): h is BrowserHit => !!h && typeof h === "object").slice(0, 20) } : null);
+    const ok = r.engine === BROWSER_ENGINE && Array.isArray(r.hits);
+    job.settle(ok ? { engine: BROWSER_ENGINE, hits: (r.hits as unknown[]).filter((h): h is BrowserHit => !!h && typeof h === "object").slice(0, 20) } : null);
   }
 }

@@ -23,7 +23,7 @@ final class SearchWorkerTests: XCTestCase {
         var first = true
         let worker = SearchWorker(api: api, search: { q, done in
             XCTAssertEqual(q, "hola")
-            let found = first ? SearchResult(engine: "Bing", hits: [SearchHit(title: "T", url: "https://t.example/", snippet: "s")]) : nil
+            let found = first ? SearchResult(engine: "DuckDuckGo", hits: [SearchHit(title: "T", url: "https://t.example/", snippet: "s")]) : nil
             first = false
             done(found)
         }, later: { _, _ in XCTFail("no hay nada que esperar") })
@@ -33,7 +33,7 @@ final class SearchWorkerTests: XCTestCase {
         XCTAssertNil(api.bodies[0]["done"])
         let done = api.bodies[1]["done"] as? [String: Any]
         XCTAssertEqual(done?["id"] as? String, "a")
-        XCTAssertEqual(done?["engine"] as? String, "Bing")
+        XCTAssertEqual(done?["engine"] as? String, "DuckDuckGo")
         XCTAssertEqual((done?["hits"] as? [[String: String]])?.first?["url"], "https://t.example/")
         XCTAssertNil((api.bodies[2]["done"] as? [String: Any])?["hits"], "sin resultados se avisa igual, para que el daemon no espere")
     }

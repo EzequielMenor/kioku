@@ -12,7 +12,7 @@ import https from "node:https";
 import net from "node:net";
 import path from "node:path";
 import zlib from "node:zlib";
-import type { BrowserSearch } from "./browser-search.ts";
+import { BROWSER_ENGINE, type BrowserSearch } from "./browser-search.ts";
 import { AssistantError } from "./policy.ts";
 import { findSearchKey, listSearchKeys, removeKiokuSecret, saveKiokuSecret, type SearchProvider } from "./model-config.ts";
 
@@ -220,7 +220,7 @@ function decodeBody(p: RawPage): string {
 
 export interface WebOptions { homeDir: string; userHome: string; env?: NodeJS.ProcessEnv; fetchFn?: typeof fetch; fetchPage?: FetchPage }
 
-export interface WebSettings { enabled: boolean; keys: SearchProvider[]; /** Quién atiende las búsquedas ahora. */ engine: string }
+export interface WebSettings { enabled: boolean; /** Buscar con el navegador de la app del Mac (apagado salvo que lo enciendas). */ browser: boolean; keys: SearchProvider[]; /** Quién atiende las búsquedas ahora. */ engine: string }
 
 /** Fallo de un buscador: con `next`, se prueba el siguiente. */
 class SearchFailure extends Error { limited: boolean; constructor(m: string, limited = false) { super(m); this.limited = limited; } }
@@ -246,16 +246,24 @@ export class WebAccess {
     try { return (JSON.parse(text) as { enabled?: unknown }).enabled === true; } catch { return false; }
   }
 
-  async setEnabled(on: boolean): Promise<void> {
+  /** Buscar con el navegador de la app del Mac: solo si el usuario lo ha encendido. */
+  async browserEnabled(): Promise<boolean> {
+    try { return (JSON.parse(await fs.readFile(this.file(), "utf8")) as { browser?: unknown }).browser === true; } catch { return false; }
+  }
+
+  async setEnabled(on: boolean): Promise<void> { await this.write({ enabled: on, browser: await this.browserEnabled() }); }
+  async setBrowser(on: boolean): Promise<void> { await this.write({ enabled: await this.enabled(), browser: on }); }
+
+  private async write(settings: { enabled: boolean; browser: boolean }): Promise<void> {
     await fs.mkdir(path.dirname(this.file()), { recursive: true });
     const tmp = `${this.file()}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify({ enabled: on }) + "\n", { mode: 0o600 });
+    await fs.writeFile(tmp, JSON.stringify(settings) + "\n", { mode: 0o600 });
     await fs.rename(tmp, this.file());
   }
 
   async settings(): Promise<WebSettings> {
-    const keys = await listSearchKeys(this.o);
-    return { enabled: await this.enabled(), keys, engine: keys.includes("tavily") ? "Tavily" : keys.includes("brave") ? "Brave" : this.browser?.ready() ? "DuckDuckGo" : "Exa" };
+    const keys = await listSearchKeys(this.o), browser = await this.browserEnabled();
+    return { enabled: await this.enabled(), browser, keys, engine: keys.includes("tavily") ? "Tavily" : keys.includes("brave") ? "Brave" : browser && this.browser?.ready() ? BROWSER_ENGINE : "Exa" };
   }
 
   saveKey(p: SearchProvider, value: unknown): Promise<void> { return saveKiokuSecret(p, value, this.o); }
@@ -290,7 +298,7 @@ export class WebAccess {
     if (query.length > MAX_QUERY) throw new AssistantError("limit", `La búsqueda es demasiado larga (máximo ${MAX_QUERY} caracteres): usa solo las palabras clave`);
     const tavily = await findSearchKey("tavily", this.o), brave = await findSearchKey("brave", this.o);
     const browser = this.browser;
-    if (!tavily && !brave && browser?.ready()) {
+    if (!tavily && !brave && browser?.ready() && await this.browserEnabled()) {
       try {
         const r = await browser.search(query, signal);
         const hits = clean(r.hits);
@@ -312,7 +320,7 @@ export class WebAccess {
       }
     }
     throw new AssistantError("invalid", tavily || brave ? `El buscador ha fallado: ${last}`
-      : limited ? "Se ha agotado por ahora el límite gratuito de búsquedas. Abre Kioku en el Mac para que Kio busque con su navegador, prueba más tarde o pega una clave de Tavily o Brave en Gestión del asistente → Internet."
+      : limited ? "Se ha agotado por ahora el límite gratuito de búsquedas. Prueba más tarde o pega en el ordenador una clave gratuita de Tavily: Gestión del asistente → Internet."
       : "Los buscadores no responden ahora mismo. Comprueba tu conexión o prueba más tarde.");
   }
 
