@@ -1,6 +1,6 @@
 # Política de privacidad de Kioku para iPhone
 
-Fecha de entrada en vigor: 18 de diciembre de 2026.
+Fecha de entrada en vigor: 29 de diciembre de 2026.
 
 Kioku para iPhone es una app local-first que te permite consultar y editar tus notas, tareas y agenda alojadas en tu propio Mac, y conversar con Kio. Esta política describe cómo trata la app tus datos.
 
@@ -15,6 +15,11 @@ Kioku para iPhone es una app local-first que te permite consultar y editar tus n
 - La preferencia de apariencia de Kio se guarda localmente en el iPhone para mostrarla sin conexión.
 - Si autorizas un proveedor externo para Kio, tu Mac puede enviarle el mensaje o la captura y el contenido de las notas visibles que Kio necesite consultar. El permiso permanente para el modelo indicado también permite ordenar tus capturas en segundo plano. Puedes retirarlo desde **Ajustes → Kio y Captura rápida**. La app del iPhone solo se conecta a tu Mac; no contacta directamente al proveedor de IA.
 - La página de Kio que se muestra en la app se carga desde tu propio Mac en una vista web sin cookies ni almacenamiento persistente.
+- El tutorial rápido funciona con ejemplos en memoria: lo que escribas en él se borra al salir y no se envía. La app solo guarda en el dispositivo que ya lo viste u omitiste.
+
+## Lista de espera de la beta
+
+La lista de espera de la beta aún no está abierta. Cuando lo esté, será un formulario web aparte y voluntario: no hace falta para probar la demo ni para usar la app. La app no envía tu correo ni tus notas a la lista. Antes de abrirla se indicarán aquí el proveedor, los datos y cómo darse de baja.
 
 ## Tus derechos y control
 

@@ -3,7 +3,8 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "preact/hooks";
 import { SEAL_PATH } from "./seal.ts";
 import { KioFace } from "./companion.tsx";
 import { landingThemeLabel, nextLandingTheme } from "./landing-theme.ts";
-import { GITHUB_RELEASES_URL, STACKD_BOT_FURY_URL, TESTFLIGHT_URL, publicTestFlightUrl } from "./landing-links.ts";
+import { GITHUB_RELEASES_URL, STACKD_BOT_FURY_URL, TESTFLIGHT_URL, WAITLIST_URL, publicTestFlightUrl, publicWaitlistUrl } from "./landing-links.ts";
+import { WaitlistLink } from "./waitlist-link.tsx";
 import {
   INITIAL_CHAT,
   buildLandingChat,
@@ -270,7 +271,8 @@ function KioChat({ script, reduced, request, onStartDemo }: { script: ChatScript
 
 export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; setTheme(t: string): void; onStartDemo(route?: string): void }) {
   const reduced = useReducedMotion();
-  const script = useMemo(() => buildLandingChat(publicTestFlightUrl(TESTFLIGHT_URL)), []);
+  const waitlistUrl = publicWaitlistUrl(WAITLIST_URL);
+  const script = useMemo(() => buildLandingChat(publicTestFlightUrl(TESTFLIGHT_URL), waitlistUrl), []);
   const [word, setWord] = useState(0);
   const [burst, setBurst] = useState(0);
   const [request, setRequest] = useState<ChatRequest>(null);
@@ -317,7 +319,7 @@ export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; s
             >
               ◐
             </button>
-            <button type="button" class="lp-btn primary lp-nav-cta" onClick={() => onStartDemo("/hoy")}>Probar la demo</button>
+            <button type="button" class="lp-btn primary lp-nav-cta" onClick={() => onStartDemo("/hoy")}>Probar Kioku</button>
           </div>
         </div>
       </header>
@@ -335,10 +337,11 @@ export function LandingView({ theme, setTheme, onStartDemo }: { theme: string; s
                 ? <span aria-hidden="true">{WORDS.join(" ")}</span>
                 : <span aria-hidden="true" class="lp-word" key={word}>{WORDS[word]}</span>}
             </h1>
-            <p class="lp-lead">Tu segundo cerebro, en archivos que son tuyos. Escribe como hablas y Kio lo ordena.</p>
+            <p class="lp-lead">Apunta lo que tienes en la cabeza. Encuéntralo luego, en archivos que son tuyos.</p>
             <div class="lp-actions">
               <button type="button" class="lp-btn primary" onClick={install}>Instalar gratis</button>
-              <button type="button" class="lp-btn" onClick={() => onStartDemo("/hoy")}>Probar en el navegador</button>
+              <button type="button" class="lp-btn" onClick={() => onStartDemo("/hoy")}>Probar Kioku</button>
+              <WaitlistLink url={waitlistUrl} />
             </div>
             <button type="button" class="lp-down" onClick={toChat}>¿Dudas? Pregúntale a Kio ↓</button>
           </div>

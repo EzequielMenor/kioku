@@ -89,14 +89,22 @@ export function chatStep(script: ChatScript, state: ChatState, action: ChatActio
   }
 }
 
-/** `testFlightUrl` es el enlace público ya validado (o null: la beta va por invitación). */
-export function buildLandingChat(testFlightUrl: string | null): ChatScript {
+/** `testFlightUrl` y `waitlistUrl` son enlaces públicos ya validados (o null). */
+export function buildLandingChat(testFlightUrl: string | null, waitlistUrl: string | null): ChatScript {
   const iphoneLink: ChatMessage = testFlightUrl
     ? { text: "¿Te apuntas?", link: { kind: "url", href: testFlightUrl, label: "Unirme a la beta en TestFlight", primary: true } }
-    : {
-        text: "La beta todavía se comparte por invitación; pronto tendrá enlace público.",
-        link: { kind: "url", href: TESTFLIGHT_APP_STORE_URL, label: "Ver TestFlight en la App Store" },
-      };
+    : waitlistUrl
+      ? {
+          text: "La beta para iPhone y iPad todavía no está abierta. Apúntate y te avisamos cuando haya plazas.",
+          link: { kind: "url", href: waitlistUrl, label: "Apuntarme a la beta", primary: true },
+        }
+      : {
+          text: "La beta para iPhone y iPad va por invitación y ahora no admite gente nueva.",
+          link: { kind: "url", href: TESTFLIGHT_APP_STORE_URL, label: "Ver TestFlight en la App Store" },
+        };
+  const iphoneFirstStep = testFlightUrl
+    ? "Instala TestFlight y, desde la beta, Kioku (iOS 17 o posterior)."
+    : "Cuando tengas acceso a la beta, instala TestFlight y Kioku (iOS 17 o posterior).";
 
   return {
     start: {
@@ -167,7 +175,7 @@ export function buildLandingChat(testFlightUrl: string | null): ChatScript {
         {
           text: "Después:",
           steps: [
-            "Instala TestFlight y, desde la beta, Kioku (iOS 17 o posterior).",
+            iphoneFirstStep,
             "Instala Tailscale en el Mac y en el iPhone, con la misma cuenta.",
             "En el Mac: Ajustes → Conexiones y sincronización → Activar acceso privado → Añadir dispositivo.",
             "Escanea el código QR con el iPhone. Funciona incluso sin red.",

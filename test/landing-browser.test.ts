@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Kioku } from "../src/core/kioku.ts";
 import { startServer } from "../src/server/server.ts";
+import { TESTFLIGHT_APP_STORE_URL, TESTFLIGHT_URL, WAITLIST_URL, publicTestFlightUrl, publicWaitlistUrl } from "../web/src/landing-links.ts";
 import { WEB, browserSkip, launch, until } from "./cdp.ts";
 import { tmpVault } from "./helpers.ts";
 
@@ -29,14 +30,21 @@ test("portada: el primer clic en tema con Sistema cambia el aspecto y Esc cierra
       "la portada muestra la cabecera y la conversación con Kio, sin campos para escribir",
     );
 
+    // cabecera: «Probar Kioku» en lugar de «Probar la demo», y la lista de espera solo si su URL es pública
+    const waitlist = publicWaitlistUrl(WAITLIST_URL);
+    const heroBtns = await page.ev<string[]>(`[...document.querySelectorAll('.lp-actions .lp-btn')].map((b) => b.textContent)`);
+    assert.deepEqual(heroBtns, waitlist ? ["Instalar gratis", "Probar Kioku", "Apuntarme a la beta"] : ["Instalar gratis", "Probar Kioku"]);
+    assert.equal(await page.ev<string>(`document.querySelector('.lp-nav-cta')?.textContent ?? ''`), "Probar Kioku");
+
     // la conversación avanza solo pulsando respuestas: instalar → iPhone → enlace de la beta
     const reply = (label: string) => page!.ev<boolean>(`(() => { const b = [...document.querySelectorAll('#kio .lp-replies button')].find((x) => x.textContent.includes(${JSON.stringify(label)})); if (!b) return false; b.click(); return true; })()`);
     await until(() => reply("Quiero instalarlo"), "respuesta «Quiero instalarlo»");
     await until(() => reply("iPhone"), "dispositivo iPhone");
+    const expectedHref = publicTestFlightUrl(TESTFLIGHT_URL) ?? waitlist ?? TESTFLIGHT_APP_STORE_URL;
     const joins = await until(async () => {
-      const hrefs = await page!.ev<string[]>(`[...document.querySelectorAll('#kio a[href*="testflight.apple.com"]')].map((a) => a.getAttribute('href'))`);
-      return hrefs.length ? hrefs : null;
-    }, "enlace de TestFlight en la conversación");
+      const hrefs = await page!.ev<string[]>(`[...document.querySelectorAll('#kio a[href]')].map((a) => a.getAttribute('href'))`);
+      return hrefs.includes(expectedHref) ? hrefs : null;
+    }, "enlace del iPhone en la conversación");
     const invalidos = joins.filter((h) => h.includes("/join") && !/^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9_-]+$/.test(h));
     assert.deepEqual(invalidos, [], "ningún enlace de TestFlight inválido en la portada");
     assert.ok(

@@ -75,12 +75,13 @@ test("app: no activa la demo por un 404 del daemon y pasa el estado real de la d
 });
 
 test("portada: sin precios, sin servicio alojado, sin recogida de datos y sin campos para escribir", () => {
-  for (const rel of ["web/src/landing.tsx", "web/src/landing-chat.ts"]) {
+  // la lista de espera es solo un enlace a un formulario externo (landing-waitlist.test.ts)
+  for (const rel of ["web/src/landing.tsx", "web/src/landing-chat.ts", "web/src/waitlist-link.tsx"]) {
     const src = read(rel);
     assert.doesNotMatch(src, /€/, rel);
     assert.doesNotMatch(src, /Kioku Cloud/, `${rel}: la portada no anuncia un servicio alojado`);
     assert.doesNotMatch(src, /<input|<textarea|type="email"/, `${rel}: la conversación se maneja solo con botones`);
-    assert.doesNotMatch(src, /waitlist|setItem|localStorage|fetch\(/i, `${rel}: no guarda ni envía nada`);
+    assert.doesNotMatch(src, /setItem|localStorage|fetch\(/i, `${rel}: no guarda ni envía nada`);
     assert.doesNotMatch(src, /Solicitar|Apuntado|Hemos guardado|activar tu instancia|Servidor gestionado/i, rel);
     assert.doesNotMatch(src, /ezebellino/i, rel);
   }

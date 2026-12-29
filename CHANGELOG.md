@@ -36,6 +36,16 @@ Escritorio `0.15.0` (previsto).
 - **Tus capturas, a tu manera:** Kio usa tus áreas como etiquetas cuando encajan y deja sin tocar lo que no tenga claro. Si prefieres que no las ordene, la captura rápida se guarda sin pasar por él; «Ordenar ahora» sigue disponible.
 - **Todo a la vista:** cámbialo cuando quieras en «Lo que Kio sabe de ti», o repite la entrevista. Es privado del ordenador: al chat del móvil no llega.
 
+### iPhone y iPad `0.7.0` (previsto)
+
+- **Tutorial rápido:** en menos de un minuto capturas algo, lo encuentras en Bandeja, lo conviertes en tarea y ves una propuesta simulada de Kio. Funciona sin Mac y sin conexión. Los ejemplos no se guardan ni se envían.
+- **Cuando tú quieras:** puedes omitirlo desde la bienvenida y repetirlo en Ajustes → Ayuda. Si ya tienes un Mac emparejado, Kioku se abre como siempre.
+
+### Portada
+
+- **Probar Kioku:** el botón de la demo cambia de nombre y sigue abriéndose sin registro.
+- **Beta de iPhone y iPad:** la portada ya no enlaza a una beta que no admite gente nueva. El botón «Apuntarme a la beta» queda preparado y oculto hasta que exista el formulario.
+
 ## [iOS 0.5.0 (4)] — 2026-12-25
 
 Actualiza primero Kioku en el Mac a `0.15.0`. Con una versión anterior, Inicio solo muestra lo que pide atención.

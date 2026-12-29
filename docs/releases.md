@@ -84,5 +84,19 @@ instalación abierto:
 Mantén al menos una build activa: TestFlight caduca las builds a los 90 días. El enlace público sigue en el grupo,
 pero la instalación necesita una build vigente.
 
+### Lista de espera de la beta en la portada
+
+Si el enlace público no admite testers nuevos, la portada puede ofrecer un botón a una lista de espera en Brevo:
+
+1. Crea el formulario en Brevo con el campo de correo, la pregunta opcional «¿Qué te interesa más?», el
+   consentimiento, la doble confirmación y la baja.
+2. Prueba el alta, la confirmación y la baja con un correo de prueba.
+3. Actualiza [`docs/privacy-policy.md`](privacy-policy.md) con el proveedor, los datos que recoge y cómo darse de baja.
+4. Pega la misma URL en `WAITLIST_URL` de [`web/src/landing-links.ts`](../web/src/landing-links.ts) y en
+   `WaitlistLink.raw` de `ios/Kioku/Views/QuickTutorialView.swift`.
+
+Con el valor vacío no se muestra ningún botón. La portada solo lo muestra si la URL empieza por
+`https://` y pertenece a `sibforms.com/serve/`.
+
 Una entrega solo consta como publicada cuando su artefacto está disponible en su canal. Si falla, documenta el
 problema y prepara un número de versión o de build nuevo; no reutilices una etiqueta ni reemplaces su artefacto.

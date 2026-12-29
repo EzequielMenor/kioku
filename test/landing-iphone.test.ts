@@ -33,9 +33,10 @@ test("portada: el pie da crédito a StackD por el diseño de Kio con un enlace s
   assert.ok(readme.includes(STACKD_BOT_FURY_URL), "el README también lo cita");
 });
 
-test("portada: la conversación con Kio recibe el enlace de TestFlight ya validado y abre los enlaces de forma segura", () => {
+test("portada: la conversación con Kio recibe los enlaces de TestFlight y de la lista ya validados y abre los enlaces de forma segura", () => {
   // el contenido del iPhone (TestFlight, Tailscale, iOS 17, 0.9.0) se comprueba en landing-chat.test.ts
-  assert.match(landing, /buildLandingChat\(publicTestFlightUrl\(TESTFLIGHT_URL\)\)/);
+  assert.match(landing, /const waitlistUrl = publicWaitlistUrl\(WAITLIST_URL\);/);
+  assert.match(landing, /buildLandingChat\(publicTestFlightUrl\(TESTFLIGHT_URL\), waitlistUrl\)/);
   assert.match(landing, /rel="noopener noreferrer"/);
   assert.match(landing, /target="_blank"/);
   assert.equal(TESTFLIGHT_APP_STORE_URL, "https://apps.apple.com/app/testflight/id899247664");
