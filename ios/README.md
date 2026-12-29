@@ -12,6 +12,8 @@ La versión y el número de build se leen de [`Version.xcconfig`](Version.xcconf
 
 ## Qué se puede hacer
 
+**Tutorial rápido.** La bienvenida ofrece una tarjeta para probar Kioku con ejemplos si no hay avisos y aún no se ha decidido. El tutorial recorre captura, Bandeja, tareas y una propuesta simulada de Kio; todo vive en memoria, no se guarda ni se envía, y se borra al salir. Se puede repetir desde la bienvenida o desde **Ajustes → Ayuda → Tutorial rápido**.
+
 Con ancho compacto (iPhone, o una ventana estrecha en el iPad) hay pestañas. Con ancho regular (un iPad a pantalla completa o amplia, y los iPhone grandes en horizontal) las mismas secciones van en una barra lateral, con **Captura rápida**, **Nueva nota**, **Ajustes y conexión** y el estado de la cola. Con teclado, ⌘1 a ⌘5 cambian de sección. Se decide solo por la clase de tamaño horizontal (`Views/WorkspaceShell.swift`). Pasar de una disposición a otra conserva la sección, lo abierto en cada una, la nota en edición, el día de Agenda y la conversación de Kio; sí vuelven al principio el desplazamiento de las listas, los filtros del grafo y las hojas abiertas desde una fila o desde Kio. Con barra lateral, Inicio no repite captura, Kio ni Ajustes, y si hay sitio reparte su contenido en dos columnas.
 
 En ancho regular, **Notas** va en columnas (lista, con búsqueda, filtros y Explorar, y a su lado la nota): elegir una fila cambia la nota abierta, los enlaces y «atrás» navegan dentro de la columna de la nota, y la nota se **edita en esa columna**, sin hoja. Cambiar de nota no cierra la edición: al volver siguen el texto y el cursor. Al estrechar la ventana, la misma edición pasa a la hoja de siempre, y vuelve a la columna al ensanchar.
@@ -109,7 +111,7 @@ Estos casos dependen de que fallen a la vez varias escrituras del sistema de arc
 - `Kioku/Markdown/`: analizador de Markdown (bloques y texto en línea), política de enlaces y conversión a `AttributedString`.
 - `Kioku/Reading/`: modelos de las pestañas, el lector de notas, las bases, la papelera y el formulario de tareas (`TaskFormModel`).
 - `Kioku/Offline/`: almacén seguro, réplica, cola de cambios, materialización de tareas, lector con copia, monitor de red y modelo de la cola para la interfaz.
-- `Kioku/Views/`: bienvenida, vinculación, pestañas y barra lateral, lector, editor, captura, ajustes, formulario de tareas (`TaskFormSheet`) y protector de privacidad.
+- `Kioku/Views/`: bienvenida, tutorial rápido (`QuickTutorialView`), vinculación, pestañas y barra lateral, lector, editor, captura, ajustes, formulario de tareas (`TaskFormSheet`) y protector de privacidad.
 - `KiokuTests/`: pruebas unitarias con `URLProtocol` simulado; no usan la red ni el Keychain reales.
 
 ## Probar en el simulador

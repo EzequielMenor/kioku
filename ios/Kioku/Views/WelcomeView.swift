@@ -3,6 +3,17 @@ import SwiftUI
 struct WelcomeView: View {
     @ObservedObject var model: ConnectionModel
     @State private var showScanner = false
+    @AppStorage(TutorialOffer.decidedKey) private var tutorialDecided = false
+    @State private var showTutorial = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var hasNotice: Bool {
+        model.notice != nil || model.linkProblem != nil || model.discardedChanges > 0
+    }
+
+    private var showsTutorialCard: Bool {
+        TutorialOffer.showsCard(decided: tutorialDecided, hasNotice: hasNotice)
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -17,16 +28,27 @@ struct WelcomeView: View {
                     if let problem = model.linkProblem {
                         ProblemView(message: problem.message, advice: problem.advice)
                     }
+                    if showsTutorialCard { tutorialCard }
                     VStack(alignment: .leading, spacing: 18) {
                         step(1, "Activa Tailscale", "Instala Tailscale en el Mac y en este dispositivo e inicia sesión con la misma cuenta en los dos.")
                         step(2, "Prepara el código en el Mac", "En Kioku para Mac, abre Conexiones y sincronización → Añadir dispositivo. Aparecerá un código QR que dura 5 minutos.")
                         step(3, "Escanéalo aquí", "Pulsa «Escanear código QR» y apunta la cámara al QR del Mac.")
                     }
+                    if !showsTutorialCard {
+                        Button("Tutorial rápido") { showTutorial = true }
+                            .font(.footnote.weight(.medium))
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .frame(minHeight: 44)
+                            .accessibilityHint("Abre el tutorial con ejemplos que no se guardan")
+                    }
+                    if typeSize.isAccessibilitySize { actionButtons }
                 }
                 .padding(24)
                 .readableColumn()
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { actions }
+            // Con letra de accesibilidad, fijos abajo taparían casi toda la pantalla de un iPhone pequeño: van en el contenido.
+            .safeAreaInset(edge: .bottom, spacing: 0) { if !typeSize.isAccessibilitySize { actions } }
             .onChange(of: model.linkProblem) { _, problem in
                 if problem != nil { withAnimation { proxy.scrollTo("inicio", anchor: .top) } }
             }
@@ -37,10 +59,59 @@ struct WelcomeView: View {
         .fullScreenCover(isPresented: $showScanner) {
             ScanScreen(model: model, isPresented: $showScanner)
         }
+        .sheet(isPresented: $showTutorial, onDismiss: { tutorialDecided = true }) {
+            QuickTutorialView(origin: .welcome)
+        }
         .onChange(of: model.phase) { _, _ in showScanner = false }
     }
 
+    private var tutorialCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Prueba Kioku en menos de un minuto")
+                .font(.headline)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Con ejemplos, sin Mac y sin conexión.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) { tutorialCardButtons }
+            } else {
+                HStack(spacing: 12) { tutorialCardButtons }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.kiokuPage, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.08)))
+    }
+
+    @ViewBuilder
+    private var tutorialCardButtons: some View {
+        Button { showTutorial = true } label: {
+            Text("Hacer tutorial")
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        Button { tutorialDecided = true } label: {
+            Text("Omitir")
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+    }
+
     private var actions: some View {
+        actionButtons
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .readableColumn()
+            .background(Color.kiokuPaper)
+            .overlay(alignment: .top) { Divider() }
+    }
+
+    private var actionButtons: some View {
         VStack(spacing: 12) {
             Button {
                 model.clearLinkProblem()
@@ -66,11 +137,6 @@ struct WelcomeView: View {
                 .font(.footnote)
                 .accessibilityHint("Abre la política de privacidad de Kioku")
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 12)
-        .readableColumn()
-        .background(Color.kiokuPaper)
-        .overlay(alignment: .top) { Divider() }
     }
 
     private var header: some View {

@@ -12,6 +12,8 @@ struct ConnectedView: View {
     @State private var confirmCapturePermission = false
     /// Hasta completar la comprobación al abrir Ajustes no se pinta «Conectado» en verde aunque el estado anterior dijera que sí.
     @State private var verified = false
+    @AppStorage(TutorialOffer.decidedKey) private var tutorialDecided = false
+    @State private var showTutorial = false
 
     var body: some View {
         List {
@@ -50,6 +52,16 @@ struct ConnectedView: View {
                 }
             } footer: {
                 Text("Restaura en su carpeta original lo que hayas borrado.")
+            }
+
+            Section {
+                Button {
+                    showTutorial = true
+                } label: {
+                    Label("Tutorial rápido", systemImage: "graduationcap")
+                }
+            } header: {
+                Text("Ayuda")
             }
 
             Section {
@@ -100,6 +112,9 @@ struct ConnectedView: View {
             Button("Cancelar", role: .cancel) {}
         } message: {
             Text("\(captureEngine?.origin ?? "El proveedor") recibirá tus mensajes y capturas, además del contenido que Kio consulte para organizarlos. El permiso solo vale para este modelo.")
+        }
+        .sheet(isPresented: $showTutorial, onDismiss: { tutorialDecided = true }) {
+            QuickTutorialView(origin: .settings)
         }
     }
 
