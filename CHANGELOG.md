@@ -11,11 +11,18 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 - **El plan del día sigue tu horario:** reparte las tareas en tus días y horas, con tu máximo. Sin contestar, sigue siendo de 9:00 a 21:00 y cinco tareas. En un día que no planificas, puedes pedirle un plan a Kio. Sus sugerencias espontáneas también respetan ese horario; las rutinas que actives, no.
 - **Tus capturas, a tu manera:** Kio usa tus áreas como etiquetas cuando encajan y deja sin tocar lo que no tenga claro. Si prefieres que no las ordene, la captura rápida se guarda sin pasar por él; «Ordenar ahora» sigue disponible.
 - **Todo a la vista:** cámbialo cuando quieras en «Lo que Kio sabe de ti», o repite la entrevista. Es privado del ordenador: al chat del móvil no llega.
+- **Kio ya no te pregunta dos veces:** responde «sí» a un borrador y se aplica. Si añades algo más («sí, aplícalo y dime qué tengo mañana»), lo aplica y sigue con el resto. Si lo corriges («aplícalo, pero a las 20:00»), no se guarda nada hasta que lo veas. Vale también para el chat del iPhone y del iPad.
 
 ### Portada
 
 - **Probar Kioku:** el botón de la demo cambia de nombre y sigue abriéndose sin registro.
 - **Beta de iPhone y iPad:** la portada ya no enlaza a una beta que no admite gente nueva. El botón «Apuntarme a la beta» queda preparado y oculto hasta que exista el formulario.
+
+## [iOS 0.7.1 (7)] — 2026-12-29
+
+- **Respuestas enteras:** los mensajes de Kio se ven completos. Solo los larguísimos se recortan, con «Ver todo».
+- **Notas consultadas, plegadas:** lo que Kio ha leído queda tras «Ha leído 3 notas». Los eventos ya no salen con un código como nombre.
+- Para que Kio acepte «sí» y «sí, aplícalo y…», actualiza Kioku en el Mac a `0.16.0`.
 
 ## [iOS 0.7.0 (6)] — 2026-12-29
 
