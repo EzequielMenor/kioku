@@ -53,7 +53,7 @@ import { ConnectionError, PrivateConnection, savedRemoteHost, type ConnectionPro
 import { UpdateError, UpdateManager } from "./updates.ts";
 import { CompanionHub, companionAllowed, type MessageView } from "./companion.ts";
 import { AssistantError } from "../assistant/policy.ts";
-import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText, type Choice, type WriteMode } from "../assistant/confirmation.ts";
+import { classifyWriteRequest, confirmationIntent, confirmationRest, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText, type Choice, type WriteMode } from "../assistant/confirmation.ts";
 import type { Proposal } from "../core/proposals.ts";
 import { profileText, validateProfile } from "../core/profile.ts";
 import { newConversationId } from "../assistant/conversations.ts";
@@ -638,6 +638,12 @@ export async function startServer(
       throw e;
     }
   };
+  /** Lo último que dijo Kio, sin contar la respuesta a `turn` (un reintento del mismo mensaje). */
+  const lastReply = async (conversation: string, turn?: string): Promise<string> =>
+    (await hub.conversations.get(conversation))?.messages.findLast((m) => m.role === "assistant" && (!turn || m.turn !== turn))?.text ?? "";
+  /** Para el modelo cuando el mensaje también confirmaba el borrador: ya está resuelto y solo queda el resto. */
+  const confirmedContext = (outcome: string) =>
+    `[Borrador anterior] El usuario acaba de confirmarlo y el servidor ya lo ha resuelto:\n${outcome}\nNo lo repitas ni vuelvas a pedir confirmación por él: atiende solo el mensaje.`;
   /** Añade al texto de Kio el borrador exacto cuando el servidor retuvo sus escrituras. */
   const withStagedPreview = async (answer: string, sess: AssistantSession): Promise<string> => {
     if (!sess.stagedProposalId) return answer;
@@ -669,10 +675,17 @@ export async function startServer(
   /** Plazos dichos por el usuario en el plan en curso. Se llama antes de `setPlanning`, que cambia el estado anterior. */
   const conversationDeadlines = async (conversation: string, message: string, hasOldDraft: boolean): Promise<string[] | undefined> => {
     const conv = await hub.conversations.get(conversation);
-    const said = conv && (conv.planning || hasOldDraft) ? conv.messages.filter((m) => m.role === "user").map((m) => m.text) : [];
-    // Lo anterior a la última confirmación o descarte pertenece a otro plan.
-    const start = said.findLastIndex((t) => confirmationIntent(t) !== null) + 1;
-    return planDeadlines([...said.slice(start), message], j.today_());
+    let said: string[] = [];
+    let reply = "";
+    for (const m of conv && (conv.planning || hasOldDraft) ? conv.messages : []) {
+      if (m.role !== "user") { reply = m.text; continue; }
+      // Lo anterior a la última confirmación o descarte pertenece a otro plan.
+      const rest = confirmationRest(m.text);
+      if (confirmationIntent(m.text, reply) !== null) said = [];
+      else if (rest !== null) said = [rest];
+      else said.push(m.text);
+    }
+    return planDeadlines([...said, message], j.today_());
   };
 
   const profilePayload = async () => {
@@ -715,28 +728,38 @@ export async function startServer(
         sess.internet = false;
       }
       await i.onBegin?.(turn.conversation);
+      let confirmed = "";
       try {
         await j.log.record("ai.request", null, { sessionId: sess.id, chars: i.message.length });
+        let request = i.message;
         if (inInterview) {
           sess.writeMode = "direct";
         } else {
-          const oldDraft = await supersedeStagedIfRevision(turn.conversation, i.message);
-          sess.writeMode = await conversationWriteMode(turn.conversation, i.message, i.capture, !!oldDraft);
-          if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(turn.conversation, i.message, !!oldDraft);
+          const rest = i.capture || sess.hasAttachments ? null : confirmationRest(i.message);
+          const draft = rest === null ? null : await pendingStaged(turn.conversation);
+          if (rest !== null && draft) {
+            confirmed = await confirmStaged(draft, "apply", { sessionId: sess.id });
+            await hub.conversations.setPlanning(turn.conversation, false);
+            request = rest;
+          }
+          const oldDraft = confirmed ? null : await supersedeStagedIfRevision(turn.conversation, request);
+          sess.writeMode = await conversationWriteMode(turn.conversation, request, i.capture, !!oldDraft);
+          if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(turn.conversation, request, !!oldDraft);
         }
         await hub.conversations.setPlanning(turn.conversation, !inInterview && sess.writeMode === "confirm");
         const prior = turn.conversation === INITIATIVE_CHAT ? (await hub.conversations.get(INITIATIVE_CHAT))?.messages.at(-2) : null;
         const suggestion = prior?.surface === "initiative" && prior.role === "assistant"
           ? `[Tu sugerencia anterior, solo como contexto] ${prior.text}` : undefined;
-        const context = [inInterview ? interviewContext(openInterview!) : "", i.capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(i.context, exclude)].filter(Boolean).join("\n") || undefined;
+        const context = [inInterview ? interviewContext(openInterview!) : "", confirmed && confirmedContext(confirmed), i.capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(i.context, exclude)].filter(Boolean).join("\n") || undefined;
         const { answer: rawAnswer } = await opts.assistant!.engine.ask({
-          message: i.message, conversation: turn.conversation, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
+          message: request, conversation: turn.conversation, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
           context,
           attachments: i.attachments, onEvent: turn.onEvent, signal: turn.signal,
         });
         const citationRules = matchingSourceRules(parseSourceRules(j.memory.sharedPreferences().map((m) => m.text)), [i.message]);
         let answer = filterCitationsInAnswer(rawAnswer, citationRules);
         answer = await withStagedPreview(answer, sess);
+        if (confirmed) answer = `${confirmed}\n\n${answer}`;
         const after = inInterview ? await interviews.read() : null;
         if (after) answer = interviewAnswer(answer, after);
         const choices = extractChoices(answer);
@@ -745,7 +768,7 @@ export async function startServer(
         return { answer, choices, stored, conversation: turn.conversation };
       } catch (e) {
         const text = e instanceof Error ? e.message : String(e);
-        await turn.fail(text);
+        await turn.fail(confirmed ? `${confirmed}\n\n${text}` : text);
         throw e;
       }
     } finally {
@@ -2297,7 +2320,7 @@ export async function startServer(
             // Escritorio (Kioku o el compañero): la conversación y el estado viven en el daemon y los comparten todas las interfaces.
             await loadExclude();
             const conversation = typeof body.conversation === "string" && body.conversation ? body.conversation.slice(0, 120) : (await hub.settings()).conversation;
-            const intent = capture || withFiles ? null : confirmationIntent(message);
+            const intent = capture || withFiles ? null : confirmationIntent(message, await lastReply(conversation));
             const pendingDraft = intent ? await pendingStaged(conversation) : null;
             const retryText = intent && !pendingDraft ? await stagedRetryReplyText(conversation, intent) : null;
             if (intent && (pendingDraft || retryText !== null)) {
@@ -2358,7 +2381,8 @@ export async function startServer(
           };
           const conversationId = mobileConversation(scope.scope, (typeof body.conversation === "string" && body.conversation ? body.conversation : "default").slice(0, 120));
           const turn = typeof body.turn === "string" && /^[A-Za-z0-9-]{1,64}$/.test(body.turn) ? { turn: body.turn } : {};
-          const intent = capture ? null : confirmationIntent(message);
+          const intent = capture ? null : confirmationIntent(message, await lastReply(conversationId, turn.turn));
+          const rest = capture || intent ? null : confirmationRest(message);
           const pendingDraft = await pendingStaged(conversationId);
           const retryText = intent && !pendingDraft ? await stagedRetryReplyText(conversationId, intent) : null;
           const existingReplyMsg = intent && turn.turn
@@ -2393,6 +2417,7 @@ export async function startServer(
             conversation: conversationId, turn: turn.turn, owner: credentialDigest(presentedKey(req.headers) ?? ""),
             cancelledByUser: false, abort: () => { controller.abort(); stream?.abort(); },
           };
+          let confirmed = "";
           const running = mobileTurns.get(conversationId) ?? new Set<MobileTurn>();
           running.add(active);
           mobileTurns.set(conversationId, running);
@@ -2408,6 +2433,7 @@ export async function startServer(
               return send(res, 200, reply);
             }
             await j.log.record("ai.request", null, { sessionId: sess.id, chars: message.length, ...(intent ? { confirmation: intent } : {}), ...(mobile ? { role } : {}) });
+            const repeated = !!turn.turn && !!(await hub.conversations.get(conversationId))?.messages.some((m) => m.role === "user" && m.turn === turn.turn);
             // La conversación del móvil se guarda en el Mac, como las del escritorio: es lo que permite verla después.
             await hub.conversations.append(conversationId, { role: "user", text: message, surface: "mobile", ...turn });
             if (deterministic) {
@@ -2423,19 +2449,25 @@ export async function startServer(
               if (stream) return stream.done(mobileView(p, reply, ex) as object);
               return send(res, 200, reply);
             }
-            if (pendingDraft && looksLikeChoiceOrRevision(message)) await j.rejectProposal(pendingDraft.id).catch(() => undefined);
-            sess.writeMode = await conversationWriteMode(conversationId, message, capture, !!pendingDraft);
-            if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(conversationId, message, !!pendingDraft);
+            if (rest !== null && pendingDraft) confirmed = await confirmStaged(pendingDraft, "apply", { sessionId: sess.id, owner: sess.owner, ...(turn.turn ? { turn: turn.turn } : {}) });
+            else if (rest !== null && repeated) confirmed = await stagedRetryReplyText(conversationId, "apply") ?? "";
+            if (confirmed) await hub.conversations.setPlanning(conversationId, false);
+            const request = confirmed ? rest! : message;
+            const oldDraft = !!pendingDraft && !confirmed;
+            if (oldDraft && looksLikeChoiceOrRevision(request)) await j.rejectProposal(pendingDraft.id).catch(() => undefined);
+            sess.writeMode = await conversationWriteMode(conversationId, request, capture, oldDraft);
+            if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(conversationId, request, oldDraft);
             await hub.conversations.setPlanning(conversationId, sess.writeMode === "confirm");
             const { answer: rawAnswer } = await opts.assistant.engine.ask({
-              message, conversation: conversationId,
-              context: capture ? [CAPTURE_CONTEXT, hub.contextLine(body.context, scope.exclude)].filter(Boolean).join("\n") : undefined,
+              message: request, conversation: conversationId,
+              context: capture ? [CAPTURE_CONTEXT, hub.contextLine(body.context, scope.exclude)].filter(Boolean).join("\n") : confirmed ? confirmedContext(confirmed) : undefined,
               session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: stream?.event, signal: controller.signal,
               authorizeModel,
             });
             const citationRules = matchingSourceRules(parseSourceRules(j.memory.sharedPreferences().map((m) => m.text)), [message]);
             let answer = filterCitationsInAnswer(rawAnswer, citationRules);
             answer = await withStagedPreview(answer, sess);
+            if (confirmed) answer = `${confirmed}\n\n${answer}`;
             const choices = extractChoices(answer);
             const mine = await done();
             // Lo leído y lo hecho se vuelven a filtrar con la privacidad de AHORA (puede haber cambiado durante la consulta).
@@ -2448,7 +2480,8 @@ export async function startServer(
             return send(res, 200, reply);
           } catch (e) {
             // Si falló a medias (o lo detuvo el móvil), lo que ya cambió se sigue viendo y se puede deshacer.
-            const text = active.cancelledByUser ? mobileStoppedText(e instanceof Error ? e.message : String(e)) : e instanceof Error ? e.message : String(e);
+            const reason = active.cancelledByUser ? mobileStoppedText(e instanceof Error ? e.message : String(e)) : e instanceof Error ? e.message : String(e);
+            const text = confirmed ? `${confirmed}\n\n${reason}` : reason;
             const actions = (await done().catch(() => [])).map((a) => a.id);
             await hub.conversations.append(conversationId, { role: "assistant", text, error: true, actions, ...turn }).catch(() => undefined);
             if (stream) return stream.fail(e instanceof HttpError ? e.status : 502);

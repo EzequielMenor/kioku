@@ -15,7 +15,7 @@ import { SessionRegistry } from "../src/assistant/session.ts";
 import { UndoStore } from "../src/assistant/undo.ts";
 import { HermesEngine, soulText } from "../src/assistant/engine.ts";
 import { NativeEngine } from "../src/assistant/native-engine.ts";
-import { classifyWriteRequest, confirmationIntent, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText } from "../src/assistant/confirmation.ts";
+import { classifyWriteRequest, confirmationIntent, confirmationRest, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText } from "../src/assistant/confirmation.ts";
 import type { AssistantEngine } from "../src/assistant/engine.ts";
 import { tmpVault } from "./helpers.ts";
 
@@ -84,6 +84,28 @@ test("confirmación: distinguir aplicar, descartar, elegir una opción y ajustar
     assert.equal(confirmationIntent(m), null, m);
     assert.equal(looksLikeChoiceOrRevision(m), m === "¿por qué esa opción?" ? false : true, m);
   }
+});
+
+test("confirmación: un «sí» a secas solo aplica si lo último que dijo Kio era el borrador", () => {
+  const draft = stagedPreviewText([{ op: "create", path: "Notas/X.md", text: "x" }]);
+  for (const m of ["sí", "Si", "vale", "ok, perfecto", "sí, por favor"]) {
+    assert.equal(confirmationIntent(m, draft), "apply", m);
+    assert.equal(confirmationIntent(m, "¿Quieres que te lo explique?"), null, m);
+  }
+  assert.equal(confirmationIntent("sí, pero a las ocho", draft), null);
+});
+
+test("confirmación con algo más: separa el resto y no aplica si corrige el borrador", () => {
+  for (const [m, rest] of [
+    ["Si aplícalo y no hoy no tengo nada solo quiero si las perlas lo de nuestra vida Cristiana y el libro", "no hoy no tengo nada solo quiero si las perlas lo de nuestra vida Cristiana y el libro"],
+    ["Sí, aplícalo. ¿Qué tengo mañana?", "¿Qué tengo mañana?"],
+    ["adelante, y crea una tarea para llamar al dentista mañana", "crea una tarea para llamar al dentista mañana"],
+  ]) assert.equal(confirmationRest(m), rest, m);
+  for (const m of [
+    "aplícalo", "sí", "no, aplícalo mañana", "¿lo aplico y ya?",
+    "aplícalo, pero cambia la hora a las 20:00", "aplícalo y quita el del domingo", "aplícalo, solo el martes", "hazlo, a las 8",
+    "aplícalo y el del domingo no", "hazlo con menos horas", "aplícalo, mejor por la tarde", "aplícalo. No, espera", "guárdalo en Proyectos",
+  ]) assert.equal(confirmationRest(m), null, m);
 });
 
 test("opciones: extrae 2–3 alternativas numeradas de la lista «Opciones:» y conserva el texto original", () => {
@@ -869,6 +891,53 @@ test("móvil: la misma puerta de confirmación funciona en el flujo del iPhone, 
     const undo = await s.call("POST", "/api/assistant/undo", { id: confirmed.json.actions[0].id }, mk);
     assert.equal(undo.status, 200, JSON.stringify(undo.json));
     assert.equal((await s.j.vault.read("Notas/Plan.md")).text, before);
+  } finally { await s.done(); }
+});
+
+for (const mobile of [false, true]) test(`«sí» y «sí, aplícalo y además…» aplican el borrador sin volver a preguntar; una corrección no (${mobile ? "móvil" : "escritorio"})`, async () => {
+  const s = await setupServer(async (i, tool) => {
+    if (i.message.includes("organiza mis notas")) { await tool("create_task", { title: "Repasar", due: "2026-12-24" }); return "Preparado."; }
+    if (i.message.includes("falla")) throw new Error("El modelo no responde");
+    return "Y sobre lo otro: hecho.";
+  });
+  try {
+    const key = mobile ? loadOrCreateMobileKey(s.root) : undefined;
+    let n = 0;
+    const ask = (message: string, conversation: string, turn = `t-${++n}`) => s.call("POST", "/api/assistant/ask", { message, conversation, turn }, key);
+    const tasks = () => s.j.index.tasks().filter((t) => t.title.startsWith("Repasar")).length;
+
+    await ask("organiza mis notas y tareas de la semana", "c-si");
+    const yes = await ask("sí", "c-si", "t-si");
+    assert.match(yes.json.answer, /Apliqué solo los cambios/u);
+    assert.equal(tasks(), 1);
+    assert.equal(s.calls.length, 1, "no hace falta el modelo");
+    if (mobile) assert.equal((await ask("sí", "c-si", "t-si")).json.answer, yes.json.answer, "un reintento contesta lo mismo");
+    await ask("sí", "c-si");
+    assert.equal(s.calls.length, 2, "sin borrador delante, «sí» es para Kio");
+    assert.equal(tasks(), 1);
+
+    await ask("organiza mis notas y tareas de la semana", "c-mas");
+    const more = await ask("Si aplícalo y no hoy no tengo nada solo quiero el libro", "c-mas", "t-mas");
+    assert.equal(more.status, 200, JSON.stringify(more.json));
+    assert.match(more.json.answer, /^Apliqué solo los cambios[\s\S]*Y sobre lo otro: hecho\.$/u);
+    assert.equal(more.json.actions.length, 1, "lo aplicado se puede deshacer desde esa respuesta");
+    assert.equal(tasks(), 2);
+    assert.equal(s.calls.at(-1)!.message, "no hoy no tengo nada solo quiero el libro");
+    assert.match(s.calls.at(-1)!.context ?? "", /ya lo ha resuelto/u);
+    if (mobile) {
+      assert.match((await ask("Si aplícalo y no hoy no tengo nada solo quiero el libro", "c-mas", "t-mas")).json.answer, /no se ha duplicado nada/u);
+      assert.equal(tasks(), 2);
+    }
+
+    await ask("organiza mis notas y tareas de la semana", "c-no");
+    await ask("aplícalo, pero cambia la hora a las 20:00", "c-no");
+    assert.equal(tasks(), 2, "corregir no aplica");
+
+    await ask("organiza mis notas y tareas de la semana", "c-falla");
+    assert.equal((await ask("aplícalo y mira por qué falla", "c-falla")).status, 502);
+    assert.equal(tasks(), 3);
+    const last = (await s.call("GET", "/api/assistant/conversation?id=c-falla", undefined, key)).json.messages.at(-1);
+    assert.match(last.text, /Apliqué solo los cambios[\s\S]*no responde/u, "si Kio falla después, se ve lo que ya cambió");
   } finally { await s.done(); }
 });
 

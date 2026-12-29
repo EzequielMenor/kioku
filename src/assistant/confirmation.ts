@@ -3,6 +3,9 @@
 import type { Op } from "../core/proposals.ts";
 import { parseNote } from "../core/markdown.ts";
 
+/** Encabeza el borrador que el servidor añade a la respuesta de Kio. */
+const DRAFT_HEADING = "**Borrador pendiente de tu aprobación**";
+
 export type WriteMode = "direct" | "confirm" | "readonly";
 
 /** Normaliza para comparar intención: minúsculas, sin tildes, espacios simples. */
@@ -21,17 +24,32 @@ export function normalizeIntent(text: string): string {
  * `apply`: «aplícalo», «aplica estos cambios», «adelante», «hazlo», «confirmo»…
  * `reject`: «descartarlo», «no», «cancela el borrador»…
  * `null`: es otra cosa (una pregunta, una opción, un ajuste…).
+ * Un «sí» a secas solo vale si `previousReply`, lo último que dijo Kio, enseñaba el borrador.
  */
-export function confirmationIntent(text: string): "apply" | "reject" | null {
+export function confirmationIntent(text: string, previousReply = ""): "apply" | "reject" | null {
   let t = normalizeIntent(text);
   t = t.replace(/^[¡¿"'“”«».,;:!?\s]+/, "").replace(/[¡¿"'“”«».,;:!?\s]+$/, "");
-  t = t.replace(/\s+(?:por favor|gracias)$/u, "").replace(/^(?:por favor|gracias)[, ]+/u, "").trim();
+  t = t.replace(/[,.\s]+(?:por favor|gracias)$/u, "").replace(/^(?:por favor|gracias)[, ]+/u, "").trim();
   if (!t) return null;
-  const apply = /^(?:(?:si|vale|ok|de acuerdo|perfecto|claro|bueno)[, ]+)?(?:aplicalo|aplica(?:lo| esto| estos cambios| los cambios| el borrador| los cambios propuestos)?|aplicar(?: esto| estos cambios| los cambios| cambios)?|adelante|hazlo|confirmo|confirmado|confirmar|apruebo(?:lo)?|ejecutalo|guardar(?: esto| estos cambios| los cambios)?|guardalo)$/u;
+  const apply = /^(?:(?:si|vale|ok|de acuerdo|perfecto|claro|bueno)[, ]+)?(?:aplicalos?|aplica(?:lo| esto| estos cambios| los cambios| el borrador| los cambios propuestos)?|aplicar(?: esto| estos cambios| los cambios| cambios)?|adelante|hazlo|confirmo|confirmado|confirmar|apruebo(?:lo)?|ejecutalo|guardar(?: esto| estos cambios| los cambios)?|guardalo)$/u;
   if (apply.test(t)) return "apply";
+  if (previousReply.includes(DRAFT_HEADING) && /^(?:si|vale|ok|de acuerdo|perfecto|claro|dale)(?:[, ]+(?:si|vale|ok|claro|perfecto))*$/u.test(t)) return "apply";
   const reject = /^(?:(?:no|mejor no)[, ]+)?(?:descartar(?:lo| el borrador)?|descartalo|descarta(?:lo| el borrador)?|cancelar(?:lo)?|cancelalo|cancela(?:lo| el borrador)?|rechazar(?:lo)?|rechazalo|rechaza(?:lo)?|no(?:[ ,]+(?:lo )?apliques| aplicar)?|no gracias|dejalo|olvidalo)$/u;
   if (reject.test(t)) return "reject";
   return null;
+}
+
+/**
+ * «Sí, aplícalo y además…»: confirma el borrador y pide algo más. Devuelve ese resto, tal como se escribió.
+ * `null` si no confirma con palabras claras o si el resto parece corregir el borrador («aplícalo, pero a las 20:00»).
+ */
+export function confirmationRest(text: string): string | null {
+  const m = /^[¡¿"'“”«».,;:!?\s]*(?:(?:s[ií]|vale|ok|de acuerdo|perfecto|claro|bueno)[,.!\s]+)*(?:apl[ií]ca(?:los?)?(?:\s+(?:esto|estos cambios|los cambios|el borrador|los cambios propuestos))?|adelante|hazlo|confirmo|gu[aá]rdalo)(?:\s+por favor)?(?:\s*[,.;!\n]+\s*(?:y\s+)?|\s+y\s+)(\S[\s\S]*)$/iu.exec(text.normalize("NFC"));
+  if (!m) return null;
+  const rest = normalizeIntent(m[1]);
+  if (/^(?:solo|solamente|sin|con|cuando|a|al|el|la|los|las|en|de|del|desde|hasta|para|por|no (?:el|la|los|las|en|a|al|me))\b/u.test(rest)) return null;
+  if (/\b(?:pero|aunque|excepto|salvo|menos|en vez|en lugar|mejor|cambi\w*|modific\w*|corrig\w*|correg\w*|ajust\w*|quit\w*|muev\w*|mover\w*|pon(?:lo|la|le|los|las)|borr\w*|elimin\w*|cancel\w*|descart\w*|espera\w*|todavia|aun no|no (?:(?:lo|la|los|las) )?(?:apliques|guardes|hagas|quiero))\b/u.test(rest)) return null;
+  return m[1].trim();
 }
 
 /** El mensaje elige una opción o pide ajustar el borrador: no es una confirmación del borrador anterior. */
@@ -353,5 +371,5 @@ export function describeOps(ops: Op[], currentFm?: (path: string) => Record<stri
 
 export function stagedPreviewText(ops: Op[], currentFm?: (path: string) => Record<string, unknown> | undefined): string {
   const lines = describeOps(ops, currentFm);
-  return `\n\n**Borrador pendiente de tu aprobación** (no se ha cambiado nada todavía):\n${lines.map((l) => `- ${l}`).join("\n")}\n\nSi es lo que quieres, responde «aplícalo» para aplicar solo estos cambios; si no, dime qué ajusto.`;
+  return `\n\n${DRAFT_HEADING} (no se ha cambiado nada todavía):\n${lines.map((l) => `- ${l}`).join("\n")}\n\nSi es lo que quieres, responde «sí» o «aplícalo» para aplicar solo estos cambios; si no, dime qué ajusto.`;
 }
