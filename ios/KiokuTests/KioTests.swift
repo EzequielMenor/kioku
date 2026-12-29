@@ -528,7 +528,9 @@ final class KioTests: XCTestCase {
     }
 
     func testLongMessagesAreCollapsedAndAvoidHeavySelection() {
-        let huge = "Kioku " + String(repeating: "a", count: 5_000)
+        let huge = "Kioku " + String(repeating: "a", count: 10_000)
+        let normal = String(repeating: "Una respuesta con detalle. ", count: 100)
+        XCTAssertEqual(KioText.preview(normal), normal, "una respuesta larga normal se ve entera")
         let preview = KioText.preview(huge)
         XCTAssertLessThanOrEqual(preview.count, KioText.collapseLimit + 1)
         XCTAssertTrue(preview.hasSuffix("…"))
@@ -538,5 +540,10 @@ final class KioTests: XCTestCase {
         XCTAssertEqual(wrapped.replacingOccurrences(of: "\u{200B}", with: ""), huge)
         XCTAssertFalse(KioText.allowsSelection(huge), "sin selección de texto en burbujas enormes")
         XCTAssertTrue(KioText.allowsSelection("Hola"))
+    }
+
+    func testSourceTitleHidesEventIdentifiers() {
+        XCTAssertEqual(KioText.sourceTitle("Calendario/beb1fca7-a11e-41dc-aadd-d0702f5e0bcb.md"), "Evento del calendario")
+        XCTAssertEqual(KioText.sourceTitle("Notas/Horario.md"), "Horario")
     }
 }

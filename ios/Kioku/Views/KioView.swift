@@ -497,11 +497,17 @@ struct KioView: View {
                 .font(.footnote)
                 .disabled(!model.canRestoreDraft)
             }
-            ForEach(message.sources, id: \.self) { path in
-                Button { navigator.open(path) } label: {
-                    Label(NoteName.title(fromPath: path), systemImage: "doc.text")
-                        .font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
-                }.buttonStyle(.plain)
+            if !message.sources.isEmpty {
+                DisclosureGroup(message.sources.count == 1 ? "Ha leído 1 nota" : "Ha leído \(message.sources.count) notas") {
+                    ForEach(message.sources, id: \.self) { path in
+                        Button { navigator.open(path) } label: {
+                            Label(KioText.sourceTitle(path), systemImage: "doc.text")
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
             }
             let singles = model.singleUndos(in: message.actions)
             let undone = model.undone(in: message.actions)

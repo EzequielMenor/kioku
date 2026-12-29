@@ -80,7 +80,7 @@ struct KioStoredMessage: Decodable, Equatable {
 /// Recorte y saltos invisibles para mensajes enormes: SwiftUI maqueta mucho más rápido con palabras partidas y burbujas acotadas.
 enum KioText {
     /// A partir de aquí un mensaje se enseña recortado con «Ver todo».
-    static let collapseLimit = 900
+    static let collapseLimit = 6_000
     /// Por encima de esto no se activa la selección de texto en la burbuja.
     static let selectionLimit = 1_500
     /// Cada cuántos caracteres se ofrece un corte invisible dentro de una palabra sin espacios.
@@ -127,6 +127,12 @@ enum KioText {
     }
 
     static func allowsSelection(_ text: String) -> Bool { text.count <= selectionLimit }
+
+    /// Nombre legible de una nota consultada: los eventos se guardan con un identificador como nombre de archivo.
+    static func sourceTitle(_ path: String) -> String {
+        let title = NoteName.title(fromPath: path)
+        return UUID(uuidString: title) == nil ? title : "Evento del calendario"
+    }
 }
 
 struct KioStoredConversation: Decodable {
@@ -428,7 +434,7 @@ final class KioModel: ObservableObject {
     private static func message(_ stored: KioStoredMessage) -> Message {
         let assistant = stored.role == "assistant"
         if assistant {
-            return Message(id: stored.id, text: stored.text, fromAssistant: true, blocks: Markdown.parse(stored.text),
+            return Message(id: stored.id, text: stored.text, fromAssistant: true, blocks: Markdown.parse(KioText.wrapped(stored.text)),
                            sources: stored.reads.filter(KiokuEndpoint.isValidNotePath), actions: stored.actions,
                            stopped: stored.stopped)
         }
@@ -514,7 +520,7 @@ final class KioModel: ObservableObject {
                     pendingTurn = nil
                     if reply.stopped {
                         // El usuario pulsó «Detener»: se queda lo que Kio llegó a responder, con lo hecho y su Deshacer.
-                        messages.append(Message(id: reply.id, text: reply.text, fromAssistant: true, blocks: Markdown.parse(reply.text),
+                        messages.append(Message(id: reply.id, text: reply.text, fromAssistant: true, blocks: Markdown.parse(KioText.wrapped(reply.text)),
                                                 sources: reply.reads.filter(KiokuEndpoint.isValidNotePath), actions: reply.actions, stopped: true))
                     } else if reply.failed {
                         let changes = reply.actions.isEmpty ? "" : "\n\nAntes de fallar, Kio hizo estos cambios:"
@@ -632,7 +638,7 @@ final class KioModel: ObservableObject {
                 let returnedActions = reply.actions ?? []
                 self.liveText = ""
                 self.liveStatus = ""
-                self.messages.append(Message(text: reply.answer, fromAssistant: true, blocks: Markdown.parse(reply.answer),
+                self.messages.append(Message(text: reply.answer, fromAssistant: true, blocks: Markdown.parse(KioText.wrapped(reply.answer)),
                                              sources: sources, actions: returnedActions))
                 self.register(returnedActions)
                 self.revision += 1
