@@ -10,6 +10,9 @@ final class AppModel: ObservableObject {
     let paths: KiokuPaths
     let client: KiokuClient
     let store: CompanionStore
+    private let searcher = WebSearcher()
+    /// Dos a la vez: Kio puede lanzar varias búsquedas en la misma respuesta.
+    private var searchWorkers: [SearchWorker] = []
     @Published private(set) var tick = 0
     /// Últimos estados por los que pasó Kio (para la prueba de humo, que muestrea cada medio segundo).
     private(set) var faceHistory: [String] = []
@@ -40,9 +43,15 @@ final class AppModel: ObservableObject {
     func start() {
         client.startEvents(onEvent: { [weak self] e in self?.store.onEvent(e) },
                            onStatus: { [weak self] ok in self?.store.onStatus(ok) })
+        if searchWorkers.isEmpty {
+            searchWorkers = (0..<2).map { _ in
+                SearchWorker(api: client) { [searcher] query, done in Task { @MainActor in done(await searcher.search(query)) } }
+            }
+        }
+        searchWorkers.forEach { $0.start() }
     }
 
-    func stop() { client.stopEvents() }
+    func stop() { client.stopEvents(); searchWorkers.forEach { $0.stop() } }
 
     func acknowledge() {
         paths.acknowledgePrivacy()

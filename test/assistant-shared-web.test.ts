@@ -89,7 +89,8 @@ async function setup(opts: {
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (opts.searchFail) throw new Error("red caída");
     const url = String(input);
-    assert.match(url, /api\.firecrawl\.dev|api\.tavily\.com/);
+    assert.match(url, /mcp\.exa\.ai|api\.firecrawl\.dev|api\.tavily\.com/);
+    if (url.includes("exa.ai")) return new Response("", { status: 429 }); // el primero, agotado: responde el siguiente
     let query = "";
     try { query = String((JSON.parse(String(init?.body ?? "{}")) as { query?: unknown }).query ?? ""); } catch { /* sin cuerpo */ }
     queries.push(query);

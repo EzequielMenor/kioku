@@ -12,6 +12,7 @@ import https from "node:https";
 import net from "node:net";
 import path from "node:path";
 import zlib from "node:zlib";
+import type { BrowserSearch } from "./browser-search.ts";
 import { AssistantError } from "./policy.ts";
 import { findSearchKey, listSearchKeys, removeKiokuSecret, saveKiokuSecret, type SearchProvider } from "./model-config.ts";
 
@@ -228,6 +229,9 @@ export class WebAccess {
   private o: WebOptions;
   private seen = new Map<string, Set<string>>();
 
+  /** Navegador de la app del Mac, si el servidor lo ofrece. */
+  browser?: BrowserSearch;
+
   constructor(o: WebOptions) { this.o = o; }
 
   /* ajustes */
@@ -251,7 +255,7 @@ export class WebAccess {
 
   async settings(): Promise<WebSettings> {
     const keys = await listSearchKeys(this.o);
-    return { enabled: await this.enabled(), keys, engine: keys.includes("tavily") ? "Tavily" : keys.includes("brave") ? "Brave" : "Firecrawl" };
+    return { enabled: await this.enabled(), keys, engine: keys.includes("tavily") ? "Tavily" : keys.includes("brave") ? "Brave" : this.browser?.ready() ? "DuckDuckGo" : "Exa" };
   }
 
   saveKey(p: SearchProvider, value: unknown): Promise<void> { return saveKiokuSecret(p, value, this.o); }
@@ -285,10 +289,18 @@ export class WebAccess {
     if (!query) throw new AssistantError("invalid", "Falta qué buscar");
     if (query.length > MAX_QUERY) throw new AssistantError("limit", `La búsqueda es demasiado larga (máximo ${MAX_QUERY} caracteres): usa solo las palabras clave`);
     const tavily = await findSearchKey("tavily", this.o), brave = await findSearchKey("brave", this.o);
+    const browser = this.browser;
+    if (!tavily && !brave && browser?.ready()) {
+      try {
+        const r = await browser.search(query, signal);
+        const hits = clean(r.hits);
+        if (hits.length) return { engine: r.engine, hits };
+      } catch { if (signal?.aborted) throw new AssistantError("invalid", "Búsqueda cancelada"); /* siguen los buscadores sin cuenta */ }
+    }
     const chain: [string, () => Promise<SearchHit[]>][] = [
       ...(tavily ? [["Tavily", () => this.tavily(query, tavily, signal)] as [string, () => Promise<SearchHit[]>]] : []),
       ...(brave ? [["Brave", () => this.brave(query, brave, signal)] as [string, () => Promise<SearchHit[]>]] : []),
-      ...(tavily || brave ? [] : [["Firecrawl", () => this.firecrawl(query, signal)], ["Tavily", () => this.tavily(query, null, signal)]] as [string, () => Promise<SearchHit[]>][]),
+      ...(tavily || brave ? [] : [["Exa", () => this.exa(query, signal)], ["Firecrawl", () => this.firecrawl(query, signal)], ["Tavily", () => this.tavily(query, null, signal)]] as [string, () => Promise<SearchHit[]>][]),
     ];
     let limited = false, last = "";
     for (const [engine, run] of chain) {
@@ -300,7 +312,7 @@ export class WebAccess {
       }
     }
     throw new AssistantError("invalid", tavily || brave ? `El buscador ha fallado: ${last}`
-      : limited ? "Se ha agotado por ahora el límite gratuito de búsquedas. Prueba más tarde o pega una clave de Tavily o Brave en Gestión del asistente → Internet."
+      : limited ? "Se ha agotado por ahora el límite gratuito de búsquedas. Abre Kioku en el Mac para que Kio busque con su navegador, prueba más tarde o pega una clave de Tavily o Brave en Gestión del asistente → Internet."
       : "Los buscadores no responden ahora mismo. Comprueba tu conexión o prueba más tarde.");
   }
 
@@ -310,7 +322,23 @@ export class WebAccess {
     if (r.status === 401 || r.status === 403) throw new SearchFailure("rechaza la clave: revísala en Gestión del asistente → Internet");
     if (r.status === 429 || r.status === 402 || r.status === 432 || r.status === 433) throw new SearchFailure("límite de búsquedas agotado", true);
     if (!r.ok) throw new SearchFailure(`respondió ${r.status}`);
-    return r.json();
+    const text = await r.text();
+    // Exa contesta como flujo de eventos: el JSON va en su línea `data:`.
+    return JSON.parse(/^data:(.*)$/m.exec(text)?.[1] ?? text);
+  }
+
+  /** Servicio MCP público de Exa, sin clave. Devuelve texto con un bloque por resultado. */
+  private async exa(query: string, signal?: AbortSignal): Promise<SearchHit[]> {
+    const j = await this.call("https://mcp.exa.ai/mcp", {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "web_search_exa", arguments: { query, numResults: MAX_HITS } } }),
+    }, signal);
+    const text = String(j?.result?.content?.[0]?.text ?? j?.error?.message ?? "");
+    const hits = text.split(/^(?=Title: )/m).map((b) => ({
+      title: /^Title: (.*)$/m.exec(b)?.[1], url: /^URL: (.*)$/m.exec(b)?.[1], snippet: /^(?:Highlights|Text):([\s\S]*)/m.exec(b)?.[1],
+    })).filter((h) => h.url);
+    if (!hits.length || j?.result?.isError) throw new SearchFailure("no devolvió resultados", /rate limit/i.test(text));
+    return hits as unknown as SearchHit[];
   }
 
   private async firecrawl(query: string, signal?: AbortSignal): Promise<SearchHit[]> {

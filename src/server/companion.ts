@@ -67,7 +67,7 @@ const COMPANION_GET = new Set([
 const COMPANION_POST = new Set([
   "/api/assistant/ask", "/api/assistant/cancel", "/api/assistant/undo", "/api/assistant/undo-job", "/api/assistant/listening",
   "/api/assistant/conversation/new", "/api/assistant/conversation/select",
-  "/api/assistant/companion", "/api/assistant/companion/presence", "/api/desktop/open",
+  "/api/assistant/companion", "/api/assistant/companion/presence", "/api/desktop/open", "/api/desktop/search",
   // Elegir entre los modelos de proveedores YA configurados; las claves y las direcciones siguen cerradas para esta credencial.
   "/api/assistant/model/select",
   // Lo que el usuario le pasa a Kio (y quitarlo antes de enviarlo).

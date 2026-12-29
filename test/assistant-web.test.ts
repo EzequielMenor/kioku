@@ -205,12 +205,12 @@ test("tras leer internet no se crean ni cambian rutinas; sin haber leído, sí",
 });
 
 test("búsqueda: larga se rechaza; sin clave cae al segundo buscador; agotado lo explica; con clave solo usa la tuya", async () => {
-  const t = await setup({ search: (async (u: string) => (u.includes("firecrawl") ? new Response("", { status: 429 }) : Response.json({ results: [{ title: "T", url: "https://t.example/", content: "c" }] }))) });
+  const t = await setup({ search: (async (u: string) => (/exa\.ai|firecrawl/.test(u) ? new Response("", { status: 429 }) : Response.json({ results: [{ title: "T", url: "https://t.example/", content: "c" }] }))) });
   try {
     await assert.rejects(t.web.search("x".repeat(201)), /demasiado larga/);
     assert.equal(t.queries.length, 0);
     assert.equal((await t.web.search("hola")).engine, "Tavily");
-    assert.equal(t.queries[1].headers.get("x-tavily-access-mode"), "keyless");
+    assert.equal(t.queries[2].headers.get("x-tavily-access-mode"), "keyless");
   } finally { t.cleanup(); }
   const u = await setup({ search: (async () => new Response("", { status: 429 })) });
   try { await assert.rejects(u.web.search("hola"), /límite gratuito/); } finally { u.cleanup(); }
@@ -237,12 +237,13 @@ test("apagado o en el ordenado automático no sale ninguna petición; el móvil 
     const mobile = t.reg.open("mobile", "scope");
     mobile.request = "Busca noticias de ejemplo";
     assert.ok(!(await t.tools.call(mobile, "web_search", { query: "x" }, [])).isError, "el móvil vinculado usa el servicio web del Mac");
-    assert.equal(t.queries.length, 1);
+    const sent = t.queries.length;
+    assert.ok(sent > 0);
 
     await t.web.setEnabled(false);
     assert.match((await t.call("web_search", { query: "x" })).text, /desactivado/);
     assert.match((await t.tools.call(mobile, "web_search", { query: "x" }, [])).text, /desactivado/);
-    assert.equal(t.queries.length, 1, "apagado no sale ninguna petición");
+    assert.equal(t.queries.length, sent, "apagado no sale ninguna petición");
     writeFileSync(path.join(t.root, ".kioku", "assistant-web.json"), "{roto");
     assert.equal(await t.web.enabled(), false, "ilegible = apagado");
   } finally { t.cleanup(); }
@@ -259,7 +260,7 @@ test("ajustes por HTTP: la clave entra pero no se devuelve, y el compañero no l
   const srv = await startServer(t.j, { port: 0, webDir: dir, assistant: { engine: new FakeEngine() }, web: t.web });
   const req = async (key: string, method: string, body?: object) => { const r = await fetch(`${srv.url}/api/assistant/web`, { method, headers: { "x-kioku-key": key, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, text: await r.text() }; };
   try {
-    assert.deepEqual(JSON.parse((await req(srv.key, "GET")).text), { enabled: true, keys: [], engine: "Firecrawl" });
+    assert.deepEqual(JSON.parse((await req(srv.key, "GET")).text), { enabled: true, keys: [], engine: "Exa" });
     const put = await req(srv.key, "PUT", { provider: "tavily", value: "tvly-prueba" });
     assert.deepEqual(JSON.parse(put.text).keys, ["tavily"]);
     assert.ok(!put.text.includes("tvly-prueba"));

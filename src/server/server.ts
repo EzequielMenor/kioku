@@ -31,6 +31,7 @@ import { filterCitationsInAnswer, matchingSourceRules, parseSourceRules } from "
 import { AttachmentStore, MAX_ATTACHMENT_BYTES, type AttachmentInput } from "../assistant/attachments.ts";
 import { ATTACHMENTS_FOLDER, detectAttachmentType, MAX_NOTE_ATTACHMENT_BYTES } from "../core/attachment-links.ts";
 import { listAttachmentFiles, resolveExistingNoteAttachment, resolveNamedAttachment, safeAttachmentPath } from "../core/attachments.ts";
+import { BrowserSearch } from "../assistant/browser-search.ts";
 import { WebAccess, urlsIn } from "../assistant/web.ts";
 import { ExternalCalendarError, ExternalCalendars } from "./external-calendars.ts";
 import { UndoStore, type UndoRecord } from "../assistant/undo.ts";
@@ -368,6 +369,7 @@ export async function startServer(
   const interviews = new InterviewStore(j.vault);
   const journal = new KioJournal(j, undo);
   const web = opts.web ?? new WebAccess({ homeDir: j.vault.root, userHome: os.homedir() });
+  const browserSearch = web.browser ??= new BrowserSearch();
   const externalCalendars = opts.externalCalendars
     ?? (opts.userHome ? new ExternalCalendars({ userHome: opts.userHome, onChange: () => j.bus.emit("change", { kind: "calendar.external" }) }) : undefined);
   if (externalCalendars) {
@@ -2048,6 +2050,14 @@ export async function startServer(
           j.bus.emit("change", { kind: "navigate", route });
           await opts.onOpenWorkspace?.(route);
           return send(res, 200, { ok: true });
+        }
+        case "/api/desktop/search": {
+          // La app del Mac entrega la búsqueda anterior (si la hay) y espera la siguiente.
+          browserSearch.finish(body.done);
+          const gone = new AbortController();
+          res.on("close", () => gone.abort());
+          const job = await browserSearch.next(gone.signal);
+          return gone.signal.aborted ? undefined : send(res, 200, { job });
         }
         case "/api/desktop/quick/hide": { await opts.onQuickHide?.(); return send(res, 200, { ok: true }); }
         case "/api/assistant/tools/call": {
