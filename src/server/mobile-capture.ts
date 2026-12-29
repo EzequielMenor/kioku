@@ -1,3 +1,4 @@
+import { DEFAULT_PERMISSIONS, isPermissions, type KioPermissions } from "../assistant/permissions.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { credentialDigest } from "./devices.ts";
 import type { EngineInfo } from "../assistant/engine.ts";
@@ -40,4 +41,16 @@ export async function allowedCaptureModel(vault: Vault, owner: string, engine: E
 
 export async function setCaptureConsent(vault: Vault, owner: string, model: string | null): Promise<void> {
   await vault.writeInternal(consentFile(owner), model ?? "");
+}
+
+const permissionsFile = (owner: string) => `mobile-permissions/${owner}.txt`;
+
+/** Cuánto pregunta Kio en ese móvil antes de cambiar algo. */
+export async function mobilePermissions(vault: Vault, owner: string): Promise<KioPermissions> {
+  const saved = (await vault.readInternal(permissionsFile(owner)))?.trim();
+  return isPermissions(saved) ? saved : DEFAULT_PERMISSIONS;
+}
+
+export async function setMobilePermissions(vault: Vault, owner: string, permissions: KioPermissions): Promise<void> {
+  await vault.writeInternal(permissionsFile(owner), permissions);
 }

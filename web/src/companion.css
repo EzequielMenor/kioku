@@ -82,6 +82,14 @@
 .kio-model-row > span { width: 12px; color: var(--accent); }
 .kio-model-row b { flex: 1; min-width: 0; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kio-model-row small { color: var(--muted); }
+.kio-perms-btn { flex: none; }
+.kio-perms-btn span { max-width: 130px; }
+.kio-perms { max-height: min(320px, 60vh); overflow-y: auto; }
+.popover .pop-item.kio-perm { display: flex; align-items: flex-start; gap: 6px; padding: 7px 9px; height: auto; line-height: 1.35; text-align: left; }
+.kio-perm > span:first-child { flex: none; width: 12px; color: var(--accent); }
+.kio-perm > span:last-child { display: block; min-width: 0; }
+.kio-perm b { display: block; font-size: 13px; font-weight: 500; }
+.kio-perm small { display: block; color: var(--muted); font-size: 11.5px; }
 
 /* Qué hizo para responder. */
 .kio-trace .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -110,7 +118,7 @@
 .assistant-kio { display: flex; align-items: center; justify-content: center; gap: 10px; flex: 1; }
 .assistant-kio h1 { flex: none !important; }
 
-@media (max-width: 720px) { .kio { right: 12px; bottom: calc(66px + env(safe-area-inset-bottom, 0px)); } }
+@media (max-width: 720px) { .kio { right: 12px; bottom: calc(66px + env(safe-area-inset-bottom, 0px)); } .composer .kio-perms-btn { min-height: 44px; } .composer .kio-perms-btn span { max-width: 96px; } }
 @media (prefers-reduced-motion: reduce) { .kio-panel, .kio-peek, .kio-trace li[data-status="running"] > span:first-child { animation: none; } .kio-button { transition: none; } }
 
 /* Lo que Kio sabe de ti. */

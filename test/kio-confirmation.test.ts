@@ -15,65 +15,12 @@ import { SessionRegistry } from "../src/assistant/session.ts";
 import { UndoStore } from "../src/assistant/undo.ts";
 import { HermesEngine, soulText } from "../src/assistant/engine.ts";
 import { NativeEngine } from "../src/assistant/native-engine.ts";
-import { classifyWriteRequest, confirmationIntent, confirmationRest, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText } from "../src/assistant/confirmation.ts";
+import { confirmationIntent, confirmationRest, describeOps, extractChoices, looksLikeChoiceOrRevision, permittedWriteMode, planDeadlines, stagedPreviewText } from "../src/assistant/confirmation.ts";
+import { type KioPermissions } from "../src/assistant/permissions.ts";
 import type { AssistantEngine } from "../src/assistant/engine.ts";
 import { tmpVault } from "./helpers.ts";
 
 /* ───────── reglas puras ───────── */
-
-test("puerta de escritura: exploratorio, lote, varias secciones, preguntas y encargos no reconocidos piden confirmación; orden pequeña y captura no", () => {
-  for (const m of [
-    "ayúdame a organizar la lectura de la Biblia, la preparación de la reunión, la Atalaya y el estudio personal",
-    "ordéname todas estas notas",
-    "organiza mis notas y tareas para la semana que viene",
-    "deja todo listo para la semana que viene",
-    "arregla lo que se quedó pendiente en las notas, la agenda y las tareas",
-    "prepara un horario para estudiar",
-    "prepara la mudanza en tareas",
-    "crea siete notas",
-    "no sé cuándo, organízalo por mí",
-    // Preguntas de acción: nunca escritura directa, pero pueden acabar en borrador.
-    "¿Puedes crear una tarea para llamar al dentista mañana?",
-    "¿Me ayudas a organizar mis tareas?",
-    // Peticiones que no coinciden con ninguna frase prevista: confirmación por defecto.
-    "mejora la redacción de mis apuntes",
-    "borra todo",
-    "haz algo",
-    "otra",
-    "martes y jueves de 19 a 20:30",
-    "ayúdame a organizar mis tareas",
-  ]) assert.equal(classifyWriteRequest(m).mode, "confirm", m);
-  for (const m of [
-    "¿Qué tareas tengo pendientes?",
-    "¿Qué hice hoy?",
-    "qué tengo mañana",
-    "¿Cuántas notas tengo?",
-    "¿Puedes buscar notas sobre el pan?",
-    "cuéntame algo",
-  ]) assert.equal(classifyWriteRequest(m).mode, "readonly", m);
-  for (const m of [
-    "crea una tarea para llamar al dentista mañana",
-    "apunta cita con el dentista el viernes a las 10",
-    "añade al final de la nota del pan que hay que comprar sal",
-    "mueve la revisión del coche a las 12",
-    "cancela la reunión de vecinos",
-    "renombra la nota Receta de la abuela a Arroz con leche",
-    "he leído Juan 3",
-    "hoy he hecho ejercicio y he meditado",
-    "organiza la bandeja",
-    "ordena la vista de la base de libros por autor",
-    "créame una base para gastos del mes con columnas concepto, importe y categoría",
-    "Corrige la preferencia compartida: prefiere el té rojo",
-    "Olvida la preferencia compartida de respuestas breves",
-  ]) assert.equal(classifyWriteRequest(m).mode, "direct", m);
-  assert.equal(classifyWriteRequest("cuéntame algo", { capture: true }).mode, "direct");
-  assert.equal(classifyWriteRequest("¿Qué tareas tengo pendientes?", { capture: true }).mode, "direct", "la captura rápida sigue directa");
-  assert.equal(isConcreteSmallOrder("crea una tarea para llamar al dentista mañana"), true);
-  assert.equal(isConcreteSmallOrder("martes y jueves de 19 a 20:30"), false);
-  assert.equal(isConcreteSmallOrder("haz algo"), false);
-  assert.equal(isConcreteSmallOrder("¿Puedes crear una tarea?"), false);
-  assert.equal(isConcreteSmallOrder("¿Qué tareas tengo pendientes?"), false);
-});
 
 test("confirmación: distinguir aplicar, descartar, elegir una opción y ajustar", () => {
   for (const m of ["aplícalo", "sí, aplícalo", "Aplica estos cambios", "Aplicar estos cambios", "adelante", "hazlo", "confirmo", "aplícalo por favor"]) {
@@ -129,9 +76,9 @@ test("meta a varios meses: crear un plan o enunciar una meta pide confirmación;
     "Tengo una meta a seis meses: aprender piano",
     "Tengo una meta a seis meses: quiero correr una maratón",
     "Tengo que alcanzar mi objetivo en seis meses",
-  ]) assert.equal(classifyWriteRequest(m).mode, "confirm", m);
-  assert.equal(classifyWriteRequest("¿Cuál es mi meta?").mode, "readonly");
-  assert.equal(classifyWriteRequest("crea una tarea para llamar al dentista mañana").mode, "direct", "la orden pequeña sigue directa");
+  ]) assert.equal(permittedWriteMode("auto", m), "confirm", m);
+  assert.equal(permittedWriteMode("auto", "¿Cuál es mi meta?"), "readonly");
+  assert.equal(permittedWriteMode("auto", "crea una tarea para llamar al dentista mañana"), "direct", "la orden pequeña sigue directa");
 });
 
 test("borrador: describe las operaciones de forma exacta y con valores anteriores → nuevos", () => {
@@ -391,7 +338,8 @@ test("borrador: si la nota cambia por fuera entre dos cambios del mismo borrador
 /* ───────── servidor: aceptación JARV-79 + JARV-80 ───────── */
 
 type Tool = (name: string, args?: unknown) => Promise<any>;
-async function setupServer(script: (i: Parameters<AssistantEngine["ask"]>[0], tool: Tool) => Promise<string>) {
+/** Con «Preguntar» por defecto: es el modo que siempre pasa por el borrador. */
+async function setupServer(script: (i: Parameters<AssistantEngine["ask"]>[0], tool: Tool) => Promise<string>, permissions: KioPermissions = "ask") {
   const { root, cleanup } = tmpVault();
   const web = mkdtempSync(path.join(tmpdir(), "kioku-web-"));
   writeFileSync(path.join(web, "index.html"), "<h1>hola</h1>");
@@ -413,6 +361,8 @@ async function setupServer(script: (i: Parameters<AssistantEngine["ask"]>[0], to
     const r = await fetch(srv.url + p, { method, headers: { "x-kioku-key": key, ...(body === undefined ? {} : { "content-type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, json: await r.json().catch(() => null) as any };
   };
+  await call("POST", "/api/assistant/companion", { permissions });
+  await call("POST", "/api/assistant/permissions", { mode: permissions }, loadOrCreateMobileKey(root));
   return { j, srv, call, calls, root, done: async () => { await srv.close(); j.close(); cleanup(); rmSync(web, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } };
 }
 
@@ -745,6 +695,7 @@ test("consulta de solo lectura: bloquea cualquier escritura o propuesta aunque e
     assert.match(discarded.json.answer, /Descarté el borrador/u);
     assert.equal((await s.call("GET", "/api/proposals")).json.length, 0);
 
+    await s.call("POST", "/api/assistant/companion", { permissions: "auto" });
     // La misma conversación (antes de solo lectura) sigue aceptando una orden clara y pequeña de forma directa.
     const direct = await s.call("POST", "/api/assistant/ask", { message: "crea una tarea para llamar al dentista mañana", conversation: "c-pregunta" });
     assert.equal(direct.status, 200, JSON.stringify(direct.json));
@@ -801,7 +752,7 @@ test("orden pequeña y captura rápida inequívoca se ejecutan directamente; las
       return "Propuesta preparada.";
     }
     return "ok";
-  });
+  }, "auto");
   try {
     await s.j.createNote({ title: "Vieja", body: "x\n" });
     const direct = await s.call("POST", "/api/assistant/ask", { message: "crea una tarea para llamar al dentista mañana", conversation: "c-directo" });
@@ -820,22 +771,6 @@ test("orden pequeña y captura rápida inequívoca se ejecutan directamente; las
     assert.equal(deletion.status, 200, JSON.stringify(deletion.json));
     assert.equal(s.j.vault.exists("Notas/Vieja.md"), true, "borrar sigue necesitando aprobación");
     assert.equal(deletion.json.actions.length, 0);
-    assert.equal((await s.call("GET", "/api/proposals")).json.length, 1);
-  } finally { await s.done(); }
-});
-
-test("orden pequeña: si el modelo intenta añadir un segundo cambio (nota de resumen), la tarea directa sí se crea y el extra queda en borrador sin guardar", async () => {
-  const s = await setupServer(async (_i, tool) => {
-    await tool("create_task", { title: "Llamar al dentista", due: "2026-12-21" });
-    await tool("create_note", { title: "Resumen de la tarea", body: "nota auxiliar que no pidió el usuario" });
-    return "Hecho.";
-  });
-  try {
-    const r = await s.call("POST", "/api/assistant/ask", { message: "crea una tarea para llamar al dentista mañana", conversation: "c-extra" });
-    assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.equal(s.j.index.tasks().some((t) => t.title === "Llamar al dentista"), true, "la orden pequeña sí se ejecuta directamente");
-    assert.equal(s.j.vault.exists("Notas/Resumen de la tarea.md"), false, "la nota de resumen no se crea sin confirmar");
-    assert.match(r.json.answer, /Borrador pendiente de tu aprobación/u);
     assert.equal((await s.call("GET", "/api/proposals")).json.length, 1);
   } finally { await s.done(); }
 });

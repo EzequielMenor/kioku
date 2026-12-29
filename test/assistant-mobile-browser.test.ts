@@ -46,8 +46,8 @@ test("asistente móvil: conversar, revisar, cancelar y aprobar un cambio crític
     const fit = await page.ev<boolean>(`(() => { const c = document.querySelector('.composer').getBoundingClientRect(); const n = document.querySelector('.bottomnav').getBoundingClientRect(); return c.bottom <= n.top + 2 && c.left >= 0 && c.right <= innerWidth; })()`);
     assert.ok(fit, "el compositor cabe y no queda debajo de la navegación móvil");
     await page.ev(`(() => { const el = document.querySelector('.composer textarea'); el.value = 'Proponé descartar esta nota'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(() => page.ev<boolean>(`!document.querySelector('.composer button').disabled`), "enviar habilitado");
-    await page.ev(`document.querySelector('.composer button').click()`);
+    await until(() => page.ev<boolean>(`!document.querySelector('.composer button[type=submit]').disabled`), "enviar habilitado");
+    await page.ev(`document.querySelector('.composer button[type=submit]').click()`);
     await until(() => page.ev<boolean>(`document.body.textContent.includes('Propuesta lista. Todavía no cambié tu nota.')`), "respuesta");
     assert.equal(asks, 1);
     assert.match((await j.vault.read(note.path)).text, /Texto original/);

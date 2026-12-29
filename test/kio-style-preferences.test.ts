@@ -18,7 +18,7 @@ import { SessionRegistry } from "../src/assistant/session.ts";
 import { UndoStore } from "../src/assistant/undo.ts";
 import { HermesEngine } from "../src/assistant/engine.ts";
 import { NativeEngine } from "../src/assistant/native-engine.ts";
-import { classifyWriteRequest } from "../src/assistant/confirmation.ts";
+import { isPlainOrder, permittedWriteMode } from "../src/assistant/confirmation.ts";
 import { isDurableStylePreference } from "../src/assistant/preferences.ts";
 import { estimateTokens, MAX_PROMPT_MEMORY_TOKENS } from "../src/assistant/memory.ts";
 import type { AssistantEngine } from "../src/assistant/engine.ts";
@@ -85,7 +85,7 @@ test("clasificación de escritura: mismas decisiones que main en frases cotidian
     ["Olvida la preferencia de estilo", "direct"],
     ["Corrige la preferencia compartida: prefiere el té rojo", "direct"],
   ];
-  for (const [m, mode] of expected) assert.equal(classifyWriteRequest(m).mode, mode, m);
+  for (const [m, mode] of expected) assert.equal(permittedWriteMode("ask", m) === "readonly" ? "readonly" : isPlainOrder(m) ? "direct" : "confirm", mode, m);
 });
 
 /* ───────── servidor con motor guionizado ───────── */
@@ -435,6 +435,7 @@ test("herramientas reales en bóveda temporal: las frases de notas/tareas/calend
   const results: Record<string, { text: string; isError?: boolean }> = {};
   let script: Script = async () => "ok";
   const s = await setupServer((i, tool) => script(i, tool));
+  await s.call("POST", "/api/assistant/companion", { permissions: "ask" });
   const pending = async () => (await s.call("GET", "/api/proposals?status=pending")).json as { id: string; ops: { op: string; path?: string }[] }[];
   const discardAll = async () => { for (const p of (await s.call("GET", "/api/proposals?status=pending")).json as { id: string }[]) await s.call("POST", `/api/proposals/${p.id}/reject`, {}); };
   try {

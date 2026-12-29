@@ -13,7 +13,8 @@ import { AssistantProposals } from "./assistant-proposals.tsx";
 import { UndoJobButton } from "./kio-job.tsx";
 import { changesSummary } from "./kio-trace.ts";
 import { MEMORY_SECTIONS, groupBySection, type MemoriesResponse, type MemoryRecord, type MemorySection } from "./kio-memory.ts";
-import { AttachmentTags, KioComposer, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
+import { AttachmentTags, KioComposer, KioPermissionsPicker, LiveSteps, MessageTrace, Sources, dropTarget } from "./kio-parts.tsx";
+import { isPermissions, type KioPermissions } from "./kio-permissions.ts";
 import type { MessageView } from "./types.ts";
 import { KioFace, companion, furOf, useCompanion } from "./companion.tsx";
 import { useLocalKioAppearance } from "./kio-appearance-settings.tsx";
@@ -141,8 +142,16 @@ export function AssistantView({ rev, say, go, demo = false, open }: { rev: numbe
     : faceState(shared.agent, false);
   const online = useOffline().online;
   const offline = mobile && !online; // el asistente es solo en línea: sin conexión no se pregunta ni se encola nada
-  const statusRequest = useApi<{ ok: boolean; reason?: string }>("/api/assistant/status", rev);
+  const statusRequest = useApi<{ ok: boolean; reason?: string; permissions?: unknown }>("/api/assistant/status", rev);
   const status = statusRequest.data;
+  const statusPermissions = isPermissions(status?.permissions) ? status.permissions : null;
+  const [permissions, setPermissions] = useState<KioPermissions | null>(null);
+  useEffect(() => { setPermissions(statusPermissions); }, [statusPermissions]);
+  const setKioPermissions = async (mode: KioPermissions) => {
+    const res = await api<{ permissions?: unknown }>("POST", "/api/assistant/permissions", { mode });
+    if (!isPermissions(res.permissions)) throw new Error("El servidor no confirmó los permisos de Kio");
+    setPermissions(res.permissions);
+  };
   const engine = useApi<{ model: string | null; local: boolean; origin: string | null }>("/api/assistant/engine", 0).data;
   // Con el modelo en tu ordenador no hace falta aviso: las notas no salen de él. Si es remoto, se avisa una vez.
   const remote = engine ? !engine.local : true; // sin saber dónde corre, se trata como remoto: se avisa antes de enviar nada
@@ -236,7 +245,7 @@ export function AssistantView({ rev, say, go, demo = false, open }: { rev: numbe
       <div class="chat" aria-live="polite">
         {msgs.length === 0 && ack && (
           <div class="chat-empty">
-            <p class="muted">Cuéntame qué tienes en mente. Puedo organizar tus tareas, proyectos y citas o buscar algo en tus notas. Puedes deshacer los cambios y siempre te preguntaré antes de borrar.</p>
+            <p class="muted">Cuéntame qué tienes en mente. Puedo organizar tus tareas, proyectos y citas o buscar algo en tus notas. Puedes deshacer los cambios y elegir cuánto te pregunto antes de hacerlos.</p>
             {!local && isAdmin() && <p class="small"><a href="#/asistente/rutinas">Activa mis sugerencias</a> si quieres que te escriba antes de una cita o para retomar un interés.</p>}
             <div class="pills">{SUGGESTIONS.map((s) => <button key={s} class="pill" onClick={() => void send(s)}>{s.length > 40 ? "Revisar mi espacio" : s}</button>)}</div>
             {inviteMode && (
@@ -284,6 +293,7 @@ export function AssistantView({ rev, say, go, demo = false, open }: { rev: numbe
           onInput={(e) => { setText(e.currentTarget.value); setTyping(!!e.currentTarget.value.trim()); }}
           onBlur={() => setTyping(false)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send(text); } }} />
+        {permissions && <KioPermissionsPicker value={permissions} disabled={!ack || offline || busy} say={say} onSet={setKioPermissions} />}
         <button class="primary" type="submit" disabled={!ack || offline || busy || !text.trim()}>Enviar</button>
       </form>}
       </div>

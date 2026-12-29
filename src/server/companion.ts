@@ -3,7 +3,8 @@
 // leen de aquí y se enteran de los cambios por el flujo de eventos (`assistant.state|message|delta|companion`).
 import type { AttachmentRef } from "../assistant/attachments.ts";
 import type { EngineEvent, EngineInfo } from "../assistant/engine.ts";
-import type { Choice } from "../assistant/confirmation.ts";
+import { type Choice } from "../assistant/confirmation.ts";
+import { DEFAULT_PERMISSIONS, isPermissions, type KioPermissions } from "../assistant/permissions.ts";
 import { AgentState, type AgentSnapshot, type AgentStateOptions } from "../assistant/agent-state.ts";
 import { ConversationStore, newConversationId, type StoredMessage } from "../assistant/conversations.ts";
 import { toolActivity, type Step, type Usage } from "../assistant/steps.ts";
@@ -26,6 +27,8 @@ export interface CompanionSettings {
   /** Forma y color del bot de pelo (solo los usa el Clásico). */
   furShape: FuryShape;
   furColor: string;
+  /** Cuánto pregunta Kio en este ordenador antes de cambiar algo (cada móvil tiene el suyo). */
+  permissions: KioPermissions;
   /** Conversación activa, compartida por todas las interfaces. */
   conversation: string;
   /** Posición del personaje de escritorio: márgenes en píxeles desde la esquina inferior derecha. */
@@ -171,6 +174,7 @@ export class CompanionHub {
       size: isKioSize(raw.size) ? raw.size : DEFAULT_KIO_SIZE,
       furShape: isFuryShape(raw.furShape) ? raw.furShape : DEFAULT_FURY_SHAPE,
       furColor: isFuryColor(raw.furColor) ? raw.furColor.toUpperCase() : DEFAULT_FURY_COLOR,
+      permissions: isPermissions(raw.permissions) ? raw.permissions : DEFAULT_PERMISSIONS,
       conversation: isConversationId(raw.conversation) ? raw.conversation : newConversationId(),
       overlay: o && Number.isFinite(o.x) && Number.isFinite(o.y) ? { x: clampPx(o.x), y: clampPx(o.y) } : null,
     };
@@ -214,6 +218,10 @@ export class CompanionHub {
     if (patch.furColor !== undefined) {
       if (!isFuryColor(patch.furColor)) throw new AssistantError("invalid", "El color de Kio debe ser #RRGGBB");
       s.furColor = patch.furColor.toUpperCase();
+    }
+    if (patch.permissions !== undefined) {
+      if (!isPermissions(patch.permissions)) throw new AssistantError("invalid", "Los permisos de Kio deben ser ask, auto o full");
+      s.permissions = patch.permissions;
     }
     if (patch.conversation !== undefined) {
       if (!isConversationId(patch.conversation)) throw new AssistantError("invalid", "Conversación no válida");

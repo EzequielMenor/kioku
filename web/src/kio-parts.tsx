@@ -7,6 +7,8 @@ import { api } from "./api.ts";
 import { companion } from "./companion.tsx";
 import type { CompanionState } from "./companion-store.ts";
 import { askConfirm } from "./dialogs.tsx";
+import { KIO_FULL_CONFIRM, KIO_PERMISSIONS, KIO_PERMISSION_TEXT, isPermissions, type KioPermissions } from "./kio-permissions.ts";
+import { Popover } from "./popover.tsx";
 import { contextFill, contextLabel, contextTip, durationText, sourcesOf, tokensText, traceSummary } from "./kio-trace.ts";
 import type { MessageView } from "./types.ts";
 import { isAdmin, isMobile } from "./role.ts";
@@ -118,6 +120,52 @@ export const dropTarget = (say: Say, enabled = true) => ({
   onDrop: (e: DragEvent) => { if (enabled && e.dataTransfer?.files.length) { e.preventDefault(); attachFiles(e.dataTransfer.files, say); } },
 });
 
+/** Selector de permisos de Kio: cuánto pregunta antes de cambiar algo. */
+export function KioPermissionsPicker({ value, disabled = false, say, onSet }: { value?: KioPermissions; disabled?: boolean; say: Say; onSet(mode: KioPermissions): Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  if (!isPermissions(value)) return null;
+  const current = KIO_PERMISSION_TEXT[value];
+  const pick = async (mode: KioPermissions) => {
+    if (saving || disabled) return;
+    if (mode === value) { setOpen(false); return; }
+    if (mode === "full" && !(await askConfirm({ ...KIO_FULL_CONFIRM, danger: true }))) return;
+    setSaving(true);
+    try {
+      await onSet(mode);
+      setOpen(false);
+    } catch (e) {
+      say((e as Error).message, true);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <>
+      <button ref={button} type="button" class="kio-model kio-perms-btn" disabled={disabled || saving} aria-label={`Permisos de Kio: ${current.label}`} aria-haspopup="dialog" aria-expanded={open} title={`Permisos de Kio: ${current.label} — ${current.detail}`} onClick={() => setOpen(!open)}>
+        <span>{current.label}</span> ▾
+      </button>
+      {open && (
+        <Popover anchor={button.current} label="Permisos de Kio" onClose={() => setOpen(false)}>
+          <div class="pop-list kio-perms">
+            {KIO_PERMISSIONS.map((mode) => {
+              const item = KIO_PERMISSION_TEXT[mode];
+              const on = mode === value;
+              return (
+                <button key={mode} type="button" class="pop-item kio-perm" aria-pressed={on} disabled={disabled || saving} onClick={() => void pick(mode)}>
+                  <span aria-hidden="true">{on ? "✓" : ""}</span>
+                  <span><b>{item.label}</b><small>{item.detail}</small></span>
+                </button>
+              );
+            })}
+          </div>
+        </Popover>
+      )}
+    </>
+  );
+}
+
 /** El pie del chat: adjuntos, cuadro que crece, modelo, contexto y enviar. */
 export function KioComposer({ s, enabled, say, onSend, value, onValue, focusKey, autoFocus = true }: { s: CompanionState; enabled: boolean; say: Say; onSend(text: string): void; value: string; onValue(v: string): void; focusKey?: unknown; autoFocus?: boolean }) {
   const [picking, setPicking] = useState(false);
@@ -150,6 +198,7 @@ export function KioComposer({ s, enabled, say, onSend, value, onValue, focusKey,
           <button type="button" class="kio-icon" disabled={!enabled} title="Pasar un archivo: texto, PDF o imagen (también puedes pegarlo o arrastrarlo)" aria-label="Adjuntar un archivo" onClick={() => file.current?.click()}>＋</button>
           <input ref={file} type="file" multiple hidden onChange={(e) => { attachFiles(e.currentTarget.files ?? [], say); e.currentTarget.value = ""; }} />
         </>}
+        <KioPermissionsPicker value={s.companion.permissions} disabled={busy} say={say} onSet={(mode) => companion.setPermissions(mode)} />
         <button type="button" class="kio-model" disabled={!isAdmin()} aria-expanded={picking} title={!s.engine ? undefined : s.engine.local ? "El modelo corre en tus equipos: tus notas no salen de ellos" : "Modelo remoto: el texto de las notas que lea se envía a su proveedor"} onClick={() => setPicking(!picking)}>
           {s.engine && !s.engine.local && <span aria-label="remoto">☁</span>}<span>{model ? model.split("/").pop() : "Elegir modelo"}</span> ▾
         </button>

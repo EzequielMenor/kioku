@@ -279,7 +279,7 @@ test("gestión API: motor sin gestión (FakeEngine) o sin motor → 503 accionab
 test("gestión API (compatibilidad): sin override, estado del asistente y preguntas siguen como antes con assistant.json", async () => {
   const s = await setup();
   try {
-    assert.deepEqual((await s.call("GET", "/api/assistant/status")).json, { ok: true });
+    assert.deepEqual((await s.call("GET", "/api/assistant/status")).json, { ok: true, permissions: "auto" });
     assert.deepEqual((await s.call("GET", "/api/assistant/status", undefined, s.mobileKey)).json.ok, true);
     const ask = await s.call("POST", "/api/assistant/ask", { message: "hola", conversation: "c" });
     assert.equal(ask.status, 200);

@@ -1,5 +1,6 @@
 // Confirmaciones del asistente: distinguir una respuesta de confirmación de una elección o ajuste,
 // extraer opciones numeradas legibles y describir los cambios de un borrador sin escribir nada.
+import type { KioPermissions } from "./permissions.ts";
 import type { Op } from "../core/proposals.ts";
 import { parseNote } from "../core/markdown.ts";
 
@@ -117,65 +118,48 @@ function isDirectOrder(raw: string): boolean {
   return false;
 }
 
-/**
- * Clasifica el encargo del usuario antes de dejar escribir al modelo.
- * `direct`: solo captura rápida o una orden concreta de bajo impacto reconocida; se aplica con Deshacer.
- * `confirm`: por defecto para preguntas, peticiones no reconocidas, encargos exploratorios, ambiguos,
- * con lotes o que mezclan secciones; no se toca el espacio hasta una confirmación explícita.
- */
-export function classifyWriteRequest(message: string, o: { capture?: boolean; origin?: string } = {}): { mode: WriteMode; reason: string } {
-  if (o.capture || (o.origin && o.origin !== "user" && o.origin !== "computer")) return { mode: "direct", reason: "captura o encargo automático" };
+const ASKS_FOR_HELP = /\b(?:ayudame|ayudar(?:me)?|me ayudas|nos ayudas|ayudanos|me ayudarias)\b/u;
+const WANTS_TO_PLAN = /\b(?:quiero|necesito|vamos a|podemos|me gustaria|te pido)\s+(?:organizar|planificar|preparar|ordenar|estructurar|montar|disenar|pensar|hacer un plan)\b/u;
+const HOW_TO_PLAN = /\b(?:como|de que manera)\s+(?:organizo|planifico|ordeno|preparo|estructuro|enfoco|lo hago)\b/u;
+const ASKS_FOR_PLAN = /\b(?:prepara(?:me|r)?|planifica(?:me|r)?|planea(?:me)?|organiza(?:me|r)?|ordena(?:me)?|estructura(?:me)?|propon(?:me)?|sugiere(?:me)?|dame|busca(?:me)?|crea(?:me)?|haz(?:me)?|hacer(?:me)?|genera(?:me)?|elabora(?:me)?|escribe(?:me)?|arma(?:me)?|monta(?:me)?|disena(?:me)?)\s+(?:un|una|el|la|mis|mi|lo|las|los)?\s*(?:plan(?:es)?|planificacion|horario|agenda|semana|rutina|calendario|ideas?|opciones|alternativas|propuesta|borrador|reorganizacion|orden|huecos?|metas?|objetivos?)\b/u;
+
+/** Datos que faltan, referencias vagas o encargos abiertos. */
+function isVague(raw: string): boolean {
+  return /\b(?:eso|esto|aquello|lo de (?:antes|ayer|la otra vez)|lo que (?:falta|haga falta|veas|creas|quieras|tenia|quedo)|lo que sea|algo|alguna|algun|unas|unos|varias|varios|muchas?|muchos?|cualquier(?:a)?|cosas?|asuntos?|encargos?|todo|toda|todos|todas)\b/u.test(raw)
+    || /\b(?:arreglalo|organizalo|ordenalo|resuelvelo|ocupate|encargate|hazte cargo)\b/u.test(raw)
+    || /\b(?:deja(?:r)?|pon(?:er)?)\s+(?:todo\s+)?(?:listo|en orden|arreglado)\b/u.test(raw)
+    || /\b(?:sin (?:fecha|hora|decir|saber|datos)|cuando puedas|no se (?:cuando|como|donde|que)|donde (?:creas|veas|corresponda)|por ahi|mas o menos|un poco)\b/u.test(raw);
+}
+
+/** Invitación a pensar juntos o plan abierto: en Auto se enseña antes de guardar. */
+function isInvitation(message: string): boolean {
   const raw = normalizeIntent(message);
-  const direct = { mode: "direct" as const, reason: "orden concreta y pequeña" };
-  const confirm = (reason: string) => ({ mode: "confirm" as const, reason });
-  if (!raw) return confirm("mensaje sin orden concreta");
-  if (isGoalStatement(message)) return confirm("meta o plan abierto: se prepara en borrador");
-  if (isReadOnlyQuery(message)) return { mode: "readonly", reason: "consulta de solo lectura" };
-  if (isQuestionLike(message)) return confirm("pregunta: no permite escrituras directas");
+  return isGoalStatement(message) || ASKS_FOR_HELP.test(raw) || WANTS_TO_PLAN.test(raw) || HOW_TO_PLAN.test(raw) || ASKS_FOR_PLAN.test(raw);
+}
 
-  // 1. Invitación a pensar, planificar u organizar (no es una orden de guardar).
-  if (/\b(?:ayudame|ayudar(?:me)?|me ayudas|nos ayudas|ayudanos|me ayudarias)\b/u.test(raw)
-      || /\b(?:quiero|necesito|vamos a|podemos|me gustaria|te pido)\s+(?:organizar|planificar|preparar|ordenar|estructurar|montar|disenar|pensar|hacer un plan)\b/u.test(raw)
-      || /\b(?:como|de que manera)\s+(?:organizo|planifico|ordeno|preparo|estructuro|enfoco|lo hago)\b/u.test(raw)
-      || /\b(?:prepara(?:me|r)?|planifica(?:me|r)?|planea(?:me)?|organiza(?:me|r)?|ordena(?:me)?|estructura(?:me)?|propon(?:me)?|sugiere(?:me)?|dame|busca(?:me)?|crea(?:me)?|haz(?:me)?|hacer(?:me)?|genera(?:me)?|elabora(?:me)?|escribe(?:me)?|arma(?:me)?|monta(?:me)?|disena(?:me)?)\s+(?:un|una|el|la|mis|mi|lo|las|los)?\s*(?:plan(?:es)?|planificacion|horario|agenda|semana|rutina|calendario|ideas?|opciones|alternativas|propuesta|borrador|reorganizacion|orden|huecos?|metas?|objetivos?)\b/u.test(raw)
-      || /\b(?:planificar|organizar|ordenar|reorganizar)\s+(?:mi|mis|la|las|el|los|lo)\b/u.test(raw)
-      || /\bprepara(?:me|r)?\s+(?:la|el|mi|mis|un|una|los|las)\b/u.test(raw)
-      || /\b(?:poner orden|pongas orden|tengo que organizar|quiero organizar|necesito organizar|necesito planificar|quisiera organizar)\b/u.test(raw)
-      || /\b(?:revisa(?:r)?|revisame)\s+(?:mi|el|lo)\s+espacio\b/u.test(raw)
-      || /\b(?:arregla(?:r)?|deja(?:\s+lista?)?)\s+(?:todo|lo que)\b/u.test(raw)) {
-    return confirm("petición exploratoria o de planificación");
-  }
+/** Orden concreta («crea una tarea…»), no una invitación a planificar («crea un plan…»). */
+export function isPlainOrder(message: string): boolean {
+  return isConcreteSmallOrder(message) && !isInvitation(message);
+}
 
-  // 2. Lotes y plurales que piden más de un cambio.
-  if (/\b(?:todas?|todos?)\s+(?:mis|las|los|estas|esos|esas|el resto)\b/u.test(raw)
-      || /\b(?:varias?|varios?)\s+(?:notas|tareas|eventos?|citas?|cosas|filas|entradas|registros|cambios|secciones?|libros|capitulos?)\b/u.test(raw)
-      || /\b(?:estas|esas)\s+(?:notas|tareas|cosas)\b/u.test(raw)
-      || /\b(?:el resto de|en bloque|por lotes?|cada una de|cada uno de)\b/u.test(raw)
-      || /\b(?:todas?|todos?)\s+(?:las|los)\s+(?:notas|tareas|eventos?|citas?|filas|libros|capitulos?|habitos?|proyectos?)\b/u.test(raw)
-      || /\b(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+)\s+(?:notas?|tareas?|eventos?|citas?|filas|cosas|cambios|secciones?|libros)\b/u.test(raw)) {
-    return confirm("lote de cambios");
-  }
+/** Modo de escritura de un mensaje según los permisos elegidos. `planning`: hay un plan abierto; `draft`: ya se enseñó un borrador. */
+export function permittedWriteMode(permissions: KioPermissions, message: string, o: { planning?: boolean; draft?: boolean } = {}): WriteMode {
+  if (!isGoalStatement(message) && isReadOnlyQuery(message)) return "readonly";
+  if (permissions === "ask") return "confirm";
+  if (permissions === "full" || isPlainOrder(message)) return "direct";
+  if (isInvitation(message)) return "confirm";
+  // Ya preguntó una vez: lo que se conteste a un borrador se hace, no se vuelve a preguntar.
+  if (o.draft) return "direct";
+  return o.planning || isVague(normalizeIntent(message)) ? "confirm" : "direct";
+}
 
-  // 3. Varias acciones encadenadas o varias secciones con una conjunción.
-  const action = String.raw`(?:crea\w*|anad\w*|apunt\w*|pon\w*|muev\w*|cambi\w*|actualiz\w*|marc\w*|registr\w*|conviert\w*|bloque\w*|reserv\w*|recuerd\w*|organiz\w*|orden\w*|prepar\w*|planific\w*|haz|hacer|dame|arregl\w*)`;
-  if (new RegExp(`\\b${action}\\b[^.;!?\\n]{0,140}(?:,|\\by\\b|\\be\\b)[^.;!?\\n]{0,100}\\b${action}\\b`, "u").test(raw)) {
-    return confirm("varias acciones en el mismo encargo");
+/** Lo que se le dice al modelo en cada mensaje. Solo acompaña: quien decide si se escribe es el servidor. */
+export function permissionsContext(permissions: KioPermissions): string {
+  switch (permissions) {
+    case "ask": return "[Permisos: Preguntar] Todo cambio en notas, tareas, agenda o bases queda en un borrador que el usuario aprueba al final. Prepáralo ya con las herramientas; no preguntes antes si quiere que lo prepares.";
+    case "auto": return "[Permisos: Auto] Si el encargo se entiende, hazlo entero ahora con las herramientas, aunque sean varios cambios, sin pedir confirmación: todo se puede deshacer. Pregunta solo si falta un dato que cambiaría el resultado, una vez y todo junto, y no repitas una pregunta ya contestada. Si una herramienta devuelve «staged: true», eso sí espera su visto bueno.";
+    case "full": return "[Permisos: Completos] El usuario te deja hacerlo todo, también borrar con delete_notes (va a la papelera). No pidas confirmación: si falta un detalle, decide con sentido común y cuéntalo al responder. Una idea o una pregunta no es un encargo de guardar. Si una herramienta devuelve «staged: true», eso sí espera su visto bueno.";
   }
-  const section = String.raw`(?:notas?|tareas?|agenda|calendario|eventos?|citas?|bases?|habitos?|proyectos?)`;
-  if (new RegExp(`\\b${section}\\b[^.;!?\\n]{0,60}\\b(?:y|e|o|,)\\b[^.;!?\\n]{0,60}\\b${section}\\b`, "u").test(raw)) {
-    return confirm("varias secciones en el mismo encargo");
-  }
-
-  // 4. Datos que faltan, referencias vagas o encargos abiertos.
-  if (/\b(?:eso|esto|aquello|lo de (?:antes|ayer|la otra vez)|lo que (?:falta|haga falta|veas|creas|quieras|tenia|quedo)|lo que sea|algo|alguna|algun|unas|unos|varias|varios|muchas?|muchos?|cualquier(?:a)?|cosas?|asuntos?|encargos?|todo|toda|todos|todas)\b/u.test(raw)
-      || /\b(?:arreglalo|organizalo|ordenalo|resuelvelo|ocupate|encargate|hazte cargo)\b/u.test(raw)
-      || /\b(?:deja(?:r)?|pon(?:er)?)\s+(?:todo\s+)?(?:listo|en orden|arreglado)\b/u.test(raw)
-      || /\b(?:sin (?:fecha|hora|decir|saber|datos)|cuando puedas|no se (?:cuando|como|donde|que)|donde (?:creas|veas|corresponda)|por ahi|mas o menos|un poco)\b/u.test(raw)) {
-    return confirm("encargo ambiguo o con datos pendientes");
-  }
-  // 5. Por defecto, solo una orden concreta reconocida puede escribir directamente.
-  if (isDirectOrder(raw)) return direct;
-  return confirm("no se reconoce como orden concreta");
 }
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];

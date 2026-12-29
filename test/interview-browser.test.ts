@@ -74,8 +74,8 @@ test("entrevista y perfil en escritorio: empezar, resumen editable, guardar y ed
 
     // Contestar todo de una vez con el motor falso: el resumen aparece con lo entendido.
     await setValue(".composer textarea", "Quiero organizar el trabajo, los estudios y la casa");
-    await until(() => p.ev<boolean>(`!${q(".composer button")}.disabled`), "enviar disponible");
-    await p.ev(`${q(".composer button")}.click()`);
+    await until(() => p.ev<boolean>(`!${q(".composer button[type=submit]")}.disabled`), "enviar disponible");
+    await p.ev(`${q(".composer button[type=submit]")}.click()`);
     await until(() => p.ev<boolean>(`!!${q(".profile-summary")} && ${q(".profile-summary")}.textContent.includes("Esto es lo que he entendido")`), "tarjeta del resumen");
     assert.equal(await p.ev<string>(`${q("#interview-profile-uses")}.value`), "Organizar mi vida");
     assert.match(await p.ev<string>(`${q(".profile-summary")}.textContent`), /Todavía no se ha guardado nada/);
@@ -90,8 +90,8 @@ test("entrevista y perfil en escritorio: empezar, resumen editable, guardar y ed
     // Lo editado a mano no se pisa cuando Kio cambia el borrador con una respuesta nueva.
     await setValue("#interview-profile-uses", "Lo que escribí yo");
     await setValue(".composer textarea", "Otra respuesta con nuevo uso");
-    await until(() => p.ev<boolean>(`!${q(".composer button")}.disabled`), "enviar de nuevo");
-    await p.ev(`${q(".composer button")}.click()`);
+    await until(() => p.ev<boolean>(`!${q(".composer button[type=submit]")}.disabled`), "enviar de nuevo");
+    await p.ev(`${q(".composer button[type=submit]")}.click()`);
     await until(() => p.ev<boolean>(`${q("#interview-profile-uses")}.value === "Lo que escribí yo"`), "el campo editado a mano se conserva");
     assert.equal(await p.ev<string>(`${q("#interview-profile-maxTasks")}.value`), "5", "lo demás se actualiza con el borrador");
 

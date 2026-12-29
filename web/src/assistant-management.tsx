@@ -318,7 +318,7 @@ function AdvancedModelSection({ data, onData }: { data: ModelResponse; onData(d:
           {data.override.state === "invalid" && <button type="button" disabled={busy} onClick={() => void send({ inherit: true }, "Fichero restablecido.")}>Restablecer el fichero</button>}
         </div>
         {result && <p class={`notice ${result.bad ? "bad" : ""}`} role={result.bad ? "alert" : "status"}>{result.text}</p>}
-        <p class="muted small">Cambiar de modelo no cambia los permisos del asistente: lo destructivo sigue pasando por propuestas que apruebas tú.</p>
+        <p class="muted small">Cambiar de modelo no cambia los permisos de Kio: los eliges tú junto al chat.</p>
       </form>
 
       {info && info.keys.length > 0 && <CredentialForm key={provider} data={data} provider={provider} label={PROVIDER_LABEL[provider] ?? provider} onData={onData} />}

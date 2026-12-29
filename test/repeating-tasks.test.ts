@@ -389,11 +389,9 @@ test("Kio crea y cambia repeticiones; una regla que no entiende se pregunta", as
     assert.deepEqual(await s.tasks(), [a.json.path]);
     const badProps = await s.call("set_props", { path: a.json.path, props: { repeat: "cada 3 días" } });
     assert.equal(badProps.isError, true);
-    s.s.directWrites = 0;
     await s.call("set_props", { path: a.json.path, props: { repeat: "cada mes" } });
     assert.equal((await s.fm(a.json.path)).repeat, "cada mes");
     const cap = await s.j.capture("Regar las plantas cada lunes");
-    s.s.directWrites = 0;
     const c = await s.call("convert_capture", { path: cap.path, kind: "task", title: "Regar las plantas", repeat: "cada lunes" });
     assert.deepEqual([(await s.fm(c.json.path)).repeat, (await s.fm(c.json.path)).due], ["cada lunes", "2026-12-28"]);
     assert.match(await readFile(path.join(s.v.root, c.json.path), "utf8"), /Regar las plantas cada lunes|Regar las plantas/);

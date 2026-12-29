@@ -8,7 +8,7 @@ import { AssistantTools } from "../src/assistant/tools.ts";
 import { SessionRegistry } from "../src/assistant/session.ts";
 import { UndoStore } from "../src/assistant/undo.ts";
 import { TOOL_GROUPS, groupsFor } from "../src/assistant/tool-groups.ts";
-import { classifyWriteRequest } from "../src/assistant/confirmation.ts";
+import { permittedWriteMode } from "../src/assistant/confirmation.ts";
 import { tmpVault } from "./helpers.ts";
 
 const msg = (id: string, role: "user" | "assistant", text: string, ts: string, extra: Record<string, unknown> = {}) => ({ id, role, text, ts, ...extra });
@@ -223,7 +223,7 @@ test("conversaciones: las sesiones automáticas no pueden buscar en chats; la co
       assert.equal(r.isError, true, origin);
       assert.match(r.text, /automáticas|no buscan/i);
     }
-    assert.equal(classifyWriteRequest("¿qué hablamos de la mudanza?").mode, "readonly");
+    assert.equal(permittedWriteMode("full", "¿qué hablamos de la mudanza?"), "readonly");
   } finally { s.done(); }
 });
 

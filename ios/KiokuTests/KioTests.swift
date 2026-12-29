@@ -527,6 +527,103 @@ final class KioTests: XCTestCase {
         XCTAssertEqual(kio.messages.last?.text, "Respuesta completa")
     }
 
+    // MARK: - Permisos de Kio
+
+    @MainActor
+    private func permissionsKio(status: String,
+                                save: @escaping () -> StubURLProtocol.Reply = { .response(status: 500, headers: [:], body: Data()) }) -> KioModel {
+        let session = testSession { request in
+            func json(_ body: String) -> StubURLProtocol.Reply {
+                .response(status: 200, headers: [:], body: Data(body.utf8))
+            }
+            switch request.url?.path {
+            case "/api/assistant/status": return json(status)
+            case "/api/assistant/engine": return json(#"{"model":"local","local":true}"#)
+            case "/api/assistant/permissions": return save()
+            default: return json("[]")
+            }
+        }
+        return KioModel(connection: session, defaults: emptyDefaults("permissions-\(UUID().uuidString)"))
+    }
+
+    @MainActor
+    func testPermissionsAreReadFromStatus() async {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let kio = permissionsKio(status: #"{"ok":true,"permissions":"auto"}"#)
+        await kio.refresh()
+        XCTAssertEqual(kio.permissions, .auto)
+    }
+
+    @MainActor
+    func testOldMacWithoutPermissionsLeavesItUnset() async {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let kio = permissionsKio(status: #"{"ok":true}"#)
+        await kio.refresh()
+        XCTAssertNil(kio.permissions)
+    }
+
+    @MainActor
+    func testUnknownPermissionsValueIsIgnored() async {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let kio = permissionsKio(status: #"{"ok":true,"permissions":"manual"}"#)
+        await kio.refresh()
+        XCTAssertNil(kio.permissions)
+    }
+
+    @MainActor
+    func testSavingPermissionsPostsModeAndUsesConfirmedValue() async throws {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let kio = permissionsKio(status: #"{"ok":true,"permissions":"auto"}"#) {
+            .response(status: 200, headers: [:], body: Data(#"{"permissions":"full"}"#.utf8))
+        }
+        await kio.refresh()
+        XCTAssertEqual(kio.permissions, .auto)
+        await kio.setPermissions(.full)
+        XCTAssertEqual(kio.permissions, .full)
+        XCTAssertNil(kio.error)
+        let index = try XCTUnwrap(StubURLProtocol.requests.firstIndex { $0.url?.path == "/api/assistant/permissions" })
+        let request = StubURLProtocol.requests[index]
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: StubURLProtocol.bodies[index]) as? [String: String])
+        XCTAssertEqual(body["mode"], "full")
+    }
+
+    @MainActor
+    func testSavingPermissionsUsesTheReturnedValue() async {
+        StubURLProtocol.reset()
+        defer { StubURLProtocol.reset() }
+        let kio = permissionsKio(status: #"{"ok":true,"permissions":"ask"}"#) {
+            .response(status: 200, headers: [:], body: Data(#"{"permissions":"auto"}"#.utf8))
+        }
+        await kio.refresh()
+        await kio.setPermissions(.full)
+        XCTAssertEqual(kio.permissions, .auto)
+    }
+
+    @MainActor
+    func testFailedPermissionsSaveKeepsPreviousModeAndShowsError() async {
+        let failures: [StubURLProtocol.Reply] = [
+            .response(status: 500, headers: [:], body: Data()),
+            .response(status: 200, headers: [:], body: Data(#"{"permissions":"manual"}"#.utf8))
+        ]
+        for failure in failures {
+            StubURLProtocol.reset()
+            defer { StubURLProtocol.reset() }
+            let kio = permissionsKio(status: #"{"ok":true,"permissions":"auto"}"#) { failure }
+            await kio.refresh()
+            XCTAssertEqual(kio.permissions, .auto)
+            await kio.setPermissions(.full)
+            XCTAssertEqual(kio.permissions, .auto, "sin confirmación del Mac se conserva el modo anterior")
+            XCTAssertNotNil(kio.error)
+            XCTAssertFalse(kio.savingPermissions)
+        }
+    }
+
     func testLongMessagesAreCollapsedAndAvoidHeavySelection() {
         let huge = "Kioku " + String(repeating: "a", count: 10_000)
         let normal = String(repeating: "Una respuesta con detalle. ", count: 100)

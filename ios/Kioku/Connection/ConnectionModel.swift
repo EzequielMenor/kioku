@@ -302,6 +302,11 @@ final class ConnectionModel: ObservableObject {
         _ = try await assistantRequest(path: "/api/assistant/capture-consent", body: body, timeout: 15)
     }
 
+    func setPermissions(_ mode: KioPermissions) async throws -> Data {
+        let body = try JSONEncoder().encode(["mode": mode.rawValue])
+        return try await assistantRequest(path: "/api/assistant/permissions", body: body, timeout: 15)
+    }
+
     /// Aplicar o descartar una propuesta visible para el móvil. Un 401 retira el acceso como cualquier otra petición.
     func resolveProposal(_ id: String, action: ProposalAction) async throws -> Proposal {
         guard case .connected(let connection) = phase else { throw CancellationError() }

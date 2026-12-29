@@ -148,7 +148,7 @@ test("móvil: preguntar al asistente funciona y la consulta se identifica como m
     assert.equal(s.asked[0].role, "mobile");
     assert.match(s.asked[0].conversation, /^mobile:[0-9a-f]{12}:c1$/, "conversación atada al rol y a la huella de privacidad");
     const st = await s.call("GET", "/api/assistant/status");
-    assert.deepEqual([st.status, st.json], [200, { ok: true }]);
+    assert.deepEqual([st.status, st.json], [200, { ok: true, permissions: "auto" }]);
   } finally { await s.done(); }
 });
 
@@ -593,8 +593,9 @@ test("móvil: una acción crítica queda como propuesta (no se aplica sola), se 
 test("móvil: rechazar una propuesta desde el móvil no toca la nota; si la nota cambió, aprobar aborta entera", async () => {
   const s = await setup({ script: async (_i, tool) => { await tool("propose", { title: "Reescribir", rationale: "x", ops: [{ op: "update", path: "Notas/Publica.md", text: "Texto nuevo\n" }] }); return "ok"; } });
   try {
-    await ask(s, "borra la nota pública");
-    await ask(s, "borra la nota pública");
+    // Dos conversaciones: en la misma, el segundo borrador sustituiría al primero.
+    await s.call("POST", "/api/assistant/ask", { message: "borra la nota pública", conversation: "c1" });
+    await s.call("POST", "/api/assistant/ask", { message: "borra la nota pública", conversation: "c2" });
     const [a, b] = (await s.call("GET", "/api/proposals?status=pending")).json as { id: string }[];
     assert.equal((await s.call("POST", `/api/proposals/${a.id}/reject`, {})).status, 200);
     assert.match((await s.j.vault.read("Notas/Publica.md")).text, /Texto público original/);

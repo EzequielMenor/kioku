@@ -13,6 +13,7 @@ struct KioView: View {
     @State private var activityUndo: KioAction?
     @State private var showActivity = false
     @State private var showConversations = false
+    @State private var confirmFullPermissions = false
     /// Si estaba abajo, la vista sigue la respuesta; si sube a leer, deja de arrastrar y ofrece «Ir al final».
     @State private var follow = true
     @State private var atBottom = true
@@ -228,6 +229,12 @@ struct KioView: View {
                 Text("El proveedor recibirá tu mensaje, la ruta de referencia y el contenido de las notas que Kio consulte para responder.")
             }
         }
+        .confirmationDialog("¿Dejar que Kio lo haga todo sin preguntar?", isPresented: $confirmFullPermissions, titleVisibility: .visible) {
+            Button("Usar permisos completos") { Task { await model.setPermissions(.full) } }
+            Button("Cancelar", role: .cancel) {}
+        } message: {
+            Text("También podrá mandar notas a la papelera. Podrás deshacer lo que haga. Los cambios que vengan de una web o un adjunto seguirán pidiendo permiso.")
+        }
         .task {
             model.useDraftStore(drafts)
             await model.refresh()
@@ -408,6 +415,9 @@ struct KioView: View {
                         .disabled(model.busy)
                 }.font(.subheadline).foregroundStyle(Color.kiokuInk)
             }
+            if let mode = model.permissions {
+                permissionsMenu(mode)
+            }
             HStack(alignment: .bottom, spacing: 10) {
                 if composing {
                     Button {
@@ -453,6 +463,40 @@ struct KioView: View {
         }
         .padding(.horizontal).padding(.vertical, 10)
         .background(Color.kiokuPaper)
+    }
+
+    private func permissionsMenu(_ mode: KioPermissions) -> some View {
+        Menu {
+            // Toggle y no Picker: en un menú, sus dos textos se ven como título y detalle.
+            ForEach(KioPermissions.allCases, id: \.self) { option in
+                Toggle(isOn: Binding(get: { option == mode }, set: { _ in
+                    guard option != mode else { return }
+                    if option == .full {
+                        confirmFullPermissions = true
+                    } else {
+                        Task { await model.setPermissions(option) }
+                    }
+                })) {
+                    Text(option.title)
+                    Text(option.detail)
+                    Image(systemName: option.icon)
+                }
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: mode.icon)
+                Text(mode.title).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+            }
+            .font(.footnote)
+            .foregroundStyle(Color.secondary)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text("Permisos de Kio: \(mode.title)"))
+        .accessibilityHint(Text(mode.detail))
+        .disabled(model.busy || model.savingPermissions)
     }
 
     private func performUndo(_ action: KioAction) {
@@ -618,5 +662,31 @@ extension KioConversationSummary {
             ?? (try? Date(updatedAt, strategy: .iso8601))
         let when = date?.formatted(date: .abbreviated, time: .shortened) ?? updatedAt
         return "\(when) · \(count == 1 ? "1 mensaje" : "\(count) mensajes")"
+    }
+}
+
+private extension KioPermissions {
+    var title: String {
+        switch self {
+        case .ask: return "Preguntar"
+        case .auto: return "Auto"
+        case .full: return "Permisos completos"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .ask: return "Te enseña los cambios antes de hacerlos"
+        case .auto: return "Hace lo que le pides; pregunta si no está claro y antes de borrar"
+        case .full: return "Hace todo, también borrar. Puedes deshacerlo"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .ask: return "hand.raised"
+        case .auto: return "bolt"
+        case .full: return "lock.open"
+        }
     }
 }

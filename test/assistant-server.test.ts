@@ -175,7 +175,7 @@ test("asistente API: status informa de la disponibilidad del motor", async () =>
   } finally { await s.done(); }
   const s2 = await setup(async () => "x");
   try {
-    assert.deepEqual((await s2.call("GET", "/api/assistant/status")).json, { ok: true });
+    assert.deepEqual((await s2.call("GET", "/api/assistant/status")).json, { ok: true, permissions: "auto" });
   } finally { await s2.done(); }
 });
 

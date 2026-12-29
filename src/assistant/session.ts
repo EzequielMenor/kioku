@@ -1,4 +1,5 @@
 // Sesiones del asistente: una por consulta. El token solo vale mientras la sesión está abierta.
+import type { KioPermissions } from "./permissions.ts";
 import { randomBytes } from "node:crypto";
 
 /** Quién consulta: el escritorio (clave completa) o el móvil (con su privacidad atada a cada llamada de la sesión). */
@@ -49,6 +50,14 @@ export interface AssistantSession {
   conversation?: string;
   /** `direct`: las escrituras pequeñas se aplican con Deshacer; `confirm`: se preparan como borrador sin escribir; `readonly`: no se permite ninguna escritura ni propuesta. */
   writeMode?: "direct" | "confirm" | "readonly";
+  /** Permisos elegidos por el usuario para esta consulta. Sin ellos (capturas, rutinas), borrar siempre queda en Propuestas. */
+  permissions?: KioPermissions;
+  /** El mensaje es una orden concreta: con «Preguntar», sus recuerdos y rutinas se guardan igual (no caben en un borrador). */
+  concreteOrder?: boolean;
+  /** Borrador que esta respuesta deja obsoleto en cuanto Kio cambie algo. */
+  replacesDraft?: string;
+  /** Ha leído un adjunto: desde ahí, los cambios esperan aprobación. */
+  attachmentRead?: boolean;
   /** Preparando un plan: únicos vencimientos de tarea que se admiten (los dichos por el usuario). */
   planDeadlines?: string[];
   /** Borrador pendiente de confirmación que acumula las escrituras de esta consulta. */
@@ -56,8 +65,6 @@ export interface AssistantSession {
   stagedSummaries?: string[];
   /** Llamadas que ya están en ese borrador: si el modelo repite una, no se acumula dos veces. */
   stagedCalls?: { proposalId: string; results: Map<string, unknown> };
-  /** Escrituras directas ya aplicadas en este turno: la segunda en adelante se prepara como borrador. */
-  directWrites?: number;
   /** Captura rápida: se mantiene directa como hasta ahora, aunque el modelo prepare varias cosas. */
   capture?: boolean;
   /** Entrevista «Que Kio te conozca»: solo existe la herramienta note_answer y no se toca nada más. */

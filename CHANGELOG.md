@@ -12,11 +12,17 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 - **Tus capturas, a tu manera:** Kio usa tus áreas como etiquetas cuando encajan y deja sin tocar lo que no tenga claro. Si prefieres que no las ordene, la captura rápida se guarda sin pasar por él; «Ordenar ahora» sigue disponible.
 - **Todo a la vista:** cámbialo cuando quieras en «Lo que Kio sabe de ti», o repite la entrevista. Es privado del ordenador: al chat del móvil no llega.
 - **Kio ya no te pregunta dos veces:** responde «sí» a un borrador y se aplica. Si añades algo más («sí, aplícalo y dime qué tengo mañana»), lo aplica y sigue con el resto. Si lo corriges («aplícalo, pero a las 20:00»), no se guarda nada hasta que lo veas. Vale también para el chat del iPhone y del iPad.
+- **Tú eliges cuánto pregunta Kio:** «Preguntar» te enseña los cambios antes de hacerlos. «Auto», el que viene puesto, hace lo que le pides aunque sean varios cambios, y solo pregunta si no está claro o antes de borrar. «Permisos completos» no pregunta y también puede mandar notas a la papelera. Se elige junto al chat, y cada iPhone o iPad tiene el suyo.
+- **Con cualquier modo:** puedes deshacer, una pregunta no cambia nada, lo privado sigue cerrado al móvil y, si Kio ha leído una web o un adjunto, sus cambios esperan tu permiso.
 
 ### Portada
 
 - **Probar Kioku:** el botón de la demo cambia de nombre y sigue abriéndose sin registro.
 - **Beta de iPhone y iPad:** la portada ya no enlaza a una beta que no admite gente nueva. El botón «Apuntarme a la beta» queda preparado y oculto hasta que exista el formulario.
+
+## [iOS 0.8.0 (8)] — 2026-12-29
+
+- **Permisos de Kio:** elige «Preguntar», «Auto» o «Permisos completos» encima del cuadro de texto. Actualiza primero Kioku en el Mac a `0.16.0`; con una versión anterior, el selector no aparece.
 
 ## [iOS 0.7.1 (7)] — 2026-12-29
 

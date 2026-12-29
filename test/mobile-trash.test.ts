@@ -94,6 +94,7 @@ const undoJob = (s: Awaited<ReturnType<typeof setup>>, sessionId: unknown, key?:
 test("móvil, como lo hace la app: varios cambios quedan en borrador, se confirman y «Deshacer todo» los revierte", async () => {
   const s = await setup();
   try {
+    await s.call("POST", "/api/assistant/permissions", { mode: "ask" });
     const drafted = await s.ask(s.mk, {}); // sin surface: "capture", como el chat de la app
     assert.equal(drafted.status, 200, drafted.text);
     assert.deepEqual(drafted.json.actions, []);
@@ -121,6 +122,8 @@ test("lo confirmado en el escritorio o aplicado desde Propuestas se queda sin di
   const s = await setup();
   try {
     const owners = async () => Promise.all((await new UndoStore(s.j).list(10)).map((r) => new UndoStore(s.j).ownerOf(r.id)));
+    await s.call("POST", "/api/assistant/companion", { permissions: "ask" }, KEY);
+    await s.call("POST", "/api/assistant/permissions", { mode: "ask" });
     await s.ask(KEY, {});
     await s.call("POST", "/api/assistant/ask", { message: "sí, aplica" }, KEY);
     assert.ok(appended(s), "confirmado desde el chat del escritorio");

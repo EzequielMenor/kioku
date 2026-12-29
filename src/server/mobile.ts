@@ -23,6 +23,7 @@ const WRITES = new Set([
   "POST /api/calendar/create", "POST /api/calendar/move", "POST /api/calendar/finish", // calendario en línea; sin cola sin conexión
   "POST /api/calendar/areas/create", "POST /api/calendar/areas/update", "POST /api/calendar/area", // áreas del calendario y su asignación
   "POST /api/assistant/ask", "POST /api/assistant/undo", "POST /api/assistant/undo-job", "POST /api/assistant/cancel-mobile", "POST /api/assistant/capture-consent",
+  "POST /api/assistant/permissions", // cuánto pregunta Kio en este móvil; no cambia el ajuste del ordenador
 ]);
 
 /** Del asistente el móvil solo lee su estado, su actividad y sus propias conversaciones: ni memoria ni herramientas (esas son del escritorio y del puente). */

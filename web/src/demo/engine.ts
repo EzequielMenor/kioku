@@ -11,6 +11,7 @@ import type { NoteType, SearchHit, TaskRow, TaskStatus } from "../../../src/core
 import { appendToSection, createRenameLinkMapper, normKey, parseNote, planNoteRename, RenamePlanError, renderNote, replaceLeadingHeading, rewriteWikilinks, sectionItems, setFrontmatter, splitFrontmatter } from "../../../src/core/markdown.ts";
 import type { Proposal } from "../../../src/core/proposals.ts";
 import { ApiError, api, lsGet, lsSet, type ChangeEvent } from "../api.ts";
+import { DEFAULT_PERMISSIONS, isPermissions, type KioPermissions } from "../../../src/assistant/permissions.ts";
 import { disableDemoMode, enableDemoMode, isDemoMode, isStaticDemoHost } from "./mode.ts";
 import type { AreaRow, CalendarEntry, CalendarProject, CalendarResponse, CalendarTask, CaptureResult, FocusState, NoteInfo, NoteListItem, ResumeCard, Suggestion, TodayView, UndoRecord, AgentSnapshot, CompanionView, MessageView } from "../types.ts";
 import { buildSeedState, simpleHash, type DemoState } from "./seed.ts";
@@ -57,6 +58,7 @@ export function resetDemoState(now = new Date()): DemoState {
   const fresh = buildSeedState(now);
   memState = fresh;
   demoConvertOps.clear();
+  demoPermissions = DEFAULT_PERMISSIONS;
   lsSet(STORAGE_KEY, JSON.stringify(fresh));
   emitChange("reindex", null);
   return fresh;
@@ -368,6 +370,11 @@ function planItems(entries: ParsedEntry[]): PlanItem[] {
 const DEMO_CONVERSATION = "demo";
 let demoThread: MessageView[] = [];
 let demoMessageId = 0;
+let demoPermissions: KioPermissions = DEFAULT_PERMISSIONS;
+
+function demoCompanionView(): CompanionView {
+  return { mode: "active", appearance: DEFAULT_KIO_APPEARANCE, animation: true, size: DEFAULT_KIO_SIZE, furShape: DEFAULT_FURY_SHAPE, furColor: DEFAULT_FURY_COLOR, permissions: demoPermissions, conversation: DEMO_CONVERSATION, overlay: null, quiet: false, focusSession: false, webForeground: true };
+}
 
 export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE", rawPath: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   const st = getState();
@@ -1516,7 +1523,19 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
 
   // ── Asistente ──
   if (route === "/api/assistant/status" && method === "GET") {
-    return { ok: true } as T;
+    return { ok: true, permissions: demoPermissions } as T;
+  }
+  if (route === "/api/assistant/permissions" && method === "POST") {
+    if (!isPermissions(payload.mode)) throw new ApiError(400, "Los permisos de Kio deben ser ask, auto o full");
+    demoPermissions = payload.mode;
+    return { permissions: demoPermissions } as T;
+  }
+  if (route === "/api/assistant/companion" && method === "POST") {
+    if (payload.permissions !== undefined) {
+      if (!isPermissions(payload.permissions)) throw new ApiError(400, "Los permisos de Kio deben ser ask, auto o full");
+      demoPermissions = payload.permissions;
+    }
+    return demoCompanionView() as T;
   }
   if (route === "/api/assistant/profile" && method === "GET") {
     return { profile: {}, interview: null } as T;
@@ -1654,8 +1673,7 @@ export async function handleDemoApi<T>(method: "GET" | "POST" | "PUT" | "DELETE"
   if (route === "/api/assistant/engine" && method === "GET") return demoEngine as T;
   if (route === "/api/assistant/state" && method === "GET") {
     const agent: AgentSnapshot = { state: "idle", label: null, activity: null, conversation: null, since: "", busy: false, awaiting: [] };
-    const view: CompanionView = { mode: "active", appearance: DEFAULT_KIO_APPEARANCE, animation: true, size: DEFAULT_KIO_SIZE, furShape: DEFAULT_FURY_SHAPE, furColor: DEFAULT_FURY_COLOR, conversation: DEMO_CONVERSATION, overlay: null, quiet: false, focusSession: false, webForeground: true };
-    return { agent, companion: view, engine: demoEngine, live: null } as T;
+    return { agent, companion: demoCompanionView(), engine: demoEngine, live: null } as T;
   }
   if (route === "/api/assistant/conversation" && method === "GET") return { id: DEMO_CONVERSATION, messages: demoThread } as T;
   if (route === "/api/assistant/conversation/new" && method === "POST") { demoThread = []; return { id: DEMO_CONVERSATION } as T; }

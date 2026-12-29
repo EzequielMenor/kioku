@@ -151,9 +151,23 @@ struct KioStoredConversation: Decodable {
     }
 }
 
+enum KioPermissions: String, CaseIterable, Decodable, Equatable {
+    case ask, auto, full
+}
+
 private struct KioStatus: Decodable {
     let ok: Bool
     let reason: String?
+    let permissions: KioPermissions?
+
+    private enum CodingKeys: String, CodingKey { case ok, reason, permissions }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decode(Bool.self, forKey: .ok)
+        reason = c.lenient(.reason)
+        permissions = c.lenient(.permissions)
+    }
 }
 
 struct KioEngine: Decodable, Equatable {
@@ -194,6 +208,17 @@ struct KioPendingTurn: Codable, Equatable {
 
 private struct KioUndo: Encodable {
     let id: String
+}
+
+private struct KioPermissionsReply: Decodable {
+    let permissions: KioPermissions?
+
+    private enum CodingKeys: String, CodingKey { case permissions }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        permissions = c.lenient(.permissions)
+    }
 }
 
 @MainActor
@@ -246,6 +271,8 @@ final class KioModel: ObservableObject {
     var replyStartedAt: Date? { pendingTurn?.sentAt }
     @Published private(set) var available: Bool?
     @Published private(set) var availabilityReason: String?
+    @Published private(set) var permissions: KioPermissions?
+    @Published private(set) var savingPermissions = false
     @Published private var engine: KioEngine?
     private var consentEngine: KioEngine?
     @Published private var approvedEngine: KioEngine?
@@ -339,6 +366,8 @@ final class KioModel: ObservableObject {
         attachedPath = nil
         available = false
         availabilityReason = nil
+        permissions = nil
+        savingPermissions = false
         engine = nil
         consentEngine = nil
         approvedEngine = nil
@@ -363,6 +392,7 @@ final class KioModel: ObservableObject {
             guard current == refreshGeneration else { return }
             available = status.ok
             availabilityReason = status.reason
+            permissions = status.permissions
             if status.ok {
                 let engine = try await connection.read(.assistantEngine, as: KioEngine.self)
                 guard current == refreshGeneration else { return }
@@ -385,6 +415,28 @@ final class KioModel: ObservableObject {
         guard let recent = try? await connection.read(.assistantActions, as: [KioAction].self),
               generation == refreshGeneration, revision == self.revision else { return }
         actions = recent
+    }
+
+    /// Guarda el modo de permisos de este dispositivo. Solo se cambia cuando el Mac lo confirma.
+    func setPermissions(_ mode: KioPermissions) async {
+        guard !busy, !savingPermissions else { return }
+        savingPermissions = true
+        defer { savingPermissions = false }
+        let generation = refreshGeneration
+        do {
+            let data = try await connection.setPermissions(mode)
+            guard generation == refreshGeneration else { return }
+            let reply = try JSONDecoder().decode(KioPermissionsReply.self, from: data)
+            guard let confirmed = reply.permissions else { throw KiokuError.badResponse }
+            permissions = confirmed
+            error = nil
+        } catch is CancellationError {
+            // Cambió la conexión o la sesión: se descarta la respuesta.
+        } catch let error as KiokuError where error == .revoked {
+            // La sesión se retiró mientras se guardaba.
+        } catch {
+            self.error = "No se pudo guardar el permiso de Kio. Vuelve a intentarlo."
+        }
     }
 
     func newConversation() {

@@ -126,7 +126,7 @@ test("NativeEngine: el móvil conserva los últimos turnos dentro del presupuest
     assert.ok(history.reduce((total: number, entry: { content: string }) => total + entry.content.length, 0) <= 12000);
     assert.deepEqual(history.map((entry: { role: string }) => entry.role), ["user", "assistant", "user", "assistant"]);
     assert.equal(history.at(-2).content, old[3]);
-    assert.equal(userText(messages.at(-1).content), current);
+    assert.ok(userText(messages.at(-1).content)?.endsWith(`\n${current}`));
   } finally { await s.done(); }
 });
 

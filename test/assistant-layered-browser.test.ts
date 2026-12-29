@@ -89,8 +89,8 @@ test("la franja revisa una propuesta real y cancelar no toca la nota", { skip: b
     await page.ev(`document.querySelector('.notice-card button').click()`);
     await until(() => page!.ev<boolean>(`!!document.querySelector('.composer textarea:not(:disabled)')`), "editor del chat");
     await page.ev(`(() => { const el = document.querySelector('.composer textarea'); el.value = 'Proponer'; el.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-    await until(() => page!.ev<boolean>(`!document.querySelector('.composer button').disabled`), "enviar");
-    await page.ev(`document.querySelector('.composer button').click()`);
+    await until(() => page!.ev<boolean>(`!document.querySelector('.composer button[type=submit]').disabled`), "enviar");
+    await page.ev(`document.querySelector('.composer button[type=submit]').click()`);
     await until(() => page!.ev<boolean>(`!!document.querySelector('.assistant-dock button')`), "franja de propuesta");
     assert.equal(await page.ev<boolean>(`(() => {const d = document.querySelector('.assistant-dock').getBoundingClientRect(); const c = document.querySelector('.composer').getBoundingClientRect(); const n = document.querySelector('.bottomnav').getBoundingClientRect(); return d.bottom <= c.top + 2 && c.bottom <= n.top + 2 && d.left >= 0 && d.right <= innerWidth})()`), true);
     assert.equal(await page.ev<boolean>(`(() => { const c = document.querySelector('.composer').getBoundingClientRect(); const n = document.querySelector('.bottomnav').getBoundingClientRect(); return Math.abs(c.bottom - n.top) <= 18; })()`), true, "el compositor debe quedar junto a la navegación, sin un hueco vacío");

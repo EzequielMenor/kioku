@@ -46,14 +46,15 @@ import { MobileOperations, operationErrorStatus } from "./mobile-operations.ts";
 import { MobileNoteCreates, mobileNoteCreateErrorStatus, MOBILE_NOTE_TITLE_MAX, validMobileNoteOp } from "./mobile-note-create.ts";
 import { mobileActions, mobileJobAllowed, mobileRestore, mobileTrash } from "./mobile-recovery.ts";
 import { ASSISTANT_STREAM_TYPE, mobileAssistantStream } from "./mobile-assistant-stream.ts";
-import { allowedCaptureModel, captureModelID, mobileCaptureID, mobileCaptureOwner, savedCaptureConsent, setCaptureConsent, signMobileCapture } from "./mobile-capture.ts";
+import { allowedCaptureModel, captureModelID, mobileCaptureID, mobileCaptureOwner, mobilePermissions, savedCaptureConsent, setCaptureConsent, setMobilePermissions, signMobileCapture } from "./mobile-capture.ts";
 import { keyMatches, newKey, presentedKey, readCompanionKey, readMobileKey } from "./key.ts";
 import { credentialDigest, DeviceError, Devices } from "./devices.ts";
 import { ConnectionError, PrivateConnection, savedRemoteHost, type ConnectionProbeFetch, type ConnectionRunner } from "./private-connection.ts";
 import { UpdateError, UpdateManager } from "./updates.ts";
 import { CompanionHub, companionAllowed, type MessageView } from "./companion.ts";
 import { AssistantError } from "../assistant/policy.ts";
-import { classifyWriteRequest, confirmationIntent, confirmationRest, describeOps, extractChoices, isConcreteSmallOrder, looksLikeChoiceOrRevision, planDeadlines, stagedPreviewText, type Choice, type WriteMode } from "../assistant/confirmation.ts";
+import { confirmationIntent, confirmationRest, describeOps, extractChoices, isPlainOrder, looksLikeChoiceOrRevision, permissionsContext, permittedWriteMode, planDeadlines, stagedPreviewText, type Choice } from "../assistant/confirmation.ts";
+import { isPermissions, type KioPermissions } from "../assistant/permissions.ts";
 import type { Proposal } from "../core/proposals.ts";
 import { profileText, validateProfile } from "../core/profile.ts";
 import { newConversationId } from "../assistant/conversations.ts";
@@ -651,27 +652,6 @@ export async function startServer(
     if (!p || p.status !== "pending") return answer;
     return `${answer}${stagedPreviewText(p.ops, fmLookup)}`;
   };
-  /** Si había un borrador anterior, un ajuste o una elección lo deja obsoleto antes de seguir hablando. */
-  const supersedeStagedIfRevision = async (conversation: string, message: string): Promise<Proposal | null> => {
-    const old = await pendingStaged(conversation);
-    if (!old) return null;
-    if (looksLikeChoiceOrRevision(message)) await j.rejectProposal(old.id).catch(() => undefined);
-    return old;
-  };
-  /**
-   * Modo de escritura de este turno: un borrador pendiente o un plan abierto en la conversación siguen en
-   * confirmación; una orden concreta y pequeña nueva sí se ejecuta directamente.
-   */
-  const conversationWriteMode = async (conversation: string, message: string, capture: boolean, hasOldDraft: boolean): Promise<WriteMode> => {
-    if (capture) return "direct";
-    const cls = classifyWriteRequest(message);
-    if (cls.mode === "readonly") return "readonly";
-    if (cls.mode === "confirm" || hasOldDraft) return "confirm";
-    const conv = await hub.conversations.get(conversation);
-    if (conv?.planning && !isConcreteSmallOrder(message)) return "confirm";
-    return "direct";
-  };
-
   /** Plazos dichos por el usuario en el plan en curso. Se llama antes de `setPlanning`, que cambia el estado anterior. */
   const conversationDeadlines = async (conversation: string, message: string, hasOldDraft: boolean): Promise<string[] | undefined> => {
     const conv = await hub.conversations.get(conversation);
@@ -687,6 +667,30 @@ export async function startServer(
     }
     return planDeadlines([...said, message], j.today_());
   };
+
+  /** Fija qué puede hacer Kio en este turno según los permisos elegidos, y deja apuntado si sigue un plan abierto. */
+  const setWriteMode = async (sess: AssistantSession, conversation: string, message: string, capture: boolean, permissions: KioPermissions, draft: Proposal | null): Promise<void> => {
+    if (capture) {
+      sess.writeMode = "direct";
+      return hub.conversations.setPlanning(conversation, false);
+    }
+    const concrete = isPlainOrder(message);
+    const planning = !!(await hub.conversations.get(conversation))?.planning;
+    // Un ajuste o una elección deja obsoleto el borrador anterior; otra respuesta, en cuanto Kio cambie algo.
+    if (draft && looksLikeChoiceOrRevision(message)) await j.rejectProposal(draft.id).catch(() => undefined);
+    else if (draft && !concrete) sess.replacesDraft = draft.id;
+    sess.permissions = permissions;
+    sess.concreteOrder = concrete;
+    sess.writeMode = permittedWriteMode(permissions, message, { planning, draft: !!draft });
+    // Antes de `setPlanning`, que cambia el estado anterior.
+    if (sess.writeMode === "confirm" || (sess.writeMode === "direct" && !concrete && (planning || draft))) {
+      sess.planDeadlines = await conversationDeadlines(conversation, message, !!draft);
+    }
+    await hub.conversations.setPlanning(conversation, sess.writeMode === "confirm" && !concrete);
+  };
+
+  /** Los permisos solo se le cuentan al modelo si en este turno puede cambiar algo. */
+  const changesContext = (sess: AssistantSession) => sess.permissions && sess.writeMode !== "readonly" && permissionsContext(sess.permissions);
 
   const profilePayload = async () => {
     const profile = await j.profile();
@@ -742,15 +746,13 @@ export async function startServer(
             await hub.conversations.setPlanning(turn.conversation, false);
             request = rest;
           }
-          const oldDraft = confirmed ? null : await supersedeStagedIfRevision(turn.conversation, request);
-          sess.writeMode = await conversationWriteMode(turn.conversation, request, i.capture, !!oldDraft);
-          if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(turn.conversation, request, !!oldDraft);
+          await setWriteMode(sess, turn.conversation, request, i.capture, (await hub.settings()).permissions, confirmed ? null : await pendingStaged(turn.conversation));
         }
-        await hub.conversations.setPlanning(turn.conversation, !inInterview && sess.writeMode === "confirm");
+        if (inInterview) await hub.conversations.setPlanning(turn.conversation, false);
         const prior = turn.conversation === INITIATIVE_CHAT ? (await hub.conversations.get(INITIATIVE_CHAT))?.messages.at(-2) : null;
         const suggestion = prior?.surface === "initiative" && prior.role === "assistant"
           ? `[Tu sugerencia anterior, solo como contexto] ${prior.text}` : undefined;
-        const context = [inInterview ? interviewContext(openInterview!) : "", confirmed && confirmedContext(confirmed), i.capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(i.context, exclude)].filter(Boolean).join("\n") || undefined;
+        const context = [inInterview ? interviewContext(openInterview!) : "", confirmed && confirmedContext(confirmed), changesContext(sess), i.capture && CAPTURE_CONTEXT, suggestion, hub.contextLine(i.context, exclude)].filter(Boolean).join("\n") || undefined;
         const { answer: rawAnswer } = await opts.assistant!.engine.ask({
           message: request, conversation: turn.conversation, session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`,
           context,
@@ -1329,7 +1331,8 @@ export async function startServer(
         case "/api/assistant/status": {
           if (!opts.assistant) return send(res, 200, { ok: false, reason: "El asistente no está configurado en este daemon" });
           if (role === "mobile" && !opts.assistant.engine.isolatesMobile) return send(res, 200, { ok: false, reason: MOBILE_ISOLATION_REASON });
-          return send(res, 200, await opts.assistant.engine.available());
+          const permissions = role === "mobile" ? await mobilePermissions(j.vault, deviceOf(req)) : (await hub.settings()).permissions;
+          return send(res, 200, { ...await opts.assistant.engine.available(), permissions });
         }
         case "/api/assistant/organize": return send(res, 200, { available: !!organizer });
         case "/api/assistant/actions": {
@@ -2278,12 +2281,20 @@ export async function startServer(
           catch (e) { if (e instanceof AssistantError) throw new HttpError(400, e.message); throw e; }
         }
         case "/api/assistant/companion": {
-          try { return send(res, 200, await hub.update({ mode: body.mode, overlay: body.overlay, appearance: body.appearance, animation: body.animation, size: body.size, furShape: body.furShape, furColor: body.furColor })); }
+          try { return send(res, 200, await hub.update({ mode: body.mode, overlay: body.overlay, appearance: body.appearance, animation: body.animation, size: body.size, furShape: body.furShape, furColor: body.furColor, permissions: body.permissions })); }
           catch (e) { if (e instanceof AssistantError) throw new HttpError(400, e.message); throw e; }
         }
         case "/api/assistant/companion/presence": {
           hub.setPresence(companion ? "desktop" : `web:${typeof body.id === "string" ? body.id.slice(0, 20) : ""}`, body.focused === true);
           return send(res, 200, { ok: true });
+        }
+        case "/api/assistant/permissions": {
+          if (role !== "mobile") throw new HttpError(403, "En el ordenador se cambia con los ajustes de Kio");
+          if (!isPermissions(body.mode)) throw new HttpError(400, "Los permisos de Kio deben ser ask, auto o full");
+          const owner = deviceOf(req);
+          if (!ownerPaired(owner)) throw new HttpError(401, "El móvil ya no está vinculado");
+          await setMobilePermissions(j.vault, owner, body.mode);
+          return send(res, 200, { permissions: body.mode });
         }
         case "/api/assistant/capture-consent": {
           if (role !== "mobile") throw new HttpError(403, "El permiso se elige desde el iPhone vinculado");
@@ -2453,14 +2464,10 @@ export async function startServer(
             else if (rest !== null && repeated) confirmed = await stagedRetryReplyText(conversationId, "apply") ?? "";
             if (confirmed) await hub.conversations.setPlanning(conversationId, false);
             const request = confirmed ? rest! : message;
-            const oldDraft = !!pendingDraft && !confirmed;
-            if (oldDraft && looksLikeChoiceOrRevision(request)) await j.rejectProposal(pendingDraft.id).catch(() => undefined);
-            sess.writeMode = await conversationWriteMode(conversationId, request, capture, oldDraft);
-            if (sess.writeMode === "confirm") sess.planDeadlines = await conversationDeadlines(conversationId, request, oldDraft);
-            await hub.conversations.setPlanning(conversationId, sess.writeMode === "confirm");
+            await setWriteMode(sess, conversationId, request, capture, await mobilePermissions(j.vault, sess.owner!), confirmed ? null : pendingDraft);
             const { answer: rawAnswer } = await opts.assistant.engine.ask({
               message: request, conversation: conversationId,
-              context: capture ? [CAPTURE_CONTEXT, hub.contextLine(body.context, scope.exclude)].filter(Boolean).join("\n") : confirmed ? confirmedContext(confirmed) : undefined,
+              context: capture ? [CAPTURE_CONTEXT, hub.contextLine(body.context, scope.exclude)].filter(Boolean).join("\n") : [confirmed && confirmedContext(confirmed), changesContext(sess)].filter(Boolean).join("\n") || undefined,
               session: sess, daemonUrl: `http://127.0.0.1:${boundPort}`, onEvent: stream?.event, signal: controller.signal,
               authorizeModel,
             });

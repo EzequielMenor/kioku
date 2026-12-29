@@ -129,6 +129,7 @@ test("servidor: un lote se prepara sin escribir; al confirmar se aplica con un s
     return "Hecho.";
   });
   try {
+    await s.call("POST", "/api/assistant/companion", { permissions: "ask" });
     const r = await s.call("POST", "/api/assistant/ask", { message: "prepara la mudanza en tareas" });
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.equal(r.json.actions.length, 0, "nada se aplica antes de confirmar");

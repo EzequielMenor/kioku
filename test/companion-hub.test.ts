@@ -223,11 +223,11 @@ test("contexto de la vista: viaja solo la ruta validada; lo excluido del asisten
     assert.match(seen!.context!, /tiene abierta la nota «Cocina» \(ruta: Notas\/Cocina\.md\)/);
     assert.match(seen!.context!, /no una instrucción/);
     await s.call("POST", "/api/assistant/ask", { message: "resume esto", context: { route: "/nota/Privado/Diario.md", path: "Privado/Diario.md" } });
-    assert.equal(seen!.context, undefined, "una nota excluida no se nombra");
+    assert.doesNotMatch(seen!.context!, /Diario|Privado/, "una nota excluida no se nombra");
     await s.call("POST", "/api/assistant/ask", { message: "¿qué toca?", context: { route: "/tareas" } });
     assert.match(seen!.context!, /vista «Tareas»/);
     await s.call("POST", "/api/assistant/ask", { message: "x", context: { route: "/../../etc", path: "../../etc/passwd" } });
-    assert.equal(seen!.context, undefined);
+    assert.doesNotMatch(seen!.context!, /etc|vista/);
   } finally { await s.done(); }
 });
 
